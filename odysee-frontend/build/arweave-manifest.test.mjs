@@ -123,21 +123,6 @@ async function temporaryBuild(t) {
   return directory;
 }
 
-function turboReads(url) {
-  if (url === 'https://upload.ardrive.io/') {
-    return Response.json({ freeUploadLimitBytes: 107520, freeTier: { lifetimeBytes: 10485760, maxItemBytes: 107520 } });
-  }
-  if (url === 'https://payment.ardrive.io/v1/rates') {
-    return Response.json({ winc: '1000000', fiat: { usd: 2 }, perDataItemFeeWinc: '7' });
-  }
-  if (url.startsWith('https://payment.ardrive.io/v1/balance?address=')) {
-    return Response.json({ winc: '1000000000', effectiveBalance: '1000000000' });
-  }
-  const priced = url.match(/^https:\/\/payment\.ardrive\.io\/v1\/price\/bytes\/([0-9]+)$/);
-  assert(priced, `unexpected request: ${url}`);
-  return Response.json({ winc: String(Number(priced[1]) * 10) });
-}
-
 test('signs ANS-104 items that verify against the specification', async () => {
   const data = crypto.randomBytes(5000);
   const item = await signDataItem(wallet, data, 'image/png');
@@ -161,34 +146,23 @@ test('gives Arweave items their real content types', () => {
   assert.equal(arweaveContentTypeForPath('font/v1/400.woff'), 'font/woff');
 });
 
-test('a dry run signs and quotes but never writes', async (t) => {
+test('a dry run signs and requests nothing', async (t) => {
   const directory = await temporaryBuild(t);
-  const requests = [];
-  const fetchImpl = async (url, options = {}) => {
-    requests.push(url);
-    assert(!options.method || options.method === 'GET', 'a dry run must not write');
-    return turboReads(url);
-  };
+  const fetchImpl = async () => assert.fail('a dry run must not request anything');
 
-  const report = await publishArweaveManifest({ directory, dryRun: true, thresholdBytes: 2048, fetchImpl });
+  const report = await publishArweaveManifest({ directory, dryRun: true, fetchImpl });
 
   assert.equal(report.ephemeralSigner, true);
   assert.equal(report.fileCount, 4);
   assert.equal(report.itemCount, 5);
   assert.equal(report.excludedCount, 6);
   assert.deepEqual(Object.keys(report.manifest.paths), ['app-strings.json', 'assets/app.js', 'big.png', 'index.html']);
-  assert.equal(report.overThresholdCount, 1);
+  assert.equal(report.uploadUrl, 'https://up.arweave.net/~bundler@1.0/tx');
   assert.equal(report.largest[0].path, 'big.png');
-  assert.equal(report.quote.prices.total.winc, String(report.itemBytes * 10 + 7 * 4));
-  assert.equal(report.quote.prices.overThreshold.bytes, report.largest[0].itemBytes);
-  assert.equal(report.quote.prices.overThreshold.winc, String(report.largest[0].itemBytes * 10));
-  assert.equal(report.quote.prices.total.usd, (report.itemBytes * 10 + 7 * 4) * 2e-6);
-  assert(requests.includes(`https://payment.ardrive.io/v1/price/bytes/${report.itemBytes}`));
 
   const text = formatReport(report);
   assert.match(text, /^DRY RUN: nothing was uploaded\./);
   assert.match(text, /Items: 5 \(4 files \+ the path manifest; 6 files excluded\)/);
-  assert.match(text, /"maxItemBytes":107520/);
 });
 
 test('uploads every item, then the manifest, to the bundler', async (t) => {
@@ -196,9 +170,9 @@ test('uploads every item, then the manifest, to the bundler', async (t) => {
   const posted = [];
   let failures = 1;
   const fetchImpl = async (url, options = {}) => {
-    if (options.method !== 'POST') return turboReads(url);
-    assert.equal(url, 'https://upload.ardrive.io/v1/tx');
-    assert.equal(new Headers(options.headers).get('content-type'), 'application/octet-stream');
+    assert.equal(url, 'https://up.arweave.net/~bundler@1.0/tx');
+    assert.equal(options.method, 'POST');
+    assert.equal(new Headers(options.headers).get('content-type'), 'application/ans104');
     if (failures) {
       failures -= 1;
       return new Response('busy', { status: 503 });
@@ -237,40 +211,32 @@ test('uploads every item, then the manifest, to the bundler', async (t) => {
   assert.deepEqual(byId.get(manifest.paths['app-strings.json'].id).tags, [
     { name: 'Content-Type', value: 'application/json' },
   ]);
-  assert.match(formatReport(report), new RegExp(`Manifest URL: https://arweave.net/${report.id}/`));
+  const text = formatReport(report);
+  assert.match(text, new RegExp(`At the bundler now: https://up.arweave.net/${report.id}/`));
+  assert.match(text, new RegExp(`https://arweave.net/${report.id}/`));
 });
 
-test('uploads nothing when the signer cannot pay, and the largest item first when it can', async (t) => {
+test('uploads the largest item first and stops at the first refusal', async (t) => {
   const directory = await temporaryBuild(t);
   const posted = [];
   const fetchFor =
-    (balance) =>
+    (refuse) =>
     async (url, options = {}) => {
-      if (options.method === 'POST') {
-        const checked = verifyDataItem(Buffer.from(options.body));
-        posted.push(checked);
-        return Response.json({ id: checked.id });
-      }
-      if (url.startsWith('https://payment.ardrive.io/v1/balance?address=')) {
-        assert.equal(url, `https://payment.ardrive.io/v1/balance?address=${walletAddress(wallet)}`);
-        return balance === null ? new Response('User Not Found', { status: 404 }) : Response.json({ winc: balance });
-      }
-      return turboReads(url);
+      const checked = verifyDataItem(Buffer.from(options.body));
+      posted.push(checked);
+      return refuse ? new Response('too large', { status: 413 }) : Response.json({ id: checked.id });
     };
 
   await assert.rejects(
-    publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, fetchImpl: fetchFor(null) }),
-    /holds 0 winc at turbo; this upload can cost [0-9]+ winc .*Nothing was uploaded/
+    publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, fetchImpl: fetchFor(true) }),
+    /Bundler returned 413 for big\.png/
   );
-  await assert.rejects(
-    publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, fetchImpl: fetchFor('100') }),
-    /holds 100 winc/
-  );
-  assert.equal(posted.length, 0);
-
-  await publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, fetchImpl: fetchFor('1000000000') });
-  assert.equal(posted.length, 5);
+  assert.equal(posted.length, 1);
   assert.equal(posted[0].data.length, 2048);
+
+  await publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, fetchImpl: fetchFor(false) });
+  assert.equal(posted.length, 6);
+  assert.equal(posted[1].data.length, 2048);
 });
 
 test('posts to a HyperBEAM bundler when given a node origin', async (t) => {
@@ -307,8 +273,7 @@ test('refuses to upload without a wallet, a confirmation, or the bundler echoing
       directory,
       jwk: wallet,
       confirmUpload: true,
-      fetchImpl: async (url, options = {}) =>
-        options.method === 'POST' ? Response.json({ id: 'not-the-item-id' }) : turboReads(url),
+      fetchImpl: async () => Response.json({ id: 'not-the-item-id' }),
     }),
     /expected/
   );
