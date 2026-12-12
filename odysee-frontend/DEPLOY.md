@@ -76,8 +76,17 @@ nothing is uploaded without `--confirm-upload`. A dry run without `--wallet`
 signs with a throwaway key. Item IDs differ on every signing.
 
 `--bundler turbo` (the default) posts to `https://upload.ardrive.io/v1/tx`.
+Turbo charges its own credits, not AR: the wallet needs a Turbo balance. The
+upload is refused before the first write unless that balance covers every
+item, and the largest items go first. A run that fails part-way is not
+resumed: the next run signs again, under new IDs, and pays again.
+
 `--bundler <node origin>` posts to that HyperBEAM node's `~bundler@1.0/tx`,
-which has no price endpoint and bundles at the node operator's expense.
+which has no price endpoint and bundles at the node operator's expense. The
+node serves the items at `<node>/<ManifestID>/` at once, and 30 seconds later
+sends them to Arweave in a transaction signed and paid for by its own key.
+Against a throwaway node whose key holds nothing, this rehearses the exact
+Arweave form of the bundle for free: Arweave rejects the transaction.
 
 Open the result at `<node>/<ManifestID>/` on a node that serves Arweave data.
 Through a gateway (`https://arweave.net/<ManifestID>/`) the bundle needs the

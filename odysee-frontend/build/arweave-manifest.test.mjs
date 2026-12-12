@@ -130,6 +130,9 @@ function turboReads(url) {
   if (url === 'https://payment.ardrive.io/v1/rates') {
     return Response.json({ winc: '1000000', fiat: { usd: 2 }, perDataItemFeeWinc: '7' });
   }
+  if (url.startsWith('https://payment.ardrive.io/v1/balance?address=')) {
+    return Response.json({ winc: '1000000000', effectiveBalance: '1000000000' });
+  }
   const priced = url.match(/^https:\/\/payment\.ardrive\.io\/v1\/price\/bytes\/([0-9]+)$/);
   assert(priced, `unexpected request: ${url}`);
   return Response.json({ winc: String(Number(priced[1]) * 10) });
@@ -176,9 +179,10 @@ test('a dry run signs and quotes but never writes', async (t) => {
   assert.deepEqual(Object.keys(report.manifest.paths), ['app-strings.json', 'assets/app.js', 'big.png', 'index.html']);
   assert.equal(report.overThresholdCount, 1);
   assert.equal(report.largest[0].path, 'big.png');
-  assert.equal(report.quote.prices.total.winc, String(report.itemBytes * 10));
+  assert.equal(report.quote.prices.total.winc, String(report.itemBytes * 10 + 7 * 4));
   assert.equal(report.quote.prices.overThreshold.bytes, report.largest[0].itemBytes);
-  assert.equal(report.quote.prices.total.usd, report.itemBytes * 10 * 2e-6);
+  assert.equal(report.quote.prices.overThreshold.winc, String(report.largest[0].itemBytes * 10));
+  assert.equal(report.quote.prices.total.usd, (report.itemBytes * 10 + 7 * 4) * 2e-6);
   assert(requests.includes(`https://payment.ardrive.io/v1/price/bytes/${report.itemBytes}`));
 
   const text = formatReport(report);
@@ -192,8 +196,8 @@ test('uploads every item, then the manifest, to the bundler', async (t) => {
   const posted = [];
   let failures = 1;
   const fetchImpl = async (url, options = {}) => {
+    if (options.method !== 'POST') return turboReads(url);
     assert.equal(url, 'https://upload.ardrive.io/v1/tx');
-    assert.equal(options.method, 'POST');
     assert.equal(new Headers(options.headers).get('content-type'), 'application/octet-stream');
     if (failures) {
       failures -= 1;
@@ -236,6 +240,37 @@ test('uploads every item, then the manifest, to the bundler', async (t) => {
   assert.match(formatReport(report), new RegExp(`Manifest URL: https://arweave.net/${report.id}/`));
 });
 
+test('uploads nothing when the signer cannot pay, and the largest item first when it can', async (t) => {
+  const directory = await temporaryBuild(t);
+  const posted = [];
+  const fetchFor = (balance) => async (url, options = {}) => {
+    if (options.method === 'POST') {
+      const checked = verifyDataItem(Buffer.from(options.body));
+      posted.push(checked);
+      return Response.json({ id: checked.id });
+    }
+    if (url.startsWith('https://payment.ardrive.io/v1/balance?address=')) {
+      assert.equal(url, `https://payment.ardrive.io/v1/balance?address=${walletAddress(wallet)}`);
+      return balance === null ? new Response('User Not Found', { status: 404 }) : Response.json({ winc: balance });
+    }
+    return turboReads(url);
+  };
+
+  await assert.rejects(
+    publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, fetchImpl: fetchFor(null) }),
+    /holds 0 winc at turbo; this upload can cost [0-9]+ winc .*Nothing was uploaded/
+  );
+  await assert.rejects(
+    publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, fetchImpl: fetchFor('100') }),
+    /holds 100 winc/
+  );
+  assert.equal(posted.length, 0);
+
+  await publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, fetchImpl: fetchFor('1000000000') });
+  assert.equal(posted.length, 5);
+  assert.equal(posted[0].data.length, 2048);
+});
+
 test('posts to a HyperBEAM bundler when given a node origin', async (t) => {
   const directory = await temporaryBuild(t);
   const urls = new Set();
@@ -270,7 +305,8 @@ test('refuses to upload without a wallet, a confirmation, or the bundler echoing
       directory,
       jwk: wallet,
       confirmUpload: true,
-      fetchImpl: async () => Response.json({ id: 'not-the-item-id' }),
+      fetchImpl: async (url, options = {}) =>
+        options.method === 'POST' ? Response.json({ id: 'not-the-item-id' }) : turboReads(url),
     }),
     /expected/
   );
