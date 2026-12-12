@@ -1079,9 +1079,11 @@ function stripInjectedAssetTags(html: string) {
 
 // HyperBEAM path syntax reserves ~ & ( ) + = (device hints / hb_singleton
 // operators) inside path segments, so emitted filenames must stay within
-// [A-Za-z0-9_.-] for manifest-served assets to resolve on a node.
+// [A-Za-z0-9_.-] for manifest-served assets to resolve on a node. A segment
+// that starts with `priv`, in any case, is a private key there and is never
+// served, so such a name gets a leading underscore.
 function sanitizeEmittedName(name: string) {
-  return name.replace(/[^A-Za-z0-9_.-]/g, '_');
+  return name.replace(/[^A-Za-z0-9_.-]/g, '_').replace(/^priv/i, '_$&');
 }
 
 const codeSplittingGroups = [

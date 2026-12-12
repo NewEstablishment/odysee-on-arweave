@@ -6,6 +6,9 @@ export const MANIFEST_CONTENT_TYPE = 'application/x.arweave-manifest+json';
 export const MANIFEST_ID_REGEX = /^[A-Za-z0-9_-]{43}$/;
 
 const RESERVED_PATH_CHARACTERS = /[~&()+=]/;
+// HyperBEAM treats a key that starts with `priv`, in any case, as private and
+// never serves it: a manifest path with such a segment answers 404.
+const PRIVATE_PATH_SEGMENT = /^priv/i;
 const CONTENT_TYPES = new Map([
   ['.css', 'text/css'],
   ['.gif', 'image/gif'],
@@ -46,7 +49,7 @@ export function assertManifestPath(relativePath) {
     !normalized ||
     normalized.startsWith('/') ||
     normalized.includes('\\') ||
-    segments.some((segment) => !segment || segment === '.' || segment === '..') ||
+    segments.some((segment) => !segment || segment === '.' || segment === '..' || PRIVATE_PATH_SEGMENT.test(segment)) ||
     RESERVED_PATH_CHARACTERS.test(normalized)
   ) {
     throw new Error(`Unsafe manifest path: ${relativePath}`);
