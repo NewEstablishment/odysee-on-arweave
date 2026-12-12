@@ -264,10 +264,11 @@ There is no custom write device. Uploads, comments, reactions, playlists,
 subscriptions, encrypted preference snapshots, and moderation events are
 ordinary committed messages, using stock HyperBEAM machinery end to end:
 
-1. The client sends `POST /id?0.%21=true&committers=all`. Scoping `!` to stage
-   zero commits the application document once; a global `!` can also commit
-   intermediate resolver stages and expose multiple locators for one semantic
-   write. The stock `~auth-hook@1.0`
+1. The client sends `POST //id?committers=all&%21`. On HyperBEAM v0.11.1 the
+   leading `//` makes the request message the base, and unscoped keys apply to
+   every stage, so the node sets `auth-hook-commit-key` to a key no request
+   uses: the hook then signs the request once and re-signs no stage, which
+   keeps one locator per semantic write. The stock `~auth-hook@1.0`
    request hook (in the default `on/request` pipeline) matches the `!` commit
    flag, derives a per-user secret via its secret provider (HTTP Basic by
    default; a cookie provider for anonymous-but-stable identity), obtains the

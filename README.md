@@ -151,9 +151,12 @@ without pretending that the account has a legacy verified email.
 All native writes use the generic committed-ID route:
 
 ```text
-POST /id?0.%21=true&committers=all
+POST //id?committers=all&%21
 ```
 
+The leading `//` makes the request message itself the base, and the unscoped
+`!` asks the cookie hook to sign it. The node sets `auth-hook-commit-key` to a
+key no request uses, so the hook signs the request once and re-signs no stage.
 The cookie is a request credential and must not be copied into the committed
 message. The reply exposes the stored ID in `message-id`.
 
