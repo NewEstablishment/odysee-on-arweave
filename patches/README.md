@@ -1,7 +1,10 @@
 # Proposed upstream HyperBEAM changes
 
-These narrow fixes are applied idempotently to pinned dependencies during
-compilation and should land upstream before their hooks are removed. Any
+The build uses HyperBEAM as published and applies none of these.
+`scripts/kernel-patches.sh apply` puts the four that are rebased to v0.11.1 on
+the fetched dependency, `revert` takes them off, `status` lists them. Each
+should become its own pull request against HyperBEAM; when one lands, bump the
+ref in `rebar.config` and delete the file. Any
 proposal beyond this list must take the form of a terse (<= 20 lines, test +
 fix) branch on a dependency worktree, and only for defects demonstrably owned
 by that dependency rather than this application.
@@ -9,7 +12,7 @@ An explicitly accepted generic upstream feature may be larger when it preserves
 backward compatibility and includes its complete dependency and test surface.
 Sections state when a staged patch is not yet activated by this application.
 
-On HyperBEAM v0.11.1 the build applies four of these, each rebased:
+On HyperBEAM v0.11.1 the script applies four of these, each rebased:
 `hb-http-single-range`, `dev-cache-forward-range`, `secret-default-persist`
 and `reference-message-operations` (now against the core
 `src/preloaded/name/dev_reference.erl`). The other four files
@@ -77,8 +80,7 @@ current value. Its exclude list omitted reserved `message@1.0` operations, so
 `/<reference-id>/verify` verified the pointed-at snapshot and exact committer
 lookup could not reach the init/set commitment. The patch keeps `id`,
 `commitments`, `committers`, `committed`, and `verify` bound to `message@1.0`
-and adds a regression assertion. It is applied idempotently to the pinned
-external dependency during compilation.
+and adds a regression assertion.
 
 ## 5. `secret-default-persist.patch`
 

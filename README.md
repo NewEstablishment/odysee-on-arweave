@@ -50,13 +50,14 @@ code, this store-first architecture wins.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/` | The standalone Odysee OTP application: LBRY verification, source stores, node helpers, generic search, reply-ID hook, and manifest publishing. |
-| `odysee-frontend/` | The static React application and its HyperBEAM integration layer. |
+| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `analytics@1.0`, `reply-id@1.0`, `odysee-auth@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive. |
+| `src/hb_store_*.erl`, `src/hb_odysee_*.erl` | Node-side modules that are not devices: the source stores, stream reassembly, the seed-node helpers and the homepage worker. They run only on a node started from this repository. |
+| `odysee-frontend/` | The static React application and its HyperBEAM integration layer. It builds and deploys on its own. |
 | `docs/` | Architecture, data sourcing, evidence model, search, and node-operation documentation. |
 | `decisions/` | Durable architectural decisions and their tradeoffs. |
-| `patches/` | Narrow upstream HyperBEAM patches that cannot be expressed in this application. |
+| `patches/` | HyperBEAM changes proposed upstream. The build does not apply them; `scripts/kernel-patches.sh apply` does. |
 | `scripts/` | Operational scripts used by this architecture. |
-| `rebar.config` | Pins the upstream HyperBEAM dependency and builds this application on top of it. |
+| `rebar.config` | The Forge device template, with HyperBEAM and the Forge plugin pinned to v0.11.1. |
 | `config.json` | Demo node configuration for cookie-authenticated committed writes and store-first reads. |
 
 There is intentionally no tracked `hyperbeam/` source tree. HyperBEAM is the
@@ -458,13 +459,33 @@ not require SSR, a browser timer, a local JSON file, or a separate scheduler.
 For the full human-run Chrome matrix, fixtures, failure recovery, and release
 sign-off format, use the [master Chrome acceptance kit](docs/chrome-master-acceptance.md).
 
-Backend:
+Devices (`HB_PORT` keeps the test node off the default port):
 
 ```sh
 rebar3 compile
-HB_PORT=0 rebar3 eunit
-rebar3 device test --with-core
+rebar3 device package
+rebar3 device verify
+scripts/check-device-packages.escript    # every archive is self-contained
+HB_PORT=18951 rebar3 device test         # the devices
+HB_PORT=18951 rebar3 eunit-all           # the devices, the stores and the node helpers
+HB_CONFIG=config.json rebar3 device local
+rebar3 device publish --key wallet.json
 ```
+
+The build uses HyperBEAM v0.11.1 as published. Four changes this repository
+proposes upstream are in [`patches/`](patches/README.md); a node that plays
+legacy video needs them until they land:
+
+```sh
+scripts/kernel-patches.sh status|apply|revert
+```
+
+| Patch | Without it |
+| --- | --- |
+| `hb-http-single-range` | A `Range` request gets the whole body with `200`, so a video cannot seek. |
+| `dev-cache-forward-range` | `~cache@1.0/read` does not pass the range to the store, which reassembles the whole stream for every request. |
+| `secret-default-persist` | Hosted wallets live in memory only: a cookie resolves to a different wallet after a restart. |
+| `reference-message-operations` | `/<reference-id>/verify` verifies the pointed-at snapshot instead of the reference. |
 
 Frontend:
 
