@@ -426,8 +426,12 @@ sample_descriptor() ->
 
 encrypt_blob(Key, IV, Plaintext) ->
     crypto:crypto_one_time(
-        aes_128_cbc, Key, IV, hb_lbry_test_fixtures:pkcs7_pad(Plaintext), true
+        aes_128_cbc, Key, IV, pkcs7_pad(Plaintext), true
     ).
+
+pkcs7_pad(Plaintext) ->
+    PadLen = 16 - (byte_size(Plaintext) rem 16),
+    <<Plaintext/binary, (binary:copy(<<PadLen>>, PadLen))/binary>>.
 
 old_sort_descriptor() ->
     iolist_to_binary([

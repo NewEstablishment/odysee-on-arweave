@@ -6,7 +6,6 @@
   "rate-limit-period": 60,
   "rate-limit-max": 10000,
   "rate-limit-min": 0,
-  "homepage-materializer": true,
   "homepage-refresh-interval": "1-hour",
   "homepage-category-pool-size": 36,
   "homepage-initial-category-pool-size": 12,
@@ -153,6 +152,12 @@
     }
   ],
   "on": {
+    "start": [
+      {
+        "device": "homepage-materializer@1.0",
+        "path": "start"
+      }
+    ],
     "cache-write": [
       {
         "device": "match@1.0",

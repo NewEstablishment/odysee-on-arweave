@@ -1,9 +1,29 @@
-%%% @doc Installs the immutable homepage Lua computation and schedules it with
-%%% stock `cron@1.0'. Generated homepages are ordinary node-signed messages.
--module(hb_odysee_homepage).
+%%% @doc `~homepage-materializer@1.0': installs the immutable homepage
+%%% Lua computation and schedules it with stock `cron@1.0'. Generated homepages
+%%% are ordinary node-signed messages.
+%%%
+%%% Register the device as a handler of the node's `start' hook:
+%%%
+%%% ```
+%%% <<"on">> => #{
+%%%     <<"start">> =>
+%%%         [
+%%%             #{
+%%%                 <<"device">> => <<"homepage-materializer@1.0">>,
+%%%                 <<"path">> => <<"start">>
+%%%             }
+%%%         ]
+%%% }
+%%% '''
+%%%
+%%% The handler starts the installer and returns the request unchanged, so the
+%%% hook is transparent. `GET /~homepage-materializer@1.0/status'
+%%% reports the installer's stage and its last refresh.
+-module(dev_homepage_materializer).
+-implements(<<"homepage-materializer@1.0">>).
 -behaviour(gen_server).
 
--export([start_link/0, refresh/0, status/0]).
+-export([info/1, start/3, status/3]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 -export([module_message/0, plan_message/0, plan_message/1, install/1, refresh/1]).
 
@@ -12,26 +32,36 @@
 -define(DEFAULT_POOL_SIZE, 36).
 -define(DEFAULT_INITIAL_POOL_SIZE, 12).
 
-start_link() ->
-    gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
+info(_Opts) ->
+    #{ exports => [<<"start">>, <<"status">>] }.
 
-refresh() ->
-    gen_server:call(?MODULE, refresh, infinity).
+%% @doc The `start' hook handler. Starts the installer and returns the request
+%% unchanged (a transparent hook).
+start(_Base, Req, _Opts) ->
+    gen_server:start({local, ?MODULE}, ?MODULE, [], []),
+    {ok, Req}.
 
-status() ->
-    gen_server:call(?MODULE, status).
+%% @doc The installer's stage and its last refresh.
+status(_Base, _Req, _Opts) ->
+    case whereis(?MODULE) of
+        undefined -> {ok, #{ <<"status">> => <<"not-started">> }};
+        _ -> {ok, gen_server:call(?MODULE, status)}
+    end.
 
 init([]) ->
     self() ! install,
     {ok, #{status => starting}}.
 
 handle_call(status, _From, State) ->
-    {reply, maps:without([opts], State), State};
-handle_call(refresh, _From, State = #{opts := Opts, module_id := ModuleID, plan_id := PlanID}) ->
-    Result = run_refresh(ModuleID, PlanID, Opts),
-    {reply, Result, State#{last_refresh => Result}};
-handle_call(refresh, _From, State) ->
-    {reply, {error, not_installed}, State};
+    Status =
+        maps:map(
+            fun(_Key, Value) -> iolist_to_binary(io_lib:format("~0p", [Value])) end,
+            #{
+                <<"status">> => maps:get(status, State),
+                <<"last-refresh">> => maps:get(last_refresh, State, none)
+            }
+        ),
+    {reply, Status, State};
 handle_call(_Request, _From, State) ->
     {reply, {error, bad_request}, State}.
 
@@ -41,17 +71,12 @@ handle_cast(_Message, State) ->
 handle_info(install, State) ->
     case node_opts() of
         {ok, Opts} ->
-            case hb_opts:get(<<"homepage-materializer">>, false, Opts) of
-                true ->
-                    case safe_install(Opts) of
-                        {ok, Installed} ->
-                            {noreply, maps:merge(State, Installed#{status => refreshing, opts => Opts})};
-                        {error, Reason} ->
-                            erlang:send_after(?RETRY_MS, self(), install),
-                            {noreply, State#{status => {retrying, Reason}}}
-                    end;
-                _ ->
-                    {noreply, State#{status => disabled, opts => Opts}}
+            case safe_install(Opts) of
+                {ok, Installed} ->
+                    {noreply, maps:merge(State, Installed#{status => refreshing, opts => Opts})};
+                {error, Reason} ->
+                    erlang:send_after(?RETRY_MS, self(), install),
+                    {noreply, State#{status => {retrying, Reason}}}
             end;
         {error, Reason} ->
             erlang:send_after(?RETRY_MS, self(), install),
@@ -120,7 +145,7 @@ refresh(Opts) ->
     end.
 
 module_message() ->
-    {ok, Body} = file:read_file(filename:join(code:priv_dir(odysee), "homepage.lua")),
+    {ok, Body} = file:read_file(priv_file("homepage.lua")),
     #{
         <<"content-type">> => <<"application/lua">>,
         <<"name">> => <<"odysee-homepage-materializer.lua">>,
@@ -131,14 +156,16 @@ plan_message() ->
     plan_message(#{}).
 
 plan_message(_Opts) ->
-    Path = filename:join(code:priv_dir(odysee), "homepage-plan.json.gz"),
-    {ok, Compressed} = file:read_file(Path),
+    {ok, Compressed} = file:read_file(priv_file("homepage-plan.json.gz")),
     Homepages = hb_json:decode(zlib:gunzip(Compressed)),
     #{
         <<"schema">> => <<"odysee-homepage-plan@1.0">>,
         <<"type">> => <<"homepage-plan">>,
         <<"homepages">> => Homepages
     }.
+
+priv_file(Name) ->
+    filename:join(hb_device_archive:implementation_dir(?MODULE), Name).
 
 publish(Message, Opts) ->
     case hb_cache:write(Message, Opts) of
@@ -292,9 +319,12 @@ node_opts() ->
 
 artifacts_are_content_addressable_test() ->
     Opts = #{<<"store">> => [hb_test_utils:test_store()]},
-    Module = module_message(),
+    % The Lua module and the plan are the packaged device's own files.
+    {ok, Device} =
+        hb_device_load:reference(<<"homepage-materializer@1.0">>, #{}),
+    Module = Device:module_message(),
     {ok, ModuleID} = publish(Module, Opts),
-    {ok, PlanID} = publish(plan_message(), Opts),
+    {ok, PlanID} = publish(Device:plan_message(), Opts),
     ?assertMatch({ok, _}, hb_cache:read(ModuleID, Opts)),
     ?assertMatch({ok, _}, hb_cache:read(PlanID, Opts)),
     Lua = maps:get(<<"body">>, Module),
@@ -302,7 +332,7 @@ artifacts_are_content_addressable_test() ->
     ?assertNotEqual(nomatch, binary:match(Lua, <<"[\"snapshot-id\"] = published_id">>)),
     ?assertNotEqual(nomatch, binary:match(Lua, <<"snapshot = committed">>)),
     ?assertNotEqual(nomatch, binary:match(Lua, <<"state.allowed_channels[signing_claim_id]">>)),
-    #{<<"homepages">> := Homepages} = plan_message(),
+    #{<<"homepages">> := Homepages} = Device:plan_message(),
     ?assert(maps:is_key(<<"en">>, Homepages)),
     ?assert(maps:is_key(<<"pt-BR">>, Homepages)).
 

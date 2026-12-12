@@ -50,8 +50,8 @@ code, this store-first architecture wins.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `analytics@1.0`, `reply-id@1.0`, `odysee-auth@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive. |
-| `src/hb_store_*.erl`, `src/hb_odysee_*.erl` | Node-side modules that are not devices: the source stores, stream reassembly, the seed-node helpers and the homepage worker. They run only on a node started from this repository. |
+| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `analytics@1.0`, `reply-id@1.0`, `odysee-auth@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`, `homepage-materializer@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
+| `src/hb_store_*.erl`, `src/hb_odysee_*.erl` | Node-side modules that are not devices: the source stores, stream reassembly and the seed-node helpers. They run only on a node started from this repository. |
 | `odysee-frontend/` | The static React application and its HyperBEAM integration layer. It builds and deploys on its own. |
 | `docs/` | Architecture, data sourcing, evidence model, search, and node-operation documentation. |
 | `decisions/` | Durable architectural decisions and their tradeoffs. |
@@ -424,9 +424,9 @@ relative assets, and node-safe content types. No production SSR or proxy tier
 is part of the product data path.
 
 The bundle contains the language-specific presentation templates, but not a
-node's claim selection. At node startup the Odysee OTP application publishes
-the immutable homepage plan and Lua materializer into the local HyperBEAM
-cache. The Lua computation discovers locators through the configured stores,
+node's claim selection. At node startup the `homepage-materializer@1.0`
+device, a handler of the node's `start` hook, publishes the immutable homepage
+plan and Lua materializer into the local HyperBEAM cache. The Lua computation discovers locators through the configured stores,
 exact-hydrates the selected claims and channels, and publishes one node-signed
 `odysee-homepage@1.0` snapshot per language. It first publishes the configured
 startup language, then stock `cron@1.0` runs the complete all-language refresh
