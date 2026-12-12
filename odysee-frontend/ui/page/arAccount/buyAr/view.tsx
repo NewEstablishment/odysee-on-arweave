@@ -39,8 +39,9 @@ function BuyAr(props: Props) {
   const [activeFiat, setActiveFiat] = React.useState(null);
   const [paymentOptions, setPaymentOptions] = React.useState(null);
   const [paymentOption, setPaymentOption] = React.useState(null);
-  const apiKey = '718a6195-8d9b-4e06-b0b3-dfccc8b14876';
+  const apiKey = process.env.HYPERBEAM_STATIC_MANIFEST === 'true' ? '' : '718a6195-8d9b-4e06-b0b3-dfccc8b14876';
   React.useEffect(() => {
+    if (!apiKey) return;
     const fetchData = async () => {
       const res = await fetch('https://api-stg.transak.com/fiat/public/v1/currencies/fiat-currencies', {
         method: 'GET',
