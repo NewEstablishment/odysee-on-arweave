@@ -58,6 +58,10 @@ async function main(argv = process.argv.slice(2)) {
   });
   const withPublishers = Boolean(args['with-publishers']);
   const untilId = intArg(args['until-id'], 0);
+  const channelId = stringArg(args['channel-id'], '').toLowerCase();
+  if (channelId && (!/^[0-9a-f]{40}$/.test(channelId) || mode !== 'id')) {
+    fail('--channel-id takes one 40-character hex channel claim id and requires an id scan.');
+  }
   const meiliUrl = String(args['meili-url'] || DEFAULTS.meiliUrl).replace(/\/+$/, '');
   const targetIndex = String(args.index || DEFAULTS.index);
   const stagingIndex = String(args['staging-index'] || `${targetIndex}__rebuild`);
@@ -71,6 +75,7 @@ async function main(argv = process.argv.slice(2)) {
     searchTerm,
     exactTerm,
     chainqueryHttp: chainquery.httpUrl,
+    channelId,
   });
   const generation = String(checkpoint.generation || randomUUID());
   let cursor = initialCursor(mode, checkpoint, args, modifiedSince);
@@ -162,7 +167,7 @@ async function main(argv = process.argv.slice(2)) {
   let exhausted = rebuildIndex && checkpoint.phase && checkpoint.phase !== 'importing';
   while (!exhausted && imported < limit) {
     const take = Math.min(batchSize, limit - imported);
-    const rows = await readChainquery(chainquery, cursor, take, searchTerm, exactTerm, mode, { untilId });
+    const rows = await readChainquery(chainquery, cursor, take, searchTerm, exactTerm, mode, { untilId, channelId });
     if (!rows.length) {
       exhausted = true;
       break;
@@ -352,8 +357,17 @@ function checkpointState(mode, cursor, index, metadata = {}) {
   };
 }
 
-function checkpointScope({ mode, targetIndex, stagingIndex, searchTerm, exactTerm, chainqueryHttp = '' }) {
+function checkpointScope({
+  mode,
+  targetIndex,
+  stagingIndex,
+  searchTerm,
+  exactTerm,
+  chainqueryHttp = '',
+  channelId = '',
+}) {
   return {
+    ...(channelId ? { channel_id: channelId } : {}),
     chainquery_host: chainqueryHttp || DEFAULTS.chainqueryHost,
     chainquery_db: DEFAULTS.chainqueryDb,
     target_index: targetIndex,
@@ -522,6 +536,16 @@ async function chainqueryHttpDocs(chainquery, query) {
   });
 }
 
+async function chainqueryHttpDocsWithRetry(chainquery, query) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await chainqueryHttpDocs(chainquery, query);
+    } catch (error) {
+      await chainqueryHttpRetry(chainquery, attempt, error);
+    }
+  }
+}
+
 async function chainqueryHttpRetry(chainquery, attempt, error) {
   if (error.permanent || attempt >= HTTP_MAX_ATTEMPTS) throw error;
   const delay = Math.min(chainquery.backoffMs * 2 ** (attempt - 1), 30000);
@@ -534,6 +558,10 @@ async function chainqueryHttpRetry(chainquery, attempt, error) {
 async function readChainqueryHttp(chainquery, cursor, count, searchTerm, exactTerm, mode, options = {}) {
   if (mode === 'recent') {
     throw new Error('Recent scans sort the whole claim table; over Chainquery HTTP use --order id with --from-id.');
+  }
+  if (options.channelId) {
+    // One channel is a short walk of the publisher index: no window needed.
+    return chainqueryHttpDocsWithRetry(chainquery, chainquerySql(cursor, count, searchTerm, exactTerm, mode, options));
   }
   const untilId = Number(options.untilId) || 0;
   const rows = [];
@@ -594,18 +622,11 @@ async function readPublisherClaims(chainquery, rows, seen) {
   for (let offset = 0; offset < wanted.length; offset += PUBLISHER_LOOKUP_SIZE) {
     const claimIds = wanted.slice(offset, offset + PUBLISHER_LOOKUP_SIZE);
     const query = chainquerySql({ id: 0 }, claimIds.length, '', '', 'id', { claimIds });
-    if (!chainquery.httpUrl) {
-      claims.push(...(await runChainquerySql(chainquery, query)));
-      continue;
-    }
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        claims.push(...(await chainqueryHttpDocs(chainquery, query)));
-        break;
-      } catch (error) {
-        await chainqueryHttpRetry(chainquery, attempt, error);
-      }
-    }
+    claims.push(
+      ...(chainquery.httpUrl
+        ? await chainqueryHttpDocsWithRetry(chainquery, query)
+        : await runChainquerySql(chainquery, query))
+    );
   }
   return claims;
 }
@@ -717,15 +738,20 @@ function scanSql(mode, cursor, id) {
 }
 
 // Optional bounds: an inclusive upper row id (and `--until-id`) for windowed
-// scans, or an exact claim-id list that replaces the scan altogether.
-function boundedScanSql(scan, { upperId = 0, untilId = 0, claimIds = null } = {}) {
+// scans, one publishing channel, or an exact claim-id list that replaces the
+// scan altogether.
+function boundedScanSql(scan, { upperId = 0, untilId = 0, channelId = '', claimIds = null } = {}) {
   if (Array.isArray(claimIds)) {
     const ids = claimIds.filter((claimId) => /^[0-9a-f]{40}$/.test(String(claimId)));
     if (!ids.length) throw new Error('Claim-id lookups require at least one 40-character hex claim id.');
     return { where: `c.claim_id IN (${ids.map(sqlString).join(', ')})`, orderBy: 'c.id ASC' };
   }
   const upper = Number(upperId) || Number(untilId) || 0;
-  return upper > 0 ? { ...scan, where: `${scan.where} AND c.id <= ${upper}` } : scan;
+  const where =
+    (channelId ? `c.publisher_id = ${sqlString(channelId)} AND ` : '') +
+    scan.where +
+    (upper > 0 ? ` AND c.id <= ${upper}` : '');
+  return { ...scan, where };
 }
 
 function exactPredicate(value) {

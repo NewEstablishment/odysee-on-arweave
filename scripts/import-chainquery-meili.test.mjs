@@ -396,6 +396,10 @@ test('windowed scans bound the row-id range and claim lookups replace the scan',
   assert.doesNotMatch(chainquerySql({ id: 42 }, 100, '', '', 'id'), /c\.id <=/);
 
   const claimId = 'ab'.repeat(20);
+  assert.match(
+    chainquerySql({ id: 42 }, 100, '', '', 'id', { channelId: claimId }),
+    new RegExp(`WHERE c\\.publisher_id = '${claimId}' AND c\\.id > 42\\n`)
+  );
   const lookup = chainquerySql({ id: 0 }, 2, '', '', 'id', { claimIds: [claimId, "x' OR 1=1 --"] });
   assert.match(lookup, new RegExp(`WHERE c\\.claim_id IN \\('${claimId}'\\)\\n`));
   assert.doesNotMatch(lookup, /OR 1=1/);
@@ -413,6 +417,7 @@ test('HTTP sources are part of the checkpoint scope and need no password', () =>
     /scope does not match/
   );
   assert.equal(chainquerySource({ httpUrl: `${PUBLIC_CHAINQUERY_HTTP}//` }).httpUrl, PUBLIC_CHAINQUERY_HTTP);
+  assert.equal(checkpointScope({ ...base, channelId: 'ab'.repeat(20) }).channel_id, 'ab'.repeat(20));
 });
 
 test('HTTP scans fill a batch from consecutive row-id windows and stop at the last row', async (t) => {
