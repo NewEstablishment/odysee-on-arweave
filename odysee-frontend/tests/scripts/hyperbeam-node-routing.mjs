@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 
 import {
-  HYPERBEAM_NODE_STORAGE_KEY,
   hyperbeamNodeOverride,
   resolveHyperbeamNodeBase,
   resolveHyperbeamNodeOverride,
@@ -29,48 +28,18 @@ assert.equal(
     nodeApi: 'http://127.0.0.1:10000',
   }),
   'https://node.example',
-  'a run-time node override must win over the serving origin and every build-time value'
+  'the node named in index.html must win over the serving origin and every build-time value'
 );
 
-function memoryStorage(initial = {}) {
-  const values = new Map(Object.entries(initial));
-  return {
-    values,
-    getItem: (key) => (values.has(key) ? values.get(key) : null),
-    setItem: (key, value) => values.set(key, String(value)),
-    removeItem: (key) => values.delete(key),
-  };
-}
-
-const storage = memoryStorage();
-assert.equal(resolveHyperbeamNodeOverride({ query: '', storage, meta: '' }), '', 'no override means same origin');
+assert.equal(resolveHyperbeamNodeOverride(''), '', 'an empty meta means same origin');
+assert.equal(resolveHyperbeamNodeOverride(null), '');
 assert.equal(
-  resolveHyperbeamNodeOverride({ query: '', storage, meta: 'https://built.example/' }),
-  'https://built.example',
-  'index.html names the node when nothing was requested'
-);
-assert.equal(
-  resolveHyperbeamNodeOverride({ query: '?node=https%3A%2F%2Fnode.example%2Fignored%2Fpath', storage, meta: '' }),
-  'https://node.example'
-);
-assert.equal(storage.values.get(HYPERBEAM_NODE_STORAGE_KEY), 'https://node.example');
-assert.equal(
-  resolveHyperbeamNodeOverride({ query: '', storage, meta: 'https://built.example' }),
+  resolveHyperbeamNodeOverride('https://node.example/ignored/path'),
   'https://node.example',
-  'a requested node is remembered and wins over index.html'
+  'index.html names the node by origin'
 );
-assert.equal(
-  resolveHyperbeamNodeOverride({ query: '?t=1&node=', storage, meta: 'https://built.example' }),
-  'https://built.example',
-  'an empty ?node= forgets the remembered node'
-);
-assert.equal(storage.values.has(HYPERBEAM_NODE_STORAGE_KEY), false);
 for (const unsafe of ['javascript:alert(1)', 'node.example', '//node.example', 'ftp://node.example']) {
-  assert.equal(
-    resolveHyperbeamNodeOverride({ query: `?node=${encodeURIComponent(unsafe)}`, storage, meta: unsafe }),
-    '',
-    `${unsafe} is not a node origin`
-  );
+  assert.equal(resolveHyperbeamNodeOverride(unsafe), '', `${unsafe} is not a node origin`);
 }
 assert.equal(hyperbeamNodeOverride(), '', 'there is no override outside a browser');
 
