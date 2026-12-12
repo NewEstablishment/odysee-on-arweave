@@ -589,9 +589,11 @@ function parseAoTypes(rawHeaders) {
   const line = rawHeaders.match(/ao-types:\s*([^\r\n]+)/i)?.[1];
   if (!line) return {};
 
+  // One dictionary member per type, whose inner list holds the keys of that
+  // type: `atom=("complete"), integer=("category-count" "epoch-hour")`.
   const types = {};
-  for (const match of line.matchAll(/([a-z0-9_-]+)\s*=\s*"([^"]+)"/gi)) {
-    types[match[1].toLowerCase()] = match[2];
+  for (const [, type, keys] of line.matchAll(/([a-z0-9_.-]+)\s*=\s*\(([^)]*)\)/gi)) {
+    for (const [, key] of keys.matchAll(/"([^"]+)"/g)) types[key.toLowerCase()] = type.toLowerCase();
   }
   return types;
 }

@@ -5238,12 +5238,15 @@ function parseAoTypes(rawHeaders: string): Record<string, string> {
   return parseAoTypesValue(line);
 }
 
+// `ao-types` is a structured-field dictionary with one member per type, whose
+// inner list holds the keys of that type:
+// `atom=("complete"), integer=("category-count" "epoch-hour")`.
 function parseAoTypesValue(value: any): Record<string, string> {
   if (typeof value !== 'string' || !value) return {};
 
   const types: Record<string, string> = {};
-  for (const match of value.matchAll(/([a-z0-9_.-]+)\s*=\s*"([^"]+)"/gi)) {
-    types[match[1].toLowerCase()] = match[2];
+  for (const [, type, keys] of value.matchAll(/([a-z0-9_.-]+)\s*=\s*\(([^)]*)\)/gi)) {
+    for (const [, key] of keys.matchAll(/"([^"]+)"/g)) types[key.toLowerCase()] = type.toLowerCase();
   }
   return types;
 }
