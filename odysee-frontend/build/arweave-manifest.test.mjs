@@ -243,18 +243,20 @@ test('uploads every item, then the manifest, to the bundler', async (t) => {
 test('uploads nothing when the signer cannot pay, and the largest item first when it can', async (t) => {
   const directory = await temporaryBuild(t);
   const posted = [];
-  const fetchFor = (balance) => async (url, options = {}) => {
-    if (options.method === 'POST') {
-      const checked = verifyDataItem(Buffer.from(options.body));
-      posted.push(checked);
-      return Response.json({ id: checked.id });
-    }
-    if (url.startsWith('https://payment.ardrive.io/v1/balance?address=')) {
-      assert.equal(url, `https://payment.ardrive.io/v1/balance?address=${walletAddress(wallet)}`);
-      return balance === null ? new Response('User Not Found', { status: 404 }) : Response.json({ winc: balance });
-    }
-    return turboReads(url);
-  };
+  const fetchFor =
+    (balance) =>
+    async (url, options = {}) => {
+      if (options.method === 'POST') {
+        const checked = verifyDataItem(Buffer.from(options.body));
+        posted.push(checked);
+        return Response.json({ id: checked.id });
+      }
+      if (url.startsWith('https://payment.ardrive.io/v1/balance?address=')) {
+        assert.equal(url, `https://payment.ardrive.io/v1/balance?address=${walletAddress(wallet)}`);
+        return balance === null ? new Response('User Not Found', { status: 404 }) : Response.json({ winc: balance });
+      }
+      return turboReads(url);
+    };
 
   await assert.rejects(
     publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, fetchImpl: fetchFor(null) }),
