@@ -291,7 +291,7 @@ export async function publishStaticManifest({
   };
 }
 
-function argumentValue(args, name, fallback) {
+export function argumentValue(args, name, fallback) {
   const directIndex = args.indexOf(name);
   if (directIndex !== -1) return args[directIndex + 1] || fallback;
   const prefix = `${name}=`;

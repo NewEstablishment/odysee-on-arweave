@@ -890,7 +890,10 @@ function staticManifestBootstrapPlugin() {
         const bootstrap = `<script>
 (function(){var m=location.pathname.match(/^[/][A-Za-z0-9_-]{43}(?=[/]|$)/);var p=m?m[0]:'';window.__ODYSEE_MANIFEST_PREFIX__=p;if(!p)return;var b=document.createElement('base');b.href=p+'/';document.head.appendChild(b);var r=location.pathname.slice(p.length);if(r&&r!=='/'&&!location.hash)history.replaceState(null,'',p+'#'+r+location.search)})();
 </script>`;
-        return html.replace('<head>', `<head>\n    ${bootstrap}`);
+        // The node a bundle served away from its node talks to; empty means
+        // the serving origin. Read by ui/util/hyperbeamNode.ts.
+        const node = `<meta name="hyperbeam-node" content="${process.env.HYPERBEAM_MANIFEST_NODE || ''}" />`;
+        return html.replace('<head>', `<head>\n    ${bootstrap}\n    ${node}`);
       },
     },
   };
