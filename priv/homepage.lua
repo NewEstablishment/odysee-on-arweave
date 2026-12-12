@@ -64,7 +64,10 @@ end
 
 local function decode_json(body)
     if type(body) ~= "string" then return nil end
-    local status, decoded = ao.resolve({ device = "json@1.0", body = body }, "deserialize")
+    local status, decoded = ao.resolve(
+        { device = "json@1.0", body = body },
+        { path = "deserialize", bundle = true }
+    )
     if status ~= "ok" then return nil end
     return decoded
 end
@@ -277,21 +280,96 @@ local function is_channel(item)
     return type(name) == "string" and string.sub(name, 1, 1) == "@"
 end
 
-local function immutable_object_id(message, expected_evidence)
-    if type(message) ~= "table" then return nil end
-    local direct = message["immutable-id"] or message.immutable_id
-    if type(direct) == "string" and direct ~= "" then return direct end
-    local commitments = resolve_field(message, "commitments")
-    if type(commitments) ~= "table" then return nil end
-    for id, commitment in pairs(commitments) do
-        if type(id) == "string" and string.len(id) == 43 and type(commitment) == "table" then
-            local device = commitment["commitment-device"] or commitment.commitment_device
-            local id_type = commitment["native-id-type"] or commitment.native_id_type
-            local evidence = commitment.evidence
-            if device == "lbry@1.0" and id_type == "outpoint" and evidence == expected_evidence then return id end
+local SHA256_K = {
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+}
+
+local function sha256(message)
+    local function rotate(value, count)
+        return ((value >> count) | (value << (32 - count))) & 0xffffffff
+    end
+    local state = {
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    }
+    local bits = #message * 8
+    message = message .. string.char(128)
+    while #message % 64 ~= 56 do message = message .. string.char(0) end
+    for shift = 56, 0, -8 do message = message .. string.char((bits >> shift) & 0xff) end
+    for offset = 1, #message, 64 do
+        local w = {}
+        for index = 0, 15 do
+            local b1, b2, b3, b4 = string.byte(message, offset + index * 4, offset + index * 4 + 3)
+            w[index] = (b1 << 24) | (b2 << 16) | (b3 << 8) | b4
+        end
+        for index = 16, 63 do
+            local s0 = rotate(w[index - 15], 7) ~ rotate(w[index - 15], 18) ~ (w[index - 15] >> 3)
+            local s1 = rotate(w[index - 2], 17) ~ rotate(w[index - 2], 19) ~ (w[index - 2] >> 10)
+            w[index] = (w[index - 16] + s0 + w[index - 7] + s1) & 0xffffffff
+        end
+        local a, b, c, d, e, f, g, h =
+            state[1], state[2], state[3], state[4], state[5], state[6], state[7], state[8]
+        for index = 0, 63 do
+            local s1 = rotate(e, 6) ~ rotate(e, 11) ~ rotate(e, 25)
+            local choice = (e & f) ~ ((~e & 0xffffffff) & g)
+            local t1 = (h + s1 + choice + SHA256_K[index + 1] + w[index]) & 0xffffffff
+            local s0 = rotate(a, 2) ~ rotate(a, 13) ~ rotate(a, 22)
+            local majority = (a & b) ~ (a & c) ~ (b & c)
+            local t2 = (s0 + majority) & 0xffffffff
+            h = g
+            g = f
+            f = e
+            e = (d + t1) & 0xffffffff
+            d = c
+            c = b
+            b = a
+            a = (t1 + t2) & 0xffffffff
+        end
+        local next_state = { a, b, c, d, e, f, g, h }
+        for index = 1, 8 do state[index] = (state[index] + next_state[index]) & 0xffffffff end
+    end
+    local digest = {}
+    for index = 1, 8 do
+        for shift = 24, 0, -8 do table.insert(digest, string.char((state[index] >> shift) & 0xff)) end
+    end
+    return table.concat(digest)
+end
+
+local BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+local function base64url(bytes)
+    local result = {}
+    for offset = 1, #bytes, 3 do
+        local b1, b2, b3 = string.byte(bytes, offset, offset + 2)
+        local chunk = (b1 << 16) | ((b2 or 0) << 8) | (b3 or 0)
+        local count = b3 and 4 or (b2 and 3 or 2)
+        for position = 1, count do
+            local index = (chunk >> (18 - (position - 1) * 6)) & 0x3f
+            table.insert(result, string.sub(BASE64URL, index + 1, index + 1))
         end
     end
-    return nil
+    return table.concat(result)
+end
+
+-- The ID of the `lbry@1.0' outpoint commitment on claim-output evidence, as
+-- `dev_lbry_commitment:commitment_id/1' derives it: the SHA-256 of the txid
+-- bytes followed by the output index as 32 big-endian bits. Lua is given only
+-- the signed commitments of a message, and native commitments have no
+-- committer, so the ID cannot be read from the evidence.
+local function outpoint_id(txid, nout)
+    if type(txid) ~= "string" or #txid ~= 64 or string.match(txid, "^%x+$") == nil then return nil end
+    local bytes = string.gsub(string.lower(txid), "%x%x", function(pair)
+        return string.char(tonumber(pair, 16))
+    end)
+    for shift = 24, 0, -8 do bytes = bytes .. string.char((nout >> shift) & 0xff) end
+    return base64url(sha256(bytes))
 end
 
 local function exact_outpoint(item, expected_type)
@@ -308,8 +386,7 @@ local function exact_outpoint(item, expected_type)
         if type(sd_hash) ~= "string" or sd_hash == "" then return nil end
     end
     if expected_type == "channel" and not is_channel(response) then return nil end
-    local evidence = expected_type == "channel" and "channel" or "claim"
-    return immutable_object_id(response, evidence)
+    return outpoint_id(tostring(item.txid), math.floor(tonumber(string.match(locator, ":(%d+)$"))))
 end
 
 local function exact_id(id)
