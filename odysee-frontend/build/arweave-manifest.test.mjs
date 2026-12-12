@@ -7,6 +7,7 @@ import test from 'node:test';
 
 import {
   arweaveContentTypeForPath,
+  bundlerBalance,
   formatReport,
   generateWallet,
   publishArweaveManifest,
@@ -239,37 +240,33 @@ test('uploads the largest item first and stops at the first refusal', async (t) 
   assert.equal(posted[1].data.length, 2048);
 });
 
-test('waits for the bundler to recharge a spent allowance, up to a limit', async (t) => {
-  const directory = await temporaryBuild(t);
-  const spent = () => new Response('Insufficient funds.', { status: 402 });
-  const posted = [];
-  const waits = [];
-  let refusals = 2;
-  const fetchImpl = async (url, options = {}) => {
-    if (refusals > 0) {
-      refusals -= 1;
-      return spent();
-    }
-    const checked = verifyDataItem(Buffer.from(options.body));
-    posted.push(checked);
-    return Response.json({ id: checked.id });
+test("reads the signer's allowance from the bundler's ledger", async () => {
+  const fetchFor = (response) => async (url, options) => {
+    assert.equal(url, 'https://up.arweave.net/~p4@1.0/balance');
+    assert.equal(verifyDataItem(Buffer.from(options.body)).owner, walletAddress(wallet));
+    return response();
   };
 
-  await publishArweaveManifest({
-    directory,
-    jwk: wallet,
-    confirmUpload: true,
-    fundsRetryMs: 1,
-    fetchImpl,
-    onFundsWait: ({ path: waiting }) => waits.push(waiting),
-  });
-  assert.equal(posted.length, 5);
-  assert.deepEqual(waits, ['big.png', 'big.png']);
+  const held = () => Response.json({ 'ao-result': 'body', body: 124483 });
+  assert.equal(await bundlerBalance({ jwk: wallet, fetchImpl: fetchFor(held) }), 124483);
+
+  const noLedger = () => new Response('No request hook found.', { status: 400 });
+  assert.equal(await bundlerBalance({ jwk: wallet, fetchImpl: fetchFor(noLedger) }), undefined);
+});
+
+test('does not retry an upload the allowance cannot cover', async (t) => {
+  const directory = await temporaryBuild(t);
+  let requests = 0;
+  const fetchImpl = async () => {
+    requests += 1;
+    return new Response('Insufficient funds.', { status: 402 });
+  };
 
   await assert.rejects(
-    publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, fundsWaitMs: 0, fetchImpl: spent }),
+    publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, fetchImpl }),
     /Bundler returned 402 for big\.png/
   );
+  assert.equal(requests, 1);
 });
 
 test('posts to a HyperBEAM bundler when given a node origin', async (t) => {
