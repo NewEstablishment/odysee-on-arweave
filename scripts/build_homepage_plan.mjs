@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'odysee-frontend/custom/homepages/v2/index.cjs');
-const outputDirectory = path.join(root, 'priv');
+const outputDirectory = path.join(root, 'src/dev_homepage_materializer/priv');
 const output = path.join(outputDirectory, 'homepage-plan.json.gz');
 const temporary = path.join(outputDirectory, `homepage-plan.json.${process.pid}`);
 
