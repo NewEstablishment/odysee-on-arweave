@@ -156,7 +156,7 @@ function reactionMessage({
 }
 
 async function write(message, cookie) {
-  const response = await fetch(`${nodeBase}/id?0.%21=true&committers=all`, {
+  const response = await fetch(`${nodeBase}//id?committers=all&%21`, {
     method: 'POST',
     headers: {
       accept: 'application/json',
@@ -235,6 +235,6 @@ function unwrap(value) {
 
 function scalar(text) {
   const value = unwrap(parse(text));
-  if (value && typeof value === 'object') return value.body ?? value.result ?? value.value ?? '';
+  if (value && typeof value === 'object') return value['message-id'] ?? value.body ?? value.result ?? value.value ?? '';
   return value;
 }

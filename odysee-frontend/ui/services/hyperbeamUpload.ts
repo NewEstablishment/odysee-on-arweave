@@ -164,7 +164,7 @@ async function genericStoreWriteResponse(file: Blob) {
   const base = hyperbeamNodeBase();
   if (!base) return null;
 
-  return fetch(`${base}/id?0.%21=true&committers=all`, {
+  return fetch(`${base}//id?committers=all&%21`, {
     method: 'POST',
     credentials: 'include',
     headers: {
@@ -219,7 +219,7 @@ async function indexUploadResponse(dataId: string, uploadPayload: Record<string,
     Object.entries(message).filter(([, value]) => value !== undefined && value !== null && value !== '')
   );
 
-  return fetch(`${base}/id?0.%21=true&committers=all`, {
+  return fetch(`${base}//id?committers=all&%21`, {
     method: 'POST',
     credentials: 'include',
     headers: {

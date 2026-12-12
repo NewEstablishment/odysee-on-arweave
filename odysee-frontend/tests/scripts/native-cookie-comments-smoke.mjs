@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
-import { collapseNativeCommentRevisions } from '../../ui/util/nativeCommentRevisions.ts';
+import { collapseNativeCommentRevisions, nativeCommentBody } from '../../ui/util/nativeCommentRevisions.ts';
 
 const nodeBase = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18802').replace(/\/+$/, '');
 const schema = 'odysee-comment@1.0';
@@ -130,7 +130,7 @@ const discovered = await Promise.all(
       ({ payload }) =>
         payload?.schema === schema &&
         payload?.['claim-id'] === profile.id &&
-        typeof payload?.body === 'string' &&
+        nativeCommentBody(payload) !== undefined &&
         typeof payload?.['version-ref'] === 'string'
     )
     .map(async (entry) => ({ ...entry, owner: await committer(entry.id) }))
@@ -187,7 +187,7 @@ console.log(
 );
 
 async function write(message, cookie) {
-  const response = await fetch(`${nodeBase}/id?0.%21=true&committers=all`, {
+  const response = await fetch(`${nodeBase}//id?committers=all&%21`, {
     method: 'POST',
     headers: {
       accept: 'application/json',
@@ -291,6 +291,6 @@ function unwrap(value) {
 
 function scalar(text) {
   const value = unwrap(parse(text));
-  if (value && typeof value === 'object') return value.body ?? value.result ?? value.value ?? '';
+  if (value && typeof value === 'object') return value['message-id'] ?? value.body ?? value.result ?? value.value ?? '';
   return value;
 }

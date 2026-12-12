@@ -14,7 +14,7 @@ test('native upload edit clears metadata, refreshes, and preserves exact history
   const rootId = await page.evaluate(
     async ({ suffix }) => {
       async function write(body: BodyInit, contentType: string) {
-        const response = await fetch('/id?0.%21=true&committers=all', {
+        const response = await fetch(`${location.origin}//id?committers=all&%21`, {
           method: 'POST',
           credentials: 'include',
           headers: { accept: 'application/json', 'content-type': contentType },

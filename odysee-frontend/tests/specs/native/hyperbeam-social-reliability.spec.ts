@@ -33,7 +33,7 @@ test.describe('native manifest social reliability', () => {
     const upload = await page.evaluate(
       async ({ uploadName }) => {
         async function write(body: BodyInit, contentType: string) {
-          const response = await fetch('/id?0.%21=true&committers=all', {
+          const response = await fetch(`${location.origin}//id?committers=all&%21`, {
             method: 'POST',
             credentials: 'include',
             headers: { accept: 'application/json', 'content-type': contentType },

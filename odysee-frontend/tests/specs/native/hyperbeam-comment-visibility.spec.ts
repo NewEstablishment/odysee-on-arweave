@@ -25,7 +25,7 @@ test('creator hides and restores foreign roots and replies without deleting immu
   const profile = (await signup).headers()['message-id'];
   await expect(page).not.toHaveURL(/#\/\$\/signup/, { timeout: 20000 });
   const write = async (request, data) => {
-    const response = await request.post(`${origin}/id?0.%21=true&committers=all`, { data });
+    const response = await request.post(`${origin}//id?committers=all&%21`, { data });
     expect(response.ok()).toBe(true);
     return response.headers()['message-id'];
   };

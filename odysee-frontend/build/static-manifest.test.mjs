@@ -68,7 +68,7 @@ test('publishes assets and the manifest through generic signed writes', async (t
     const record = { headers, body, url: `${target.pathname}${target.search}` };
     requests.push(record);
     assert.equal(options.method, 'POST');
-    assert.equal(record.url, '/id?0.%21=true&committers=all');
+    assert.equal(record.url, '//id?committers=all&%21');
     assert.equal(headers.get('x-odysee-auth-token'), 'test-token');
 
     if (headers.get('content-type') === MANIFEST_CONTENT_TYPE) {

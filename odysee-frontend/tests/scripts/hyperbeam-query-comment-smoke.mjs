@@ -573,7 +573,7 @@ function nativeRevisionRecord({ id: messageId, stored }) {
 }
 
 async function mintCookieIdentity() {
-  const response = await fetch(`${hyperbeamBase}/id?0.%21=true&committers=all`, {
+  const response = await fetch(`${hyperbeamBase}//id?committers=all&%21`, {
     method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/json' },
     body: JSON.stringify({ type: 'channel', name: `query-comment-smoke-${Date.now()}` }),

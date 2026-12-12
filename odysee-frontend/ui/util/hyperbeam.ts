@@ -159,7 +159,7 @@ const NATIVE_UPLOAD_SCHEMA = 'odysee-upload@1.0';
 // Scope the auth-hook commit flag to stage 0 (the posted message). A global
 // `!` also commits resolver stages, producing multiple locators for one
 // semantic write and nondeterministic discovery.
-const HYPERBEAM_NATIVE_WRITE_PATH = 'id?0.%21=true&committers=all';
+const HYPERBEAM_NATIVE_WRITE_PATH = '/id?committers=all&%21';
 const storeReadCache = new Map<string, { expiresAt: number; promise: Promise<any | null> }>();
 const nativeCommentQueryCache = new Map<string, { expiresAt: number; promise: Promise<Array<any>> }>();
 const nativeCommentControlQueryCache = new Map<

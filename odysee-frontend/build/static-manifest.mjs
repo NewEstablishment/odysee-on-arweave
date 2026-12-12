@@ -203,7 +203,7 @@ async function writeStoredMessage(nodeUrl, body, contentType, authToken, fetchIm
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      const response = await fetchImpl(`${nodeUrl}/id?0.%21=true&committers=all`, {
+      const response = await fetchImpl(`${nodeUrl}//id?committers=all&%21`, {
         method: 'POST',
         headers: requestHeaders(contentType, authToken),
         body,

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 
 const baseUrl = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18801').replace(/\/+$/, '');
 const chromiumPath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || firstExisting(['/usr/bin/chromium', '/usr/bin/brave']);
-const writeUrl = `${baseUrl}/id?0.%21=true&committers=all`;
+const writeUrl = `${baseUrl}//id?committers=all&%21`;
 const name = `hb-smoke-${Date.now()}`;
 const svg =
   '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="#111827"/><circle cx="64" cy="60" r="32" fill="#22c55e"/><text x="112" y="68" font-family="Arial" font-size="22" fill="white">HB upload</text></svg>';
@@ -62,8 +62,9 @@ const exactIndex = await fetch(`${baseUrl}/${index.id}?accept-bundle=true`, {
 });
 const exactText = await exactIndex.text();
 assert.equal(exactIndex.ok, true, `index read failed: ${exactIndex.status} ${exactText.slice(0, 500)}`);
-assert.equal(exactIndex.headers.get('schema'), 'odysee-upload@1.0');
-assert.equal(exactIndex.headers.get('data-id'), dataId);
+const exactMessage = JSON.parse(exactText);
+assert.equal(exactMessage.schema, 'odysee-upload@1.0');
+assert.equal(exactMessage['data-id'], dataId);
 
 const queryResponse = await fetch(`${baseUrl}/~query@1.0/only`, {
   method: 'POST',

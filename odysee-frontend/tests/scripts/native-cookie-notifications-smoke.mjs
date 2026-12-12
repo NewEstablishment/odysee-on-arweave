@@ -101,7 +101,7 @@ try {
   );
   const upload = await creator.page.evaluate(async (profile) => {
     const write = async (body, contentType) => {
-      const response = await fetch('/id?0.%21=true&committers=all', {
+      const response = await fetch(`${location.origin}//id?committers=all&%21`, {
         method: 'POST',
         credentials: 'include',
         headers: { accept: 'application/json', 'content-type': contentType },

@@ -9,7 +9,7 @@ const meili = process.env.MEILI_URL || 'http://127.0.0.1:7711';
 const index = process.env.MEILI_INDEX || 'upload_validation';
 const run = promisify(execFile);
 async function write(payload, cookie) {
-  const response = await fetch(`${node}/id?0.%21=true&committers=all`, {
+  const response = await fetch(`${node}//id?committers=all&%21`, {
     method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
     body: JSON.stringify(payload),

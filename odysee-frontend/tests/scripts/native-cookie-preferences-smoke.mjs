@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 import {
   NATIVE_PREFERENCE_ALGORITHM,
   NATIVE_PREFERENCE_KEY_VERSION,
@@ -249,11 +250,11 @@ async function preferenceRequest(method, body, cookie) {
 function writePreference(message, cookie) {
   const url = preferenceBridgeBase
     ? `${preferenceBridgeBase}/$/api/hyperbeam-native-message/v1/write`
-    : `${nodeBase}/id?0.%21=true&committers=all`;
+    : `${nodeBase}//id?committers=all&%21`;
   return write(message, cookie, url);
 }
 
-async function write(message, cookie, url = `${nodeBase}/id?0.%21=true&committers=all`) {
+async function write(message, cookie, url = `${nodeBase}//id?committers=all&%21`) {
   const response = await fetch(url, {
     method: 'POST',
     headers: {
@@ -290,9 +291,11 @@ async function verified(id) {
 async function committer(id) {
   const response = await fetch(`${nodeBase}/${id}/commitments/${id}/committer`);
   assert.equal(response.ok, true, `committer lookup failed for ${id}`);
-  return String(scalar(await response.text()))
-    .replace(/^"|"$/g, '')
-    .trim();
+  return committerAddress(
+    String(scalar(await response.text()))
+      .replace(/^"|"$/g, '')
+      .trim()
+  );
 }
 
 async function query(selectors) {
@@ -359,6 +362,6 @@ function unwrap(value) {
 
 function scalar(text) {
   const value = unwrap(parse(text));
-  if (value && typeof value === 'object') return value.body ?? value.result ?? value.value ?? '';
+  if (value && typeof value === 'object') return value['message-id'] ?? value.body ?? value.result ?? value.value ?? '';
   return value;
 }

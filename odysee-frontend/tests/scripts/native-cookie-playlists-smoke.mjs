@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 import { nativePlaylistDeletionMessage, playlistDeletionSnapshot } from '../../ui/util/nativePlaylistDeletion.ts';
 
 import {
@@ -445,7 +446,7 @@ async function hydrateVerified(id) {
 }
 
 async function write(message, cookie) {
-  const response = await fetch(`${nodeBase}/id?0.%21=true&committers=all`, {
+  const response = await fetch(`${nodeBase}//id?committers=all&%21`, {
     method: 'POST',
     headers: {
       accept: 'application/json',
@@ -481,9 +482,11 @@ async function verified(id) {
 async function committer(id) {
   const response = await fetch(`${nodeBase}/${id}/commitments/${id}/committer`);
   assert.equal(response.ok, true, `committer lookup failed for ${id}`);
-  return String(scalar(await response.text()))
-    .replace(/^"|"$/g, '')
-    .trim();
+  return committerAddress(
+    String(scalar(await response.text()))
+      .replace(/^"|"$/g, '')
+      .trim()
+  );
 }
 
 async function query(selectors) {
@@ -564,6 +567,6 @@ function unwrap(value) {
 
 function scalar(text) {
   const value = unwrap(parse(text));
-  if (value && typeof value === 'object') return value.body ?? value.result ?? value.value ?? '';
+  if (value && typeof value === 'object') return value['message-id'] ?? value.body ?? value.result ?? value.value ?? '';
   return value;
 }

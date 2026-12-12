@@ -14,7 +14,7 @@ test('Following paginates past unavailable locators and persists unfollow after 
   let emptyFirstPage = false;
   try {
     const write = async (data: any) => {
-      const response = await creator.request.post(`${origin}/id?0.%21=true&committers=all`, { data });
+      const response = await creator.request.post(`${origin}//id?committers=all&%21`, { data });
       expect(response.ok()).toBe(true);
       return response.headers()['message-id'];
     };

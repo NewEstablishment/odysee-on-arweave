@@ -76,7 +76,7 @@ test('profile metadata and images keep identity, reject unauthorized updates and
     await expect(visitor.getByText('Profile QA title', { exact: true }).first()).toBeVisible({ timeout: 30000 });
     await visitor.goto(editor);
     await expect(visitor.locator('input[name="profile_display_name"]')).toHaveCount(0);
-    const forged = await reader.request.post(`${new URL(manifest).origin}/id?0.%21=true&committers=all`, {
+    const forged = await reader.request.post(`${new URL(manifest).origin}//id?committers=all&%21`, {
       data: { ...payload, revision: 2, 'previous-version': versionId, title: 'Foreign profile takeover' },
     });
     expect(forged.ok()).toBe(true); // Generic storage accepts evidence; product projection rejects this signer.
@@ -86,7 +86,7 @@ test('profile metadata and images keep identity, reject unauthorized updates and
   } finally {
     await reader.close();
   }
-  const stale = await page.request.post(`${new URL(manifest).origin}/id?0.%21=true&committers=all`, {
+  const stale = await page.request.post(`${new URL(manifest).origin}//id?committers=all&%21`, {
     data: { ...payload, revision: 2, 'previous-version': rootId, title: 'Stale profile update' },
   });
   expect(stale.ok()).toBe(true);

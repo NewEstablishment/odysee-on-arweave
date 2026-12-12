@@ -59,9 +59,24 @@ export function nativeMessageVersionRef(): string {
   throw new Error('Secure randomness is unavailable for the native message reference.');
 }
 
+// HyperBEAM names an Arweave committer by its DID label, `uri-did-ar-<L><B>`:
+// the address in lowercase, then 9 base36 characters whose 43 high bits mark
+// each capital (or a `_` written as `-`). Any other form is returned as is.
+export function committerAddress(committer: string): string {
+  const match = /^uri-did-ar-([0-9a-z-]{43})([0-9a-z]{9})$/.exec(committer);
+  if (!match) return committer;
+  const flags = Math.floor(parseInt(match[2], 36) / 8);
+  return Array.from(match[1], (char, index) => {
+    if (Math.floor(flags / 2 ** (42 - index)) % 2 === 0) return char;
+    return char === '-' ? '_' : char.toUpperCase();
+  }).join('');
+}
+
 function normalizeCommitter(committer: any): string {
-  const normalized = String(committer || '')
-    .replace(/^"|"$/g, '')
-    .trim();
+  const normalized = committerAddress(
+    String(committer || '')
+      .replace(/^"|"$/g, '')
+      .trim()
+  );
   return normalized && normalized.length <= 1024 ? normalized : '';
 }

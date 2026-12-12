@@ -10,7 +10,7 @@ export default async function uploadThumbnail(data: FormData): Promise<any> {
   const base = hyperbeamNodeBase();
   if (!base) throw new Error('No HyperBEAM node configured for thumbnail upload.');
 
-  const response = await fetch(`${base}/id?0.%21=true&committers=all`, {
+  const response = await fetch(`${base}//id?committers=all&%21`, {
     method: 'POST',
     credentials: 'include',
     headers: {
