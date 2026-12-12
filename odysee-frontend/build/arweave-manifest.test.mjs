@@ -254,6 +254,61 @@ test("reads the signer's allowance from the bundler's ledger", async () => {
   assert.equal(await bundlerBalance({ jwk: wallet, fetchImpl: fetchFor(noLedger) }), undefined);
 });
 
+test('reuses only a mined item of the signer with the same type and bytes', async (t) => {
+  const directory = await temporaryBuild(t);
+  const big = await fs.readFile(path.join(directory, 'big.png'));
+  const other = Buffer.alloc(big.length, 1);
+  const id = (character) => character.repeat(43);
+  const node = (itemId, size, type, height) => ({
+    cursor: itemId,
+    node: {
+      id: itemId,
+      data: { size: String(size) },
+      block: height ? { height } : null,
+      tags: [{ name: 'Content-Type', value: type }],
+    },
+  });
+  const pages = [
+    [node(id('a'), big.length, 'image/png', null), node(id('b'), big.length, 'text/css', 7)],
+    [node(id('c'), big.length, 'image/png', 7), node(id('d'), big.length, 'image/png', 7)],
+  ];
+  const stored = { [id('a')]: big, [id('b')]: big, [id('c')]: other, [id('d')]: big };
+  const queries = [];
+  const read = [];
+  const posted = [];
+  const fetchImpl = async (url, options = {}) => {
+    if (url === 'https://up.arweave.net/graphql') {
+      queries.push(JSON.parse(options.body).query);
+      return Response.json({
+        data: { transactions: { pageInfo: { hasNextPage: queries.length === 1 }, edges: pages[queries.length - 1] } },
+      });
+    }
+    if (options.method !== 'POST') {
+      read.push(url);
+      return new Response(stored[url.slice('https://up.arweave.net/'.length)]);
+    }
+    const checked = verifyDataItem(Buffer.from(options.body));
+    posted.push(checked);
+    return Response.json({ id: checked.id });
+  };
+
+  const report = await publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, reuse: true, fetchImpl });
+
+  assert.match(queries[0], new RegExp(`owners: \\["${walletAddress(wallet)}"\\], first: 100\\)`));
+  assert.match(queries[1], new RegExp(`after: "${id('b')}"`));
+  assert.deepEqual(read, [`https://up.arweave.net/${id('c')}`, `https://up.arweave.net/${id('d')}`]);
+  assert.equal(report.manifest.paths['big.png'].id, id('d'));
+  assert.equal(report.reusedCount, 1);
+  assert.equal(posted.length, 4);
+  assert(posted.every((item) => item.data.length !== big.length));
+  assert.match(formatReport(report), /Reused: 1 files keep items the signer already has on Arweave/);
+
+  await assert.rejects(
+    publishArweaveManifest({ directory, dryRun: true, reuse: true, fetchImpl }),
+    /--reuse needs --wallet/
+  );
+});
+
 test('does not retry an upload the allowance cannot cover', async (t) => {
   const directory = await temporaryBuild(t);
   let requests = 0;

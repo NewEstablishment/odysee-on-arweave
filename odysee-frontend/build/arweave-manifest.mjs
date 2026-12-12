@@ -64,7 +64,60 @@ export async function signDataItem(jwk, data, contentType) {
   return { id: await item.id, raw: item.getRaw() };
 }
 
-export async function signStaticManifest({ directory, jwk, excludes = DEFAULT_EXCLUDES }) {
+// The signer's items that Arweave already holds, as the bundler's index lists
+// them. An item not yet in a block is left out.
+export async function signerItems({ bundler = resolveBundler(), address, fetchImpl = globalThis.fetch }) {
+  const items = [];
+  let after = '';
+
+  for (;;) {
+    const query = `{ transactions(owners: ["${address}"], first: 100${after}) { pageInfo { hasNextPage } edges { cursor node { id data { size } block { height } tags { name value } } } } }`;
+    const response = await fetchImpl(`${bundler.name}/graphql`, {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify({ query }),
+    });
+    if (!response.ok) throw new Error(`${bundler.name}/graphql returned ${response.status}`);
+    const { edges, pageInfo } = (await response.json()).data.transactions;
+
+    for (const { node } of edges) {
+      if (!node.block) continue;
+      items.push({
+        id: node.id,
+        size: Number(node.data.size),
+        contentType: node.tags.find((tag) => tag.name === 'Content-Type')?.value,
+      });
+    }
+    if (!pageInfo.hasNextPage || !edges.length) return items;
+    after = `, after: "${edges.at(-1).cursor}"`;
+  }
+}
+
+// Finds, for a file, an item among `known` with the same content type and
+// bytes. The bytes are read back from the bundler and compared, so a file
+// keeps an earlier item only when that item serves exactly this file.
+function reuseKnownItems(bundler, known, fetchImpl) {
+  // The bundler limits how fast one client may ask, so a refused read waits.
+  async function readItem(id) {
+    for (let attempt = 1; ; attempt += 1) {
+      const response = await fetchImpl(`${bundler.name}/${id}`);
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+      if (response.status === 404) return undefined;
+      if (attempt === 6) throw new Error(`${bundler.name}/${id} returned ${response.status}`);
+      await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** (attempt - 1)));
+    }
+  }
+
+  return async ({ data, contentType }) => {
+    for (const item of known) {
+      if (item.size !== data.length || item.contentType !== contentType) continue;
+      if ((await readItem(item.id))?.equals(data)) return item.id;
+    }
+    return undefined;
+  };
+}
+
+export async function signStaticManifest({ directory, jwk, excludes = DEFAULT_EXCLUDES, reuse = () => undefined }) {
   const patterns = excludes.map((pattern) => new RegExp(pattern));
   const files = await validateStaticBuild(directory);
   const included = files.filter((file) => !patterns.some((pattern) => pattern.test(file.path)));
@@ -73,11 +126,12 @@ export async function signStaticManifest({ directory, jwk, excludes = DEFAULT_EX
   for (const file of included) {
     const data = await fs.readFile(file.absolutePath);
     const contentType = arweaveContentTypeForPath(file.path);
+    const reusedId = await reuse({ data, contentType });
     items.push({
       path: file.path,
       contentType,
       dataBytes: data.length,
-      ...(await signDataItem(jwk, data, contentType)),
+      ...(reusedId ? { id: reusedId, reused: true } : await signDataItem(jwk, data, contentType)),
     });
   }
 
@@ -154,16 +208,25 @@ export async function publishArweaveManifest({
   dryRun = false,
   confirmUpload = false,
   concurrency = 1,
+  reuse = false,
   fetchImpl = globalThis.fetch,
   onProgress = () => {},
 }) {
   if (dryRun === confirmUpload) throw new Error('Pass exactly one of --dry-run or --confirm-upload');
   if (!jwk && !dryRun) throw new Error('An upload needs --wallet <jwk file>');
+  if (!jwk && reuse) throw new Error('--reuse needs --wallet <jwk file>');
 
   const ephemeral = !jwk;
   const wallet = jwk || generateWallet();
-  const signed = await signStaticManifest({ directory, jwk: wallet, excludes });
+  const known = reuse ? await signerItems({ bundler, address: walletAddress(wallet), fetchImpl }) : [];
+  const signed = await signStaticManifest({
+    directory,
+    jwk: wallet,
+    excludes,
+    reuse: reuse ? reuseKnownItems(bundler, known, fetchImpl) : undefined,
+  });
   const all = [...signed.items, signed.manifestItem];
+  const uploads = all.filter((item) => !item.reused);
   const sum = (items, key) => items.reduce((total, item) => total + (key ? item[key] : item.raw.length), 0);
 
   const report = {
@@ -175,9 +238,10 @@ export async function publishArweaveManifest({
     itemCount: all.length,
     fileCount: signed.items.length,
     excludedCount: signed.excludedCount,
+    reusedCount: all.length - uploads.length,
     dataBytes: sum(all, 'dataBytes'),
-    itemBytes: sum(all),
-    largest: [...all]
+    itemBytes: sum(uploads),
+    largest: [...uploads]
       .sort((left, right) => right.raw.length - left.raw.length)
       .slice(0, 15)
       .map((item) => ({ path: item.path, contentType: item.contentType, itemBytes: item.raw.length })),
@@ -189,7 +253,7 @@ export async function publishArweaveManifest({
 
   // Largest first: a bundler that refuses an item for its size then refuses
   // before the bulk of the files is permanent.
-  const queue = [...signed.items].sort((left, right) => right.raw.length - left.raw.length);
+  const queue = signed.items.filter((item) => !item.reused).sort((left, right) => right.raw.length - left.raw.length);
   const workerCount = Math.max(1, Math.min(Number(concurrency) || 1, queue.length));
   let nextIndex = 0;
   let completed = 0;
@@ -199,7 +263,7 @@ export async function publishArweaveManifest({
       const item = queue[nextIndex++];
       await uploadDataItem(bundler, item, fetchImpl);
       completed += 1;
-      onProgress({ completed, total: signed.items.length, path: item.path, id: item.id });
+      onProgress({ completed, total: queue.length, path: item.path, id: item.id });
     }
   }
 
@@ -214,8 +278,9 @@ export function formatReport(report) {
     `Bundler: ${report.bundler} (${report.uploadUrl})`,
     `Signer: ${report.signer}${report.ephemeralSigner ? ' (throwaway key, generated for this dry run)' : ''}`,
     `Items: ${report.itemCount} (${report.fileCount} files + the path manifest; ${report.excludedCount} files excluded)`,
-    `Bytes: ${report.dataBytes} of file data, ${report.itemBytes} as signed ANS-104 items`,
-    'Largest items:',
+    ...(report.reusedCount ? [`Reused: ${report.reusedCount} files keep items the signer already has on Arweave`] : []),
+    `Bytes: ${report.dataBytes} of file data, ${report.itemBytes} to upload as signed ANS-104 items`,
+    'Largest items to upload:',
     ...report.largest.map((item) => `  ${String(item.itemBytes).padStart(9)}  ${item.path}  [${item.contentType}]`),
     report.dryRun
       ? `Manifest ID (this signing only; signatures are randomized): ${report.id}`
@@ -238,11 +303,13 @@ async function main() {
     process.stdout.write(
       'Usage: node build/arweave-manifest.mjs (--dry-run | --confirm-upload | --balance) [--wallet <jwk file>]\n' +
         `         [--dir web/dist/public] [--bundler ${DEFAULT_BUNDLER}] [--exclude <regex>]...\n` +
-        '         [--include-source-maps] [--concurrency 1]\n' +
+        '         [--include-source-maps] [--concurrency 1] [--reuse]\n' +
         '--dry-run signs every item and prints sizes; it uploads nothing.\n' +
         '--confirm-upload uploads, permanently, and needs --wallet. There is no default wallet.\n' +
         'The bundler is a HyperBEAM node: items go to its ~bundler@1.0/tx.\n' +
-        "--balance prints the wallet's allowance at the bundler and uploads nothing.\n"
+        "--balance prints the wallet's allowance at the bundler and uploads nothing.\n" +
+        '--reuse keeps, for each file, an item the wallet already has on Arweave with the same\n' +
+        'bytes, and uploads only the rest. It needs --wallet.\n'
     );
     return;
   }
@@ -276,6 +343,7 @@ async function main() {
     dryRun: args.includes('--dry-run'),
     confirmUpload: args.includes('--confirm-upload'),
     concurrency: Number(argumentValue(args, '--concurrency', '1')),
+    reuse: args.includes('--reuse'),
     onProgress({ completed, total }) {
       if (completed === total || completed - lastReported >= 25) {
         lastReported = completed;

@@ -95,10 +95,25 @@ before uploading:
 node build/arweave-manifest.mjs --wallet <jwk file> --balance
 ```
 
-Upload only when the allowance covers the whole bundle. With it spent the
+Upload only when the allowance covers what the run uploads. With it spent the
 bundler answers 402 and the run stops, leaving the items already uploaded
-permanent and named by no manifest. A 402 also empties the allowance, so the
-publisher does not retry one.
+permanent and named by no manifest. The bundler still takes the item it
+answers 402 for, and charges the allowance below zero, so the publisher does
+not retry one.
+
+`--reuse` makes a publish incremental, and is the way to publish after the
+first time:
+
+```sh
+node build/arweave-manifest.mjs --wallet <jwk file> --reuse --dry-run
+node build/arweave-manifest.mjs --wallet <jwk file> --reuse --confirm-upload
+```
+
+The publisher asks the bundler's index (`/graphql`) for the wallet's items
+that are in an Arweave block. A file keeps one of them when the content type
+matches and the bytes, read back from the bundler, are identical. Only the
+other files are uploaded, under a new manifest. This also picks up the items
+an interrupted run left behind.
 
 Open the result at `<node>/<ManifestID>/` on a node that serves Arweave data.
 Through a gateway (`https://arweave.net/<ManifestID>/`) the bundle needs the
