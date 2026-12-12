@@ -8,7 +8,8 @@ presentation.
 ## Components
 
 - `src/dev_search.erl` is the device surface. `write` is a transparent cache
-  hook; `query` returns message IDs in Meilisearch ranking order.
+  hook and serves only the kernel's `cache-write` hook: any other caller gets
+  `401`. `query` returns message IDs in Meilisearch ranking order.
 - `src/dev_search_engine.erl` flattens searchable text, owns the asynchronous writer,
   and talks to Meilisearch over HTTP.
 - `scripts/import-chainquery-meili.mjs` imports historical Chainquery records
