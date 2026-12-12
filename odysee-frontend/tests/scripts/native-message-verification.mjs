@@ -6,7 +6,11 @@ import {
   verifiedNativeOwnerMatches,
   verifyNativeMessage,
 } from '../../ui/util/nativeMessageVerification.ts';
-import { hasLbryOutpointCommitment, lbryEvidenceCommitmentId } from '../../ui/util/lbryCommitment.ts';
+import {
+  hasLbryOutpointCommitment,
+  lbryEvidenceCommitmentId,
+  lbryOutpointCommitmentId,
+} from '../../ui/util/lbryCommitment.ts';
 
 const messageId = 'a'.repeat(43);
 const payload = { schema: 'example@1.0', type: 'example' };
@@ -86,6 +90,13 @@ assert.equal(
   null
 );
 assert.equal(invalidCalled, false);
+
+// The ID a v0.11.1 node serves this claim output under.
+assert.equal(
+  await lbryOutpointCommitmentId('3b5a057dfad128657c858125f430821c3b2e908ec0e42a1e2abe5a4720fa4815', 0),
+  'FPMHvXDpjRgTr8Mvx22MPWljZtKhdH2cigPst1FrKSE'
+);
+assert.equal(await lbryOutpointCommitmentId('3b5a', 0), null);
 
 const referenceA = nativeMessageVersionRef();
 const referenceB = nativeMessageVersionRef();

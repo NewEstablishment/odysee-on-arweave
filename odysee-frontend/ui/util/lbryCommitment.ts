@@ -31,3 +31,19 @@ export function lbryEvidenceCommitmentId(payload: any, evidence: 'claim' | 'chan
 
   return null;
 }
+
+// The ID of the `lbry@1.0` outpoint commitment on a claim output, as the
+// device derives it: the SHA-256 of the txid bytes followed by the output
+// index as 32 big-endian bits. A node's reply carries only signed
+// commitments, so the ID cannot be read from the claim it returns.
+export async function lbryOutpointCommitmentId(txid: string, nout: number): Promise<string | null> {
+  if (!/^[0-9a-f]{64}$/i.test(txid) || !Number.isInteger(nout) || nout < 0 || nout > 0xffffffff) return null;
+  const bytes = new Uint8Array(36);
+  for (let index = 0; index < 32; index += 1) bytes[index] = Number.parseInt(txid.slice(index * 2, index * 2 + 2), 16);
+  new DataView(bytes.buffer).setUint32(32, nout);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return btoa(String.fromCharCode(...digest))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
