@@ -239,6 +239,39 @@ test('uploads the largest item first and stops at the first refusal', async (t) 
   assert.equal(posted[1].data.length, 2048);
 });
 
+test('waits for the bundler to recharge a spent allowance, up to a limit', async (t) => {
+  const directory = await temporaryBuild(t);
+  const spent = () => new Response('Insufficient funds.', { status: 402 });
+  const posted = [];
+  const waits = [];
+  let refusals = 2;
+  const fetchImpl = async (url, options = {}) => {
+    if (refusals > 0) {
+      refusals -= 1;
+      return spent();
+    }
+    const checked = verifyDataItem(Buffer.from(options.body));
+    posted.push(checked);
+    return Response.json({ id: checked.id });
+  };
+
+  await publishArweaveManifest({
+    directory,
+    jwk: wallet,
+    confirmUpload: true,
+    fundsRetryMs: 1,
+    fetchImpl,
+    onFundsWait: ({ path: waiting }) => waits.push(waiting),
+  });
+  assert.equal(posted.length, 5);
+  assert.deepEqual(waits, ['big.png', 'big.png']);
+
+  await assert.rejects(
+    publishArweaveManifest({ directory, jwk: wallet, confirmUpload: true, fundsWaitMs: 0, fetchImpl: spent }),
+    /Bundler returned 402 for big\.png/
+  );
+});
+
 test('posts to a HyperBEAM bundler when given a node origin', async (t) => {
   const directory = await temporaryBuild(t);
   const urls = new Set();
