@@ -131,6 +131,16 @@ function buildEnvDefines() {
     defines[`process.env.${key}`] = JSON.stringify(process.env[key] ?? '');
   }
 
+  // A static-manifest build is published permanently and is not odysee.com,
+  // so it carries none of upstream's Firebase project. Code that holds its
+  // own upstream identifiers checks the flag.
+  defines['process.env.HYPERBEAM_STATIC_MANIFEST'] = JSON.stringify(process.env.HYPERBEAM_STATIC_MANIFEST || '');
+  if (process.env.HYPERBEAM_STATIC_MANIFEST === 'true') {
+    for (const key of envKeys) {
+      if (key.startsWith('FIREBASE_')) defines[`process.env.${key}`] = JSON.stringify('');
+    }
+  }
+
   defines['process.env.NODE_ENV'] = JSON.stringify(process.env.NODE_ENV || 'development');
   defines['process.env.COMMIT_ID'] = JSON.stringify(process.env.COMMIT_ID || '');
   defines['process.env.SENTRY_AUTH_TOKEN'] = JSON.stringify(process.env.SENTRY_AUTH_TOKEN || '');
@@ -930,6 +940,10 @@ function legacyFallbackPlugin() {
     writeBundle: {
       sequential: true,
       async handler(options: any) {
+        // A static-manifest build targets module-capable browsers only; the
+        // fallback would add a second, 7 MB copy of the app to every upload.
+        if (isStaticManifestBuild) return;
+
         const outDir = options.dir || path.resolve(__dirname, 'web/dist/public');
         const builtHtml = path.join(outDir, 'index.html');
         if (!fs.existsSync(builtHtml)) return;
@@ -1039,7 +1053,15 @@ function ssrTemplatePlugin() {
         const serverAssetTags = assetTags.map((tag) =>
           tag.replace(/(src|href)="\.?\/?(assets\/[^"]+)"/, '$1="/public/$2"')
         );
-        const cleanTemplate = stripInjectedAssetTags(template);
+        // The template's Google Analytics loader belongs to odysee.com.
+        const cleanTemplate = stripInjectedAssetTags(
+          isStaticManifestBuild
+            ? template.replace(
+                /\s*<script>(?:(?!<\/script>)[\s\S])*googletagmanager(?:(?!<\/script>)[\s\S])*<\/script>/,
+                ''
+              )
+            : template
+        );
         const injected = cleanTemplate.replace('</head>', `    ${serverAssetTags.join('\n    ')}\n  </head>`);
 
         fs.writeFileSync(templateHtml, injected, 'utf8');
@@ -1161,6 +1183,9 @@ export default defineConfig({
       memes: useCustomMemes ? CUSTOM_MEMES_ROOT : path.resolve(__dirname, 'homepages/meme/index'),
 
       // Web platform
+      ...(isStaticManifestBuild
+        ? { '$web/src/push-notifications': path.resolve(WEB_ROOT, 'stubs/push-notifications.ts') }
+        : {}),
       web: WEB_ROOT,
       $web: WEB_ROOT,
       $ui: UI_ROOT,
@@ -1358,7 +1383,9 @@ export default defineConfig({
 
   build: {
     outDir: 'web/dist/public',
-    sourcemap: isProduction ? true : 'inline',
+    // Source maps embed the original source, upstream identifiers included,
+    // and a static-manifest build is published as it stands.
+    sourcemap: isStaticManifestBuild ? false : isProduction ? true : 'inline',
     minify: isProduction,
     cssTarget: ['chrome80', 'firefox78', 'safari13'],
     rolldownOptions: {

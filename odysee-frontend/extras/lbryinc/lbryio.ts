@@ -267,9 +267,11 @@ Lbryio.authenticate = (domain, language) => {
 };
 
 Lbryio.getStripeToken = () =>
-  Lbryio.CONNECTION_STRING.startsWith('http://localhost:')
-    ? 'pk_test_NoL1JWL7i1ipfhVId5KfDZgo'
-    : 'pk_live_e8M4dRNnCCbmpZzduEUZBgJO';
+  process.env.HYPERBEAM_STATIC_MANIFEST === 'true'
+    ? ''
+    : Lbryio.CONNECTION_STRING.startsWith('http://localhost:')
+      ? 'pk_test_NoL1JWL7i1ipfhVId5KfDZgo'
+      : 'pk_live_e8M4dRNnCCbmpZzduEUZBgJO';
 
 Lbryio.getExchangeRates = () => {
   if (ODYSEE_HYPERBEAM_NODE_API) {

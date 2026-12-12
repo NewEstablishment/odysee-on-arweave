@@ -658,7 +658,7 @@ function App() {
       }
     }
 
-    if (inIframe()) return;
+    if (process.env.HYPERBEAM_STATIC_MANIFEST === 'true' || inIframe()) return;
 
     const hostname = window?.location?.hostname || '';
     const useProductionOneTrust =
