@@ -30,7 +30,7 @@ import {
   type NativeUploadRevision,
 } from 'util/nativeUploadRevisions';
 import { buildURI, parseURI } from 'util/lbryURI';
-import { hasLbryOutpointCommitment, lbryEvidenceCommitmentId } from 'util/lbryCommitment';
+import { hasLbryOutpointCommitment, lbryEvidenceCommitmentId, lbryOutpointCommitmentId } from 'util/lbryCommitment';
 import {
   collapseNativeCommentRevisions,
   isNextNativeCommentRevision,
@@ -3418,9 +3418,12 @@ export async function fetchSearchIds(query: string, options: number | HyperbeamS
   const canonicalIds = await Promise.all(
     ids.map(async (id) => {
       const locator = String(id || '');
-      if (!isOutpointId(locator)) return locator;
+      const outpoint = outpointParts(locator);
+      if (!outpoint) return locator;
+      // Reading the claim output makes the node load it, after which the
+      // claim is served under its commitment ID.
       const result = await fetchCachedImmutableJsonOrNull(locator).catch(() => null);
-      return lbryClaimCommitmentId(storePayload(result));
+      return storePayload(result) ? lbryOutpointCommitmentId(outpoint.txid, outpoint.nout) : null;
     })
   );
   return canonicalIds.filter((id): id is string => typeof id === 'string' && Boolean(id));
