@@ -1,6 +1,10 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import dotenvDefaults from 'dotenv-defaults';
 import { validateStaticBuild } from './static-manifest.mjs';
+
+// The environment the build read.
+dotenvDefaults.config({ silent: true, defaults: '.env.defaults' });
 
 const directory = path.resolve(process.argv[2] || 'web/dist/public');
 const files = await validateStaticBuild(directory);
@@ -28,6 +32,13 @@ for (const file of cssFiles) {
 const assetFiles = files.filter((file) => file.path.startsWith('assets/'));
 if (assetFiles.some((file) => !/^[A-Za-z0-9_.-]+$/.test(path.basename(file.path)))) {
   fail('an emitted asset name contains a HyperBEAM-reserved character');
+}
+
+// The bundle runs on whichever node serves it: no node address is built in.
+const nodeAddresses = [process.env.ODYSEE_HYPERBEAM_NODE_API, process.env.HYPERBEAM_BASE_URL].filter(Boolean);
+for (const file of assetFiles.filter((file) => file.path.endsWith('.js'))) {
+  const script = await fs.readFile(file.absolutePath, 'utf8');
+  if (nodeAddresses.some((address) => script.includes(address))) fail(`${file.path} embeds a node address`);
 }
 
 const localContentLocator = homepageModule.match(/["']([A-Za-z0-9_-]{43}|[0-9a-f]{64}:[0-9]+)["']/i)?.[1];
