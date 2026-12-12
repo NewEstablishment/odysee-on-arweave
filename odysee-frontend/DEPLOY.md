@@ -73,7 +73,7 @@ node build/arweave-manifest.mjs --wallet <jwk file> --confirm-upload
 
 There is no default wallet: an upload without `--wallet` is refused, and
 nothing is uploaded without `--confirm-upload`. A dry run without `--wallet`
-signs with a throwaway key. The wallet signs the items and pays nothing. Item
+signs with a throwaway key. The wallet only signs; it needs no funds. Item
 IDs differ on every signing, and a run that fails part-way is not resumed:
 the next run signs and uploads everything again under new IDs.
 
@@ -84,6 +84,13 @@ The bundler is a HyperBEAM node: each item is posted to its
 a transaction signed and paid for by its own key. Against a throwaway node
 whose key holds nothing, this rehearses the exact Arweave form of the bundle:
 Arweave rejects the transaction.
+
+The bundler meters each signer. `up.arweave.net` gives a signer an allowance
+of 60,282,000 units that recharges at 16,745 a second (`simple-pay-default`
+and `simple-pay-recharge` in its `/~meta@1.0/info`), and an upload costs about
+4 units a byte: about 15 MB an hour. With the allowance spent it answers 402.
+The publisher then waits for the recharge, retrying the item every 30 seconds
+for up to `--wait-for-funds` minutes (default 60) before it gives up.
 
 Open the result at `<node>/<ManifestID>/` on a node that serves Arweave data.
 Through a gateway (`https://arweave.net/<ManifestID>/`) the bundle needs the
