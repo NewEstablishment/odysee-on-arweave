@@ -158,7 +158,7 @@ read_returns_committed_descriptor_message_test() ->
     ?assertEqual(<<"descriptor">>, maps:get(<<"evidence">>, Commitment)),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 direct_hash_http_get_exposes_native_signature_input_test() ->

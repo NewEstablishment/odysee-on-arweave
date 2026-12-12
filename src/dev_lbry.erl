@@ -46,10 +46,11 @@
 %%%
 %%% == Evidence kinds and verification recipes ==
 %%%
-%%% `verify/3' receives the base message and one of its commitments, and
-%%% dispatches on the commitment's `evidence' field. Every recipe re-derives
-%%% every asserted fact from the committed raw bytes and fails closed on any
-%%% missing or mismatching input:
+%%% `verify/3' receives one commitment and the base message as `dev_message'
+%%% hands it over: the keys that the commitment lists, with that commitment
+%%% as its only one. It dispatches on the commitment's `evidence' field.
+%%% Every recipe re-derives every asserted fact from the committed raw bytes
+%%% and fails closed on any missing or mismatching input:
 %%%
 %%% <ul>
 %%%   <li>`blob': committed keys `blob-hash', `content-digest', `data'. The
@@ -74,12 +75,13 @@
 %%%       form.</li>
 %%%   <li>`stream': the claim recipe plus the descriptor `sd_hash'
 %%%       re-derived from the raw stream claim protobuf.</li>
-%%%   <li>`attestation': the committed claim envelope's secp256k1 signature
-%%%       verified against the recorded channel public key over the LBRY v2
-%%%       signature digest, with the envelope's embedded signing-channel
-%%%       hash bound to the recorded channel claim id. The key-to-channel
-%%%       binding is proven by the embedded channel evidence message's own
-%%%       `channel' commitment.</li>
+%%%   <li>`attestation': the claim recipe for the stream claim at the
+%%%       recorded outpoint, plus the committed claim envelope's secp256k1
+%%%       signature verified against the recorded channel public key over
+%%%       the LBRY v2 signature digest, with the envelope's embedded
+%%%       signing-channel hash bound to the recorded channel claim id. The
+%%%       key-to-channel binding is proven by the embedded channel evidence
+%%%       message's own `channel' commitment.</li>
 %%% </ul>
 %%%
 %%% An unknown or missing `evidence' value verifies as `false'.
@@ -92,12 +94,13 @@
 %%% `evidence' value can only select a recipe that fails -- each recipe pins
 %%% its `type', restricts the committed key list to the kind's allowlist,
 %%% and re-derives the native identifier -- never one that accepts.
-%%% Claim-family recipes additionally vouch for co-evidence keys (`sd-hash',
-%%% `channel-evidence') by re-derivation or sibling-commitment replay, so
-%%% verifying a single commitment cannot accept keys only an unverified
-%%% sibling would have proven. See `dev_lbry_commitment' for the recipe
-%%% implementations and `hb_message:verify' (always called with
-%%% `commitment-ids' set to `all') for the dispatch entrypoint.
+%%% A recipe never sees a sibling commitment, so each claim-family recipe
+%%% vouches by its own re-derivation for every key its commitment lists,
+%%% the co-evidence keys (`sd-hash', `channel-evidence') included: no
+%%% commitment can accept keys only a sibling would have proven. See
+%%% `dev_lbry_commitment' for the recipe implementations and
+%%% `hb_message:verify' (always called with `ids' set to `all') for the
+%%% dispatch entrypoint.
 -module(dev_lbry).
 -implements(<<"lbry@1.0">>).
 -export([verify/3, to_hint/3, content_type/1]).

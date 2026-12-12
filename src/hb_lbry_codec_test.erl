@@ -20,7 +20,7 @@ stream_descriptor_attaches_native_commitment_test() ->
     ?assertEqual(SDHash, maps:get(<<"native-id">>, Commitment)),
     ?assertEqual(
         true,
-        hb_message:verify(Descriptor, #{ <<"commitment-ids">> => <<"all">> }, opts())
+        hb_message:verify(Descriptor, #{ <<"ids">> => <<"all">> }, opts())
     ).
 
 stream_descriptor_verify_rejects_tampered_raw_test() ->
@@ -30,7 +30,7 @@ stream_descriptor_verify_rejects_tampered_raw_test() ->
     Tampered = Descriptor#{ <<"raw">> => OtherRaw },
     ?assertEqual(
         false,
-        hb_message:verify(Tampered, #{ <<"commitment-ids">> => <<"all">> }, opts())
+        hb_message:verify(Tampered, #{ <<"ids">> => <<"all">> }, opts())
     ).
 
 stream_descriptor_verify_rejects_sd_hash_field_mismatch_test() ->
@@ -41,7 +41,7 @@ stream_descriptor_verify_rejects_sd_hash_field_mismatch_test() ->
     },
     ?assertEqual(
         false,
-        hb_message:verify(Tampered, #{ <<"commitment-ids">> => <<"all">> }, opts())
+        hb_message:verify(Tampered, #{ <<"ids">> => <<"all">> }, opts())
     ).
 
 blob_roundtrip_and_verify_test() ->
@@ -57,7 +57,7 @@ blob_roundtrip_and_verify_test() ->
     ?assertEqual(<<"blob">>, maps:get(<<"evidence">>, Commitment)),
     ?assertEqual(
         true,
-        hb_message:verify(Blob, #{ <<"commitment-ids">> => <<"all">> }, opts())
+        hb_message:verify(Blob, #{ <<"ids">> => <<"all">> }, opts())
     ).
 
 blob_rejects_hash_mismatch_test() ->
@@ -70,7 +70,7 @@ blob_rejects_hash_mismatch_test() ->
     Forged = dev_lbry_commitment:blob_message(WrongHash, Bytes),
     ?assertEqual(
         false,
-        hb_message:verify(Forged, #{ <<"commitment-ids">> => <<"all">> }, opts())
+        hb_message:verify(Forged, #{ <<"ids">> => <<"all">> }, opts())
     ).
 
 transaction_roundtrip_test() ->

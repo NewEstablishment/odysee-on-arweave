@@ -1,13 +1,14 @@
 %%% @doc `reply-id@1.0': deliver the stored message's ID to commit-flag
 %%% callers on cookie-auth nodes.
 %%%
-%%% A `POST /id?0.!=true&committers=all' resolves to the committed message's
+%%% A `POST //id?committers=all&!' resolves to the committed message's
 %%% signed ID, but the `~cookie@1.0' secret provider appends a `set'
-%%% message to the sequence (to fold its `set-cookie' into the reply), so
-%%% the final result is the loaded message rather than the ID -- the
-%%% caller never learns what it stored. This device rewrites that `set'
-%%% message to carry the ID under `message-id' (`id' itself is a reserved
-%%% device key that `set' filters), so the reply exposes it as a header.
+%%% message to the sequence (to fold its `set-cookie' into the reply), and a
+%%% `set' cannot be applied to the binary that `id' resolves to -- the
+%%% caller never learns what it stored. This device replaces the sequence
+%%% with that `set' message alone, carrying the ID under `message-id' (`id'
+%%% itself is a reserved device key that `set' filters), so the reply exposes
+%%% it as a header beside the cookie.
 %%%
 %%% Append to the `on/request' pipeline after the auth hook:
 %%%
@@ -31,9 +32,9 @@ request(_Base, Req, Opts) ->
     Sequence = sequence_messages(hb_maps:get(<<"body">>, Req, [], Opts), Opts),
     {ok, Req#{ <<"body">> => annotate_id(Sequence, Opts) }}.
 
-%% Merge the signed ID of the posted (first committed) message -- the
-%% value the `id' step itself resolves to under `committers=all' -- into
-%% the trailing `set' message.
+%% Reply with the trailing `set' message alone, carrying the signed ID of
+%% the posted (first committed) message -- the value the `id' step itself
+%% resolves to under `committers=all'.
 annotate_id(Sequence, Opts) ->
     WantsId =
         lists:any(
@@ -43,16 +44,13 @@ annotate_id(Sequence, Opts) ->
     case [Msg || Msg <- Sequence, is_map(Msg), is_committed(Msg, Opts)] of
         [Posted | _] when WantsId ->
             Id = hb_message:id(Posted, signed, Opts),
-            [
-                case Msg of
-                    #{ <<"path">> := <<"set">>, <<"set-cookie">> := _ } ->
-                        Msg#{ <<"message-id">> => Id };
-                    _ ->
-                        Msg
-                end
-            ||
-                Msg <- Sequence
-            ];
+            [#{}] ++
+                [
+                    Msg#{ <<"message-id">> => Id }
+                ||
+                    Msg = #{ <<"path">> := <<"set">>, <<"set-cookie">> := _ }
+                        <- Sequence
+                ];
         _ ->
             Sequence
     end.
@@ -86,13 +84,14 @@ cookie_commit_post_replies_with_id_test() ->
             <<"store">> => [Store],
             <<"match-index">> => [Store],
             <<"store-all-signed">> => true,
+            <<"auth-hook-commit-key">> => <<"commit-stage">>,
             <<"on">> => Hooks
         }),
     {ok, Response} =
         hb_http:post(
             Node,
             #{
-                <<"path">> => <<"/id?0.!=true&committers=all">>,
+                <<"path">> => <<"//id?committers=all&!">>,
                 <<"reply-id-test-key">> => <<"reply-id-probe-1">>
             },
             #{}

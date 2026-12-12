@@ -192,7 +192,7 @@ read_returns_committed_claim_output_test() ->
         ?assertEqual(0, maps:get(<<"nout">>, Msg)),
         ?assertEqual(
             true,
-            hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+            hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
         )
     after
         hb_mock_server:stop(Handle)
@@ -274,7 +274,7 @@ read_walks_ancestry_for_updates_test() ->
         ),
         ?assertEqual(
             true,
-            hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+            hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
         )
     after
         hb_mock_server:stop(Handle)
@@ -301,7 +301,7 @@ read_degrades_to_asserted_without_ancestry_test() ->
         ?assertEqual(<<"asserted-claim-id">>, maps:get(<<"type">>, Commitment)),
         ?assertEqual(
             true,
-            hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+            hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
         )
     after
         hb_mock_server:stop(Handle)

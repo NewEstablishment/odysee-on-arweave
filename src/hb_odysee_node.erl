@@ -63,6 +63,7 @@ upload_opts(Overrides) ->
     Opts#{
         <<"on">> => cookie_auth_hooks(Opts),
         <<"store-all-signed">> => true,
+        <<"auth-hook-commit-key">> => <<"commit-stage">>,
         <<"match-index">> => [hd(Stores)],
         <<"hook-auth-ignored-keys">> => ?UNSIGNED_REQUEST_KEYS,
         <<"search-index-markers">> =>
@@ -144,7 +145,10 @@ cookie_auth_hooks(Opts) ->
     Pipeline = hb_maps:get(<<"request">>, Hooks, [], Opts),
     Hooks#{
         <<"cache-write">> =>
-            [#{ <<"device">> => <<"search@1.0">>, <<"path">> => <<"write">> }],
+            [
+                #{ <<"device">> => <<"match@1.0">>, <<"path">> => <<"index">> },
+                #{ <<"device">> => <<"search@1.0">>, <<"path">> => <<"write">> }
+            ],
         <<"request">> =>
             lists:flatmap(
                 fun
@@ -169,7 +173,7 @@ cookie_auth_hooks(Opts) ->
 %% @doc The store stack for a stock serving node: local caches first,
 %% then remote reads from the given seed peers. Results read from peers
 %% carry their `lbry@1.0' commitments; consumers verify them with
-%% `hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> })'.
+%% `hb_message:verify(Msg, #{ <<"ids">> => <<"all">> })'.
 serving_store(Peers) ->
     [
         #{
@@ -225,8 +229,8 @@ skeleton_node(Fixtures) ->
 skeleton_read(Node, Path) ->
     hb_http:get(Node, <<"/~cache@1.0/read?read=", Path/binary>>, #{}).
 
-%% `commitment-ids => all' is required: content-addressed commitments have
-%% no committer, so the default selection checks nothing. Assert the
+%% `ids => all' selects every commitment: content-addressed commitments have
+%% no committer, so a selection by committer never reaches them. Assert the
 %% commitments are actually PRESENT first: verifying an empty selection
 %% returns true vacuously, so a message that lost its commitments in transit
 %% would otherwise pass this check while carrying no proof at all.
@@ -236,7 +240,7 @@ skeleton_assert_verifies(Msg, Opts) ->
     ?assert(map_size(hb_cache:ensure_all_loaded(Commitments, Opts)) > 0),
     ?assertEqual(
         true,
-        hb_message:verify(Loaded, #{ <<"commitment-ids">> => <<"all">> }, Opts)
+        hb_message:verify(Loaded, #{ <<"ids">> => <<"all">> }, Opts)
     ),
     Loaded.
 
@@ -369,7 +373,7 @@ upload_node() ->
 %% its session cookie, so the request commits as the same user; `none' is a
 %% fresh session and therefore a fresh identity.
 commit_post(Node, Msg, PrevReply, Opts) ->
-    Req = Msg#{ <<"path">> => <<"/id?0.!=true&committers=all">> },
+    Req = Msg#{ <<"path">> => <<"//id?committers=all&!">> },
     WithCookie =
         case PrevReply of
             none -> Req;
@@ -477,7 +481,7 @@ verified_channel_entry(Path, Channel, Opts) ->
             hb_maps:get(<<"committer">>, C, none, Opts) =:= Channel,
             hb_message:verify(
                 Loaded,
-                #{ <<"commitment-ids">> => [ID] },
+                #{ <<"ids">> => [ID] },
                 Opts
             )
         ],
@@ -612,7 +616,7 @@ run_live_transaction() ->
         true,
         hb_message:verify(
             hb_cache:ensure_all_loaded(Msg, Opts),
-            #{ <<"commitment-ids">> => <<"all">> },
+            #{ <<"ids">> => <<"all">> },
             Opts
         )
     ),

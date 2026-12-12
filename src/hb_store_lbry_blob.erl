@@ -70,7 +70,7 @@ read_live(StoreOpts, NormalizedHash, NodeOpts) ->
           case dev_lbry_stream_descriptor:verify_blob_hash(NormalizedHash, Body) of
               ok ->
                   Msg = dev_lbry_commitment:blob_message(NormalizedHash, Body),
-                  hb_store_remote_node:maybe_cache(
+                  hb_odysee_util:cache_linked(
                       StoreOpts,
                       Msg,
                       [NormalizedHash]

@@ -68,8 +68,8 @@ open(Base, Req, Opts) ->
 
 authenticated_wallet(Base, Req, Opts) ->
     SecretBase = Base#{ <<"device">> => <<"secret@1.0">> },
-    SecretReq = Req#{ <<"path">> => <<"export">> },
-    case hb_ao:resolve(SecretBase, SecretReq, Opts) of
+    SecretReq = Req#{ <<"path">> => <<"export">>, <<"accept-bundle">> => true },
+    case exported_wallets(hb_ao:resolve(SecretBase, SecretReq, Opts), Opts) of
         {ok, [Wallet = #{ <<"wallet">> := Key, <<"address">> := Address }]}
                 when is_binary(Key), is_binary(Address) ->
             {ok, Wallet};
@@ -82,6 +82,16 @@ authenticated_wallet(Base, Req, Opts) ->
         {error, _Reason} ->
             error_response(401, <<"Preference wallet authentication failed.">>)
     end.
+
+%% The export reply is a numbered message of wallets, marked `no-store'.
+exported_wallets({ok, Exported}, Opts) ->
+    {ok,
+        hb_util:message_to_ordered_list(
+            maps:remove(<<"cache-control">>, Exported),
+            Opts
+        )};
+exported_wallets(Error, _Opts) ->
+    Error.
 
 encrypt(Plaintext, Wallet = #{ <<"address">> := Address }) ->
     IV = crypto:strong_rand_bytes(12),
@@ -174,8 +184,7 @@ oversized_ciphertext_cannot_open_test() ->
 
 test_wallet() ->
     Wallet = ar_wallet:new(),
-    {Private, _Public} = Wallet,
     #{
-        <<"wallet">> => ar_wallet:to_json(Private),
+        <<"wallet">> => ar_wallet:to_json(Wallet),
         <<"address">> => hb_util:human_id(ar_wallet:to_address(Wallet))
     }.

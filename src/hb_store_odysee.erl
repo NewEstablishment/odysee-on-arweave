@@ -450,7 +450,7 @@ read_native_outpoint(_TxID, _Nout, [], _StoreOpts, _NodeOpts) ->
 %% HTTP layer links nested maps against the local store when encoding
 %% unbundled responses, and peers read the same copies through the cache.
 evidence_result(Msg, Opts) ->
-    case hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, Opts) of
+    case hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, Opts) of
         true ->
             case hb_message:with_only_committed(Msg, Opts) of
                 {ok, Narrowed} ->
@@ -560,7 +560,6 @@ full_media_response(Source, Opts) ->
                             <<"application/octet-stream">>,
                             Opts
                         ),
-                    <<"content-length">> => byte_size(Body),
                     <<"sd-hash">> => hb_util:to_lower(SDHash),
                     <<"body">> => Body
                 },
@@ -623,7 +622,6 @@ media_range_response(Source, SDHash, BoundedStart, Result, Opts) ->
                         <<"application/octet-stream">>,
                         Opts
                     ),
-                <<"content-length">> => byte_size(Body),
                 <<"accept-ranges">> => <<"bytes">>,
                 <<"content-range">> => content_range(BoundedStart, ActualEnd, Total),
                 <<"sd-hash">> => hb_util:to_lower(SDHash),
@@ -799,7 +797,7 @@ link_local(Keys, Msg, LocalStores, Opts) ->
     %% in `hb_odysee_node' for both halves.
     Target = commitment_target(Msg, UncommittedID, WriteOpts),
     lists:foreach(
-        fun(Key) -> hb_store:link(LocalStores, #{ Key => Target }, Opts) end,
+        fun(Key) -> hb_cache:link(Target, Key, WriteOpts) end,
         Keys
     ),
     ok.
@@ -1246,7 +1244,7 @@ ao_prefixed_key_resolves_like_bare_test() ->
     ?assertEqual(Hash, hb_maps:get(<<"blob-hash">>, Loaded, not_found, Opts)),
     ?assertEqual(
         true,
-        hb_message:verify(Loaded, #{ <<"commitment-ids">> => <<"all">> }, Opts)
+        hb_message:verify(Loaded, #{ <<"ids">> => <<"all">> }, Opts)
     ).
 
 %% `ao:' ids are immutable: a claim id is a mutable locator, never an id.
@@ -1307,7 +1305,7 @@ bare_sha384_read_returns_native_blob_test() ->
     ?assertEqual(<<"blob">>, maps:get(<<"evidence">>, Commitment)),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 bare_sha384_descriptor_read_returns_native_descriptor_test() ->
@@ -1323,7 +1321,7 @@ bare_sha384_descriptor_read_returns_native_descriptor_test() ->
     ?assertEqual(<<"descriptor">>, maps:get(<<"evidence">>, Commitment)),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 bare_txid_read_returns_native_transaction_test() ->
@@ -1344,7 +1342,7 @@ bare_txid_read_returns_native_transaction_test() ->
     ?assertEqual(<<"transaction">>, maps:get(<<"evidence">>, Commitment)),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 bare_claim_id_read_returns_committed_claim_test() ->
@@ -1367,7 +1365,7 @@ bare_claim_id_read_returns_committed_claim_test() ->
     ?assertEqual(<<"claim">>, maps:get(<<"evidence">>, Commitment)),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 claim_output_path_aliases_return_native_claim_output_test() ->
@@ -1469,7 +1467,7 @@ direct_outpoint_get_returns_native_claim_output_test() ->
     ?assertEqual(0, maps:get(<<"nout">>, Msg)),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 live_claim_id_read_builds_native_claim_evidence_test() ->
@@ -1518,7 +1516,7 @@ live_claim_id_read_builds_native_claim_evidence_test() ->
         ?assertEqual(<<"claim">>, maps:get(<<"evidence">>, Commitment)),
         ?assertEqual(
             true,
-            hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+            hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
         )
     after
         hb_mock_server:stop(Handle)
@@ -1560,7 +1558,7 @@ live_outpoint_read_returns_stream_evidence_test() ->
         ?assertEqual([<<"claim">>, <<"stream">>], Kinds),
         ?assertEqual(
             true,
-            hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+            hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
         )
     after
         hb_mock_server:stop(Handle)
@@ -1654,7 +1652,6 @@ open_ended_final_short_stream_returns_exact_eof_test() ->
     End = byte_size(Plaintext) - 1,
     ?assertEqual(206, maps:get(<<"status">>, Msg)),
     ?assertEqual(Plaintext, maps:get(<<"body">>, Msg)),
-    ?assertEqual(byte_size(Plaintext), maps:get(<<"content-length">>, Msg)),
     ?assertEqual(
         content_range(0, End, byte_size(Plaintext)),
         maps:get(<<"content-range">>, Msg)
@@ -1874,7 +1871,7 @@ stream_id_read_serves_unsigned_claim_without_attestation_test() ->
         ?assertEqual([<<"claim">>, <<"stream">>], Kinds),
         ?assertEqual(
             true,
-            hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+            hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
         )
     after
         hb_mock_server:stop(Handle)

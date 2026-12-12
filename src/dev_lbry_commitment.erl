@@ -487,7 +487,7 @@ with_attestation_commitment(StreamMsg, ChannelMsg) ->
         true ?=
             hb_message:verify(
                 ChannelMsg,
-                #{ <<"commitment-ids">> => <<"all">> },
+                #{ <<"ids">> => <<"all">> },
                 #{}
             ) orelse {error, invalid_channel_evidence},
         Envelope = maps:get(<<"claim-envelope">>, StreamMsg),
@@ -579,7 +579,6 @@ claim_output_verification(Base, Req, Opts) ->
 %% commitment's native identifier.
 stream_output_verification(Base, Req, Opts) ->
     maybe
-        <<"stream">> ?= base_evidence(Base, Opts),
         {ok, SDHex, SDBytes} ?= native_id(Req, Opts),
         48 ?= byte_size(SDBytes),
         {ok, _OutHex, OutpointBytes} ?=
@@ -595,51 +594,101 @@ stream_output_verification(Base, Req, Opts) ->
         _ -> {error, stream_output_mismatch}
     end.
 
-%% @doc Verify a channel-attestation commitment: the committed raw
-%% transaction must contain a signed claim envelope at the commitment's
-%% outpoint, whose embedded signature matches the commitment's, verifies
-%% against the recorded channel public key over the v2 signature digest, and
-%% whose embedded signing-channel hash matches the recorded channel claim
-%% id. The key-to-channel binding itself is the channel evidence message's
-%% commitment to prove; the recorded channel outpoint locates that evidence.
+%% @doc Verify a channel-attestation commitment. HyperBEAM verifies each
+%% commitment as the only commitment of its base, so the attestation stands
+%% alone: it replays the claim binding for the stream claim at its outpoint,
+%% verifies the channel signature over that claim, and requires its own
+%% signature and channel fields to be the ones the committed evidence
+%% re-derives. The key-to-channel binding itself is the channel evidence
+%% message's commitment to prove; the recorded channel outpoint locates
+%% that evidence.
 attestation_verification(Base, Req, Opts) ->
     maybe
         <<"secp256k1-sha256">> ?= hb_maps:get(<<"type">>, Req, undefined, Opts),
-        <<"stream">> ?= base_evidence(Base, Opts),
-        ok ?= claim_committed_keys_allowed(Base, Req, Opts),
         {ok, _OutHex, OutpointBytes} ?=
             native_id_bytes(hb_maps:get(<<"native-id">>, Req, undefined, Opts)),
-        {ok, Tx, Output} ?= output_evidence(Base, OutpointBytes, Opts),
-        Envelope = maps:get(<<"claim-envelope">>, Output),
-        true ?=
-            maps:get(<<"signed">>, Envelope, false)
-                orelse {error, unsigned_claim},
+        {ok, Envelope} ?=
+            verify_claim_output(
+                Base,
+                attestation_claim_binding(Base, Req, Opts),
+                OutpointBytes,
+                Opts
+            ),
+        {ok, _SDHash} ?=
+            dev_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+        {ok, ChannelMsg} ?=
+            channel_signature_verification(Base, Envelope, Opts),
         {ok, Signature} ?=
             decode_signature(hb_maps:get(<<"signature">>, Req, undefined, Opts)),
         Signature ?= maps:get(<<"claim-signature">>, Envelope),
-        {ok, ChannelMsg} ?= verified_channel_evidence(Base, Req, Opts),
+        ChannelID = lower_field(ChannelMsg, <<"claim-id">>, Opts),
+        ChannelID ?= lower_field(Req, <<"channel-id">>, Opts),
         PublicKeyHex = lower_field(ChannelMsg, <<"public-key">>, Opts),
-        {ok, _, PublicKey} ?= native_id_bytes(PublicKeyHex),
-        [FirstInput | _] = maps:get(<<"inputs">>, Tx),
-        Digest = dev_lbry_attestation:signature_digest(FirstInput, Envelope),
-        {ok, true} ?=
-            valid_or_error(
-                dev_lbry_attestation:verify_signature(Signature, Digest, PublicKey),
-                invalid_claim_signature
-            ),
-        ChannelID = lower_field(Req, <<"channel-id">>, Opts),
-        ChannelID ?=
-            hb_util:to_hex(
-                reverse(maps:get(<<"signing-channel-hash">>, Envelope))
-            ),
-        ok ?= co_evidence_vouched(Base, Req, Envelope, Opts),
+        PublicKeyHex ?= lower_field(Req, <<"channel-public-key">>, Opts),
+        ChannelTxID = lower_field(ChannelMsg, <<"txid">>, Opts),
+        ChannelTxID ?= lower_field(Req, <<"channel-txid">>, Opts),
+        ChannelNout = integer_field(ChannelMsg, <<"nout">>, Opts),
+        ChannelNout ?= integer_field(Req, <<"channel-nout">>, Opts),
         {ok, ChannelID}
     else
         {error, _} = Error -> Error;
         _ -> {error, attestation_mismatch}
     end.
 
-verified_channel_evidence(Base, Req, Opts) ->
+%% The claim binding an attestation commitment replays. The commitment
+%% records the claim id and operation but no claim proof type of its own, so
+%% the binding takes the type that the committed `claim-proof-strength'
+%% names; `verify_claim_proof/5' then holds that type to the freshly parsed
+%% claim operation and the committed ancestry, as it holds a claim
+%% commitment's own.
+attestation_claim_binding(Base, Req, Opts) ->
+    Strength = lower_field(Base, <<"claim-proof-strength">>, Opts),
+    Req#{
+        <<"type">> => proof_type(Strength),
+        <<"claim-proof-strength">> => Strength
+    }.
+
+%% @doc Verify the channel signature of a signed claim from its base alone:
+%% the embedded channel evidence must verify as channel evidence under its
+%% own commitment and be the channel the claim envelope names, and its
+%% public key must verify the envelope's signature over the v2 signature
+%% digest. Returns the channel evidence message.
+channel_signature_verification(Base, Envelope, Opts) ->
+    maybe
+        true ?=
+            maps:get(<<"signed">>, Envelope, false)
+                orelse {error, unsigned_claim},
+        {ok, ChannelMsg} ?= verified_channel_evidence(Base, Opts),
+        ChannelID = lower_field(ChannelMsg, <<"claim-id">>, Opts),
+        ChannelID ?=
+            hb_util:to_hex(
+                reverse(maps:get(<<"signing-channel-hash">>, Envelope))
+            ),
+        PublicKeyHex = lower_field(ChannelMsg, <<"public-key">>, Opts),
+        {ok, _, PublicKey} ?= native_id_bytes(PublicKeyHex),
+        {ok, Raw} ?=
+            evidence_decode(
+                hb_maps:get(<<"raw-transaction">>, Base, undefined, Opts)
+            ),
+        {ok, Tx} ?= dev_lbry_tx:parse(Raw),
+        [FirstInput | _] ?= maps:get(<<"inputs">>, Tx),
+        Digest = dev_lbry_attestation:signature_digest(FirstInput, Envelope),
+        {ok, true} ?=
+            valid_or_error(
+                dev_lbry_attestation:verify_signature(
+                    maps:get(<<"claim-signature">>, Envelope),
+                    Digest,
+                    PublicKey
+                ),
+                invalid_claim_signature
+            ),
+        {ok, ChannelMsg}
+    else
+        {error, _} = Error -> Error;
+        _ -> {error, channel_signature_mismatch}
+    end.
+
+verified_channel_evidence(Base, Opts) ->
     maybe
         ChannelMsg0 ?= hb_maps:get(<<"channel-evidence">>, Base, undefined, Opts),
         true ?= ChannelMsg0 =/= undefined orelse {error, missing_channel_evidence},
@@ -650,19 +699,12 @@ verified_channel_evidence(Base, Req, Opts) ->
         true ?=
             hb_message:verify(
                 ChannelMsg,
-                #{ <<"commitment-ids">> => <<"all">> },
+                #{ <<"ids">> => <<"all">> },
                 Opts
             ) orelse {error, invalid_channel_evidence},
         <<"channel">> ?= base_evidence(ChannelMsg, Opts),
         ChannelID = lower_field(ChannelMsg, <<"claim-id">>, Opts),
         ChannelID ?= lower_field(ChannelMsg, <<"channel-id">>, Opts),
-        ChannelID ?= lower_field(Req, <<"channel-id">>, Opts),
-        PublicKeyHex = lower_field(ChannelMsg, <<"public-key">>, Opts),
-        PublicKeyHex ?= lower_field(Req, <<"channel-public-key">>, Opts),
-        ChannelTxID = lower_field(ChannelMsg, <<"txid">>, Opts),
-        ChannelTxID ?= lower_field(Req, <<"channel-txid">>, Opts),
-        ChannelNout = integer_field(ChannelMsg, <<"nout">>, Opts),
-        ChannelNout ?= integer_field(Req, <<"channel-nout">>, Opts),
         {ok, ChannelMsg}
     else
         {error, _} = Error -> Error;
@@ -688,14 +730,13 @@ evidence_kinds(Msg, Opts) ->
         lbry_commitment(Commitment)
     ].
 
-%% @doc The claim-family evidence kind of a message, derived from its own
-%% commitments: the single `lbry@1.0' device serves every evidence kind, so
-%% the message kind that selects the committed-key allowlist is the most
-%% specific claim-family evidence the message's commitments name. Channel
-%% and stream evidence extend the claim evidence key set, so they win over
-%% a co-resident claim commitment. The kind is attacker-supplied either
-%% way; every recipe re-derives its facts, so it only selects which
-%% allowlist and pins apply.
+%% @doc The claim-family evidence kind of a whole message, derived from its
+%% own commitments: the most specific claim-family evidence they name.
+%% Channel and stream evidence extend the claim evidence key set, so they
+%% win over a co-resident claim commitment. The kind is attacker-supplied;
+%% every recipe re-derives its facts, so it only pins which evidence an
+%% embedded message is held to. A recipe cannot ask this of its own base:
+%% HyperBEAM hands it that base with no commitment but the one it verifies.
 base_evidence(Base, Opts) ->
     Kinds = evidence_kinds(Base, Opts),
     case {
@@ -721,37 +762,25 @@ committed_subset(Req, Allowed, Opts) ->
     end.
 
 committed_keys(Req, Opts) ->
-    Keys =
-        hb_util:message_to_ordered_list(
-            hb_maps:get(<<"committed">>, Req, [], Opts),
-            Opts
-        ),
-    [hb_link:remove_link_specifier(Key) || Key <- Keys].
+    hb_util:message_to_ordered_list(
+        hb_maps:get(<<"committed">>, Req, [], Opts),
+        Opts
+    ).
 
-%% @doc Enforce the committed-key rules for claim-family evidence: the
-%% committed list must stay inside the evidence key set of the message kind,
-%% and co-evidence keys that this commitment does not itself re-derive must
-%% be vouched for by a co-resident commitment of the deriving evidence kind.
-%% The trust boundaries verify every LBRY commitment on a message, so
-%% requiring the deriving commitment's presence makes its verification
-%% mandatory.
-claim_committed_keys_allowed(Base, Req, Opts) ->
-    maybe
-        Keys = committed_keys(Req, Opts),
-        ok ?= committed_subset(Req, allowed_evidence_keys(base_evidence(Base, Opts)), Opts),
-        true ?=
-            (not lists:member(<<"sd-hash">>, Keys))
-                orelse has_evidence_commitment(Base, <<"stream">>, Opts)
-                orelse {error, missing_stream_commitment},
-        true ?=
-            (not lists:member(<<"channel-evidence">>, Keys))
-                orelse has_evidence_commitment(Base, <<"attestation">>, Opts)
-                orelse {error, missing_attestation_commitment},
-        ok
-    else
-        {error, _} = Error -> Error;
-        _ -> {error, invalid_committed_keys}
-    end.
+%% @doc Enforce the committed-key rule for claim-family evidence: the
+%% committed list must stay inside the key set of the commitment's evidence
+%% kind. HyperBEAM verifies each commitment as the only commitment of its
+%% base, so the kind is the commitment's own, and a set admits only keys
+%% that the kind's recipe re-derives itself: no key can rest on a sibling
+%% commitment.
+claim_committed_keys_allowed(Req, Opts) ->
+    committed_subset(
+        Req,
+        allowed_evidence_keys(
+            hb_maps:get(<<"evidence">>, Req, undefined, Opts)
+        ),
+        Opts
+    ).
 
 %% @doc `value' is deterministically decoded from the committed claim
 %% envelope; when it is in the committed set, it must re-derive from the
@@ -787,9 +816,8 @@ value_content_id(Value, _Opts) ->
 %% list, so verifying a single commitment cannot accept keys that only an
 %% unverified sibling commitment would have proven. `sd-hash' re-derives
 %% directly from the freshly parsed claim envelope; `channel-evidence' is
-%% proven by replaying the sibling attestation verification. The
-%% attestation commitment skips the sibling replay for itself: the check it
-%% would replay is the one it is already running.
+%% proven by verifying the channel signature against it. The attestation
+%% commitment skips that check here: it is the one it is already running.
 co_evidence_vouched(Base, Req, Envelope, Opts) ->
     Keys = committed_keys(Req, Opts),
     maybe
@@ -807,6 +835,7 @@ co_evidence_vouched(Base, Req, Envelope, Opts) ->
                         hb_maps:get(<<"evidence">>, Req, undefined, Opts)
                             =/= <<"attestation">>,
                 Base,
+                Envelope,
                 Opts
             ),
         ok ?=
@@ -835,37 +864,12 @@ vouch_sd_hash(true, Base, Envelope, Opts) ->
         _ -> {error, sd_hash_mismatch}
     end.
 
-vouch_channel_evidence(false, _Base, _Opts) ->
+vouch_channel_evidence(false, _Base, _Envelope, _Opts) ->
     ok;
-vouch_channel_evidence(true, Base, Opts) ->
-    Commitments =
-        hb_cache:ensure_all_loaded(
-            hb_maps:get(<<"commitments">>, Base, #{}, Opts),
-            Opts
-        ),
-    Attestations =
-        [
-            Commitment
-         ||
-            Commitment <- maps:values(Commitments),
-            lbry_commitment(Commitment),
-            maps:get(<<"evidence">>, Commitment, undefined) == <<"attestation">>
-        ],
-    Valid =
-        Attestations =/= []
-            andalso
-                lists:all(
-                    fun(Attestation) ->
-                        case attestation_verification(Base, Attestation, Opts) of
-                            {ok, _ChannelID} -> true;
-                            _ -> false
-                        end
-                    end,
-                    Attestations
-                ),
-    case Valid of
-        true -> ok;
-        false -> {error, unvouched_channel_evidence}
+vouch_channel_evidence(true, Base, Envelope, Opts) ->
+    case channel_signature_verification(Base, Envelope, Opts) of
+        {ok, _ChannelMsg} -> ok;
+        _ -> {error, unvouched_channel_evidence}
     end.
 
 vouch_signing_channel_id(false, _Base, _Envelope, _Opts) ->
@@ -881,11 +885,12 @@ vouch_signing_channel_id(true, Base, Envelope, Opts) ->
         false -> {error, unsigned_claim}
     end.
 
-allowed_evidence_keys(<<"claim">>) ->
-    claim_evidence_keys();
 allowed_evidence_keys(<<"channel">>) ->
     claim_evidence_keys() ++ [<<"channel-id">>, <<"public-key">>];
-allowed_evidence_keys(<<"stream">>) ->
+allowed_evidence_keys(Evidence)
+        when Evidence == <<"claim">>;
+            Evidence == <<"stream">>;
+            Evidence == <<"attestation">> ->
     claim_evidence_keys() ++
         [<<"channel-evidence">>, <<"sd-hash">>, <<"signing-channel-id">>];
 allowed_evidence_keys(_) ->
@@ -898,22 +903,13 @@ claim_evidence_keys() ->
         <<"raw-transaction">>, <<"txid">>, <<"value">>
     ].
 
-%% The claim commitment legitimately lives on claim, channel, and stream
-%% evidence messages, so the base is pinned to that family through its own
-%% commitments; the channel and stream verifications additionally pin their
-%% exact kind.
+%% The claim binding that every claim-family recipe replays. HyperBEAM hands
+%% a recipe its base with the keys its commitment lists and no commitment
+%% but that one, so the binding re-derives every one of those keys from the
+%% committed raw transaction on its own.
 verify_claim_output(Base, Req, OutpointBytes, Opts) ->
     maybe
-        true ?=
-            lists:member(
-                base_evidence(Base, Opts),
-                [
-                    <<"claim">>,
-                    <<"channel">>,
-                    <<"stream">>
-                ]
-            ) orelse {error, claim_evidence_mismatch},
-        ok ?= claim_committed_keys_allowed(Base, Req, Opts),
+        ok ?= claim_committed_keys_allowed(Req, Opts),
         {ok, _Tx, Output} ?= output_evidence(Base, OutpointBytes, Opts),
         ClaimOp = maps:get(<<"claim-op">>, Output),
         ClaimOp ?= hb_maps:get(<<"claim-op">>, Base, undefined, Opts),
@@ -989,7 +985,6 @@ reverse(Bin) ->
 %% claim protobuf to the committed normalized value.
 channel_output_verification(Base, Req, Opts) ->
     maybe
-        <<"channel">> ?= base_evidence(Base, Opts),
         {ok, Envelope} ?= claim_output_verification(Base, Req, Opts),
         {ok, RawPublicKey} ?=
             dev_lbry_claim_proto:channel_public_key(
@@ -1025,6 +1020,11 @@ claim_type(<<"update">>) -> <<"asserted-claim-id">>.
 proof_strength(<<"hash160-outpoint">>) -> <<"hash-derived">>;
 proof_strength(<<"ancestor-hash160-outpoint">>) -> <<"ancestor-derived">>;
 proof_strength(<<"asserted-claim-id">>) -> <<"asserted">>.
+
+proof_type(<<"hash-derived">>) -> <<"hash160-outpoint">>;
+proof_type(<<"ancestor-derived">>) -> <<"ancestor-hash160-outpoint">>;
+proof_type(<<"asserted">>) -> <<"asserted-claim-id">>;
+proof_type(_) -> undefined.
 
 %% @doc Require the commitment `type', the parsed claim operation, the
 %% committed `claim-proof-strength', and the presence or absence of a
@@ -1266,7 +1266,7 @@ blob_message_verifies_test() ->
     )),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 blob_message_rejects_tampered_data_test() ->
@@ -1276,7 +1276,7 @@ blob_message_rejects_tampered_data_test() ->
     Tampered = Msg#{ <<"data">> => <<"tampered blob bytes!">> },
     ?assertEqual(
         false,
-        hb_message:verify(Tampered, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Tampered, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 transaction_message_verifies_test() ->
@@ -1288,7 +1288,7 @@ transaction_message_verifies_test() ->
     ),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 transaction_message_rejects_tampered_raw_test() ->
@@ -1298,7 +1298,7 @@ transaction_message_rejects_tampered_raw_test() ->
     Tampered = Msg#{ <<"raw">> => <<(First bxor 1), Rest/binary>> },
     ?assertEqual(
         false,
-        hb_message:verify(Tampered, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Tampered, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 transaction_message_uses_display_order_txid_key_test() ->
@@ -1332,7 +1332,7 @@ claim_output_message_from_create_verifies_test() ->
     ?assertEqual(<<"hash160-outpoint">>, maps:get(<<"type">>, Commitment)),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 claim_output_message_rejects_tampering_test() ->
@@ -1353,7 +1353,7 @@ claim_output_message_rejects_tampering_test() ->
                 false,
                 hb_message:verify(
                     Tampered,
-                    #{ <<"commitment-ids">> => <<"all">> },
+                    #{ <<"ids">> => <<"all">> },
                     #{}
                 )
             )
@@ -1371,7 +1371,7 @@ claim_output_message_labels_updates_as_asserted_test() ->
     ?assertEqual(<<"asserted-claim-id">>, maps:get(<<"type">>, Commitment)),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 ancestry_chain_message() ->
@@ -1411,7 +1411,7 @@ claim_output_message_with_ancestry_upgrades_test() ->
     ),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 ancestry_with_input_parents_verifies_through_dispatch_test() ->
@@ -1449,7 +1449,7 @@ ancestry_with_input_parents_verifies_through_dispatch_test() ->
     {ok, Msg} = claim_output_message(Child, 0, Entries),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 claim_output_message_rejects_invalid_ancestry_test() ->
@@ -1505,7 +1505,7 @@ ancestry_forgeries_fail_verification_test() ->
                 false,
                 hb_message:verify(
                     Forged,
-                    #{ <<"commitment-ids">> => <<"all">> },
+                    #{ <<"ids">> => <<"all">> },
                     #{}
                 )
             )
@@ -1530,7 +1530,7 @@ relabeling_update_without_ancestry_fails_test() ->
     },
     ?assertEqual(
         false,
-        hb_message:verify(Relabeled, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Relabeled, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 claim_output_verify_rejects_type_forgery_test() ->
@@ -1544,7 +1544,7 @@ claim_output_verify_rejects_type_forgery_test() ->
     },
     ?assertEqual(
         false,
-        hb_message:verify(Forged, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Forged, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 channel_output_message_normalizes_public_key_test() ->
@@ -1569,7 +1569,7 @@ channel_output_message_normalizes_public_key_test() ->
             ),
             ?assertEqual(
                 true,
-                hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+                hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
             )
         end,
         [Compressed, Uncompressed, SPKIUncompressed]
@@ -1585,7 +1585,7 @@ channel_output_message_rejects_tampered_public_key_test() ->
     Tampered = Msg#{ <<"public-key">> => hb_util:to_hex(OtherKey) },
     ?assertEqual(
         false,
-        hb_message:verify(Tampered, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Tampered, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 channel_output_message_rejects_stream_claims_test() ->
@@ -1624,7 +1624,7 @@ evidence_tampering_fails_verification_test() ->
                 false,
                 hb_message:verify(
                     Msg,
-                    #{ <<"commitment-ids">> => <<"all">> },
+                    #{ <<"ids">> => <<"all">> },
                     #{}
                 )
             )
@@ -1677,7 +1677,7 @@ stream_claim_message_carries_both_commitments_test() ->
     ?assertEqual([<<"claim">>, <<"stream">>], Kinds),
     ?assertEqual(
         true,
-        hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 stream_claim_message_rejects_tampered_sd_hash_test() ->
@@ -1688,7 +1688,7 @@ stream_claim_message_rejects_tampered_sd_hash_test() ->
     },
     ?assertEqual(
         false,
-        hb_message:verify(Tampered, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Tampered, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 stream_claim_message_rejects_non_stream_claims_test() ->
@@ -1720,7 +1720,7 @@ stream_claim_message_rejects_tampered_signing_channel_id_test() ->
     },
     ?assertEqual(
         false,
-        hb_message:verify(Tampered, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Tampered, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 committed_key_stuffing_fails_verification_test() ->
@@ -1745,7 +1745,7 @@ committed_key_stuffing_fails_verification_test() ->
     },
     ?assertEqual(
         false,
-        hb_message:verify(Stuffed, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Stuffed, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 dropped_stream_commitment_fails_claim_verification_test() ->
@@ -1768,14 +1768,14 @@ dropped_stream_commitment_fails_claim_verification_test() ->
     },
     ?assertEqual(
         false,
-        hb_message:verify(Dropped, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Dropped, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 single_commitment_verification_vouches_co_evidence_test() ->
     % A caller verifying only the claim commitment must not accept
     % co-evidence keys on the strength of an unverified sibling commitment:
-    % the claim commitment itself re-derives `sd-hash' and replays the
-    % attestation for `channel-evidence'.
+    % the claim commitment itself re-derives `sd-hash' and verifies the
+    % channel signature for `channel-evidence'.
     {Compressed, _} = sample_channel_keys(),
     ChannelRaw = channel_claim_tx(Compressed),
     {ok, ChannelMsg} = channel_output_message(ChannelRaw, 0),
@@ -1789,7 +1789,7 @@ single_commitment_verification_vouches_co_evidence_test() ->
                 maps:to_list(maps:get(<<"commitments">>, Committed)),
             maps:get(<<"evidence">>, Commitment) == <<"claim">>
         ],
-    OnlyClaim = #{ <<"commitment-ids">> => [ClaimCommitmentID] },
+    OnlyClaim = #{ <<"ids">> => [ClaimCommitmentID] },
     ?assertEqual(true, hb_message:verify(Committed, OnlyClaim, #{})),
     ForgedSDHash = Committed#{
         <<"sd-hash">> => hb_util:to_hex(crypto:hash(sha384, <<"forged">>))
@@ -1805,6 +1805,59 @@ single_commitment_verification_vouches_co_evidence_test() ->
         <<"channel-evidence">> => ChannelMsg#{ <<"public-key">> => OtherKey }
     },
     ?assertEqual(false, hb_message:verify(ForgedChannel, OnlyClaim, #{})).
+
+each_commitment_vouches_every_committed_key_test() ->
+    % HyperBEAM verifies each commitment as the only commitment of its base,
+    % so none can lean on a sibling: selected alone, every commitment must
+    % re-derive each kind of key that the shared committed list names.
+    {Compressed, _} = sample_channel_keys(),
+    ChannelRaw = channel_claim_tx(Compressed),
+    {ok, ChannelMsg} = channel_output_message(ChannelRaw, 0),
+    StreamMsg = signed_stream_claim_for_channel(ChannelMsg, <<1:256>>),
+    {ok, Committed} = with_attestation_commitment(StreamMsg, ChannelMsg),
+    Commitments = maps:get(<<"commitments">>, Committed),
+    ?assertEqual(
+        [<<"attestation">>, <<"claim">>, <<"stream">>],
+        lists:sort(
+            [
+                maps:get(<<"evidence">>, Commitment)
+             ||
+                Commitment <- maps:values(Commitments)
+            ]
+        )
+    ),
+    OtherKey =
+        hb_util:to_hex(
+            ar_wallet:compress_ecdsa_pubkey(
+                element(1, crypto:generate_key(ecdh, secp256k1, <<2:256>>))
+            )
+        ),
+    ForgedChannel = ChannelMsg#{ <<"public-key">> => OtherKey },
+    Tampers = [
+        Committed#{ <<"claim-name">> => <<"forged-name">> },
+        Committed#{ <<"claim-proof-strength">> => <<"asserted">> },
+        Committed#{
+            <<"sd-hash">> => hb_util:to_hex(crypto:hash(sha384, <<"forged">>))
+        },
+        Committed#{
+            <<"signing-channel-id">> =>
+                <<"0000000000000000000000000000000000000000">>
+        },
+        Committed#{ <<"channel-evidence">> => ForgedChannel }
+    ],
+    lists:foreach(
+        fun(ID) ->
+            Only = #{ <<"ids">> => [ID] },
+            ?assertEqual(true, hb_message:verify(Committed, Only, #{})),
+            lists:foreach(
+                fun(Tampered) ->
+                    ?assertEqual(false, hb_message:verify(Tampered, Only, #{}))
+                end,
+                Tampers
+            )
+        end,
+        maps:keys(Commitments)
+    ).
 
 attestation_embeds_committed_channel_view_test() ->
     % The embedded channel evidence must be exactly its committed view: our
@@ -1824,7 +1877,7 @@ attestation_embeds_committed_channel_view_test() ->
     ?assertEqual(ChanEvView, ChanEv),
     ?assertEqual(
         true,
-        hb_message:verify(Committed, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Committed, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 attestation_commitment_requires_channel_evidence_test() ->
@@ -1856,7 +1909,7 @@ attestation_commitment_rejects_tampered_channel_params_test() ->
         ],
     ?assertEqual(
         true,
-        hb_message:verify(Committed, #{ <<"commitment-ids">> => <<"all">> }, #{})
+        hb_message:verify(Committed, #{ <<"ids">> => <<"all">> }, #{})
     ),
     OtherKey =
         hb_util:to_hex(
@@ -1886,7 +1939,7 @@ attestation_commitment_rejects_tampered_channel_params_test() ->
                 false,
                 hb_message:verify(
                     Tampered,
-                    #{ <<"commitment-ids">> => <<"all">> },
+                    #{ <<"ids">> => <<"all">> },
                     #{}
                 )
             )
@@ -1913,9 +1966,46 @@ attestation_commitment_rejects_tampered_channel_params_test() ->
                             StreamCommitment#{ <<"evidence">> => <<"claim">> }
                     }
             },
-            #{ <<"commitment-ids">> => [AttID] },
+            #{ <<"ids">> => [AttID] },
             #{}
         )
+    ).
+
+attestation_commitment_requires_stream_claim_test() ->
+    % The attestation recipe pins its base to stream evidence. It sees no
+    % sibling commitment, so the pin is on the claim it re-parses: a signed
+    % claim that names no stream source must not verify under the
+    % attestation commitment, though its claim commitment still holds.
+    {Compressed, _} = sample_channel_keys(),
+    ChannelRaw = channel_claim_tx(Compressed),
+    {ok, ChannelMsg} = channel_output_message(ChannelRaw, 0),
+    Repost = proto_field(3, proto_field(1, <<0:160>>)),
+    {ok, ClaimMsg} =
+        claim_output_message(
+            signed_claim_tx_for_channel(ChannelMsg, <<1:256>>, Repost),
+            0
+        ),
+    {ok, Committed} = with_attestation_commitment(ClaimMsg, ChannelMsg),
+    [{ClaimID, AttID}] =
+        [
+            {ID1, ID2}
+         ||
+            {ID1, #{ <<"evidence">> := <<"claim">> }} <-
+                maps:to_list(maps:get(<<"commitments">>, Committed)),
+            {ID2, #{ <<"evidence">> := <<"attestation">> }} <-
+                maps:to_list(maps:get(<<"commitments">>, Committed))
+        ],
+    ?assertEqual(
+        true,
+        hb_message:verify(Committed, #{ <<"ids">> => [ClaimID] }, #{})
+    ),
+    ?assertEqual(
+        false,
+        hb_message:verify(Committed, #{ <<"ids">> => [AttID] }, #{})
+    ),
+    ?assertEqual(
+        false,
+        hb_message:verify(Committed, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
 sample_channel_keys() ->
@@ -1954,15 +2044,19 @@ channel_claim_tx(StoredKey) ->
 signed_stream_claim_for_channel(ChannelMsg, PrivKey) ->
     SDHash = crypto:hash(sha384, <<"signed stream">>),
     StreamProto = proto_field(1, proto_field(1, proto_field(6, SDHash))),
+    Raw = signed_claim_tx_for_channel(ChannelMsg, PrivKey, StreamProto),
+    {ok, StreamMsg} = stream_claim_message(Raw, 0),
+    StreamMsg.
+
+signed_claim_tx_for_channel(ChannelMsg, PrivKey, Proto) ->
     ChannelHash = reverse(binary:decode_hex(maps:get(<<"claim-id">>, ChannelMsg))),
-    Digest = crypto:hash(sha256, <<0:256, 0:32/little, ChannelHash/binary, StreamProto/binary>>),
+    Digest = crypto:hash(sha256, <<0:256, 0:32/little, ChannelHash/binary, Proto/binary>>),
     Signature =
         der_to_compact(
             crypto:sign(ecdsa, sha256, {digest, Digest}, [PrivKey, secp256k1])
         ),
-    Envelope = <<1, ChannelHash/binary, Signature/binary, StreamProto/binary>>,
-    {ok, StreamMsg} = stream_claim_message(create_claim_tx(<<"video">>, Envelope), 0),
-    StreamMsg.
+    Envelope = <<1, ChannelHash/binary, Signature/binary, Proto/binary>>,
+    create_claim_tx(<<"video">>, Envelope).
 
 update_claim_tx() ->
     SDHash = crypto:hash(sha384, <<"updated stream">>),

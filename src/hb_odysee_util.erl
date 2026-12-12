@@ -2,7 +2,7 @@
 %%% hex validation and raw-transaction hex extraction from a `transaction_show'
 %%% result.
 -module(hb_odysee_util).
--export([valid_hex/2, raw_tx_hex/1, local_cache_opts/2]).
+-export([valid_hex/2, raw_tx_hex/1, local_cache_opts/2, cache_linked/3]).
 
 %% @doc `Bin' is a binary of `2*ByteLen' hex characters decoding to exactly
 %% `ByteLen' bytes.
@@ -31,3 +31,18 @@ local_cache_opts(StoreOpts, Opts) ->
     LocalStore = hb_maps:get(<<"local-store">>, StoreOpts, [], StoreOpts),
     Merged = hb_util:deep_merge(Opts, StoreOpts, Opts),
     Merged#{ <<"store">> => LocalStore }.
+
+%% @doc Write a verified source message to the store's `local-store' and link
+%% each of `Keys' to it. Native LBRY identifiers are not HyperBEAM IDs, so a
+%% later read of one reaches the cached message only through its link.
+cache_linked(StoreOpts, Msg, Keys) ->
+    case hb_maps:get(<<"local-store">>, StoreOpts, false, StoreOpts) of
+        false -> skipped;
+        Store ->
+            CacheOpts = #{ <<"store">> => Store },
+            {ok, ID} = hb_cache:write(Msg, CacheOpts),
+            lists:foreach(
+                fun(Key) -> ok = hb_cache:link(ID, Key, CacheOpts) end,
+                Keys
+            )
+    end.

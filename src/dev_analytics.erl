@@ -156,12 +156,6 @@ delete(_Base, Req, Opts) ->
 sites(_Base, Req, Opts) ->
     case owner_for_request(Req, Opts) of
         {ok, Owner} ->
-            %% Ensure the owner's index is a listable group before listing.
-            %% This both supports newly-written index entries and self-heals
-            %% any entries written before the group marker was created (e.g. by
-            %% an earlier build), which the underlying leaf writes already
-            %% persisted. See ensure_group/2.
-            ok = ensure_group(owner_path(Owner, Opts), Opts),
             SiteKeys =
                 case hb_store:list(owner_path(Owner, Opts), Opts) of
                     {ok, Keys} -> lists:sort(Keys);
@@ -509,7 +503,6 @@ subjects(_Base, Req, Opts) ->
             Key = hb_maps:get(<<"key">>, Site, <<>>, Opts),
             Page = bounded_positive_int(hb_maps:get(<<"page">>, Req, 1, Opts), 1, 1_000_000),
             PageSize = bounded_positive_int(hb_maps:get(<<"page-size">>, Req, 50, Opts), 50, 100),
-            ok = ensure_group(subjects_path(Key, Opts), Opts),
             SubjectKeys =
                 case hb_store:list(subjects_path(Key, Opts), Opts) of
                     {ok, Keys} -> Keys;
@@ -684,7 +677,6 @@ engagement_event(Raw) ->
     end.
 
 update_engagement(Key, Site, Input, Opts) ->
-    ok = ensure_group(subjects_path(Key, Opts), Opts),
     SubjectID = maps:get(<<"subject-id">>, Input),
     InteractionID = maps:get(<<"interaction-id">>, Input),
     InteractionPath = engagement_path(Key, SubjectID, InteractionID, Opts),
@@ -910,7 +902,6 @@ suspicious_engagement(SubjectPath, Aggregate0, Status, Reason, Opts) ->
     {error, Status, Reason}.
 
 set_baseline(Key, Input, Opts) ->
-    ok = ensure_group(subjects_path(Key, Opts), Opts),
     SubjectID = maps:get(<<"subject-id">>, Input),
     Path = subject_path(Key, SubjectID, Opts),
     Aggregate0 = read_json(Path, subject_default(SubjectID), Opts),
@@ -1074,10 +1065,11 @@ owner_for_request(Req, Opts) ->
 auth_owner(Req, Opts) ->
     Signers = hb_message:signers(Req, Opts),
     case Signers of
-        [Owner | _] ->
-            case verified_request(Req, Signers, Opts) of
-                true -> {ok, Owner};
-                false -> signature_auth_owner(Req, Opts)
+        [Signer | _] ->
+            case verified_request(Req, Signers, Opts)
+                    andalso hb_committer:address(Signer) of
+                {ok, Owner} -> {ok, Owner};
+                _ -> signature_auth_owner(Req, Opts)
             end;
         _ ->
             signature_auth_owner(Req, Opts)
@@ -2168,10 +2160,6 @@ active_visits(Key, Route, Opts) ->
     Date = today(),
     Window = active_window_ms(Opts),
     Now = now_ms(),
-    %% Ensure the day's visit index is a listable group before listing, so
-    %% counts work on stores that require explicit group markers and self-heal
-    %% any visits recorded before the marker existed. See ensure_group/2.
-    ok = ensure_group(visits_day_path(Key, Date, Opts), Opts),
     case hb_store:list(visits_day_path(Key, Date, Opts), Opts) of
         {ok, VisitIDs} ->
             length(
@@ -2467,20 +2455,6 @@ write_json(Path, Value, Opts) ->
 
 write_json_entries(Entries, Opts) ->
     hb_store:write(maps:map(fun(_Path, Value) -> hb_json:encode(Value) end, Entries), Opts).
-
-%% @doc Ensure a listable group marker exists at `Path'. Some stores (notably
-%% `hb_store_lmdb', the default primary store for a running node) require an
-%% explicit group entry before `hb_store:list/2' will return the children
-%% written beneath a path; others (the volatile and filesystem stores) create
-%% it implicitly on write. We create it explicitly wherever the device intends
-%% to list a directory (owner -> sites, and per-day visits) so listing behaves
-%% identically across every store backend.
-ensure_group(Path, Opts) ->
-    case hb_store:group(Path, Opts) of
-        ok -> ok;
-        {ok, _} -> ok;
-        Other -> Other
-    end.
 
 site_path(Key, Opts) ->
     store_path([<<"sites">>, path_component(Key)], Opts).
@@ -3890,7 +3864,6 @@ record_subject_event(Key, SubjectID, Name, Opts) ->
         Key,
         SubjectID,
         fun() ->
-            ok = ensure_group(subjects_path(Key, Opts), Opts),
             Path = subject_path(Key, SubjectID, Opts),
             Aggregate0 = read_json(Path, subject_default(SubjectID), Opts),
             Events0 = map_value(maps:get(<<"events">>, Aggregate0, #{})),
@@ -4151,7 +4124,6 @@ active_pages(Key, Route, Opts) ->
     Date = today(),
     Window = active_window_ms(Opts),
     Now = now_ms(),
-    ok = ensure_group(visits_day_path(Key, Date, Opts), Opts),
     Counts =
         case hb_store:list(visits_day_path(Key, Date, Opts), Opts) of
             {ok, VisitIDs} ->

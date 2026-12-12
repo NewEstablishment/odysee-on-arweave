@@ -56,7 +56,7 @@ do_fetch_transaction(StoreOpts, TxID, NodeOpts) ->
         {ok, Raw} ?= decode_tx_hex(Hex),
         {ok, Msg} ?= dev_lbry_commitment:transaction_message(Raw),
         ok ?= matching_txid(TxID, Msg),
-        hb_store_remote_node:maybe_cache(StoreOpts, Msg, [TxID]),
+        hb_odysee_util:cache_linked(StoreOpts, Msg, [TxID]),
         {ok, Msg}
     end.
 
