@@ -10,6 +10,7 @@ const DEFAULTS = {
   chainqueryUser: process.env.CHAINQUERY_USER || 'blobs-cleaner',
   chainqueryPass: process.env.CHAINQUERY_PASS || '',
   chainqueryDb: process.env.CHAINQUERY_DB || 'chainquery',
+  chainqueryHttpUrl: process.env.CHAINQUERY_HTTP_URL || '',
   meiliUrl: process.env.MEILI_URL || process.env.ODYSEE_SEARCH_BACKEND_URL || 'http://127.0.0.1:7700',
   meiliKey: process.env.MEILI_MASTER_KEY || process.env.ODYSEE_SEARCH_API_KEY || '',
   index: process.env.MEILI_INDEX || 'odysee_claims',
@@ -20,6 +21,16 @@ const DEFAULTS = {
 const CHECKPOINT_VERSION = 3;
 const ID_SCHEMA_VERSION = 'sha256-b64u-locator-v2';
 const MODIFIED_SCAN_STRATEGY = 'lighthouse-id-window-v1';
+// The public SQL API cancels a query after 10 seconds, so HTTP scans read
+// bounded primary-key windows and shrink them whenever a request fails.
+const HTTP_MIN_WINDOW = 25;
+const HTTP_MAX_WINDOW = 20000;
+const HTTP_MIN_INTERVAL_MS = 500;
+const HTTP_REQUEST_TIMEOUT_MS = 20000;
+const HTTP_MAX_ATTEMPTS = 8;
+const HTTP_FAST_QUERY_MS = 2500;
+const HTTP_GROW_AFTER = 8;
+const PUBLISHER_LOOKUP_SIZE = 200;
 
 async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
@@ -40,7 +51,17 @@ async function main(argv = process.argv.slice(2)) {
   const exactTerm = stringArg(args['exact-term'], '');
   const order = stringArg(args.order, searchTerm || exactTerm ? 'recent' : 'id');
   const mode = scanMode(order, modifiedSince);
-  const mysqlBin = args.mysql || process.env.MYSQL_BIN || 'mysql';
+  const chainquery = chainquerySource({
+    mysqlBin: args.mysql || process.env.MYSQL_BIN || 'mysql',
+    httpUrl: stringArg(args['chainquery-http'], DEFAULTS.chainqueryHttpUrl),
+    window: batchSize,
+  });
+  const withPublishers = Boolean(args['with-publishers']);
+  const untilId = intArg(args['until-id'], 0);
+  const channelId = stringArg(args['channel-id'], '').toLowerCase();
+  if (channelId && (!/^[0-9a-f]{40}$/.test(channelId) || mode !== 'id')) {
+    fail('--channel-id takes one 40-character hex channel claim id and requires an id scan.');
+  }
   const meiliUrl = String(args['meili-url'] || DEFAULTS.meiliUrl).replace(/\/+$/, '');
   const targetIndex = String(args.index || DEFAULTS.index);
   const stagingIndex = String(args['staging-index'] || `${targetIndex}__rebuild`);
@@ -53,6 +74,8 @@ async function main(argv = process.argv.slice(2)) {
     stagingIndex: rebuildIndex ? stagingIndex : '',
     searchTerm,
     exactTerm,
+    chainqueryHttp: chainquery.httpUrl,
+    channelId,
   });
   const generation = String(checkpoint.generation || randomUUID());
   let cursor = initialCursor(mode, checkpoint, args, modifiedSince);
@@ -77,7 +100,7 @@ async function main(argv = process.argv.slice(2)) {
     process.stdout.write(JSON.stringify({ refreshed, index }) + '\n');
     return;
   }
-  if (!DEFAULTS.chainqueryPass && !process.env.MYSQL_PWD) {
+  if (!chainquery.httpUrl && !DEFAULTS.chainqueryPass && !process.env.MYSQL_PWD) {
     fail('Set CHAINQUERY_PASS or MYSQL_PWD before importing.');
   }
   validateTaskWaiting({ dryRun, noWait });
@@ -94,12 +117,12 @@ async function main(argv = process.argv.slice(2)) {
   });
 
   if (mode === 'modified' && !cursor.upper_bound) {
-    cursor = { ...cursor, upper_bound: await readChainqueryWatermark(mysqlBin) };
+    cursor = { ...cursor, upper_bound: await readChainqueryWatermark(chainquery) };
   }
 
   let rebuildStartedAt = Number(checkpoint.rebuild_started_at || 0);
   if (rebuildIndex && !rebuildStartedAt) {
-    rebuildStartedAt = await readChainqueryWatermark(mysqlBin);
+    rebuildStartedAt = await readChainqueryWatermark(chainquery);
   }
 
   if (rebuildIndex && !dryRun) {
@@ -139,17 +162,21 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   let imported = 0;
+  let publishers = 0;
+  const seenPublishers = new Set();
   let exhausted = rebuildIndex && checkpoint.phase && checkpoint.phase !== 'importing';
   while (!exhausted && imported < limit) {
     const take = Math.min(batchSize, limit - imported);
-    const rows = await readChainquery(mysqlBin, cursor, take, searchTerm, exactTerm, mode);
+    const rows = await readChainquery(chainquery, cursor, take, searchTerm, exactTerm, mode, { untilId, channelId });
     if (!rows.length) {
       exhausted = true;
       break;
     }
 
     cursor = nextCursor(mode, rows, cursor);
-    const baseDocuments = rows.map(normalizeDoc).filter((doc) => doc.doc_id);
+    const publisherRows = withPublishers ? await readPublisherClaims(chainquery, rows, seenPublishers) : [];
+    publishers += publisherRows.length;
+    const baseDocuments = [...rows, ...publisherRows].map(normalizeDoc).filter((doc) => doc.doc_id);
     const normalized = enrichEngagementCounts
       ? await enrichEngagement(baseDocuments, odyseeApiUrl, odyseeApiToken)
       : baseDocuments;
@@ -184,7 +211,12 @@ async function main(argv = process.argv.slice(2)) {
         })
       );
     }
-    process.stderr.write(`imported=${imported} cursor=${JSON.stringify(cursor)} docs=${docs.length}\n`);
+    process.stderr.write(
+      `imported=${imported} cursor=${JSON.stringify(cursor)} docs=${docs.length}` +
+        (withPublishers ? ` publishers=${publishers}` : '') +
+        (chainquery.httpUrl ? ` window=${chainquery.window}` : '') +
+        '\n'
+    );
     if (rows.length < take) {
       exhausted = true;
       break;
@@ -203,7 +235,7 @@ async function main(argv = process.argv.slice(2)) {
       index,
       meiliUrl,
       mode,
-      mysqlBin,
+      chainquery,
       rebuildStartedAt,
       scope,
       searchTerm,
@@ -227,6 +259,7 @@ async function main(argv = process.argv.slice(2)) {
   process.stdout.write(
     JSON.stringify({
       imported,
+      ...(withPublishers ? { publishers } : {}),
       preservedNative,
       reconciledLegacy,
       cursor,
@@ -324,9 +357,18 @@ function checkpointState(mode, cursor, index, metadata = {}) {
   };
 }
 
-function checkpointScope({ mode, targetIndex, stagingIndex, searchTerm, exactTerm }) {
+function checkpointScope({
+  mode,
+  targetIndex,
+  stagingIndex,
+  searchTerm,
+  exactTerm,
+  chainqueryHttp = '',
+  channelId = '',
+}) {
   return {
-    chainquery_host: DEFAULTS.chainqueryHost,
+    ...(channelId ? { channel_id: channelId } : {}),
+    chainquery_host: chainqueryHttp || DEFAULTS.chainqueryHost,
     chainquery_db: DEFAULTS.chainqueryDb,
     target_index: targetIndex,
     staging_index: stagingIndex,
@@ -415,9 +457,31 @@ async function unlinkIfExists(file) {
   }
 }
 
-async function readChainquery(mysqlBin, cursor, count, searchTerm, exactTerm, mode) {
-  const query = chainquerySql(cursor, count, searchTerm, exactTerm, mode);
-  const output = await run(mysqlBin, [
+function chainquerySource({ mysqlBin = 'mysql', httpUrl = '', window = 1000, fetchImpl = fetch } = {}) {
+  return {
+    mysqlBin,
+    httpUrl: String(httpUrl || '').replace(/\/+$/, ''),
+    // HTTP scans only: the current primary-key window, the highest claim row
+    // id seen at the source, and the start time of the last request.
+    window: Math.max(HTTP_MIN_WINDOW, Math.min(Number(window) || 1000, HTTP_MAX_WINDOW)),
+    maxId: 0,
+    fastStreak: 0,
+    lastRequestAt: 0,
+    minIntervalMs: HTTP_MIN_INTERVAL_MS,
+    backoffMs: 1000,
+    fetchImpl,
+  };
+}
+
+async function readChainquery(chainquery, cursor, count, searchTerm, exactTerm, mode, options = {}) {
+  if (chainquery.httpUrl) {
+    return readChainqueryHttp(chainquery, cursor, count, searchTerm, exactTerm, mode, options);
+  }
+  return runChainquerySql(chainquery, chainquerySql(cursor, count, searchTerm, exactTerm, mode, options));
+}
+
+async function runChainquerySql(chainquery, query) {
+  const output = await run(chainquery.mysqlBin, [
     '--skip-ssl',
     '--batch',
     '--raw',
@@ -438,8 +502,145 @@ async function readChainquery(mysqlBin, cursor, count, searchTerm, exactTerm, mo
     .map((line) => JSON.parse(line));
 }
 
-async function readChainqueryWatermark(mysqlBin) {
-  const output = await run(mysqlBin, [
+// One SELECT through the public SQL API. Requests are sequential and spaced
+// so a long import stays a polite client of a shared service.
+async function chainqueryHttpQuery(chainquery, query) {
+  const wait = chainquery.lastRequestAt + chainquery.minIntervalMs - Date.now();
+  if (wait > 0) await sleep(wait);
+  chainquery.lastRequestAt = Date.now();
+  const response = await chainquery.fetchImpl(`${chainquery.httpUrl}?query=${encodeURIComponent(query)}`, {
+    headers: { accept: 'application/json' },
+    signal: AbortSignal.timeout(HTTP_REQUEST_TIMEOUT_MS),
+  });
+  const text = await response.text();
+  let payload = null;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new Error(`Chainquery HTTP returned ${response.status}: ${text.slice(0, 200)}`);
+  }
+  if (!payload || payload.success !== true || !Array.isArray(payload.data)) {
+    const error = new Error(`Chainquery HTTP query failed (${response.status}): ${payload && payload.error}`);
+    // A MySQL error is a defect in the statement: no smaller window fixes it.
+    error.permanent = /^Error \d+ \(/.test(String((payload && payload.error) || ''));
+    throw error;
+  }
+  return payload.data;
+}
+
+async function chainqueryHttpDocs(chainquery, query) {
+  const rows = await chainqueryHttpQuery(chainquery, query);
+  return rows.map((row) => {
+    const value = Object.values(row)[0];
+    return typeof value === 'string' ? JSON.parse(value) : value;
+  });
+}
+
+async function chainqueryHttpDocsWithRetry(chainquery, query) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await chainqueryHttpDocs(chainquery, query);
+    } catch (error) {
+      await chainqueryHttpRetry(chainquery, attempt, error);
+    }
+  }
+}
+
+async function chainqueryHttpRetry(chainquery, attempt, error) {
+  if (error.permanent || attempt >= HTTP_MAX_ATTEMPTS) throw error;
+  const delay = Math.min(chainquery.backoffMs * 2 ** (attempt - 1), 30000);
+  process.stderr.write(`chainquery-http retry=${attempt} delay=${delay}ms window=${chainquery.window} error=${error.message}\n`);
+  await sleep(delay);
+}
+
+// Fill one batch from consecutive primary-key windows. A window that fails or
+// times out is halved and retried after a backoff; a run of quick ones doubles it.
+async function readChainqueryHttp(chainquery, cursor, count, searchTerm, exactTerm, mode, options = {}) {
+  if (mode === 'recent') {
+    throw new Error('Recent scans sort the whole claim table; over Chainquery HTTP use --order id with --from-id.');
+  }
+  if (options.channelId) {
+    // One channel is a short walk of the publisher index: no window needed.
+    return chainqueryHttpDocsWithRetry(chainquery, chainquerySql(cursor, count, searchTerm, exactTerm, mode, options));
+  }
+  const untilId = Number(options.untilId) || 0;
+  const rows = [];
+  let lower = Number(cursor && cursor.id) || 0;
+  let attempt = 0;
+  while (rows.length < count) {
+    if (untilId && lower >= untilId) break;
+    if (lower >= chainquery.maxId) {
+      try {
+        const [row] = await chainqueryHttpQuery(chainquery, 'SELECT MAX(id) AS max_id FROM claim');
+        chainquery.maxId = Number(row && row.max_id) || 0;
+      } catch (error) {
+        attempt += 1;
+        await chainqueryHttpRetry(chainquery, attempt, error);
+        continue;
+      }
+      if (lower >= chainquery.maxId) break;
+    }
+    const upper = Math.min(lower + chainquery.window, chainquery.maxId, untilId || Number.MAX_SAFE_INTEGER);
+    const need = count - rows.length;
+    const query = chainquerySql({ ...cursor, id: lower }, need, searchTerm, exactTerm, mode, { upperId: upper });
+    const started = Date.now();
+    let page;
+    try {
+      page = await chainqueryHttpDocs(chainquery, query);
+    } catch (error) {
+      attempt += 1;
+      chainquery.fastStreak = 0;
+      chainquery.window = Math.max(HTTP_MIN_WINDOW, Math.floor(chainquery.window / 2));
+      await chainqueryHttpRetry(chainquery, attempt, error);
+      continue;
+    }
+    attempt = 0;
+    // Grow slowly: a window that is too wide costs a full 10 second timeout.
+    chainquery.fastStreak = Date.now() - started < HTTP_FAST_QUERY_MS ? chainquery.fastStreak + 1 : 0;
+    if (chainquery.fastStreak >= HTTP_GROW_AFTER) {
+      chainquery.fastStreak = 0;
+      chainquery.window = Math.min(HTTP_MAX_WINDOW, chainquery.window * 2);
+    }
+    rows.push(...page);
+    lower = page.length < need ? upper : Number(page[page.length - 1].id) || upper;
+  }
+  return rows;
+}
+
+// Channel claims of the publishers in a batch, so channel pages and listings
+// resolve for every imported stream. Each publisher is read once per run.
+async function readPublisherClaims(chainquery, rows, seen) {
+  const present = new Set(rows.filter((row) => row.claim_type === 'channel').map((row) => String(row.claim_id)));
+  const wanted = [];
+  for (const row of rows) {
+    const id = String(row.channel_claim_id || '');
+    if (!/^[0-9a-f]{40}$/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    if (!present.has(id)) wanted.push(id);
+  }
+  const claims = [];
+  for (let offset = 0; offset < wanted.length; offset += PUBLISHER_LOOKUP_SIZE) {
+    const claimIds = wanted.slice(offset, offset + PUBLISHER_LOOKUP_SIZE);
+    const query = chainquerySql({ id: 0 }, claimIds.length, '', '', 'id', { claimIds });
+    claims.push(
+      ...(chainquery.httpUrl
+        ? await chainqueryHttpDocsWithRetry(chainquery, query)
+        : await runChainquerySql(chainquery, query))
+    );
+  }
+  return claims;
+}
+
+async function readChainqueryWatermark(chainquery) {
+  if (chainquery.httpUrl) {
+    const [row] = await chainqueryHttpQuery(chainquery, 'SELECT UNIX_TIMESTAMP(NOW()) AS watermark');
+    const value = Number.parseInt(String(row && row.watermark), 10);
+    if (!Number.isFinite(value) || value <= 0) {
+      throw new Error(`Chainquery returned an invalid cycle watermark: ${JSON.stringify(row)}`);
+    }
+    return value;
+  }
+  const output = await run(chainquery.mysqlBin, [
     '--skip-ssl',
     '--batch',
     '--raw',
@@ -459,10 +660,10 @@ async function readChainqueryWatermark(mysqlBin) {
   return watermark;
 }
 
-function chainquerySql(cursor, count, searchTerm, exactTerm, mode) {
+function chainquerySql(cursor, count, searchTerm, exactTerm, mode, options = {}) {
   const id = Number(cursor && cursor.id) || 0;
   const lim = Math.max(1, Math.min(Number(count) || 1000, 50000));
-  const scan = scanSql(mode, cursor, id);
+  const scan = boundedScanSql(scanSql(mode, cursor, id), options);
   const searchFilter = searchTerm ? `\n  AND (${searchPredicate(searchTerm)})` : '';
   const exactFilter = exactTerm ? `\n  AND (${exactPredicate(exactTerm)})` : '';
   return `
@@ -534,6 +735,23 @@ function scanSql(mode, cursor, id) {
     };
   }
   return { where: `c.id > ${id}`, orderBy: 'c.id ASC' };
+}
+
+// Optional bounds: an inclusive upper row id (and `--until-id`) for windowed
+// scans, one publishing channel, or an exact claim-id list that replaces the
+// scan altogether.
+function boundedScanSql(scan, { upperId = 0, untilId = 0, channelId = '', claimIds = null } = {}) {
+  if (Array.isArray(claimIds)) {
+    const ids = claimIds.filter((claimId) => /^[0-9a-f]{40}$/.test(String(claimId)));
+    if (!ids.length) throw new Error('Claim-id lookups require at least one 40-character hex claim id.');
+    return { where: `c.claim_id IN (${ids.map(sqlString).join(', ')})`, orderBy: 'c.id ASC' };
+  }
+  const upper = Number(upperId) || Number(untilId) || 0;
+  const where =
+    (channelId ? `c.publisher_id = ${sqlString(channelId)} AND ` : '') +
+    scan.where +
+    (upper > 0 ? ` AND c.id <= ${upper}` : '');
+  return { ...scan, where };
 }
 
 function exactPredicate(value) {
@@ -1107,7 +1325,7 @@ async function finalizeRebuild({
   index,
   meiliUrl,
   mode,
-  mysqlBin,
+  chainquery,
   rebuildStartedAt,
   scope,
   searchTerm,
@@ -1136,7 +1354,7 @@ async function finalizeRebuild({
   };
 
   if (phase === 'importing') {
-    const upperBound = await readChainqueryWatermark(mysqlBin);
+    const upperBound = await readChainqueryWatermark(chainquery);
     await persist('reconciling-legacy', {
       delta_cursor: { id: 0, lower_bound: rebuildStartedAt, upper_bound: upperBound },
     });
@@ -1145,7 +1363,7 @@ async function finalizeRebuild({
   if (phase === 'reconciling-legacy') {
     let deltaCursor = state.delta_cursor;
     while (true) {
-      const rows = await readChainquery(mysqlBin, deltaCursor, batchSize, searchTerm, exactTerm, 'modified');
+      const rows = await readChainquery(chainquery, deltaCursor, batchSize, searchTerm, exactTerm, 'modified');
       if (!rows.length) break;
       deltaCursor = nextCursor('modified', rows, deltaCursor);
       const normalized = rows.map(normalizeDoc).filter((doc) => doc.doc_id);
@@ -1282,6 +1500,8 @@ function fail(message) {
 
 export {
   activeLegacyDocument,
+  chainqueryHttpQuery,
+  chainquerySource,
   chainquerySql,
   checkpointScope,
   checkpointState,
@@ -1293,6 +1513,9 @@ export {
   nextCursor,
   normalizeDoc,
   normalizeNativeDoc,
+  readChainquery,
+  readChainqueryWatermark,
+  readPublisherClaims,
   rebuildCutoverAction,
   replaceNativeDocuments,
   recencyScore,
