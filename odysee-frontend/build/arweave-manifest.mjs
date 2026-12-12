@@ -13,7 +13,18 @@ import {
 } from './static-manifest.mjs';
 
 export const DEFAULT_THRESHOLD_BYTES = 100 * 1024;
-export const DEFAULT_EXCLUDES = ['\\.map$'];
+// Not loaded by the static app: source maps, the Koa and Electron shells, the
+// push service worker (needs an origin-root /sw.js), Electron tray icons and
+// the Chromecast receiver assets the Koa server hands out.
+export const SOURCE_MAP_EXCLUDE = '\\.map$';
+export const DEFAULT_EXCLUDES = [
+  SOURCE_MAP_EXCLUDE,
+  '^index-web\\.html$',
+  '^index-electron\\.html$',
+  '^sw\\.js$',
+  '^img/tray/',
+  '^cast/',
+];
 
 // Turbo takes a raw ANS-104 item at /v1/tx. Any other value is a HyperBEAM
 // node origin, whose ~bundler@1.0 device takes the same bytes.
@@ -283,7 +294,9 @@ async function main() {
     jwk: walletPath ? JSON.parse(await fs.readFile(path.resolve(walletPath), 'utf8')) : undefined,
     bundler: resolveBundler(argumentValue(args, '--bundler', '')),
     excludes: [
-      ...(args.includes('--include-source-maps') ? [] : DEFAULT_EXCLUDES),
+      ...DEFAULT_EXCLUDES.filter(
+        (pattern) => pattern !== SOURCE_MAP_EXCLUDE || !args.includes('--include-source-maps')
+      ),
       ...argumentValues(args, '--exclude'),
     ],
     thresholdBytes: Number(argumentValue(args, '--threshold', String(DEFAULT_THRESHOLD_BYTES))),

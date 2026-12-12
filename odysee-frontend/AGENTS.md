@@ -73,8 +73,8 @@ The manifest and node should be same-origin so the `secret-*` identity cookie
 is sent on native writes.
 
 `DEPLOY.md` covers publishing the bundle to a node or to Arweave
-(`build/arweave-manifest.mjs`) and the run-time node override (`?node=`, the
-`hyperbeam-node` meta in `index.html`) for a bundle served away from its node.
+(`build/arweave-manifest.mjs`), the `hyperbeam-node` meta in `index.html` for
+a bundle served away from its node, and what a manifest build leaves out.
 
 ## Identity and account UI
 

@@ -116,6 +116,10 @@ async function temporaryBuild(t) {
   await fs.writeFile(path.join(directory, 'assets', 'app.js.map'), '{"version":3}');
   await fs.writeFile(path.join(directory, 'app-strings.json'), '{"Home":"Home"}');
   await fs.writeFile(path.join(directory, 'big.png'), crypto.randomBytes(2048));
+  for (const unused of ['index-web.html', 'index-electron.html', 'sw.js', 'img/tray/tray.png', 'cast/cast.css']) {
+    await fs.mkdir(path.dirname(path.join(directory, unused)), { recursive: true });
+    await fs.writeFile(path.join(directory, unused), 'not loaded by the static app');
+  }
   return directory;
 }
 
@@ -168,7 +172,7 @@ test('a dry run signs and quotes but never writes', async (t) => {
   assert.equal(report.ephemeralSigner, true);
   assert.equal(report.fileCount, 4);
   assert.equal(report.itemCount, 5);
-  assert.equal(report.excludedCount, 1);
+  assert.equal(report.excludedCount, 6);
   assert.deepEqual(Object.keys(report.manifest.paths), ['app-strings.json', 'assets/app.js', 'big.png', 'index.html']);
   assert.equal(report.overThresholdCount, 1);
   assert.equal(report.largest[0].path, 'big.png');
@@ -179,7 +183,7 @@ test('a dry run signs and quotes but never writes', async (t) => {
 
   const text = formatReport(report);
   assert.match(text, /^DRY RUN: nothing was uploaded\./);
-  assert.match(text, /Items: 5 \(4 files \+ the path manifest; 1 files excluded\)/);
+  assert.match(text, /Items: 5 \(4 files \+ the path manifest; 6 files excluded\)/);
   assert.match(text, /"maxItemBytes":107520/);
 });
 

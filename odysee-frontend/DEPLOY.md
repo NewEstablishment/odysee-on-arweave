@@ -24,20 +24,25 @@ NODE_ENV=production CUSTOM_HOMEPAGE=true HOMEPAGE_LOCAL_CONTENT=true \
 
 Resolved once at page load, first match wins:
 
-1. `?node=<origin>` on the page URL, for example
-   `https://arweave.net/<ManifestID>/?node=https://node.example`. It is
-   remembered in `localStorage` for the serving origin. An empty `?node=`
-   forgets it.
-2. `<meta name="hyperbeam-node" content="…">` in `index.html`. Set it at build
+1. `<meta name="hyperbeam-node" content="…">` in `index.html`. Set it at build
    time with `HYPERBEAM_MANIFEST_NODE=https://node.example`, or edit the built
    `web/dist/public/index.html` before publishing. No rebuild is needed.
-3. The serving origin, when the page is served under `/<ManifestID>/`. This is
+2. The serving origin, when the page is served under `/<ManifestID>/`. This is
    the default and is right when a node serves its own frontend.
-4. The build-time `HYPERBEAM_BASE_URL`, then `ODYSEE_HYPERBEAM_NODE_API`.
+3. The build-time `HYPERBEAM_BASE_URL`, then `ODYSEE_HYPERBEAM_NODE_API`.
+
+Nothing a visitor or a link supplies changes the node.
 
 A node on another origin serves reads only. Signing up, uploading, commenting
 and every other write use the node's identity cookie, which the browser sends
 only to the serving origin.
+
+## What a manifest build leaves out
+
+Built with `HYPERBEAM_STATIC_MANIFEST=true`, the bundle carries none of
+odysee.com's own integrations: no Sentry DSN, Stripe keys, Firebase project or
+push client, Google Analytics loader or OneTrust loader. It also has no source
+maps and no legacy-browser fallback bundle. Ordinary builds keep all of them.
 
 ## Publish to a HyperBEAM node
 
@@ -53,8 +58,10 @@ key); the path manifest is posted last. Prints the manifest ID. Open
 ## Publish to Arweave
 
 Each file becomes a signed ANS-104 data item with its `Content-Type` tag, then
-the path manifest is signed over their IDs. Source maps are left out unless
-`--include-source-maps` is passed; `--exclude <regex>` leaves out more.
+the path manifest is signed over their IDs. Files the static app never loads
+are left out: source maps (kept with `--include-source-maps`),
+`index-web.html`, `index-electron.html`, `sw.js`, `img/tray/` and `cast/`.
+`--exclude <regex>` leaves out more.
 
 ```sh
 # Signs everything and prints item sizes and a price quote. Uploads nothing.
@@ -72,8 +79,9 @@ signs with a throwaway key. Item IDs differ on every signing.
 `--bundler <node origin>` posts to that HyperBEAM node's `~bundler@1.0/tx`,
 which has no price endpoint and bundles at the node operator's expense.
 
-Open the result at `https://arweave.net/<ManifestID>/?node=<your node>`, or at
-`<node>/<ManifestID>/` on a node that serves Arweave data.
+Open the result at `<node>/<ManifestID>/` on a node that serves Arweave data.
+Through a gateway (`https://arweave.net/<ManifestID>/`) the bundle needs the
+`hyperbeam-node` meta set before publishing.
 
 ## Tests
 
