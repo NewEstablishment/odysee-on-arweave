@@ -4,7 +4,7 @@ import {
   searchId,
   readVerifiedUpload,
   collectUploads,
-} from '../../../scripts/native-upload-search.mjs';
+} from '../../scripts/native-upload-search.mjs';
 import { normalizeNativeUploadRevision, nativeUploadRevisionMessage } from '../../ui/util/nativeUploadRevisions.ts';
 
 const rootId = 'r'.repeat(43);

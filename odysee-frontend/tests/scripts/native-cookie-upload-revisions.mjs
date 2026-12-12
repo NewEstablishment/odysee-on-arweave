@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { normalizeNativeUploadRevision, nativeUploadRevisionMessage } from '../../ui/util/nativeUploadRevisions.ts';
-import { readVerifiedUpload } from '../../../scripts/native-upload-search.mjs';
+import { readVerifiedUpload } from '../../scripts/native-upload-search.mjs';
 
 const node = process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18811';
 const meili = process.env.MEILI_URL || 'http://127.0.0.1:7711';

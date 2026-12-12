@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import {
   collapseNativeUploadRevisions,
   normalizeNativeUploadRevision,
-} from "../odysee-frontend/ui/util/nativeUploadRevisions.ts";
+} from "../ui/util/nativeUploadRevisions.ts";
 
 export function searchId(id) {
   return createHash("sha256").update(id).digest("base64url");
