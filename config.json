@@ -13,8 +13,6 @@
   "homepage-source-timeout": 10000,
   "lbry-proxy-timeout": 5000,
   "lbry-proxy-retries": 0,
-  "relay-block-internal": false,
-  "relay-allowed-hosts": ["127.0.0.1"],
   "analytics-sites": [
     {
       "key": "odysee",
