@@ -85,12 +85,20 @@ a transaction signed and paid for by its own key. Against a throwaway node
 whose key holds nothing, this rehearses the exact Arweave form of the bundle:
 Arweave rejects the transaction.
 
-The bundler meters each signer. `up.arweave.net` gives a signer an allowance
-of 60,282,000 units that recharges at 16,745 a second (`simple-pay-default`
-and `simple-pay-recharge` in its `/~meta@1.0/info`), and an upload costs about
-4 units a byte: about 15 MB an hour. With the allowance spent it answers 402.
-The publisher then waits for the recharge, retrying the item every 30 seconds
-for up to `--wait-for-funds` minutes (default 60) before it gives up.
+The bundler charges each signer's uploads against an allowance.
+`up.arweave.net` gives a signer 60,282,000 units, recharged at 16,745 a second
+(`simple-pay-default` and `simple-pay-recharge` in its `/~meta@1.0/info`), and
+an upload cost about 4 units a byte when measured: about 15 MB an hour. Check
+before uploading:
+
+```sh
+node build/arweave-manifest.mjs --wallet <jwk file> --balance
+```
+
+Upload only when the allowance covers the whole bundle. With it spent the
+bundler answers 402 and the run stops, leaving the items already uploaded
+permanent and named by no manifest. A 402 also empties the allowance, so the
+publisher does not retry one.
 
 Open the result at `<node>/<ManifestID>/` on a node that serves Arweave data.
 Through a gateway (`https://arweave.net/<ManifestID>/`) the bundle needs the
