@@ -24,12 +24,19 @@ NODE_ENV=production CUSTOM_HOMEPAGE=true HOMEPAGE_LOCAL_CONTENT=true \
 
 Resolved once at page load, first match wins:
 
-1. `<meta name="hyperbeam-node" content="…">` in `index.html`. Set it at build
-   time with `HYPERBEAM_MANIFEST_NODE=https://node.example`, or edit the built
+1. `<meta name="hyperbeam-node" content="…">` in `index.html`, empty by
+   default. Set it at build time with
+   `HYPERBEAM_MANIFEST_NODE=https://node.example`, or edit the built
    `web/dist/public/index.html` before publishing. No rebuild is needed.
-2. The serving origin, when the page is served under `/<ManifestID>/`. This is
-   the default and is right when a node serves its own frontend.
-3. The build-time `HYPERBEAM_BASE_URL`, then `ODYSEE_HYPERBEAM_NODE_API`.
+2. The origin that served the page, whatever its path: under
+   `/<ManifestID>/`, or at the origin root, where a node serves the bundle
+   under a name (`https://odysee.<node>/`). This is the default, so one
+   bundle runs on any node that serves it.
+
+No node address is built into the bundle. `HYPERBEAM_BASE_URL` and
+`ODYSEE_HYPERBEAM_NODE_API` name the node the homepage is materialized from,
+and the node of the dev server and of an ordinary build. `build:manifest`
+fails if either value reaches an emitted script.
 
 Nothing a visitor or a link supplies changes the node.
 

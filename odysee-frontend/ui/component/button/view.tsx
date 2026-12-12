@@ -3,6 +3,7 @@ import Icon from 'component/common/icon';
 import classnames from 'classnames';
 import { NavLink, useLocation } from 'react-router-dom';
 import { formatLbryUrlForWeb } from 'util/url';
+import { isServedFromManifest } from 'util/manifest-prefix';
 import * as PAGES from 'constants/pages';
 import useCombinedRefs from 'effects/use-combined-refs';
 import { useAppSelector, useAppDispatch } from 'redux/hooks';
@@ -270,10 +271,11 @@ const Button = forwardRef<any, Props>((props: Props, ref: any) => {
       disabled={disable}
       onClick={(e) => {
         e.stopPropagation();
-        // Prevent duplicate history entries when navigating to the current page
+        // Prevent duplicate history entries when navigating to the current page.
+        // Hash-routed under a manifest, the browser path is not an app path.
         const currentPath = window.location.pathname + window.location.search;
 
-        if (path === currentPath || path === window.location.pathname) {
+        if (!isServedFromManifest() && (path === currentPath || path === window.location.pathname)) {
           e.preventDefault();
         }
 
