@@ -3,7 +3,7 @@
 %%% It is not tied to any application -- it indexes whatever fields a
 %%% written message carries and answers relevance-ranked full-text queries.
 %%% The index is owned by Meilisearch and accessed by the node-scoped
-%%% `hb_search' server; this device is the thin surface over it.
+%%% `dev_search_engine' server; this device is the thin surface over it.
 %%%
 %%% == Indexing (the `write' hook) ==
 %%%
@@ -51,11 +51,11 @@ write(_Base, Req, Opts) ->
     case is_map(Msg) andalso indexable(Msg, Opts) andalso message_id(Req, Opts) of
         Id when is_binary(Id) ->
             catch begin
-                hb_search:ensure_started(Opts),
+                dev_search_engine:ensure_started(Opts),
                 %% A message's searchable text often sits in linked
                 %% sub-messages (`value/title', tags): load them so the
                 %% document carries the content, not just the link.
-                hb_search:node_index(Id, loaded(Msg, Opts), schema(Opts))
+                dev_search_engine:node_index(Id, loaded(Msg, Opts), schema(Opts))
             end;
         _ ->
             ok
@@ -158,10 +158,10 @@ message_id(Req, Opts) ->
 %% that shape when hit maps can be embedded or index keys are canonical
 %% message ids.
 query(_Base, Req, Opts) ->
-    hb_search:ensure_started(Opts),
+    dev_search_engine:ensure_started(Opts),
     QueryString = hb_maps:get(<<"q">>, Req, <<>>, Opts),
     SearchParams = search_params(Req, Opts),
-    Hits = hb_search:node_query(QueryString, SearchParams, Opts),
+    Hits = dev_search_engine:node_query(QueryString, SearchParams, Opts),
     {ok, [Id || {Id, _Rank} <- Hits]}.
 
 search_params(Req, Opts) ->
@@ -293,7 +293,7 @@ live_write_then_query_test_() ->
 
 live_write_then_query() ->
     Opts = #{ <<"search-index">> => <<"dev_search_test">> },
-    hb_search:ensure_started(Opts),
+    dev_search_engine:ensure_started(Opts),
     {ok, _} = write(#{}, #{
         <<"id">> => <<"msg-1">>,
         <<"body">> => #{ <<"title">> => <<"HyperBEAM search device">> }

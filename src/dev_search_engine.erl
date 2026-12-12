@@ -14,7 +14,7 @@
 %%% Node options: `search-backend-url' (default
 %%% `http://127.0.0.1:7700'), `search-api-key' (optional), and
 %%% `search-index' (default `hyperbeam_messages').
--module(hb_search).
+-module(dev_search_engine).
 -export([open/1, index/4, query/3, close/1]).
 -export([ensure_started/1, node_index/3, node_query/3]).
 -export([start_link/1, init/1, handle_call/3, handle_cast/2, terminate/2]).

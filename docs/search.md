@@ -9,7 +9,7 @@ presentation.
 
 - `src/dev_search.erl` is the device surface. `write` is a transparent cache
   hook; `query` returns message IDs in Meilisearch ranking order.
-- `src/hb_search.erl` flattens searchable text, owns the asynchronous writer,
+- `src/dev_search_engine.erl` flattens searchable text, owns the asynchronous writer,
   and talks to Meilisearch over HTTP.
 - `scripts/import-chainquery-meili.mjs` imports historical Chainquery records
   into the same index. Both writers use a hashed `search_id` primary key and
