@@ -59,7 +59,11 @@ server) is optional enhancement (see below).
   names to `[A-Za-z0-9_.-]` (`sanitizeEmittedName`). The code-splitting group
   merger otherwise joins names with `~`
   (`vendor-ui~index-<hash>.js`), which a node parses as a device hint and
-  500s. Verified: zero emitted paths contain `~ & ( ) + =`.
+  500s. Verified: zero emitted paths contain `~ & ( ) + =`. A name that starts
+  with `priv`, in any case, gets a leading underscore: a node reads such a
+  path segment as a private key and answers 404
+  (`assets/privacypolicy-<hash>.js` did). Both publishers refuse a path that
+  still has one.
 
 - **`ui/util/manifest-prefix.ts` (new).** Runtime detection of the serving
   prefix from `location.pathname`, computed once at module load.

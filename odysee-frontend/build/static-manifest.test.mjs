@@ -49,6 +49,12 @@ test('rejects paths reserved by HyperBEAM', async (t) => {
   await assert.rejects(validateStaticBuild(directory), /Unsafe manifest path/);
 });
 
+test('rejects a path segment that HyperBEAM reads as a private key', async (t) => {
+  const directory = await temporaryBuild(t);
+  await fs.writeFile(path.join(directory, 'assets', 'Privacypolicy-BrheJPIN.js'), 'bad');
+  await assert.rejects(validateStaticBuild(directory), /Unsafe manifest path: assets\/Privacypolicy-BrheJPIN\.js/);
+});
+
 test('publishes assets and the manifest through generic signed writes', async (t) => {
   const directory = await temporaryBuild(t);
   const expectedIndex = await fs.readFile(path.join(directory, 'index.html'));

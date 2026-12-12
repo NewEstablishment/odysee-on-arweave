@@ -64,29 +64,26 @@ are left out: source maps (kept with `--include-source-maps`),
 `--exclude <regex>` leaves out more.
 
 ```sh
-# Signs everything and prints item sizes and a price quote. Uploads nothing.
+# Signs everything and prints item sizes. Uploads nothing.
 node build/arweave-manifest.mjs --dry-run
 
-# Uploads. Permanent, and paid for by the wallet beyond the bundler's free tier.
+# Uploads. Permanent.
 node build/arweave-manifest.mjs --wallet <jwk file> --confirm-upload
 ```
 
 There is no default wallet: an upload without `--wallet` is refused, and
 nothing is uploaded without `--confirm-upload`. A dry run without `--wallet`
-signs with a throwaway key. Item IDs differ on every signing.
+signs with a throwaway key. The wallet signs the items and pays nothing. Item
+IDs differ on every signing, and a run that fails part-way is not resumed:
+the next run signs and uploads everything again under new IDs.
 
-`--bundler turbo` (the default) posts to `https://upload.ardrive.io/v1/tx`.
-Turbo charges its own credits, not AR: the wallet needs a Turbo balance. The
-upload is refused before the first write unless that balance covers every
-item, and the largest items go first. A run that fails part-way is not
-resumed: the next run signs again, under new IDs, and pays again.
-
-`--bundler <node origin>` posts to that HyperBEAM node's `~bundler@1.0/tx`,
-which has no price endpoint and bundles at the node operator's expense. The
-node serves the items at `<node>/<ManifestID>/` at once, and 30 seconds later
-sends them to Arweave in a transaction signed and paid for by its own key.
-Against a throwaway node whose key holds nothing, this rehearses the exact
-Arweave form of the bundle for free: Arweave rejects the transaction.
+The bundler is a HyperBEAM node: each item is posted to its
+`~bundler@1.0/tx`, largest first. The default is `https://up.arweave.net`;
+`--bundler <node origin>` names another. The node serves the items at
+`<node>/<ManifestID>/` at once, and 30 seconds later sends them to Arweave in
+a transaction signed and paid for by its own key. Against a throwaway node
+whose key holds nothing, this rehearses the exact Arweave form of the bundle:
+Arweave rejects the transaction.
 
 Open the result at `<node>/<ManifestID>/` on a node that serves Arweave data.
 Through a gateway (`https://arweave.net/<ManifestID>/`) the bundle needs the
