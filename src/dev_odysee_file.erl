@@ -5,6 +5,7 @@
 %%% returns the generic public totals without user authentication.
 -module(dev_odysee_file).
 -implements(<<"odysee-file@1.0">>).
+-device_libraries([lib_odysee_client, lib_odysee_util]).
 
 -export([info/1, 'view-count'/3, view_count/3]).
 
@@ -20,7 +21,7 @@ view_count(_Base, Req, Opts) ->
         [] ->
             error_response(400, <<"At least one claim ID is required.">>);
         _ ->
-            case hb_odysee_views:counts(ClaimIDs, Req, Opts) of
+            case dev_odysee_file_views:counts(ClaimIDs, Req, Opts) of
                 {ok, CountsByID} ->
                     Counts = [maps:get(ID, CountsByID, empty_count(ID)) || ID <- normalize_ids(ClaimIDs)],
                     json_response(#{

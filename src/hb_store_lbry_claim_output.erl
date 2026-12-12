@@ -163,7 +163,7 @@ parse_nout(NoutBin) ->
     end.
 
 valid_txid(TxID) ->
-    hb_odysee_util:valid_hex(TxID, 32).
+    lib_odysee_util:valid_hex(TxID, 32).
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").

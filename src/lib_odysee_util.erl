@@ -1,7 +1,7 @@
 %%% @doc Shared helpers for the Odysee source stores and bridge: fixed-length
 %%% hex validation and raw-transaction hex extraction from a `transaction_show'
 %%% result.
--module(hb_odysee_util).
+-module(lib_odysee_util).
 -export([valid_hex/2, raw_tx_hex/1, local_cache_opts/2, cache_linked/3]).
 
 %% @doc `Bin' is a binary of `2*ByteLen' hex characters decoding to exactly

@@ -175,7 +175,7 @@ read_live(<<"odysee/claim/", Encoded/binary>>, StoreOpts, NodeOpts) ->
     maybe
         {ok, URI} ?= decode_uri_component(Encoded),
         {ok, Claim} ?=
-            hb_odysee_client:resolve(URI, store_node_opts(StoreOpts, NodeOpts)),
+            lib_odysee_client:resolve(URI, store_node_opts(StoreOpts, NodeOpts)),
         claim_evidence(Claim, undefined, StoreOpts, NodeOpts)
     end;
 read_live(<<"odysee/claim-id/", Encoded/binary>>, StoreOpts, NodeOpts) ->
@@ -184,7 +184,7 @@ read_live(<<"odysee/claim-id/", Encoded/binary>>, StoreOpts, NodeOpts) ->
         ClaimID = normalize_hex(Decoded),
         ok ?= require_hex_size(ClaimID, 40, invalid_claim_id),
         {ok, Claim} ?=
-            hb_odysee_client:claim_search(
+            lib_odysee_client:claim_search(
                 ClaimID,
                 store_node_opts(StoreOpts, NodeOpts)
             ),
@@ -203,7 +203,7 @@ read_live(<<"odysee/stream/", Encoded/binary>>, StoreOpts, NodeOpts) ->
     maybe
         {ok, URI} ?= decode_uri_component(Encoded),
         {ok, Claim} ?=
-            hb_odysee_client:resolve(URI, store_node_opts(StoreOpts, NodeOpts)),
+            lib_odysee_client:resolve(URI, store_node_opts(StoreOpts, NodeOpts)),
         {ok, TxID} ?= claim_txid(Claim),
         {ok, Nout} ?= claim_nout(Claim),
         {ok, Msg} ?= outpoint_evidence(<<"stream">>, TxID, Nout, StoreOpts, NodeOpts),
@@ -286,7 +286,7 @@ claim_meta_read(Encoded, StoreOpts, NodeOpts) ->
         ClaimID = normalize_hex(Decoded),
         ok ?= require_hex_size(ClaimID, 40, invalid_claim_id),
         {ok, Claim} ?=
-            hb_odysee_client:claim_search(
+            lib_odysee_client:claim_search(
                 ClaimID,
                 store_node_opts(StoreOpts, NodeOpts)
             ),
@@ -312,7 +312,7 @@ channel_read(Decoded, StoreOpts, NodeOpts) ->
         true ->
             maybe
                 {ok, Claim} ?=
-                    hb_odysee_client:claim_search(
+                    lib_odysee_client:claim_search(
                         ChannelID,
                         store_node_opts(StoreOpts, NodeOpts)
                     ),
@@ -321,7 +321,7 @@ channel_read(Decoded, StoreOpts, NodeOpts) ->
         false ->
             maybe
                 {ok, Claim} ?=
-                    hb_odysee_client:resolve(
+                    lib_odysee_client:resolve(
                         restore_uri_scheme(Decoded),
                         store_node_opts(StoreOpts, NodeOpts)
                     ),
@@ -397,7 +397,7 @@ attach_attestation(StreamMsg, StoreOpts, NodeOpts) ->
             maybe
                 ChannelID = maps:get(<<"signing-channel-id">>, Envelope),
                 {ok, ChannelClaim} ?=
-                    hb_odysee_client:claim_search(
+                    lib_odysee_client:claim_search(
                         ChannelID,
                         store_node_opts(StoreOpts, NodeOpts)
                     ),
@@ -884,7 +884,7 @@ source_claims_read_query(Query, StoreOpts, NodeOpts) ->
     ))#{<<"no_totals">> => true},
     maybe
         {ok, Search} ?=
-            hb_odysee_client:call(
+            lib_odysee_client:call(
                 <<"claim_search">>,
                 SearchReq,
                 store_node_opts(StoreOpts, NodeOpts)
@@ -934,7 +934,7 @@ list_channel_search(Encoded, Req, StoreOpts, NodeOpts, Project) ->
         ),
         OrderBy = hb_maps:get(<<"order-by">>, Req, [<<"release_time">>], NodeOpts),
         {ok, Search} ?=
-            hb_odysee_client:call(
+            lib_odysee_client:call(
                 <<"claim_search">>,
                 #{
                     <<"channel_ids">> => [normalize_hex(ChannelID)],
@@ -1273,7 +1273,7 @@ outpoint_evidence_propagates_transport_errors_test() ->
     TxID = binary:copy(<<"a">>, 64),
     Result = outpoint_evidence(<<"stream">>, TxID, 0, Unreachable, #{}),
     %% The property under test: it must not silently succeed with weaker
-    %% evidence. `hb_odysee_client' reports transport and 5xx as
+    %% evidence. `lib_odysee_client' reports transport and 5xx as
     %% `{failure, _}' and 4xx as `{error, _}'; either is acceptable here.
     ?assertNotMatch({ok, _}, Result),
     ?assert(element(1, Result) =:= failure orelse element(1, Result) =:= error).

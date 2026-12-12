@@ -3,7 +3,7 @@
 %%% The reusable analytics device owns counters and baseline storage. This
 %%% module only maps legacy claim IDs to the historical Odysee source, imports
 %%% a missing baseline with the node signer, and returns generic aggregates.
--module(hb_odysee_views).
+-module(dev_odysee_file_views).
 
 -export([counts/3]).
 
@@ -64,7 +64,7 @@ normalize_id(_) ->
     <<>>.
 
 legacy_claim_id(ID) ->
-    hb_odysee_util:valid_hex(ID, 20).
+    lib_odysee_util:valid_hex(ID, 20).
 
 baseline_missing(ID, Counts) ->
     case maps:get(ID, Counts, undefined) of
@@ -75,7 +75,7 @@ baseline_missing(ID, Counts) ->
 ensure_legacy_baselines(_Key, [], _Opts) ->
     ok;
 ensure_legacy_baselines(Key, ClaimIDs, Opts) ->
-    case hb_odysee_client:view_counts(ClaimIDs, Opts) of
+    case lib_odysee_client:view_counts(ClaimIDs, Opts) of
         {ok, Values} when length(Values) =:= length(ClaimIDs) ->
             import_baselines(Key, lists:zip(ClaimIDs, Values), Opts);
         {ok, Other} ->
@@ -98,7 +98,8 @@ import_baselines(Key, [{SubjectID, Value0} | Rest], Opts) ->
     },
     case signed_node_request(Fields, Opts) of
         {ok, Signed} ->
-            case dev_analytics:baseline(#{}, Signed, Opts) of
+            {ok, Analytics} = hb_device_load:reference(<<"analytics@1.0">>, Opts),
+            case Analytics:baseline(#{}, Signed, Opts) of
                 {ok, Response} ->
                     case response_status(Response, Opts) of
                         Status when Status >= 200, Status < 300 -> import_baselines(Key, Rest, Opts);
@@ -129,7 +130,8 @@ analytics_counts(Key, ClaimIDs, Req, Opts) ->
         maps:with([<<"origin">>], Req),
         #{ <<"key">> => Key, <<"subject-ids">> => ClaimIDs }
     ),
-    case dev_analytics:counts(#{}, AnalyticsReq, Opts) of
+    {ok, Analytics} = hb_device_load:reference(<<"analytics@1.0">>, Opts),
+    case Analytics:counts(#{}, AnalyticsReq, Opts) of
         {ok, Response} ->
             case response_status(Response, Opts) of
                 Status when Status >= 200, Status < 300 ->

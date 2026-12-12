@@ -5,7 +5,7 @@
 %%% return `{error, Reason}'; transport faults and 5xx responses return
 %%% `{failure, Reason}' so callers can distinguish "not found" from
 %%% "proxy unavailable".
--module(hb_odysee_client).
+-module(lib_odysee_client).
 -export([call/3, claim/2, claim_search/2, resolve/2, transaction_show/2, view_counts/2]).
 
 -define(DEFAULT_PROXY_NODE, <<"https://api.na-backend.odysee.com">>).
@@ -300,7 +300,7 @@ claim_separator_to_hash(Part) ->
     end.
 
 valid_claim_id(ClaimID) ->
-    hb_odysee_util:valid_hex(ClaimID, 20).
+    lib_odysee_util:valid_hex(ClaimID, 20).
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").

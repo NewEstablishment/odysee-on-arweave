@@ -38,14 +38,14 @@ under `_build/default/lib/hb/src`, shown as `hb/...`.
 | 11 | `canonical_read_path/1` recognises **bare** LBRY identifiers and rewrites them: 96-hex → `odysee/blob/`, 64-hex → `odysee/transaction/`, 40-hex → `odysee/claim-id/`, `<64hex>:<n>` → outpoint. This is why `?read=<txid>` works without a prefix. | `:850`, `:875` |
 | 12 | Fixtures seam (offline tests) checked before any network call. A fixture hit **skips warming**. | `:662`, `:673` |
 | 13 | `read_live/4` dispatches media first. `odysee/media/stream-id/X` rewrites to `odysee/stream-id/X` and **re-enters `read/3` recursively**, so the stream evidence is fetched and verified through the normal pipeline before any bytes are touched. | `:99`, `:373` |
-| 14 | Two dispatch families. **SDK-located** (`odysee/claim/<uri>`, `odysee/claim-id/`, `odysee/channel/`) use `hb_odysee_client` purely as a *locator*. **Direct delegation** (`odysee/transaction/`, `odysee/stream-id/`, outpoints) calls the source store module directly. | `:110-196` |
+| 14 | Two dispatch families. **SDK-located** (`odysee/claim/<uri>`, `odysee/claim-id/`, `odysee/channel/`) use `lib_odysee_client` purely as a *locator*. **Direct delegation** (`odysee/transaction/`, `odysee/stream-id/`, outpoints) calls the source store module directly. | `:110-196` |
 | 15 | `outpoint_evidence/5` tries kind `stream`, and on failure retries as `claim`. This is what makes sourceless livestream claims resolve instead of 400. | `:259` |
 
 ## Layer 3: raw bytes become proof
 
 | # | What happens | Where |
 |---|---|---|
-| 16 | The transaction store fetches hex from the SDK proxy, decodes, and builds the message. | `src/hb_store_lbry_transaction.erl:23`, `src/hb_odysee_client.erl:46` |
+| 16 | The transaction store fetches hex from the SDK proxy, decodes, and builds the message. | `src/hb_store_lbry_transaction.erl:23`, `src/lib_odysee_client.erl:46` |
 | 17 | `transaction_message/1` parses the raw bytes, attaches `raw` as base64url, and commits over **exactly `["raw","txid"]`** with alg `sha-256d`. The parsed fields are convenience, deliberately outside the commitment. | `src/dev_lbry_commitment.erl:175` |
 | 18 | The commitment carries **no committer and no wallet signature**. Its "signature" is the native LBRY identifier itself. The data vouches for itself; no node is trusted. | `dev_lbry_commitment.erl` |
 | 19 | Consequence: `hb_message:verify` with default selection checks **nothing** on these messages. `commitment-ids => all` is mandatory. | see §Gotchas |

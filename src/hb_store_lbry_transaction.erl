@@ -51,12 +51,12 @@ fetch_transaction(StoreOpts, TxID, NodeOpts, Attempts) ->
 do_fetch_transaction(StoreOpts, TxID, NodeOpts) ->
     maybe
         {ok, TxResult} ?=
-            hb_odysee_client:transaction_show(TxID, proxy_opts(StoreOpts, NodeOpts)),
-        {ok, Hex} ?= hb_odysee_util:raw_tx_hex(TxResult),
+            lib_odysee_client:transaction_show(TxID, proxy_opts(StoreOpts, NodeOpts)),
+        {ok, Hex} ?= lib_odysee_util:raw_tx_hex(TxResult),
         {ok, Raw} ?= decode_tx_hex(Hex),
         {ok, Msg} ?= dev_lbry_commitment:transaction_message(Raw),
         ok ?= matching_txid(TxID, Msg),
-        hb_odysee_util:cache_linked(StoreOpts, Msg, [TxID]),
+        lib_odysee_util:cache_linked(StoreOpts, Msg, [TxID]),
         {ok, Msg}
     end.
 
@@ -90,7 +90,7 @@ matching_txid(TxID, #{ <<"txid">> := ActualTxID }) ->
     {error, {txid_mismatch, TxID, ActualTxID}}.
 
 valid_txid(TxID) ->
-    hb_odysee_util:valid_hex(TxID, 32).
+    lib_odysee_util:valid_hex(TxID, 32).
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").

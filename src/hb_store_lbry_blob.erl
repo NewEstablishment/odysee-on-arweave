@@ -70,7 +70,7 @@ read_live(StoreOpts, NormalizedHash, NodeOpts) ->
           case dev_lbry_stream_descriptor:verify_blob_hash(NormalizedHash, Body) of
               ok ->
                   Msg = dev_lbry_commitment:blob_message(NormalizedHash, Body),
-                  hb_odysee_util:cache_linked(
+                  lib_odysee_util:cache_linked(
                       StoreOpts,
                       Msg,
                       [NormalizedHash]
@@ -93,7 +93,7 @@ read_live(StoreOpts, NormalizedHash, NodeOpts) ->
 
 verify_cached_blob(StoreOpts, Hash, Msg, NodeOpts) ->
     try
-        CacheOpts = hb_odysee_util:local_cache_opts(StoreOpts, NodeOpts),
+        CacheOpts = lib_odysee_util:local_cache_opts(StoreOpts, NodeOpts),
         Loaded = hb_cache:ensure_all_loaded(Msg, CacheOpts),
         case blob_bytes(Loaded, CacheOpts) of
             Bytes when is_binary(Bytes) ->
@@ -190,7 +190,7 @@ normalize_hash_key(<<"lbry/blob/", Hash/binary>>) ->
 normalize_hash_key(<<"odysee/blob/", Hash/binary>>) ->
     normalize_hash_key(Hash);
 normalize_hash_key(Hash) when is_binary(Hash) ->
-    case hb_odysee_util:valid_hex(Hash, 48) of
+    case lib_odysee_util:valid_hex(Hash, 48) of
         true -> {ok, hb_util:to_lower(Hash)};
         false -> error
     end;

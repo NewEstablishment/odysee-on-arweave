@@ -110,7 +110,7 @@ normalize_key(Key0) ->
         {ok, Hash} ->
             {ok, Hash, strict};
         error ->
-            case hb_odysee_util:valid_hex(Key, 48) of
+            case lib_odysee_util:valid_hex(Key, 48) of
                 true -> {ok, hb_util:to_lower(Key), fallback};
                 false -> error
             end
@@ -130,7 +130,7 @@ descriptor_path_hash(_Key) ->
     error.
 
 explicit_hash(Hash) ->
-    case hb_odysee_util:valid_hex(Hash, 48) of
+    case lib_odysee_util:valid_hex(Hash, 48) of
         true -> {ok, hb_util:to_lower(Hash)};
         false -> error
     end.
