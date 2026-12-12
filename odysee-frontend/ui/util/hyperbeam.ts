@@ -5251,8 +5251,17 @@ function parseAoTypesValue(value: any): Record<string, string> {
   return types;
 }
 
+// A float is a decimal rounded to three places, with its exact IEEE 754
+// bytes as a parameter: `1797101068.432;binary64="QdrHZYMboA4"`.
+function decodeAoFloat(value: any): number {
+  const [decimal, exact] = String(value).split(';binary64=');
+  const bytes = exact ? base64UrlToBytes(exact.replace(/"/g, '')) : null;
+  return bytes?.length === 8 ? new DataView(bytes.buffer, bytes.byteOffset, 8).getFloat64(0) : Number(decimal);
+}
+
 function decodeAoTypedValue(type: string | undefined, value: any): any {
-  if (type === 'integer' || type === 'float') return Number(value);
+  if (type === 'integer') return Number(value);
+  if (type === 'float') return decodeAoFloat(value);
   if (type !== 'atom') return value;
   if (value === 'true') return true;
   if (value === 'false') return false;
