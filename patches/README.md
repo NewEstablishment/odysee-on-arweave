@@ -9,6 +9,15 @@ An explicitly accepted generic upstream feature may be larger when it preserves
 backward compatibility and includes its complete dependency and test surface.
 Sections state when a staged patch is not yet activated by this application.
 
+On HyperBEAM v0.11.1 the build applies four of these, each rebased:
+`hb-http-single-range`, `dev-cache-forward-range`, `secret-default-persist`
+and `reference-message-operations` (now against the core
+`src/preloaded/name/dev_reference.erl`). The other four files
+(`hyperbeam-is-id-lbry-claim-ids`, `dev-query-match-error-tuple`,
+`hyperbeam-hb-beamr-otp29`, `blacklist-content-restrictions`) are not rebased
+to v0.11.1 and are not applied; their sections below describe the pre-v0.11.1
+dependency.
+
 ## 1. `hyperbeam-is-id-lbry-claim-ids.patch`
 
 Extend `?IS_ID` to accept 40-character (20-byte hex) LBRY claim IDs, so

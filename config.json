@@ -1,6 +1,7 @@
 {
   "port": 18801,
   "store-all-signed": true,
+  "auth-hook-commit-key": "commit-stage",
   "rate-limit-requests": 10000,
   "rate-limit-period": 60,
   "rate-limit-max": 10000,
@@ -100,7 +101,7 @@
     {
       "store-module": "hb_store_fs",
       "name": "ui-store",
-      "ao-types": "store-module=\"atom\"",
+      "ao-types": "atom=(\"store-module\")",
       "access": [
         "read"
       ]
@@ -108,51 +109,58 @@
     {
       "store-module": "hb_store_lmdb",
       "name": "cache-odysee-demo",
-      "ao-types": "store-module=\"atom\", capacity=\"integer\"",
+      "ao-types": "atom=(\"store-module\")",
       "capacity": 34359738368
     },
     {
       "store-module": "hb_store_lmdb",
       "name": "cache-http",
-      "ao-types": "store-module=\"atom\", capacity=\"integer\"",
+      "ao-types": "atom=(\"store-module\")",
       "capacity": 1073741824
     },
     {
       "store-module": "hb_store_odysee",
       "name": "cache-odysee",
-      "ao-types": "store-module=\"atom\""
+      "ao-types": "atom=(\"store-module\")"
     },
     {
       "store-module": "hb_store_lbry_claim_output",
       "name": "cache-lbry-claim-output",
-      "ao-types": "store-module=\"atom\""
+      "ao-types": "atom=(\"store-module\")"
     },
     {
       "store-module": "hb_store_lbry_transaction",
       "name": "cache-lbry-transaction",
-      "ao-types": "store-module=\"atom\""
+      "ao-types": "atom=(\"store-module\")"
     },
     {
       "store-module": "hb_store_lbry_stream_descriptor",
       "name": "cache-lbry-stream-descriptor",
-      "ao-types": "store-module=\"atom\""
+      "ao-types": "atom=(\"store-module\")"
     },
     {
       "store-module": "hb_store_lbry_blob",
       "name": "cache-lbry-blob",
-      "ao-types": "store-module=\"atom\""
+      "ao-types": "atom=(\"store-module\")"
     }
   ],
   "match-index": [
     {
       "store-module": "hb_store_lmdb",
       "name": "cache-odysee-demo",
-      "ao-types": "store-module=\"atom\", capacity=\"integer\"",
+      "ao-types": "atom=(\"store-module\")",
       "capacity": 34359738368
     }
   ],
   "on": {
     "cache-write": [
+      {
+        "device": "match@1.0",
+        "path": "index",
+        "match-paths": {
+          "field-target": "recipient~query@1.0"
+        }
+      },
       {
         "device": "search@1.0",
         "path": "write"
