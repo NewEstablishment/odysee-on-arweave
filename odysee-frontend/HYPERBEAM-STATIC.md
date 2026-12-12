@@ -73,9 +73,10 @@ BrowserRouter`). See "Routing decision" below.
 - **`ui/util/hyperbeam.ts` — `hyperbeamBaseUrl()` same-origin default.**
   When served from a manifest the node serving the app is the node to talk
   to, so the HyperBEAM base URL defaults to `window.location.origin`.
-  Precedence: explicit `HYPERBEAM_BASE_URL` config → same-origin (manifest
-  serving) → `ODYSEE_HYPERBEAM_NODE_API`. The `odysee-hyperbeam-mode`
-  localStorage switch continues to work unchanged.
+  Precedence: the `hyperbeam-node` meta in `index.html` (see `DEPLOY.md`) →
+  same-origin (manifest serving) → `HYPERBEAM_BASE_URL` →
+  `ODYSEE_HYPERBEAM_NODE_API`. The `odysee-hyperbeam-mode` localStorage
+  switch continues to work unchanged.
 
 - **`web/src/push-notifications/push-supported.ts` — push disabled under
   manifest serving.** There is no origin-root `/sw.js` to register on a
@@ -95,8 +96,7 @@ BrowserRouter`). See "Routing decision" below.
   copied into `index-web.html` (the Koa/SSR template) are rewritten from the
   relative `./assets/…` form back to the absolute `/public/assets/…` form the
   Koa server serves, so the enhanced deployment is unaffected by the relative
-  base. The legacy-browser fallback loader in both HTML files computes the
-  manifest prefix itself (it runs before the `<base>` bootstrap).
+  base. A static-manifest build emits no legacy-browser fallback bundle.
 
 ## Routing decision and tradeoff
 

@@ -30,6 +30,7 @@
     "build:manifest": "pnpm run materialize:local-content && cross-env NODE_ENV=production CUSTOM_HOMEPAGE=true HOMEPAGE_LOCAL_CONTENT=true HYPERBEAM_STATIC_MANIFEST=true vp build && node build/check-static-manifest.mjs",
     "build:usagi-local": "cross-env USE_LOCAL_USAGI=true vp build",
     "publish:manifest": "pnpm run build:manifest && node build/static-manifest.mjs",
+    "publish:arweave": "pnpm run build:manifest && node build/arweave-manifest.mjs",
     "preview": "vp preview",
     "check": "cross-env NODE_OPTIONS=--experimental-strip-types vp check",
     "check:fix": "cross-env NODE_OPTIONS=--experimental-strip-types vp check --fix",
@@ -74,7 +75,7 @@
     "test:native-cookie-preferences": "node --experimental-strip-types tests/scripts/native-cookie-preferences-smoke.mjs",
     "test:native-subscriptions": "node --experimental-strip-types tests/scripts/native-subscriptions.mjs",
     "test:native-cookie-subscriptions": "node --experimental-strip-types tests/scripts/native-cookie-subscriptions-smoke.mjs",
-    "test:static-manifest": "node --experimental-strip-types tests/scripts/hyperbeam-node-routing.mjs && node --experimental-strip-types tests/scripts/hyperbeam-legacy-boundary.mjs && node --test build/static-manifest.test.mjs",
+    "test:static-manifest": "node --experimental-strip-types tests/scripts/hyperbeam-node-routing.mjs && node --experimental-strip-types tests/scripts/hyperbeam-legacy-boundary.mjs && node --test build/static-manifest.test.mjs build/arweave-manifest.test.mjs",
     "test:native-notifications": "node --experimental-strip-types --test tests/scripts/native-notifications.mjs",
     "test:native-cookie-notifications": "node tests/scripts/native-cookie-notifications-smoke.mjs"
   },

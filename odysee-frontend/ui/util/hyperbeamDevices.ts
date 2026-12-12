@@ -1,7 +1,7 @@
 import { HYPERBEAM_BASE_URL, ODYSEE_HYPERBEAM_NODE_API } from 'config';
 import { isHyperbeamDeviceEnabled } from 'util/hyperbeamRouting';
 import { isServedFromManifest } from 'util/manifest-prefix';
-import { resolveHyperbeamNodeBase } from 'util/hyperbeamNode';
+import { hyperbeamNodeOverride, resolveHyperbeamNodeBase } from 'util/hyperbeamNode';
 
 export const HYPERBEAM_DEVICE = {
   account: '~odysee-account@1.0',
@@ -23,6 +23,7 @@ export const HYPERBEAM_DEVICE = {
 
 export function hyperbeamNodeBase() {
   return resolveHyperbeamNodeBase({
+    override: hyperbeamNodeOverride(),
     manifestOrigin: typeof window !== 'undefined' && isServedFromManifest() ? window.location.origin : '',
     baseUrl: HYPERBEAM_BASE_URL,
     nodeApi: ODYSEE_HYPERBEAM_NODE_API,

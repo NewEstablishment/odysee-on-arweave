@@ -14,7 +14,8 @@
  */
 import * as Sentry from '@sentry/react';
 import { LocalStorage } from 'util/storage';
-const SENTRY_DSN = 'https://1f3c88e2e4b341328a638e138a60fb73@sentry.odysee.tv/2';
+const SENTRY_DSN =
+  process.env.HYPERBEAM_STATIC_MANIFEST === 'true' ? '' : 'https://1f3c88e2e4b341328a638e138a60fb73@sentry.odysee.tv/2';
 const TEST_DSN = LocalStorage.getItem('sentry_test_dsn') || '';
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 const FORCE_INSTALL = LocalStorage.getItem('sentry_install') === 'true';
@@ -37,7 +38,7 @@ export const sentryWrapper: SentryWrapper = {
     // Call init() as early as possible in the app.
     // Note that we currently catch React errors in 'component/errorBoundary' and
     // manually relay it to Sentry. Those will not bubble up to this error reporter.
-    if (IS_PRODUCTION || FORCE_INSTALL) {
+    if ((IS_PRODUCTION || FORCE_INSTALL) && (TEST_DSN || SENTRY_DSN)) {
       // https://docs.sentry.io/platforms/javascript/configuration/options/
       Sentry.init({
         dsn: TEST_DSN || SENTRY_DSN,

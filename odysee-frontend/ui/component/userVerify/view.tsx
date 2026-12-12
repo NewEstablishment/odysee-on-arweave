@@ -83,12 +83,14 @@ const UserVerify = React.memo(function UserVerify({ onSkip }: Props) {
            actions={
              <Fragment>
                {errorMessage && <p className="error__text">{errorMessage}</p>}
-               <CardVerify
-                 label={__('Verify Card')}
-                 disabled={isPending}
-                 token={onToken}
-                 stripeKey={Lbryio.getStripeToken()}
-               />
+               {Lbryio.getStripeToken() && (
+                 <CardVerify
+                   label={__('Verify Card')}
+                   disabled={isPending}
+                   token={onToken}
+                   stripeKey={Lbryio.getStripeToken()}
+                 />
+               )}
                <p className="help">{__('A $1 authorization may temporarily appear with your provider.')}</p>
              </Fragment>
            }
