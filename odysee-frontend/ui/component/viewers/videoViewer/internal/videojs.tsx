@@ -711,7 +711,7 @@ function VideoJsInner(props: Props) {
       if (destroyed) return;
       const p2pIceServers = getP2PIceServers();
       // Remember play state so we can restore after HLS reattaches
-      const wasPlaying = !media.paused;
+      const wasPlaying = !media.paused || videoReadFailed;
       const hls = new HlsConstructor({
         ...(digest && { loader: verifiedHlsLoader(HlsConstructor, src, digest, fail) }),
         backBufferLength: 30,
