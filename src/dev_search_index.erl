@@ -1164,6 +1164,32 @@ publication_order_test() ->
     ok = hb_store:write(Tail, Extra, #{}),
     ?assertMatch({error, #{<<"status">> := 422}}, request(Q, Opts)).
 
+%% @doc A long run of equal dates already has the required ID order.
+%% Reversing that run would spend one visibility check per candidate.
+oldest_budget_test_() ->
+    {timeout, 60, fun oldest_budget/0}.
+
+oldest_budget() ->
+    Store = test_lmdb(),
+    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    ID = fun(I) -> hb_util:bin(100000 + I) end,
+    Source = fun(Start, Count) -> [
+        {case I < 7 of true -> -15; false -> -5 end,
+            ID(I), #{<<"wleaf">> => 1}, {-1, 0, <<0,"leaf",0>>}}
+    ||
+        I <- lists:seq(Start, Start + Count - 1)
+    ] end,
+    dev_search_index_build:build(Store, Dir, 17000, Source, 2, Fields),
+    Tail = test_lmdb(),
+    Opts = Fields#{<<"search-index-store">> => Tail, <<"search-index-segments">> => [Store],
+        <<"search-index-withdrawals">> => true, <<"search-index-max-calls">> => 200},
+    Q = #{<<"q">> => <<"le">>, <<"mode">> => <<"prefix">>,
+        <<"sort">> => <<"oldest">>, <<"limit">> => 100},
+    Expected = [ID(I) || I <- lists:seq(7, 16999) ++ lists:seq(0, 6)],
+    ?assertEqual(Expected, pages(Q, Opts)).
+
 %% @doc A phrase scan needs one position read per group, and no
 %% locator read at all for a lane with no actual phrase matches.
 phrase_group_test() ->
