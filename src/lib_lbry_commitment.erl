@@ -22,7 +22,7 @@
 -export([with_attestation_commitment/2]).
 -export([claim_output_verification/3, channel_output_verification/3]).
 -export([stream_output_verification/3, attestation_verification/3]).
--export([committed_subset/3]).
+-export([committed_subset/3, normalized_ancestry/2]).
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 -endif.
