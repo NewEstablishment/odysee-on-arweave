@@ -79,7 +79,13 @@ strings(<<"[", _/binary>> = B) when byte_size(B) =< 65536 ->
     catch error:_ -> [B] end;
 strings(B) when is_binary(B), B =/= <<>>, byte_size(B) =< 65536 -> [B];
 strings(M) when is_map(M), map_size(M) =< 1024 ->
-    strings([maps:get(integer_to_binary(I), M, undefined) || I <- lists:seq(1, map_size(M))]);
+    Positions = [
+        {I, V}
+    ||
+        {K, V} <- maps:to_list(M), is_binary(K), byte_size(K) =< 15,
+        {ok, I} <- [hb_util:safe_int(K)], I > 0, hb_util:bin(I) =:= K
+    ],
+    strings([V || {_, V} <- lists:sort(Positions)]);
 strings(L) when is_list(L) ->
     [B || B <- lists:sublist(L, 1024), is_binary(B), byte_size(B) =< 65536];
 strings(_) -> [].

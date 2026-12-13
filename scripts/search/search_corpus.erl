@@ -86,14 +86,19 @@ output(F) -> filename:join(path("vectors"), filename:basename(F) ++ ".etf").
 
 %% @doc Map importer field names at the importer boundary.
 message(D) ->
-    maps:from_list(
-        [
-            {name(K), V}
-        ||
-            {K, V} <- maps:to_list(D),
-            V =/= null,
-            K =/= <<"id">>
-        ]
+    maps:fold(
+        fun
+            (_, null, M) -> M;
+            (<<"id">>, _, M) -> M;
+            (K, V, M) ->
+                Field = name(K),
+                case M of
+                    #{Field := V} -> M;
+                    #{Field := _} -> error({'conflicting-field', Field});
+                    _ -> M#{Field => V}
+                end
+        end,
+        #{}, D
     ).
 
 name(<<"channel_claim_id">>) -> <<"channel">>;
@@ -105,3 +110,17 @@ raw(F) -> search_legacy:page(F).
 %% @doc Keep impacts, numbers and the complete sequence in the population.
 pack({Time, ID, Pairs, Details}) ->
     {Time, ID, {<< <<(byte_size(K)):16, I, K/binary>> || {K, I} <- Pairs >>, Details}}.
+
+-ifdef(TEST).
+-include_lib("eunit/include/eunit.hrl").
+
+%% @doc Crossing the small-map boundary cannot change which alias wins.
+alias_test() ->
+    Aliases = #{<<"release-time">> => 10, <<"release_time">> => 20},
+    Extra = maps:from_list([{hb_util:bin(I), I} || I <- lists:seq(1, 40)]),
+    ?assertError({'conflicting-field', <<"release-time">>}, message(Aliases)),
+    ?assertError({'conflicting-field', <<"release-time">>}, message(maps:merge(Aliases, Extra))),
+    ?assertEqual(#{<<"type">> => <<"post">>},
+        message(#{<<"type">> => <<"post">>, <<"claim_type">> => <<"post">>})).
+
+-endif.

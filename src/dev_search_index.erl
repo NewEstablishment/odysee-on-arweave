@@ -1346,4 +1346,32 @@ namespace_test() ->
     ?assertEqual([<<"a">>], search(#{<<"q">> => <<"leaf">>}, #{<<"search-index-segments">> => [S]})),
     ?assertEqual({ok, [<<"state">>]}, hb_store:list(S, <<"s1">>, #{})).
 
+%% @doc The vocabulary cap limits new words, not the frequencies of
+%% retained words. A late repetition still increases the impact.
+frequency_limit_test() ->
+    Label = [<<" token", (hb_util:bin(I))/binary>> || I <- lists:seq(1, 999)],
+    Text = iolist_to_binary([<<"pearl">>, Label, <<" excess pearl pearl pearl">>]),
+    {Terms, _} = dev_search_index_text:project(#{<<"title">> => Text},
+        #{<<"search-index-fields">> => [<<"title">>]}),
+    ?assertEqual(1001, map_size(Terms)),
+    ?assertNot(maps:is_key(<<"wexcess">>, Terms)),
+    ?assertEqual(1, maps:get(<<"wpearl">>, Terms)).
+
+%% @doc Missing or invalid duration must never satisfy a numeric range.
+missing_duration_test() ->
+    Opts = catalogue(),
+    Item = catalogue_item(),
+    write(maps:remove(<<"seconds">>, Item), Opts),
+    [write(Item#{<<"seconds">> := V}, Opts) || V <- [<<>>, <<"oops">>, -1]],
+    Zero = write(Item#{<<"seconds">> := <<"0">>}, Opts),
+    ?assertEqual([Zero], search(where(#{<<"max-duration">> => 0}), Opts)).
+
+%% @doc Numbered values can have gaps. Only numeric positions count.
+numbered_values_test() ->
+    Opts = catalogue(),
+    Values = #{<<"1">> => <<"red">>, <<"8">> => <<"blue">>, <<"x">> => <<"green">>},
+    ID = write((catalogue_item())#{<<"dyes">> := Values}, Opts),
+    ?assertEqual([ID], search(where(#{<<"colour">> => <<"blue">>}), Opts)),
+    ?assertEqual([], search(where(#{<<"colour">> => <<"green">>}), Opts)).
+
 -endif.
