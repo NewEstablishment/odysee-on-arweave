@@ -8,10 +8,8 @@ import Button from 'component/button';
 import Icon from 'component/common/icon';
 import React from 'react';
 import Tooltip from 'component/common/tooltip';
-import UploadManagerMenu from 'component/header/uploadManagerMenu';
 import { useAppSelector, useAppDispatch } from 'redux/hooks';
 import { selectUser, selectUserAuthenticated, selectUserIsNative } from 'redux/selectors/user';
-import { selectActivePipelineItems, selectCurrentUploads } from 'redux/selectors/publish';
 import { doBeginPublish as doBeginPublishAction } from 'redux/actions/publish';
 import { useLivestreamPublish } from 'contexts/livestreamPublish';
 type HeaderMenuButtonProps = {
@@ -43,17 +41,16 @@ export default function HeaderMenuButtons(props: HeaderMenuButtonProps) {
   const doBeginPublish = (type: PublishType) => dispatch(doBeginPublishAction(type));
   const livestreamEnabled = Boolean(!isNative && ENABLE_NO_SOURCE_CLAIMS && user && !user.odysee_live_disabled);
   const authRedirectParam = authRedirect ? `?redirect=${authRedirect}` : '';
-  const pipelineItems = useAppSelector(selectActivePipelineItems);
-  const currentUploads = useAppSelector(selectCurrentUploads);
-  const hasUploadActivity =
-    (pipelineItems as any[]).some((item: any) => item.stage !== 'error') ||
-    Object.keys(currentUploads || {}).length > 0;
   // Native uploads must be attributable to the signed-in profile, so the
   // upload entry point requires a session even though the node would accept
   // an anonymous write.
   return authenticated ? (
     <div className="header__buttons">
-      <UploadManagerMenu hasActivity={hasUploadActivity} onUploadClick={() => doBeginPublish(PUBLISH_TYPES.FILE)} />
+      <Tooltip title={__('Upload')}>
+        <Button className="header__navigationItem--icon" onClick={() => doBeginPublish(PUBLISH_TYPES.FILE)}>
+          <Icon size={18} icon={ICONS.PUBLISH} aria-hidden />
+        </Button>
+      </Tooltip>
       {livestreamEnabled && <HeaderLivestreamButton doBeginPublish={doBeginPublish} />}
       {!isNative && (
         <Tooltip title={__('Post an article')}>

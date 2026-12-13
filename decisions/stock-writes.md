@@ -18,9 +18,13 @@ supersedes the earlier local-bundler and HTTPSig experiments below.
   `Accept: application/ans104`. Forward the reply as above. Chaining
   `/tx~arweave@2.9&arweave-subject=base&method=POST` returned 400
   (no commitment). Existing HTTPSig records still verified after restart.
+* **HLS.** Forward the wallet-signed M3U8 and upload record as metadata.
+  A one-time key signs the initialization and media pieces. A generated
+  thumbnail uses a separate disposable key. All disposable signatures
+  stay on this node.
 * **Video.** Post signed bytes as `application/octet-stream` to
   `/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all`.
-  Gateway uses the multipart commit above with `no-cache,store` followed
+  Gateway uses the multipart commit for whole videos with `no-cache,store` followed
   by `/id&committers=all` in the same request. Both return the ID in
   `body`. Neither forwards or queues bytes, including one-time-key items.
 
@@ -31,7 +35,7 @@ Stock `dev_bundler.erl` meters bytes. The outer request in
 `dev_arweave.erl` is unsigned, so stock request metering establishes no
 per-wallet or shared allowance. The service decides that policy.
 
-## Request and response
+## Original subject commit experiment
 
 At signup, fetch `GET /~secret@1.0/generate?persist=client` with credentials.
 On a fresh origin the response includes a wallet address and two Secure,
@@ -325,7 +329,7 @@ a native record and rejected for lacking a wallet signature.
 ### Can Gateway sign a bundler item?
 
 Yes, with the **node-wide** `commitment-device` set to `ans104@1.0`.
-The app keeps the stock HTTPSig default. This was a probe on a disposable
+The original baseline used the stock HTTPSig default on a disposable
 node, with both Arweave routes and the outbound bundler pointed at a
 loopback 503 listener. The local bundler held all items.
 
@@ -435,13 +439,13 @@ wallet APIs. No public dispatch, settlement or real wallet was tested.
 
 ## Default stores on the merged candidate
 
-For the merge of `33829b4` with `d5e2db9`, leave `store`, `match-index`
-and `store-all-signed` unset. Both record and video items use the same
+The merge of `33829b4` with `d5e2db9` left `store`, `match-index`
+and `store-all-signed` unset. Both record and video items used the same
 credential-free `POST /~bundler@1.0/item` with `Content-Type: application/ans104`.
 Require the receipt's `id` to match the local signature hash. The bundler
 stores **and queues** the item, including a full video until the uploader
-splits it into pieces. Gateway Wallet keeps the explicit subject commit.
-It stores an HTTP signature and does not enqueue an item.
+splits it into pieces. The current [forwarding decision](#where-a-write-goes)
+supersedes that experiment.
 
 ### Why this works
 
@@ -468,9 +472,7 @@ private and attested stores. The upload worker still runs from the checkout.
 the node used a read-only Meilisearch proxy on 19559 and loopback 503 targets
 on 19558 for the outbound bundler and Arweave routes. The sink saw no calls.
 The plain manifest and `writes.localhost` served the same index. The kernel
-was clean at `acb90b1419a427543cd46a1f4c05dd45a20b6801`. The patch script
-checks the two range proposals and compares the secret and reference device
-sources to HEAD without changing them.
+was clean at `acb90b1419a427543cd46a1f4c05dd45a20b6801`.
 
 ### Chromium and restart
 

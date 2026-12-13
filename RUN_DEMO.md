@@ -31,17 +31,30 @@ The architectural points worth emphasizing are:
 
 ## Where a write goes
 
-The page sends signed metadata to `~arweave@2.9/tx`. A successful forward
-also stores and indexes it here. The receiving bundler pays for the L1
-transaction and sets its own allowance policy. Video stays local through
-`~ans104@1.0/deserialize` or Gateway's `~message@1.0/commit`.
+All wallets, including Gateway, forward ANS-104 metadata and HLS playlists
+through `~arweave@2.9/tx`. A 402 refuses the save without retry. The receiving
+bundler pays for L1 and sets its own allowance policy. Video bytes and
+disposable-key thumbnails stay on the serving node.
 
-**The stock default publishes metadata publicly.** Before running
-`scripts/candidate.sh start`, set `CANDIDATE_BUNDLER_URL` to the origin of
-[a separate held test node](docs/wallet-validation.md#how-to-repeat).
-Use the literal `default` only for intentional public forwarding. The launcher
-refuses an unset variable. Direct node launches use `config.json` and bypass
-this guard. Set `bundler-ans104` there for a private demo.
+For a local run start a separate held bundler, then the app. Stop both
+with their matching commands.
+
+```sh
+scripts/candidate-bundler.sh start . 19541
+CANDIDATE_BUNDLER_URL=http://127.0.0.1:19541 scripts/candidate.sh start . 19540
+scripts/candidate.sh stop . 19540
+scripts/candidate-bundler.sh stop . 19541
+```
+
+**The stock default publishes metadata publicly.** Set
+`CANDIDATE_BUNDLER_URL=default` only for intentional public forwarding.
+The launcher refuses an unset variable. Both launchers hold their local
+queues to prevent third-party submissions to `~bundler@1.0` from spending
+the node's AR during the demo. Forwarding remains enabled. Stock can still
+dispatch at the count or size limit or after about 46 days. Keep test
+keys unfunded and stop both nodes when finished. Direct node launches below
+bypass the launcher guard. Set `bundler-ans104` in their configuration
+for a private demo.
 
 ## Presentation preflight
 
@@ -50,13 +63,11 @@ Do this before the audience arrives. The checked-in demo configuration allows
 not exhaust the stock bucket. Avoid unnecessary refresh loops all the same.
 
 Package the runtime after a pull or device change. The preload includes the
-legacy source device and LBRY verifier. Use stock v0.11.1. Verify every entry reports
-`stock`. A Gateway session survives a node restart with the same stores
-and browser cookies.
+legacy source device and LBRY verifier. Use stock v0.11.1. A Gateway
+session survives a node restart with the same stores and browser cookies.
 
 ```sh
 rebar3 compile
-scripts/kernel-patches.sh status
 HB_PORT=18734 rebar3 device preload \
   --device-src src \
   --output-dir _build/device-local-store \
@@ -120,8 +131,8 @@ Play the selected video, seek forward and backward, and enter/exit fullscreen.
 Point out the displayed view total. If you want to demonstrate a new qualified
 view, play for 30 seconds and refresh. A repeat today leaves the total unchanged.
 
-Use full-object reads to demonstrate descriptor and blob integrity.
-Do not promise a `206` response or working seeks on stock v0.11.1.
+Inspect requests to the node during seeks. The browser worker fetches whole
+descriptors and encrypted blobs and verifies them before decryption.
 The view total adds the static snapshot to distinct daily viewers.
 
 ### 3. Show the cookie-native account and channel
@@ -205,8 +216,8 @@ thumbnails.odycdn.com
 ```
 
 Normal native navigation, publish, playback, settings, and social flows should
-show no product requests to those hosts. The manifest, reads, writes, queries,
-and ranges should target `127.0.0.1:18801`.
+show no product requests to those hosts. The manifest, reads, writes and
+queries should target `127.0.0.1:18801`.
 
 ## Validation before a demo build
 
@@ -251,7 +262,7 @@ HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:hyperbeam-upload-smoke
   recoverable on another deployment.
 - Private-playlist recovery follows the account: the recipient key is the
   owner's Gateway Wallet, so it is exactly as portable as the identity itself.
-- The legacy source device handles single byte ranges on stock HyperBEAM.
+- Verified legacy playback requires service workers and HTTPS or loopback.
 - Production deployments must tune the per-IP rate-limit bucket together with
   their static asset delivery and abuse controls; the demo uses 10,000
   requests/minute specifically to accommodate cold manifest loads.

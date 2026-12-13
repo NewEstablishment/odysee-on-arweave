@@ -1,12 +1,6 @@
 const Mime = require('mime-types');
 
-const {
-  PLAYER_SERVER,
-  HYPERBEAM_BASE_URL,
-  HYPERBEAM_PLAYBACK_URL,
-  ODYSEE_HYPERBEAM_NODE_API,
-  URL: SITE_URL,
-} = require('../../config.cjs');
+const { PLAYER_SERVER, HYPERBEAM_BASE_URL, ODYSEE_HYPERBEAM_NODE_API, URL: SITE_URL } = require('../../config.cjs');
 
 const { buildURI } = require('./lbryURI');
 
@@ -74,7 +68,7 @@ async function fetchHyperbeamPlaybackPayloadUrl(requestUrl) {
 }
 
 function buildHyperbeamPlaybackUrl(uri) {
-  const playbackUrl = HYPERBEAM_PLAYBACK_URL || defaultHyperbeamPlaybackUrl();
+  const playbackUrl = defaultHyperbeamPlaybackUrl();
   if (!playbackUrl) {
     return '';
   }

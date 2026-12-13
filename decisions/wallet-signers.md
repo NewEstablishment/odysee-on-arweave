@@ -86,13 +86,12 @@ false for a byte array, even though the current connector source has wider
 types. Use exact UTF-8 strings for messages. The wallet may add an anchor.
 Reject changed tags, payload, recipient, signature or owner.
 
-For this connector only, sign video bytes with a fresh, nonextractable
-WebCrypto key in the tab. This preserves the stock node's signed-only storage
-and the exact bytes without requiring the web wallet to sign a transaction.
-The user authorizes the upload by signing the descriptor that binds the
-immutable video ID. The video committer is distinct and has no profile
-authority. Restrict this exception to video bytes. Reject binary
-attachments that would need a permanent signature from this web wallet.
+For this connector only, sign single-file video bytes with a fresh,
+nonextractable WebCrypto key in the tab. For all four wallets use the
+same mechanism for HLS pieces and video thumbnails. The user signs the
+playlist as text and the upload record that binds the immutable media and
+thumbnail IDs. The disposable committer has no profile authority. Reject
+other binary attachments that require a signature from this web wallet.
 Never use an existing cookie to cover a missing signing capability.
 
 ## Payload size review

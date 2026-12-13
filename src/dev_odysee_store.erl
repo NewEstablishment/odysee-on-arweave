@@ -1,9 +1,9 @@
 %%% @doc Read-only Odysee source device.
 %%%
 %%% `read' and `list' use the facade by default. `descriptor' and `blob'
-%%% return complete verified bytes by SHA-384 hash. The facade
-%%% serves `odysee/' paths, including uncommitted discovery, display
-%%% metadata and media. Its evidence carries `lbry@1.0' commitments that are
+%%% return complete verified bytes by SHA-384 hash. The facade serves
+%%% `odysee/' paths, including uncommitted discovery and display metadata.
+%%% Its evidence carries `lbry@1.0' commitments that are
 %%% verified through `lib_lbry_commitment:verify_evidence/3' and narrowed
 %%% to their committed keys. The SDK locates claims and supplies transaction bytes.
 %%%
@@ -23,8 +23,6 @@
 %%%   <li>`odysee/transaction/(txid)': raw transaction evidence.</li>
 %%%   <li>`odysee/descriptor/(sd-hash)': stream descriptor evidence.</li>
 %%%   <li>`odysee/blob/(blob-hash)': encrypted blob evidence.</li>
-%%%   <li>`odysee/media/...': range-capable decrypted media reads over a
-%%%       stream's descriptor, served through `dev_odysee_store_bridge'.</li>
 %%%   <li>`odysee/source-claims/(encoded-query)': bounded legacy discovery
 %%%       for server-side materializers. Results are locators only; callers
 %%%       must hydrate the returned outpoints through immutable reads.</li>
@@ -37,12 +35,6 @@
     lib_lbry_commitment, lib_lbry_stream_descriptor, lib_lbry_tx
 ]).
 -export([read/3, list/3, descriptor/3, blob/3]).
-
-%% Open-ended browser ranges remain bounded to one standard LBRY plaintext
-%% blob. The bridge aligns the actual end using the verified descriptor's
-%% `plain-blob-stride', avoiding overlap without making a seek wait for a large
-%% response to be fully materialized.
--define(DEFAULT_RANGE_SIZE, 2_097_151).
 
 %% @doc Return the whole verified source bytes for browser decryption.
 descriptor(Base, Req, Opts) ->
@@ -104,7 +96,7 @@ read(Store = #{ <<"source">> := <<"odysee">> },
         Req = #{ <<"read">> := <<"lbry/", _/binary>> }, Opts) ->
     dev_odysee_store_descriptor:read(Store, Req, Opts);
 read(StoreOpts = #{ <<"source">> := <<"odysee">> },
-        Req = #{ <<"read">> := Key }, NodeOpts) ->
+        #{ <<"read">> := Key }, NodeOpts) ->
     BareKey = normalize_key(Key),
     Path = canonical_read_path(BareKey),
     Result =
@@ -112,7 +104,7 @@ read(StoreOpts = #{ <<"source">> := <<"odysee">> },
             {ok, Msg} ->
                 fixture_result(Msg, NodeOpts);
             not_found ->
-                case read_live(Path, Req, StoreOpts, NodeOpts) of
+                case read_live(Path, StoreOpts, NodeOpts) of
                     {ok, LiveMsg} = OK when is_map(LiveMsg) ->
                         warm_addresses(BareKey, Path, LiveMsg, StoreOpts, NodeOpts),
                         OK;
@@ -159,7 +151,6 @@ error_status(invalid_nout) -> 400;
 error_status(invalid_odysee_store_path) -> 400;
 error_status(invalid_outpoint) -> 400;
 error_status(invalid_outpoint_path) -> 400;
-error_status(invalid_range) -> 400;
 error_status(invalid_txid) -> 400;
 error_status(missing_nout) -> 400;
 error_status(missing_txid) -> 400;
@@ -176,17 +167,6 @@ error_status(protected) -> 403;
 %% Anything else is an object we cannot produce: absent upstream, or a claim
 %% whose kind did not match the one the path asked for.
 error_status(_) -> 404.
-
-read_live(<<"odysee/media/stream-id/", Encoded/binary>>, Req, StoreOpts, NodeOpts) ->
-    media_from_stream_path(<<"odysee/stream-id/", Encoded/binary>>, Req, StoreOpts, NodeOpts);
-read_live(<<"odysee/media/stream/", Encoded/binary>>, Req, StoreOpts, NodeOpts) ->
-    media_from_stream_path(<<"odysee/stream/", Encoded/binary>>, Req, StoreOpts, NodeOpts);
-read_live(<<"odysee/media/sd-hash/", SDHash/binary>>, Req, StoreOpts, NodeOpts) ->
-    direct_media_hash_response(SDHash, Req, StoreOpts, NodeOpts);
-read_live(<<"odysee/media/descriptor/", SDHash/binary>>, Req, StoreOpts, NodeOpts) ->
-    direct_media_hash_response(SDHash, Req, StoreOpts, NodeOpts);
-read_live(Path, _Req, StoreOpts, NodeOpts) ->
-    read_live(Path, StoreOpts, NodeOpts).
 
 read_live(<<"odysee/claim-meta/", Encoded/binary>>, StoreOpts, NodeOpts) ->
     claim_meta_read(Encoded, StoreOpts, NodeOpts);
@@ -381,8 +361,7 @@ outpoint_evidence(<<"stream">>, TxID, Nout, StoreOpts, NodeOpts) ->
             %% valid and verifiable, it simply has no stream media, so serve
             %% generic claim evidence rather than failing the whole read.
             %% Only this label degrades: a transport failure must propagate,
-            %% or a transient proxy error silently yields sd-hash-less
-            %% evidence and media reads fail with `missing_sd_hash'.
+            %% otherwise a transient proxy error loses the descriptor hash.
             kind_output(<<"claim">>, TxID, Nout, StoreOpts, NodeOpts);
         Error ->
             Error
@@ -499,277 +478,6 @@ require_claim_id(ClaimID, Msg) ->
         ClaimID -> ok;
         Other -> {error, {claim_id_mismatch, Other, ClaimID}}
     end.
-
-media_from_stream_path(Path, Req, StoreOpts, NodeOpts) ->
-    maybe
-        {ok, Stream} ?= read(StoreOpts, #{ <<"read">> => Path }, NodeOpts),
-        {ok, Source} ?= stream_media_source(Stream, NodeOpts),
-        media_response(Source, Req, store_node_opts(StoreOpts, NodeOpts))
-    end.
-
-direct_media_hash_response(SDHash, Req, StoreOpts, NodeOpts) ->
-    case content_policy_configured(NodeOpts) of
-        false ->
-            media_response(
-                #{ <<"sd-hash">> => SDHash },
-                Req,
-                store_node_opts(StoreOpts, NodeOpts)
-            );
-        true -> {error, not_found}
-    end.
-
-content_policy_configured(Opts) ->
-    configured_provider_value(hb_opts:get(blacklist_providers, false, Opts))
-        orelse configured_provider_value(hb_opts:get(blacklist_country_providers, false, Opts)).
-
-configured_provider_value(false) -> false;
-configured_provider_value(undefined) -> false;
-configured_provider_value([]) -> false;
-configured_provider_value(Value) when is_map(Value) -> map_size(Value) > 0;
-configured_provider_value(_) -> true.
-
-%% @doc Extract the media source locator from committed stream evidence: the
-%% signed `sd-hash' plus the size, media type, and file name from the
-%% committed claim `value'.
-stream_media_source(Stream, Opts) ->
-    maybe
-        SDHash = hb_maps:get(<<"sd-hash">>, Stream, not_found, Opts),
-        true ?= is_binary(SDHash) orelse {error, missing_sd_hash},
-        Source = hb_util:deep_get([<<"value">>, <<"source">>], Stream, #{}, Opts),
-        Source0 = #{
-            <<"sd-hash">> => SDHash,
-            <<"byte-size">> =>
-                integer_or_undefined(
-                    hb_maps:get(<<"size">>, Source, undefined, Opts)
-                ),
-            <<"content-type">> =>
-                hb_maps:get(<<"media_type">>, Source, undefined, Opts),
-            <<"claim-id">> => hb_maps:get(<<"claim-id">>, Stream, undefined, Opts),
-            <<"signing-channel-id">> =>
-                hb_maps:get(<<"signing-channel-id">>, Stream, undefined, Opts),
-            <<"filename">> => hb_maps:get(<<"name">>, Source, undefined, Opts)
-        },
-        {ok, maps:filter(fun(_Key, Value) -> present_optional(Value) end, Source0)}
-    end.
-
-%% @doc Serve media bytes for a stream. Explicit ranges (store request
-%% `start'/`end' keys or a `range' header value) yield a bounded 206
-%% slice; without one the FULL decrypted object is served with a plain
-%% 200. A range must be forwarded through `~cache@1.0/read'; serving a
-%% partial window to a rangeless caller would hand video elements the same
-%% slice for every request.
-media_response(Source, Req, Opts) ->
-    case request_range(Req, Opts) of
-        full -> full_media_response(Source, Opts);
-        {ok, Start, End} -> ranged_media_response(Source, Start, End, Opts);
-        {window, Start, MaxBytes} ->
-            windowed_media_response(Source, Start, MaxBytes, Opts);
-        Error -> Error
-    end.
-
-full_media_response(Source, Opts) ->
-    maybe
-        SDHash = hb_maps:get(<<"sd-hash">>, Source, not_found, Opts),
-        {ok, Result} ?= dev_odysee_store_bridge:reassemble_stream(SDHash, Opts),
-        Body = maps:get(<<"bytes">>, Result),
-        {ok,
-            maps:merge(
-                #{
-                    <<"status">> => 200,
-                    <<"content-type">> =>
-                        hb_maps:get(
-                            <<"content-type">>,
-                            Source,
-                            <<"application/octet-stream">>,
-                            Opts
-                        ),
-                    <<"sd-hash">> => hb_util:to_lower(SDHash),
-                    <<"body">> => Body
-                },
-                media_metadata(Source, byte_size(Body))
-            )}
-    end.
-
-ranged_media_response(Source, Start, End, Opts) ->
-    maybe
-        {ok, BoundedStart, BoundedEnd} ?= bounded_range(Source, Start, End),
-        SDHash = hb_maps:get(<<"sd-hash">>, Source, not_found, Opts),
-        {ok, Result} ?=
-            dev_odysee_store_bridge:stream_range(SDHash, BoundedStart, BoundedEnd, Opts),
-        media_range_response(Source, SDHash, BoundedStart, Result, Opts)
-    end.
-
-windowed_media_response(Source, Start, MaxBytes, Opts) ->
-    maybe
-        true ?= is_integer(MaxBytes) andalso MaxBytes > 0 orelse {error, invalid_range},
-        MaxEnd = Start + MaxBytes - 1,
-        {ok, BoundedStart, BoundedEnd} ?= bounded_range(Source, Start, MaxEnd),
-        SDHash = hb_maps:get(<<"sd-hash">>, Source, not_found, Opts),
-        {ok, Result} ?=
-            stream_window_result(
-                Source,
-                SDHash,
-                BoundedStart,
-                BoundedEnd,
-                Opts
-            ),
-        media_range_response(Source, SDHash, BoundedStart, Result, Opts)
-    end.
-
-%% At a known end-of-file there is no following response to overlap, so retain
-%% the exact final byte instead of rounding down to an earlier blob boundary.
-stream_window_result(Source, SDHash, Start, MaxEnd, Opts) ->
-    case range_reaches_eof(Source, MaxEnd) of
-        true -> dev_odysee_store_bridge:stream_range(SDHash, Start, MaxEnd, Opts);
-        false -> dev_odysee_store_bridge:stream_window(SDHash, Start, MaxEnd, Opts)
-    end.
-
-range_reaches_eof(Source, End) ->
-    case hb_maps:get(<<"byte-size">>, Source, undefined, #{}) of
-        Size when is_integer(Size), Size > 0 -> End == Size - 1;
-        _ -> false
-    end.
-
-media_range_response(Source, SDHash, BoundedStart, Result, Opts) ->
-    Body = maps:get(<<"bytes">>, Result),
-    ActualEnd = maps:get(<<"end">>, Result),
-    Total = hb_maps:get(<<"byte-size">>, Source, undefined, Opts),
-    {ok,
-        maps:merge(
-            #{
-                <<"status">> => 206,
-                <<"content-type">> =>
-                    hb_maps:get(
-                        <<"content-type">>,
-                        Source,
-                        <<"application/octet-stream">>,
-                        Opts
-                    ),
-                <<"accept-ranges">> => <<"bytes">>,
-                <<"content-range">> => content_range(BoundedStart, ActualEnd, Total),
-                <<"sd-hash">> => hb_util:to_lower(SDHash),
-                <<"start">> => BoundedStart,
-                <<"end">> => ActualEnd,
-                <<"requested-end">> => maps:get(<<"requested-end">>, Result),
-                <<"body">> => Body
-            },
-            media_metadata(Source, Total)
-        )}.
-
-request_range(Req, Opts) ->
-    case {
-        integer_or_undefined(hb_maps:get(<<"start">>, Req, undefined, Opts)),
-        integer_or_undefined(hb_maps:get(<<"end">>, Req, undefined, Opts))
-    } of
-        {Start, End} when is_integer(Start), is_integer(End), End >= Start ->
-            {ok, Start, End};
-        _ ->
-            case first_present([<<"range">>], Req, Opts) of
-                Range when is_binary(Range) -> parse_range(Range, Opts);
-                _ -> full
-            end
-    end.
-
-parse_range(<<"bytes=", Spec/binary>>, Opts) ->
-    case binary:split(Spec, <<"-">>) of
-        [StartBin, EndBin] when byte_size(StartBin) > 0 ->
-            maybe
-                {ok, Start} ?= non_negative_integer(StartBin),
-                parsed_range_end(Start, EndBin, Opts)
-            end;
-        _ ->
-            {error, invalid_range}
-    end;
-parse_range(_Range, _Opts) ->
-    {error, invalid_range}.
-
-parsed_range_end(Start, <<>>, Opts) ->
-    case default_range_size(Opts) of
-        MaxBytes when is_integer(MaxBytes), MaxBytes > 0 ->
-            {window, Start, MaxBytes};
-        _ ->
-            {error, invalid_range}
-    end;
-parsed_range_end(Start, EndBin, _Opts) ->
-    maybe
-        {ok, End} ?= non_negative_integer(EndBin),
-        true ?= End >= Start orelse {error, invalid_range},
-        {ok, Start, End}
-    end.
-
-default_range_size(Opts) ->
-    integer_or_undefined(
-        hb_maps:get(
-            <<"odysee-default-range-size">>,
-            Opts,
-            ?DEFAULT_RANGE_SIZE,
-            Opts
-        )
-    ).
-
-bounded_range(Source, Start, End) ->
-    case hb_maps:get(<<"byte-size">>, Source, undefined, #{}) of
-        undefined ->
-            {ok, Start, End};
-        Size when Start < Size ->
-            {ok, Start, min(End, Size - 1)};
-        _ ->
-            {error, invalid_range}
-    end.
-
-content_range(Start, End, undefined) ->
-    content_range(Start, End, <<"*">>);
-content_range(Start, End, Total) when is_integer(Total) ->
-    content_range(Start, End, integer_to_binary(Total));
-content_range(Start, End, Total) ->
-    iolist_to_binary([
-        <<"bytes ">>,
-        integer_to_binary(Start),
-        <<"-">>,
-        integer_to_binary(End),
-        <<"/">>,
-        Total
-    ]).
-
-media_metadata(Source, Total) ->
-    maps:from_list([
-        {Key, Value}
-     ||
-        {Key, Value} <- [
-            {<<"byte-size">>, Total},
-            {<<"claim-id">>, hb_maps:get(<<"claim-id">>, Source, undefined, #{})},
-            {<<"signing-channel-id">>,
-                hb_maps:get(<<"signing-channel-id">>, Source, undefined, #{})},
-            {<<"filename">>, hb_maps:get(<<"filename">>, Source, undefined, #{})}
-        ],
-        present_optional(Value)
-    ]).
-
-present_optional(undefined) ->
-    false;
-present_optional(not_found) ->
-    false;
-present_optional(_Value) ->
-    true.
-
-first_present([], _Msg, _Opts) ->
-    not_found;
-first_present([Key | Rest], Msg, Opts) ->
-    case hb_maps:get(Key, Msg, not_found, Opts) of
-        not_found -> first_present(Rest, Msg, Opts);
-        Value -> Value
-    end.
-
-integer_or_undefined(Value) when is_integer(Value) ->
-    Value;
-integer_or_undefined(Value) when is_binary(Value) ->
-    try binary_to_integer(Value) of
-        Int -> Int
-    catch
-        _:_ -> undefined
-    end;
-integer_or_undefined(_Value) ->
-    undefined.
 
 %% @doc Link a freshly-read message to its direct addresses: the bare outpoint
 %% (immutable, so the shortcut cannot go stale) and, when the read used the
@@ -1275,8 +983,7 @@ ao_prefixed_claim_id_is_not_an_id_test() ->
 %% A transport failure must NOT be mistaken for "this claim is not a stream".
 %% The stream-to-claim fallback exists for livestream placeholders whose
 %% protobuf carries no source; if it also swallowed fetch errors, a transient
-%% proxy failure would yield claim evidence with no `sd-hash' and the media
-%% read would fail with `missing_sd_hash' for a perfectly good claim.
+%% proxy failure would yield claim evidence with no `sd-hash'.
 outpoint_evidence_propagates_transport_errors_test() ->
     Unreachable =
         (dev_odysee_store_fixtures:store(<<"odysee">>))#{
@@ -1598,133 +1305,6 @@ live_outpoint_read_returns_stream_evidence_test() ->
     after
         hb_mock_server:stop(Handle)
     end.
-
-media_sd_hash_range_read_returns_partial_content_test() ->
-    {Raw, SDHash, BlobHash, Ciphertext} = sample_descriptor(),
-    Store = (dev_odysee_store_fixtures:store(<<"odysee">>))#{
-        <<"lbry-blob-store">> => #{
-            <<"fixtures">> => #{
-                SDHash => Raw,
-                BlobHash => Ciphertext
-            }
-        }
-    },
-    {ok, Msg} =
-        read(
-            Store,
-            #{
-                <<"read">> => <<"odysee/media/sd-hash/", SDHash/binary>>,
-                <<"start">> => 0,
-                <<"end">> => 5
-            },
-            #{}
-        ),
-    ?assertEqual(206, maps:get(<<"status">>, Msg)),
-    ?assertEqual(<<"hello ">>, maps:get(<<"body">>, Msg)),
-    ?assertEqual(<<"bytes 0-5/*">>, maps:get(<<"content-range">>, Msg)),
-    ?assertEqual(SDHash, maps:get(<<"sd-hash">>, Msg)).
-
-open_ended_range_preserves_bounded_window_intent_test() ->
-    ?assertEqual(
-        {window, 0, ?DEFAULT_RANGE_SIZE},
-        request_range(#{ <<"range">> => <<"bytes=0-">> }, #{})
-    ),
-    ?assertEqual(
-        {window, 17, 4096},
-        request_range(
-            #{ <<"range">> => <<"bytes=17-">> },
-            #{ <<"odysee-default-range-size">> => 4096 }
-        )
-    ),
-    ?assertEqual(
-        {window, 17, 4096},
-        request_range(
-            #{ <<"range">> => <<"bytes=17-">> },
-            #{ <<"odysee-default-range-size">> => <<"4096">> }
-        )
-    ),
-    ?assertEqual(
-        {error, invalid_range},
-        request_range(
-            #{ <<"range">> => <<"bytes=17-">> },
-            #{ <<"odysee-default-range-size">> => 0 }
-        )
-    ).
-
-explicit_closed_range_remains_exact_test() ->
-    ?assertEqual(
-        {ok, 17, 31},
-        request_range(#{ <<"range">> => <<"bytes=17-31">> }, #{})
-    ),
-    ?assertEqual(
-        {error, invalid_range},
-        request_range(#{ <<"range">> => <<"bytes=31-17">> }, #{})
-    ).
-
-open_ended_final_short_stream_returns_exact_eof_test() ->
-    Plaintext = <<"hello verified legacy stream">>,
-    {Raw, SDHash, BlobHash, Ciphertext} =
-        dev_odysee_store_fixtures:sample_descriptor(Plaintext),
-    Source = #{
-        <<"sd-hash">> => SDHash,
-        <<"byte-size">> => byte_size(Plaintext),
-        <<"content-type">> => <<"video/mp4">>
-    },
-    Opts = #{
-        <<"lbry-blob-store">> => #{
-            <<"fixtures">> => #{
-                SDHash => Raw,
-                BlobHash => Ciphertext
-            }
-        }
-    },
-    {ok, Msg} = media_response(
-        Source,
-        #{ <<"range">> => <<"bytes=0-">> },
-        Opts
-    ),
-    End = byte_size(Plaintext) - 1,
-    ?assertEqual(206, maps:get(<<"status">>, Msg)),
-    ?assertEqual(Plaintext, maps:get(<<"body">>, Msg)),
-    ?assertEqual(
-        content_range(0, End, byte_size(Plaintext)),
-        maps:get(<<"content-range">>, Msg)
-    ),
-    ?assertEqual(End, maps:get(<<"requested-end">>, Msg)).
-
-direct_media_hash_is_disabled_with_policy_providers_test() ->
-    SDHash = <<"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef">>,
-    Store = dev_odysee_store_fixtures:store(<<"odysee">>),
-    ?assertEqual(
-        {error, not_found},
-        read(
-            Store,
-            #{ <<"read">> => <<"odysee/media/sd-hash/", SDHash/binary>> },
-            #{ <<"blacklist-providers">> => [<<"policy-id">>] }
-        )
-    ),
-    ?assertEqual(
-        {error, not_found},
-        read(
-            Store,
-            #{ <<"read">> => <<"odysee/media/sd-hash/", SDHash/binary>> },
-            #{
-                <<"blacklist-country-providers">> =>
-                    #{ <<"DE">> => [<<"policy-id">>] }
-            }
-        )
-    ).
-
-signed_stream_media_metadata_includes_channel_test() ->
-    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
-    {ok, Stream} = lib_lbry_commitment:stream_claim_message(Raw, 0),
-    {ok, Source} = stream_media_source(Stream, #{}),
-    ChannelID = maps:get(<<"signing-channel-id">>, Stream),
-    ?assertEqual(ChannelID, maps:get(<<"signing-channel-id">>, Source)),
-    ?assertEqual(
-        ChannelID,
-        maps:get(<<"signing-channel-id">>, media_metadata(Source, 1))
-    ).
 
 bare_channel_id_claims_list_returns_claim_ids_test() ->
     ChannelID = <<"fb364ef587872515f545a5b4b3182b58073f230f">>,

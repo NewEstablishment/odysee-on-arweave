@@ -31,12 +31,11 @@ missing and can be expressed without replacing these contracts.
 | `odysee-frontend/` | Static React application and the sole frontend integration boundary. |
 | `docs/` | Maintained architecture and operator documentation. |
 | `decisions/` | Durable architectural decisions. |
-| `patches/` | Minimal upstream patches that cannot live in this application. |
 | `RUN_DEMO.md` | Working local launch and end-to-end examples. |
 
 There is no tracked `hyperbeam/` fork. Never recreate it for an application
 change. HyperBEAM source is an upstream dependency under `_build/*/lib/hb` and
-is read-only except when deliberately updating a narrow documented patch.
+is read-only.
 
 ## System contract
 
@@ -60,9 +59,12 @@ Static manifest browser
 ## Architectural invariants
 
 1. **Upstream HyperBEAM is a dependency.** Keep product code in this
-   application; do not vendor or casually patch the runtime.
+   application. Use the pinned upstream runtime unchanged.
 2. **Historical reads use devices.** Ask `odysee-store@1.0` for legacy
    evidence. Keep the stock store stack for native messages and Arweave IDs.
+   Legacy playback reads whole objects through `odysee-frontend/ui/util/lbryReads.ts`.
+   The [manifest worker](decisions/legacy-playback.md) verifies the transaction,
+   descriptor and blobs before serving plaintext slices to the player.
 3. **Writes are generic committed messages.** Do not add application upload,
    comment, account, reaction, playlist, subscription, preference-persistence,
    or moderation devices when a signed message plus exact query expresses the
@@ -86,10 +88,10 @@ Static manifest browser
     committed messages and verified source evidence remain authoritative.
 12. **Observed diagnostics report reality.** Do not fabricate devices, calls,
     backends, or verification state.
-13. **Content restrictions are node policy.** Use upstream `blacklist@1.0`
-    request and response hooks with local country data. The browser renders
-    decisions; it does not fetch policy lists or viewer location. Check global
-    providers before ISO-code-keyed country providers.
+13. **Content restrictions are node policy.** Stock `blacklist@1.0` checks
+    IDs at request time. Response and geographic checks require upstream
+    support. Check global providers before country providers. The browser
+    renders decisions without fetching policy lists or viewer location.
 14. **Search controls stay server-side.** Product filters, sort order, limit,
     and offset are mapped in the frontend integration layer and sent through
     generic `search@1.0`; never post-filter ranked pages in React.
@@ -149,7 +151,7 @@ Use this ownership table before implementing a fix:
 | Private-playlist envelope encryption | Shared WeaveMail client primitives in `odysee-frontend/ui/util/weavemail.ts` (vendored from PermawebOS-Browser), keyed to the owner's Gateway Wallet via `~secret@1.0/export`; persistence and reference projection remain generic writes plus frontend hydration. Do not add a private-playlist or WeaveMail HTTP device, and do not reimplement the envelope. |
 | Browser routing, hydration, upload/comment messages, and SDK-shaped Redux adaptation | `odysee-frontend/ui/lbry.ts`, `ui/util/hyperbeam.ts`, and related services. |
 | Rendering only | React components. |
-| Global or geographic content-policy evaluation | Upstream `blacklist@1.0`; keep an accepted patch under `patches/` until its merged revision is pinned. |
+| Global or geographic content-policy evaluation | Upstream `blacklist@1.0`. See [content restrictions](docs/content-restrictions.md). |
 
 Do not fix a store or identity defect in a page component. Search for existing
 helpers before creating another transport or normalization path.
@@ -185,8 +187,11 @@ provider hints grant no authority. Never switch signers on a rejected write.
 
 Uploads:
 
-- Use the selected signer for bytes first. Gateway uses multipart and a final
-  `/id&committers=all` stage. Browser wallets sign an ANS-104 item.
+- Write bytes first. Gateway uses multipart and a final `/id&committers=all`
+  stage. Browser accounts use signed ANS-104 items.
+- Keep video on the serving node. Never enqueue items signed with a disposable
+  key. For compatible MP4, the selected wallet signs an HLS playlist binding
+  the pieces. See `decisions/hls-video.md`.
 - Write a generic `odysee-upload@1.0` index message linking metadata to the
   immutable data ID.
 - Resolve/list uploads through the match index and exact immutable reads.
@@ -453,7 +458,6 @@ Backend baseline:
 
 ```sh
 rebar3 compile
-scripts/kernel-patches.sh status
 rebar3 device package
 rebar3 device verify
 scripts/check-device-packages.escript

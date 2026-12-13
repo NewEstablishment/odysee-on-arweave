@@ -1,100 +1,51 @@
-import { HYPERBEAM_PLAYBACK_URL } from 'config';
-import { fetchStoreStreamEvidenceForUri, hyperbeamStoreReadPath } from 'util/hyperbeam';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
+import { allowHyperbeamCompatibilityReads } from 'util/hyperbeamMode';
+import { manifestAssetPath } from 'util/manifest-prefix';
 
-const HYPERBEAM_TIMEOUT_MS = 5000;
+export function legacyPlaybackUrl(node: string, outpoint: string) {
+  if (!node || typeof window === 'undefined' || !/^[0-9a-f]{64}:\d+$/.test(outpoint)) return '';
+  const url = new URL(manifestAssetPath(`lbry/${outpoint}`), window.location.origin);
+  url.searchParams.set('node', new URL(node).origin);
+  return url.href;
+}
 
-// The playback request URL is a plain read-only store GET: the node's
-// `odysee/stream/<uri>` store path returns the stream claim evidence message
-// (claim + sd-hash), from which the media URL is constructed. An explicit
-// HYPERBEAM_PLAYBACK_URL config still wins as an external resolver.
-export function buildHyperbeamPlaybackUrl(uri: string): string {
-  if (HYPERBEAM_PLAYBACK_URL) {
-    try {
-      const url = new URL(HYPERBEAM_PLAYBACK_URL);
-      url.searchParams.set('url', uri);
-      url.searchParams.set('mode', 'hyperbeam');
-      if (!url.searchParams.has('media-base-url')) {
-        url.searchParams.set('media-base-url', url.origin);
-      }
-      return url.toString();
-    } catch {
-      return '';
+// Ignore cached file URLs and URLs supplied by a historical claim.
+export function legacyClaimUrl(claim?: Claim) {
+  if (!/^[0-9a-f]{64}$/i.test(claim?.txid) && !/^[0-9a-f]{40}$/i.test(claim?.claim_id)) return undefined;
+  return allowHyperbeamCompatibilityReads()
+    ? legacyPlaybackUrl(hyperbeamNodeBase(), `${claim.txid}:${claim.nout}`)
+    : '';
+}
+
+export function isLegacyPlaybackUrl(source?: string) {
+  return Boolean(
+    source && typeof window !== 'undefined' && source.startsWith(window.location.origin + manifestAssetPath('lbry/'))
+  );
+}
+
+export async function requirePlaybackWorker() {
+  const workers = navigator.serviceWorker;
+  if (!workers || !window.isSecureContext) throw new Error('Service workers unavailable');
+  const script = new URL(manifestAssetPath('legacy-playback.js'), location.origin);
+  const controlled = () => workers.controller?.scriptURL === script.href;
+  if (controlled()) return;
+
+  // The script's directory is the largest allowed scope. A forced reload
+  // can leave an active worker with an uncontrolled page.
+  const registration = await workers.register(script);
+  if (controlled()) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      workers.removeEventListener('controllerchange', changed);
+      reject(new Error('Playback worker did not take control'));
+    }, 10000);
+    function changed() {
+      if (!controlled()) return;
+      clearTimeout(timer);
+      workers.removeEventListener('controllerchange', changed);
+      resolve();
     }
-  }
-
-  const node = hyperbeamNode();
-  return node ? `${node}/${hyperbeamStoreReadPath(`odysee/stream/${uri}`)}` : '';
-}
-
-function hyperbeamNode() {
-  return hyperbeamNodeBase();
-}
-
-export async function fetchHyperbeamPlaybackUrl(uri: string): Promise<string> {
-  const requestUrl = buildHyperbeamPlaybackUrl(uri);
-  if (!requestUrl) return '';
-
-  const playbackUrl = HYPERBEAM_PLAYBACK_URL
-    ? await fetchExternalPlaybackUrl(requestUrl)
-    : await fetchStoreStreamEvidenceForUri(uri)
-        .then(hyperbeamMediaUrlFromPayload)
-        .catch(() => '');
-  if (!playbackUrl) {
-    // eslint-disable-next-line no-console
-    console.warn(`[hyperbeam] playback resolution failed for ${uri}; falling back to legacy CDN (node: ${requestUrl})`);
-  }
-  return playbackUrl;
-}
-
-async function fetchExternalPlaybackUrl(requestUrl: string): Promise<string> {
-  try {
-    const response = await fetch(requestUrl, {
-      headers: { accept: 'application/json' },
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    });
-    const body = response.ok ? await response.json().catch(() => null) : null;
-    const payload = playbackPayload(body);
-    if (!payload) return '';
-
-    // An external playback resolver returns a ready-to-use media URL; prefer
-    // it over anything we could reconstruct locally.
-    const direct = payload.streaming_url || payload['streaming-url'] || payload.download_url || payload['download-url'];
-    if (typeof direct === 'string' && direct) return direct;
-
-    return hyperbeamMediaUrlFromPayload(payload);
-  } catch {
-    return '';
-  }
-}
-
-function playbackPayload(body: any): any {
-  if (body?.body && typeof body.body === 'string') {
-    try {
-      return playbackPayload(JSON.parse(body.body));
-    } catch {
-      return body;
-    }
-  }
-
-  return body?.result || body;
-}
-
-function hyperbeamMediaUrlFromPayload(payload: any): string {
-  const node = hyperbeamNode();
-  if (!node || !payload) return '';
-
-  const txid = payload.txid;
-  const nout = payload.nout;
-  const outpoint = payload.outpoint || (txid != null && nout != null ? `${txid}:${nout}` : '');
-  if (outpoint) {
-    return `${node}/${hyperbeamStoreReadPath(`odysee/media/stream-id/${outpoint}`)}`;
-  }
-
-  return '';
-}
-
-function timeoutSignal(ms: number): AbortSignal | undefined {
-  const timeout = typeof AbortSignal !== 'undefined' && (AbortSignal as any).timeout;
-  return typeof timeout === 'function' ? timeout(ms) : undefined;
+    workers.addEventListener('controllerchange', changed);
+    registration.active?.postMessage('claim');
+  });
 }

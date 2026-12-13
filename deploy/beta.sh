@@ -9,7 +9,7 @@
 # Stages, in the order `all` runs them. Each is safe to run again.
 #   toolchain  install the pinned tools under PREFIX/toolchain
 #   fetch      get --ref from --repo into PREFIX/app
-#   build      fetch the dependencies, apply the kernel patches, compile
+#   build      fetch the dependencies and compile
 #   config     write the node's config for this host
 #   index      load the search index from --index-file
 #   services   start Meilisearch, the node and the upload search worker
@@ -623,11 +623,6 @@ stage_fetch() {
     [ -z "$clash" ] || die "$sha tracks $clash, where the node keeps its key and stores: not checking it out"
     if [ -n "$(deployed_ref)" ]; then
         ! svc_active node || die "the node is running: stop it before changing its code ($0 stop)"
-        # rebar3 cannot move a patched dependency to another revision: back to
-        # the stock kernel first. The build stage applies the patches again.
-        if [ -d "$APP/_build/default/lib/hb/src/core" ]; then
-            as_app_in "$APP" scripts/kernel-patches.sh revert
-        fi
     fi
     # --force discards edits to tracked files. The node's key and stores are
     # untracked and ignored: a checkout does not touch them.
@@ -640,9 +635,6 @@ stage_build() {
     [ -n "$(deployed_ref)" ] || die "nothing fetched yet: run the fetch stage"
     log "fetching the node's dependencies"
     as_app_in "$APP" rebar3 get-deps
-    log "applying the kernel patches"
-    as_app_in "$APP" scripts/kernel-patches.sh apply
-    as_app_in "$APP" scripts/kernel-patches.sh status
     log "compiling the node"
     as_app_in "$APP" rebar3 compile
 }

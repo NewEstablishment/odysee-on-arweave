@@ -1,7 +1,13 @@
-// node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh>
+// node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh> [--video]
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { GATEWAY_WALLET_PATH, FORWARD_ITEM_PATH, BYTE_WRITE_PATH } from '../../ui/util/nativeWrite.mjs';
+import {
+  GATEWAY_WALLET_PATH,
+  FORWARD_ITEM_PATH,
+  STORE_VIDEO_PATH,
+  BYTE_WRITE_PATH,
+} from '../../ui/util/nativeWrite.mjs';
 import { checkBundler } from '../scripts/stock-bundler.mjs';
 import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -44,6 +50,11 @@ const steps = [];
 const requests = new Map();
 const pending = new Set();
 const media = new Map();
+const clip = path.join(out, 'clip-' + stamp + '.mp4');
+const videoOnly = process.argv.includes('--video');
+const received = new Map();
+let playlist, pieces;
+const digest = (bytes) => createHash('sha256').update(bytes).digest('base64url');
 let current, account, upload, legacy;
 const idPattern = /^[\w-]{43}$/;
 const hosts = (events) => [...new Set(events.map((e) => new URL(e.url).host).filter(Boolean))].sort();
@@ -59,7 +70,7 @@ function capture(promise, record) {
 }
 
 // Fetch exact committed evidence without a browser cookie. Keep the binary
-// itself for the raw upload. Never dump browser headers or session storage.
+// itself for each video item. Never dump browser headers or session storage.
 async function readBack(write, step) {
   const { id, type } = write;
   assert.match(id || '', idPattern, 'Write did not return a message ID');
@@ -75,7 +86,10 @@ async function readBack(write, step) {
     });
     step.network.push({ method: 'GET', url, status: response.status, source: 'readback' });
     assert(response.ok, url + ' returned ' + response.status);
-    if (!suffix) return Buffer.from(await response.arrayBuffer());
+    if (!suffix) {
+      write.type = response.headers.get('content-type');
+      return Buffer.from(await response.arrayBuffer());
+    }
     const text = await response.text();
     try {
       return JSON.parse(text);
@@ -153,26 +167,33 @@ context.on('response', (res) => {
   const url = new URL(res.url());
   if (url.origin !== origin) return;
   if (res.headers()['content-range']) entry.contentRange = res.headers()['content-range'];
-  if (req.method() === 'POST' && [FORWARD_ITEM_PATH, BYTE_WRITE_PATH].includes(url.pathname + url.search)) {
-    const binary = url.pathname === BYTE_WRITE_PATH;
+  const id = url.searchParams.get('read');
+  if (step.name === 'native-play' && (id === upload?.data['data-id'] || pieces?.includes(id))) {
+    capture(
+      res.body().then((bytes) => {
+        entry.bytes = bytes.length;
+        received.set(id, bytes);
+      }),
+      entry
+    );
+  }
+  if (
+    req.method() === 'POST' &&
+    [FORWARD_ITEM_PATH, STORE_VIDEO_PATH, BYTE_WRITE_PATH].includes(url.pathname + url.search)
+  ) {
+    const piece = url.pathname === STORE_VIDEO_PATH;
+    const binary = piece || url.pathname === BYTE_WRITE_PATH;
     const write = {
       binary,
+      piece,
       type: binary ? '*/*' : 'application/json',
     };
     step.writes.push(write);
     capture(
       (async () => {
         assert(res.ok(), 'Write returned HTTP ' + res.status());
-        try {
-          const signed = await res.json();
-          write.id = binary ? signed.body : signed.id;
-        } catch (error) {
-          // Chromium may evict a video POST. The verified upload record also names it.
-          if (!binary) throw error;
-          await expect.poll(() => step.evidence.media, { timeout: 30000 }).toBeTruthy();
-          write.id = step.evidence.media;
-          write.idSource = 'upload data-id';
-        }
+        const signed = await res.json();
+        write.id = binary ? signed.body : signed.id;
         entry.id = write.id;
         await readBack(write, step);
         await checkForward(write.id, binary, binary ? null : req.postDataBuffer());
@@ -210,7 +231,7 @@ await cdp.send('Runtime.enable');
 await cdp.send('Network.enable');
 cdp.on('Network.responseReceived', ({ requestId, response, type }) => {
   if (type !== 'Media') return;
-  const chunk = { url: response.url, status: response.status, bytes: 0 };
+  const chunk = { url: response.url, status: response.status, worker: response.fromServiceWorker, bytes: 0 };
   media.set(requestId, chunk);
   current.media.push(chunk);
 });
@@ -238,8 +259,11 @@ async function attempt(label, run) {
   }
 }
 
+let stepNumber = 0;
 async function step(name, run) {
-  const file = String(steps.length + 1).padStart(2, '0') + '-' + name;
+  stepNumber++;
+  if (videoOnly && !['signup', 'upload', 'native-play'].includes(name)) return;
+  const file = String(stepNumber).padStart(2, '0') + '-' + name;
   current = { name, file, errors: [], network: [], console: [], media: [], writes: [], evidence: {} };
   steps.push(current);
   await attempt(name, () => run(current.evidence));
@@ -248,7 +272,10 @@ async function step(name, run) {
   current.url = page.url();
   for (const write of current.writes) {
     if (write.error) current.errors.push(write.error);
-    if (account && write.signer !== account.signer) current.errors.push('Wrong signer for ' + write.id);
+    if (account && write.piece && write.signer === account.signer)
+      current.errors.push('Expected a disposable signer for ' + write.id);
+    if (account && !write.piece && write.signer !== account.signer)
+      current.errors.push('Expected the account signer for ' + write.id);
   }
   if (current.errors.length)
     current.text = await page
@@ -274,9 +301,12 @@ async function nativePage() {
 }
 
 async function play(evidence, expected) {
-  const player = page
-    .locator('video[src*="' + encodeURIComponent(expected) + '"]:visible, video[src*="' + expected + '"]:visible')
-    .first();
+  const native = idPattern.test(expected);
+  const player = native
+    ? page.locator('video[src^="blob:"]:visible').first()
+    : page
+        .locator('video[src*="' + encodeURIComponent(expected) + '"]:visible, video[src*="' + expected + '"]:visible')
+        .first();
   await visible(player);
   const state = () =>
     player.evaluate((v) => ({
@@ -287,6 +317,9 @@ async function play(evidence, expected) {
       buffered: v.buffered.length ? v.buffered.end(0) : 0,
       error: v.error?.message,
     }));
+  // A blob URL exists before hls.js has appended anything. Clicking Play
+  // during attachment can toggle the pending autoplay back to paused.
+  if (native) await expect.poll(async () => (await state()).buffered, { timeout: 45000 }).toBeGreaterThan(0);
   evidence.before = await state();
   if (evidence.before.paused) {
     const playButton = page.locator('.media-button--play:visible').first();
@@ -304,9 +337,18 @@ async function play(evidence, expected) {
     .toBeGreaterThan(1);
   const { src, buffered } = evidence.after;
   assert.equal(new URL(src).origin, origin);
+  if (native) {
+    const reads = current.network.filter((r) => new URL(r.url).searchParams.get('read') === expected);
+    assert(
+      reads.some((r) => r.status === 200),
+      'Missing playlist ' + expected
+    );
+    assert(buffered > 0);
+    return;
+  }
   assert(decodeURIComponent(src).includes(expected), 'Unexpected media ' + src);
   evidence.bytes = current.media
-    .filter((r) => r.url === src && [200, 206].includes(r.status))
+    .filter((r) => r.url === src && (r.status === 200 || (r.worker && r.status === 206)))
     .reduce((sum, r) => sum + r.bytes, 0);
   assert(evidence.bytes > 0 && buffered > 0, 'No media bytes from the node');
 }
@@ -394,26 +436,33 @@ try {
 
   await step('upload', async (evidence) => {
     // 30 seconds of active playback are required for a qualified view.
-    const file = path.join(out, 'clip-' + stamp + '.mp4');
     execFileSync('ffmpeg', [
       '-loglevel',
       'error',
       '-f',
       'lavfi',
       '-i',
-      'testsrc=size=320x180:rate=10',
+      'testsrc2=size=320x180:rate=10',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:sample_rate=48000',
       '-t',
       '38',
       '-pix_fmt',
       'yuv420p',
       '-c:v',
       'libx264',
+      '-g',
+      '20',
+      '-c:a',
+      'aac',
       '-movflags',
       '+faststart',
-      file,
+      clip,
     ]);
     await goto('$/upload');
-    await page.locator('.publish-file-picker input[type=file]').setInputFiles(file);
+    await page.locator('.publish-file-picker input[type=file]').setInputFiles(clip);
     const footer = page.locator('.publish-wizard__footer');
     const next = footer.getByRole('button', { name: 'Next', exact: true });
     await next.click();
@@ -432,7 +481,25 @@ try {
     await visible(page.getByText('Success', { exact: true }));
     await expect.poll(() => current.writes.find((w) => w.id === evidence.media)?.file, { timeout: 25000 }).toBeTruthy();
     const video = current.writes.find((w) => w.id === evidence.media);
-    assert(readFileSync(path.join(out, video.file)).equals(readFileSync(file)), 'Stored video differs');
+    const item = JSON.parse(readFileSync(path.join(out, video.file)));
+    assert.equal(item['content-type'], 'application/vnd.apple.mpegurl');
+    assert.equal(item.title, title);
+    assert(!JSON.stringify(upload.data).includes(origin), 'Node origin in upload metadata');
+    assert.equal(item.type, 'video');
+    playlist = item.body;
+    assert.equal(upload.data['streaming-url'], '/' + video.id + '#sha256=' + digest(playlist));
+    pieces = [...playlist.matchAll(/^(?:#EXT-X-MAP:URI=")?\/([\w-]{43})"?$/gm)].map((match) => match[1]);
+    assert(pieces.length >= 7, 'Expected initialization and at least six media segments');
+    await Promise.allSettled(pending);
+    assert(video.forwarded);
+    assert.deepEqual(
+      pieces,
+      current.writes.filter((w) => w.type === 'video/mp4').map((w) => w.id)
+    );
+    const signers = pieces.map((id) => current.writes.find((w) => w.id === id).signer);
+    assert.equal(new Set(signers).size, 1, 'Expected one disposable signer for all fragments');
+    assert.notEqual(signers[0], account.signer);
+    evidence.pieces = pieces;
   });
 
   await step('native-play', async (evidence) => {
@@ -440,6 +507,30 @@ try {
     if (await close.isVisible()) await close.click();
     await nativePage();
     await play(evidence, upload.data['data-id']);
+    await expect.poll(() => received.size, { timeout: 45000 }).toBe(pieces.length + 1);
+    assert.equal(received.get(upload.data['data-id']).toString(), playlist);
+    for (const request of current.network) {
+      assert(!request.range, 'Unexpected Range request to ' + request.url);
+      if (received.has(new URL(request.url).searchParams.get('read'))) {
+        assert.equal(request.status, 200);
+        assert(!request.contentRange);
+      }
+    }
+    const hashes = [...playlist.matchAll(/^#SHA256:([\w-]{43})$/gm)].map((match) => match[1]);
+    const parts = pieces.map((id) => received.get(id));
+    assert.deepEqual(parts.map(digest), hashes);
+    const fetched = path.join(out, 'player.mp4');
+    writeFileSync(fetched, Buffer.concat(parts));
+    // Fragmentation changes the container. Compare the encoded video and
+    // audio packets from the actual player responses, without decoding.
+    const streams = (file) =>
+      execFileSync(
+        'ffmpeg',
+        ['-v', 'error', '-i', file, '-map', '0', '-c', 'copy', '-f', 'streamhash', '-hash', 'sha256', '-'],
+        { encoding: 'utf8' }
+      );
+    evidence.streams = streams(fetched);
+    assert.equal(evidence.streams, streams(clip));
   });
 
   await step('comment-reaction', async (evidence) => {
@@ -531,8 +622,15 @@ try {
   await step('legacy-play', async (evidence) => {
     // Also exercise playback if the keyword search failed.
     const outpoint = legacy?.outpoint || '6b63ac30e740324581a588142e32029a2f269cb8e54adf54b26f992a9ff864a7:0';
+    evidence.route = legacy?.href ? 'search' : 'direct-outpoint';
     await page.goto(legacy?.href || home + '#/$/id/' + outpoint, { waitUntil: 'domcontentloaded' });
     await play(evidence, outpoint);
+    const src = evidence.after.src;
+    assert.equal(new URL(src).pathname, base.pathname.replace(/\/*$/, '/') + 'lbry/' + outpoint);
+    assert(
+      current.media.some((r) => r.url === src && r.worker && r.bytes > 0),
+      'Expected worker media'
+    );
   });
 
   await step('views', async (evidence) => {
@@ -561,7 +659,7 @@ try {
       { timeout: 50000 }
     );
     evidence.watched = await page
-      .locator('video[src*="' + upload.data['data-id'] + '"]')
+      .locator('video[src^="blob:"]:visible')
       .first()
       .evaluate((v) => v.currentTime);
     await screenshot('11-watched');
@@ -615,6 +713,7 @@ try {
     steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),
   };
   save('report.json', report);
-  console.log(report.passed + '/12 passed', report.hosts);
-  if (report.passed !== 12) process.exitCode = 1;
+  const expected = videoOnly ? 3 : 12;
+  console.log(report.passed + '/' + expected + ' passed', report.hosts);
+  if (report.passed !== expected) process.exitCode = 1;
 }

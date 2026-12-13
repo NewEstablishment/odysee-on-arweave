@@ -112,8 +112,11 @@ Historical keys use `~odysee-store@1.0`. Read exact 43-character IDs through
   ID and do not spread raw HTTP or codec fields into Redux claim state.
 - A bare native `lbry://<name>` resolves by querying the
   `odysee-upload@1.0` index message and hydrating its immutable record ID.
-- Playback reads historical stream/media paths or a native upload's immutable
-  data ID; it does not call a custom stream device.
+- Legacy playback and downloads require control by `web/src/legacy-playback.ts`.
+  Keep whole-object reads in `ui/util/lbryReads.ts` and verify the selected
+  output, descriptor and each blob before releasing plaintext. Only the
+  worker handles ranges. See [legacy playback](../decisions/legacy-playback.md).
+  Native uploads keep their immutable data IDs.
 - Mutable reads send `cache-control: no-store, no-cache`.
 - Response parsing must preserve HyperBEAM header/multipart fields and exact
   commitment identity.
@@ -125,10 +128,18 @@ Historical keys use `~odysee-store@1.0`. Read exact 43-character IDs through
 
 ## Uploads and thumbnails
 
-- The selected signer writes the file before the upload record.
-- Follow [stock writes](../decisions/stock-writes.md#where-a-write-goes).
-  Keep video local and forward signed metadata without credentials.
-  Verify the receipt against the signed item ID.
+- Use the selected wallet for the HLS playlist and record. Pass video
+  pieces to the same signer with `channel-id` and `hls-key` so the browser
+  can sign them with one disposable key per upload. Keep node addresses
+  out of the playlist. See `../decisions/hls-video.md`.
+- Preserve the single-file write for inputs that cannot be fragmented.
+  Check the whole playlist and each piece before playback or download.
+- For Gateway, send a whole video as multipart `payload` with wallet cookies. Append
+  `/id&committers=all` after the commit stage to receive its signed ID.
+- Send browser ANS-104 items without cookies. Keep video bytes and all
+  disposable signatures on the node through the local ANS-104 codec.
+  Forward wallet-signed metadata including playlists through `~arweave@2.9/tx`. Verify
+  each receipt against the signed item ID.
 - Write a generic `odysee-upload@1.0` record after the data write.
 - The uploads page queries those records rather than `claim_list`.
 - Upload edits are full editable metadata snapshots; preserve explicit empty
@@ -360,9 +371,9 @@ HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-subscripti
 HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-preferences
 ```
 
-Also verify the actual browser lifecycle: manifest loads, signup mints the
-cookie, raw upload resolves and plays, comments, playlists, and subscriptions render after
-reload, and no
+Verify that the manifest loads, signup mints the cookie and the HLS upload
+resolves and plays. For video, run `node tests/e2e/candidate.mjs <URL> --video`.
+Check that comments, playlists and subscriptions render after reload and no
 normal-flow request reaches a legacy host.
 
 ## Current limitations
@@ -372,7 +383,8 @@ normal-flow request reaches a legacy host.
   are not implemented.
 - Upload conflicts stop at the last unambiguous version; automatic merging of
   genuinely conflicting edits is not supported.
-- Only single HTTP byte ranges are supported; multipart range responses are not.
+- The legacy playback worker supports a single byte range per request.
+- HLS downloads contain the original encoded streams in a new fMP4 container.
 - The cookie identity is node/browser-local and is not yet portable or
   recoverable. Preference recovery consequently remains local to the same cookie
   wallet until a portable identity or secret-sync contract exists.

@@ -1,3 +1,4 @@
+import { nativeHlsDigest } from 'util/nativeHls';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 
 export const HLS_FILETYPE = 'application/x-mpegURL';
@@ -36,37 +37,6 @@ type ResolveSourceOptions = {
   isCancelled?: () => boolean;
 };
 
-export function isSignedOdycdnPlaybackUrl(src: string | null | undefined): boolean {
-  if (!src) return false;
-
-  try {
-    const baseUrl = typeof window !== 'undefined' ? window.location.href : undefined;
-    const url = new URL(src, baseUrl);
-    const host = url.hostname.toLowerCase();
-
-    return (
-      (host === 'secure.odycdn.com' || host.endsWith('.secure.odycdn.com')) &&
-      (url.searchParams.has('hash77') || /^\/[^/]+,\d+\//.test(url.pathname))
-    );
-  } catch {
-    return false;
-  }
-}
-
-export function isDirectOdycdnPlaybackUrl(src: string | null | undefined): boolean {
-  if (!src) return false;
-
-  try {
-    const baseUrl = typeof window !== 'undefined' ? window.location.href : undefined;
-    const url = new URL(src, baseUrl);
-    const host = url.hostname.toLowerCase();
-
-    return host === 'player.odycdn.com' && url.pathname.startsWith('/v6/streams/');
-  } catch {
-    return false;
-  }
-}
-
 export function isHlsManifestPlaybackUrl(src: string | null | undefined, contentType?: string | null): boolean {
   if (contentType && HLS_CONTENT_TYPES.has(contentType.toLowerCase())) return true;
   if (!src) return false;
@@ -87,30 +57,13 @@ export function isHyperbeamPlaybackUrl(src: string | null | undefined): boolean 
     const baseUrl = typeof window !== 'undefined' ? window.location.href : undefined;
     const url = new URL(src, baseUrl);
     return (
-      url.pathname.includes('/odysee/media/') ||
-      isHyperbeamStoreMediaUrl(url) ||
-      url.pathname.includes('/~lbry-stream@1.0/media') ||
-      url.pathname.includes('/~odysee-stream@1.0/media') ||
+      /\/lbry\/[0-9a-f]{64}:\d+$/.test(url.pathname) ||
       url.pathname.startsWith('/$/api/hyperbeam-upload/v1/read/') ||
       isConfiguredHyperbeamNodeUrl(url)
     );
   } catch {
-    return (
-      src.includes('/odysee/media/') ||
-      src.includes('odysee%2Fmedia%2F') ||
-      src.includes('~lbry-stream@1.0/media') ||
-      src.includes('~odysee-stream@1.0/media') ||
-      src.includes('/$/api/hyperbeam-upload/v1/read/')
-    );
+    return false;
   }
-}
-
-// The source device carries the media path in the `read` query parameter.
-function isHyperbeamStoreMediaUrl(url: URL): boolean {
-  return (
-    url.pathname.includes('/~odysee-store@1.0/read') &&
-    String(url.searchParams.get('read') || '').startsWith('odysee/media/')
-  );
 }
 
 function isConfiguredHyperbeamNodeUrl(url: URL) {
@@ -153,11 +106,8 @@ export function shouldSkipHeadProbeForSource(
 ): boolean {
   if (!src) return false;
 
-  const signedOdycdnSource = isSignedOdycdnPlaybackUrl(src);
-  const directOdycdnSource = isDirectOdycdnPlaybackUrl(src);
-  const hyperbeamSource = isHyperbeamPlaybackUrl(src);
   const hlsManifest = isHlsManifestPlaybackUrl(src, contentType);
-  if (hyperbeamSource || signedOdycdnSource || directOdycdnSource) return true;
+  if (isHyperbeamPlaybackUrl(src)) return true;
   if (isProtectedContent && hlsManifest) return true;
 
   return Boolean(isProtectedContent && isHlsPlaybackUrl(src));
@@ -179,7 +129,8 @@ export async function resolveNonLivestreamSource(options: ResolveSourceOptions):
   }
 
   if (shouldSkipHeadProbeForSource(source, sourceType, isProtectedContent)) {
-    const isHls = isHlsManifestPlaybackUrl(source, sourceType) || isHlsPlaybackUrl(source);
+    const digest = nativeHlsDigest(source);
+    const isHls = Boolean(digest) || isHlsManifestPlaybackUrl(source, sourceType) || isHlsPlaybackUrl(source);
     return {
       resolved: {
         src: source,
@@ -187,7 +138,7 @@ export async function resolveNonLivestreamSource(options: ResolveSourceOptions):
         isHls,
         originalSrc: isHls ? null : { type: sourceType, src: source },
         hlsSrc: isHls ? { src: source, type: HLS_FILETYPE } : null,
-        thumbnailBasePath: isHls ? source.substring(0, source.lastIndexOf('/')) : null,
+        thumbnailBasePath: isHls && !digest ? source.substring(0, source.lastIndexOf('/')) : null,
       },
       playerServer: null,
       errorEvent: null,
@@ -277,10 +228,6 @@ export async function resolveNonLivestreamSource(options: ResolveSourceOptions):
 }
 
 export function getOriginalPlaybackUrl(src: string) {
-  if (isSignedOdycdnPlaybackUrl(src)) {
-    return src;
-  }
-
   try {
     const baseUrl = typeof window !== 'undefined' ? window.location.href : undefined;
     const url = new URL(src, baseUrl);

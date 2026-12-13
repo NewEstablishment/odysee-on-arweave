@@ -152,8 +152,8 @@ client relying on the result trusts that implementation.
   A bare outpoint can also be linked locally. Transaction and blob readers
   use `local-store` when configured. The blob reader rechecks cached bytes.
 - `claim-meta`, `source-claims` and channel listings return source metadata
-  or locators. The source can report stale results. Reassembled media is
-  derived from checked blobs. See the [ClaimTrie gap](lbry-data-model.md#known-gaps).
+  or locators. The source can report stale results. The worker derives
+  media from checked blobs. See the [ClaimTrie gap](lbry-data-model.md#known-gaps).
 
 Preloading the source and verifier on a stock node is covered in
 [node-operators.md](node-operators.md).

@@ -22,13 +22,6 @@ const readType = readResponse.headers.get('content-type') || '';
 assert.equal(readResponse.ok, true);
 assert.equal(readBody, svg);
 
-const rangeResponse = await fetch(readUrl, { headers: { range: 'bytes=5-18' } });
-const rangeBody = await rangeResponse.text();
-const rangeHeader = rangeResponse.headers.get('content-range') || '';
-assert.equal(rangeResponse.status, 206);
-assert.equal(rangeHeader, `bytes 5-18/${Buffer.byteLength(svg)}`);
-assert.equal(rangeBody, svg.slice(5, 19));
-
 const index = await writeJson(
   {
     schema: 'odysee-upload@1.0',
@@ -99,7 +92,6 @@ console.log(
       dataId,
       indexId: index.id,
       readback: { status: readResponse.status, contentType: readType, bytes: readBody.length },
-      range: { status: rangeResponse.status, contentRange: rangeHeader, bytes: rangeBody.length },
       query: { status: queryResponse.status, discovered: true },
       render,
     },

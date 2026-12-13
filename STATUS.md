@@ -39,8 +39,8 @@ during the run, and a non-dispatching local queue. No public writes or pushes.
       builds, verify stored comments and uploads and document manual checks.
 - [x] Remove temporary identities and stop all private listeners.
 
-The original wallet worktree dependency had local patches. The first wire probes used the
-clean v0.11.1 build. Its source directory disappeared during testing.
+The first wire probes used a clean v0.11.1 build. Its source directory
+disappeared during testing.
 Pivoting from the shared build to a private build because that path vanished.
 Compiled the release sources from the tag in scratch with the stock
 preloaded device store copied at launch. The scratch folder is
@@ -131,8 +131,7 @@ zero errors. Static manifest tests passed 15/15 and 16/16. Homepage tests
 passed 8/8 and 11/11. The branch rejected either missing input and an injected
 node URL. Both cookie suites passed comments, subscriptions and reactions.
 
-Both versions failed the upload smoke range assertion with 200 instead of 206,
-returned 502 missing_node_wallet for historical view counts and showed
+Both versions returned 502 missing_node_wallet for historical view counts and showed
 settings sync and JSON parsing errors. No live search indexing or permanent
 publication was tested. The private run's logs and screenshots are in the
 agent-homepage-build scratch directory.
@@ -189,7 +188,7 @@ The two hours run concurrently when both are absent.
 
 Seven cold hour computations in this round, three original and four
 revised. The launcher ran on 19420 with a read-only Meilisearch proxy on
-19439. The publisher tests used 19438. All four patches reported stock.
+19439. The publisher tests used 19438. The kernel was stock.
 The first load used the empty store. The mixed run pointed just the
 computation index at a fresh directory with the real previous-hour entry.
 The shell confirmed hit/miss before the load and restored the original

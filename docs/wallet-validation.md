@@ -109,28 +109,24 @@ JSON field names were normalized to lowercase. Exact bytes preserved case.
 
 ### How to repeat
 
-1. Start two independent stock nodes with fresh identities and stores.
-   Send Arweave and gateway routes on both nodes and the second node's
-   `bundler-ans104` to a loopback sink. Use local stores only for these tests.
-   Set `CANDIDATE_BUNDLER_URL` on the app launcher to the second node's
-   `http://127.0.0.1:<port>` origin. Only the second node needs limits.
-   Use an empty queue with `bundler-max-items=100000000`,
-   `bundler-max-size=1000000000000000`, and both `bundler-max-idle-time`
-   and `bundler-max-bundle-dispatch-delay` set to 4000000000 ms.
-   Both browser checks compare metadata bytes and IDs on that node and
-   require 404 there for each video. Discard both stores and keys afterward.
+1. Use the [local bundler and app launchers](../RUN_DEMO.md#where-a-write-goes)
+   with fresh stores and identities. For tests excluding public reads,
+   point Arweave and gateway routes at a loopback sink and use local stores
+   only. Both checks compare metadata bytes on the second node and require
+   404 for every video item and disposable thumbnail.
 2. Serve the built manifest from the app node. Use its manifest or name URL
    below. Export the same `HOMEPAGE_SCRIPT_ID` and `HOMEPAGE_PLAN_ID` used
    in the build for the Vite process.
-3. From `odysee-frontend/` run `HYPERBEAM_STATIC_MANIFEST=true pnpm exec vite --base /public/ --host 127.0.0.1 --port 19303 --strictPort`.
+3. From `odysee-frontend/` run `HYPERBEAM_STATIC_MANIFEST=true pnpm exec vite --base /public/ --host 127.0.0.1 --port 19543 --strictPort`.
    In a second shell, set the following test inputs. The WebM should be a
-   small disposable clip. The single-process option was needed for the
+   small disposable clip. Use an unfragmented H.264/AAC MP4 with regular
+   keyframes and enough video for multiple segments. The single-process option was needed for the
    sandboxed Chromium launch on this machine.
 
 ```sh
-HYPERBEAM_MANIFEST_URL=http://127.0.0.1:19302 \
-WALLET_VITE_URL=http://127.0.0.1:19303 \
-WALLET_TEST_WEBM=/path/to/test.webm WALLET_SINGLE_PROCESS=1 \
+HYPERBEAM_MANIFEST_URL=$(cat ../_build/candidate/19540/url) \
+WALLET_VITE_URL=http://127.0.0.1:19543 \
+WALLET_TEST_WEBM=/path/to/test.webm WALLET_TEST_MP4=/path/to/test.mp4 WALLET_SINGLE_PROCESS=1 \
 pnpm run test:native-wallet-signers
 ```
 
@@ -153,13 +149,17 @@ listing those exact selector keys in `only`.
 2. Choose **Wander extension** on signup. Enter a unique handle and approve
    address access and transaction signing. Approve the profile data item.
    Reload and confirm the same profile returns.
-3. Publish a short test WebM, approve the video and descriptor, then post a
-   comment, like, follow and edit the profile. Check that each signature
-   prompt corresponds to the action.
-4. Check that signed metadata goes to `~arweave@2.9/tx` without cookies
-   and video goes to `~ans104@1.0/deserialize`. Compare the
-   signature hashes, receipts, exact reads, owner, query paths and verify
-   responses as described above.
+3. Publish a short WebM and approve the video and descriptor. For H.264
+   MP4 with AAC-LC, approve the HLS playlist and descriptor. Check that
+   the pieces require no prompts. Post a comment, like, follow and edit
+   the profile.
+4. Confirm ANS-104 requests omit credentials. Wallet-signed metadata goes
+   to `/~arweave@2.9/tx?cache-control=no-cache,store`. WebM, HLS pieces and disposable
+   thumbnails must use the [local codec](../decisions/hls-video.md#where-the-signed-items-go).
+   Compare the signature hashes, receipts,
+   exact reads, owners, query paths and verification responses. The
+   playlist and descriptor should have the wallet's address. The init
+   and media pieces should share a disposable address on a fresh upload.
 5. Decline a comment and switch wallets. Confirm neither attempt posts as
    Gateway or the previous account. Switch back, sign out, choose Wander at
    login and confirm the original profile returns.
@@ -173,7 +173,7 @@ listing those exact selector keys in `only`.
   provider exposing `signDataItem`. The web connector cannot sign binary
   image attachments. Large-video memory use was not benchmarked.
 - No public dispatch, settlement, restart recovery or Meilisearch indexing
-  was tested. Gateway HTTPSig messages stay local. Browser-signed comments
+  was tested. Browser-signed comments
   and upload descriptions are capped at 3,072 UTF-8 bytes on this reader.
   The UI profile flow verified the long bio through the current profile.
 - Session, profile, comment revision and control, upload revision, message

@@ -1,3 +1,4 @@
+import { legacyClaimUrl } from 'util/hyperbeam-playback';
 import { createSelector } from 'reselect';
 import { EMPTY_OBJECT } from 'redux/selectors/empty';
 import {
@@ -174,10 +175,7 @@ export const selectStreamingUrlForUri = (state, uri) => {
     return livestreamVideoUrl;
   }
 
+  const claim = selectClaimForUri(state, uri);
   const fileInfo = selectFileInfoForUri(state, uri);
-  if (!fileInfo) {
-    const claim = selectClaimForUri(state, uri);
-    return claim && claim.streaming_url;
-  }
-  return fileInfo.streaming_url;
+  return legacyClaimUrl(claim) ?? (fileInfo || claim)?.streaming_url;
 };

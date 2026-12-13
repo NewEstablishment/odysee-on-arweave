@@ -433,7 +433,11 @@ From `flow-typed/livestream.js`:
 
 ## 6.10 Playback URL Logic
 
-From `web/src/fetchStreamUrl.js`:
+The manifest uses `ui/util/hyperbeam-playback.ts` and `web/src/legacy-playback.ts`
+for historical files. The worker verifies the selected output, descriptor and
+each encrypted blob before serving ranges locally.
+
+For the separate SSR helpers in `web/src/fetchStreamUrl.js`:
 - Playback resolution goes through `~odysee-stream@1.0/playback`.
 - Media URLs prefer immutable `txid:nout` identifiers when present.
 - There is no direct SDK/player fallback in this helper.

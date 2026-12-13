@@ -159,9 +159,9 @@ the difference).
 Decryption: per blob, AES-128-CBC with the descriptor `key` and the blob's
 `iv`, then PKCS7 unpad; concatenate plaintexts in `blob_num` order.
 
-Byte-range mapping: plaintext offset `O` lives in blob
-`N = O div 2097151` at intra-blob offset `O rem 2097151`; a range fetch
-decrypts only the covered blob window. Exact stream size =
+The browser worker maps plaintext offset `O` to blob `N = O div 2097151`
+at intra-blob offset `O rem 2097151`. It fetches and verifies whole blobs
+before decrypting the requested window. Exact stream size =
 `2097151 × (num_data_blobs − 1) + plaintext_size(last_blob)` — computable by
 fetching only the final blob.
 

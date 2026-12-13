@@ -3,7 +3,7 @@ import * as RENDER_MODES from 'constants/file_render_modes';
 import * as MODALS from 'constants/modal_types';
 import * as ACTIONS from 'constants/action_types';
 import * as PAGES from 'constants/pages';
-import { BITRATE, NO_FILE, PAYWALL } from 'constants/publish';
+import { NO_FILE, PAYWALL } from 'constants/publish';
 import * as PUBLISH_TYPES from 'constants/publish_types';
 import { batchActions } from 'util/batch-actions';
 import { THUMBNAIL_CDN_SIZE_LIMIT_BYTES, WEB_PUBLISH_SIZE_LIMIT_GB } from 'config';
@@ -74,17 +74,6 @@ function preserveBrowserFile(filePath: any, state: State) {
     currentFilePath.name === filePath
     ? currentFilePath
     : filePath;
-}
-
-function needsLegacyUploadPreparation(publishData: PublishState) {
-  // HyperBEAM stores the raw file (no transcoder), so a high-bitrate or mkv file
-  // never needs legacy prep. Returning false here keeps it on the direct node
-  // publish path instead of the legacy tus pipeline (which fetches getToken).
-  if (hyperbeamUploadEnabled()) return false;
-  const fileFormat = publishData.fileFormat || '';
-  const needsConvert = fileFormat && fileFormat.toLowerCase() === 'mkv' && !publishData.skipConvert;
-  const needsOptimize = publishData.fileBitrate > BITRATE.RECOMMENDED && !publishData.skipOptimize;
-  return needsConvert || needsOptimize;
 }
 
 function resolveClaimTypeForAnalytics(claim) {
@@ -485,7 +474,6 @@ export const doUpdateFile = (file: WebFile, clearName: boolean = true) => {
             fileWidth: 0,
             fileHeight: 0,
             fileFps: 0,
-            fileNeedsTransmux: false,
             fileText: undefined,
           },
         });
@@ -503,7 +491,6 @@ export const doUpdateFile = (file: WebFile, clearName: boolean = true) => {
             fileWidth: 0,
             fileHeight: 0,
             fileFps: 0,
-            fileNeedsTransmux: false,
             fileText: undefined,
           },
         });
@@ -545,7 +532,6 @@ export const doUpdateFile = (file: WebFile, clearName: boolean = true) => {
       fileWidth: 0,
       fileHeight: 0,
       fileFps: 0,
-      fileNeedsTransmux: isVideo && !isMp4Container,
       fileSizeTooBig: false,
       fileText: undefined,
     };
@@ -583,9 +569,7 @@ export const doUpdateFile = (file: WebFile, clearName: boolean = true) => {
               metadataUpdates.fileAudioCodec = audioTrack.codec || '';
             }
 
-            // Detect non-MP4 containers for transmux prompt
             metadataUpdates.fileFormat = isMp4Container ? 'mp4' : fileExtension;
-            metadataUpdates.fileNeedsTransmux = isVideo && !isMp4Container;
 
             if (shouldApplyMetadata()) {
               dispatch({
@@ -667,7 +651,7 @@ export const doUpdateFile = (file: WebFile, clearName: boolean = true) => {
 };
 export const doUploadThumbnail =
   (filePath?: string, thumbnailBlob?: File, fsAdapter?: any, fs?: any, path?: any, cb?: (arg0: string) => void) =>
-  (dispatch: Dispatch) => {
+  (dispatch: Dispatch, getState: GetState) => {
     let thumbnail, fileExt, fileName, fileType, stats, size;
 
     const uploadError = (error: string | { message: string; cause: string } = '') => {
@@ -694,7 +678,8 @@ export const doUploadThumbnail =
     });
 
     const doUpload = (data) => {
-      return uploadThumbnail(data)
+      const source = selectPublishFormValue(getState(), 'filePath');
+      return uploadThumbnail(data, source instanceof Blob && source.type.startsWith('video/'))
         .then((json) => {
           if (json.type !== 'success') {
             return uploadError(
@@ -1351,9 +1336,7 @@ export const doPublish =
     const { channel_id: channelClaimId } = publishPayload;
     const existingClaimId = myClaimForUri?.claim_id || '';
     const publishFile = publishData.filePath;
-    const publishThroughHyperbeamEnabled =
-      !needsLegacyUploadPreparation(publishData) &&
-      canPublishThroughHyperbeam(publishFile, publishPayload, publishData.type);
+    const publishThroughHyperbeamEnabled = canPublishThroughHyperbeam(publishFile, publishPayload, publishData.type);
     const editThroughHyperbeamEnabled =
       !publishThroughHyperbeamEnabled && canUpdateThroughHyperbeam(myClaimForUri, publishPayload);
 
@@ -1372,17 +1355,7 @@ export const doPublish =
     }
 
     if (previewFn) {
-      const ESTIMATE_PUBLISH_COST = false;
-
-      if (ESTIMATE_PUBLISH_COST) {
-        const payloadSnapshot = { ...publishPayload }; // Lbry alters the payload, so make copy for previewFn
-
-        return Lbry.publish(publishPayload).then((previewResponse: PublishResponse) => {
-          return previewFn(payloadSnapshot, previewResponse);
-        }, fail);
-      } else {
-        return previewFn(publishPayload, null);
-      }
+      return previewFn(publishPayload, null);
     }
 
     if (publishThroughHyperbeamEnabled) {
@@ -1393,238 +1366,7 @@ export const doPublish =
       return updateThroughHyperbeam(myClaimForUri, publishPayload, myChannels).then(success, fail);
     }
 
-    // The legacy SDK publish is fetch-guarded on a HyperBEAM node, so a
-    // publish that neither native path accepts (posts, livestream claims,
-    // paid/members-only/scheduled content) must fail loudly instead of
-    // "succeeding" against a stubbed response.
-    if (hyperbeamUploadEnabled()) {
-      return Promise.reject(new Error('This type of publish is not supported on this node yet.')).catch(fail);
-    }
-
-    return Lbry.publish(publishPayload).then((response: PublishResponse) => {
-      // TODO: Restore LbryFirst
-      // if (!useLBRYUploader) {
-      return success(response); // }
-      // publishPayload.permanent_url = response.outputs[0].permanent_url;
-      //
-      // return LbryFirst.upload(publishPayload)
-      //   .then(() => {
-      //     // Return original publish response so app treats it like a normal publish
-      //     return success(response);
-      //   })
-      //   .catch((error) => {
-      //     return success(response, error);
-      //   });
-    }, fail);
-  };
-// Pre-create the asynqueries row in DRAFT state (ready_to_run=false) as soon
-// as the upload URL is known, so the row exists keyed by upload_id by the time
-// forklift fires upload:done. The actual SDK call is deferred until the user
-// clicks Publish — see doPublishWithEarlyUpload, which sends a second
-// stream_create with the final form data and no `_defer` flag, causing the
-// backend to overwrite the stored params and queue the SDK call.
-export const doCreateClaimForEarlyUpload =
-  (uploadLocation: string) =>
-  async (dispatch: Dispatch, getState: GetState): Promise<number> => {
-    const { createClaim } = await import('web/setup/publish-v4-tasks');
-    const state = getState();
-    const publishData = selectPublishFormValues(state);
-    const myClaimForUri = state.publish.claimToEdit;
-    const myChannels = selectMyChannelClaims(state) as Array<ChannelClaim> | null | undefined;
-    const memberRestrictionStatus = selectMemberRestrictionStatus(state);
-    const publishPayload = resolvePublishPayload(
-      publishData,
-      myClaimForUri,
-      myChannels,
-      memberRestrictionStatus,
-      false
-    );
-    const { uploadUrl, guid: _guid, remote_url, publishId: _pid, ...sdkParams } = publishPayload as any;
-    const headers = Lbry.getApiRequestHeaders();
-    const token = headers && Object.keys(headers).includes(X_LBRY_AUTH_TOKEN) ? headers[X_LBRY_AUTH_TOKEN] : '';
-    return createClaim(
-      token,
-      uploadLocation,
-      { ...sdkParams, _defer: true },
-      { onSuccess: () => {}, onFailure: () => {} }
-    );
-  };
-export const doPublishWithEarlyUpload =
-  (tusUrlPromise: Promise<{ tusUrl: string }>, guid: string) => async (dispatch: Dispatch, getState: GetState) => {
-    const state = getState();
-    const myClaimForUri = state.publish.claimToEdit;
-    const myChannels = selectMyChannelClaims(state) as Array<ChannelClaim> | null | undefined;
-    const publishData = selectPublishFormValues(state);
-    const memberRestrictionStatus = selectMemberRestrictionStatus(state);
-
-    dispatch({ type: ACTIONS.PUBLISH_START });
-    navigateTo(`/$/${PAGES.UPLOADS}`);
-
-    try {
-      const { tusUrl } = await tusUrlPromise;
-      dispatch({
-        type: ACTIONS.PUBLISH_PIPELINE_UPDATE,
-        data: { id: guid, updates: { stage: 'processing', progress: 0 } },
-      });
-
-      const { memberRestrictionTierIds, name } = publishData;
-      const publishPayload = resolvePublishPayload(
-        publishData,
-        myClaimForUri,
-        myChannels,
-        memberRestrictionStatus,
-        false
-      );
-      const { channel_id: channelClaimId } = publishPayload;
-      const existingClaimId = myClaimForUri?.claim_id || '';
-
-      if (channelClaimId) {
-        dispatch(
-          doSaveMembershipRestrictionsForContent(
-            channelClaimId,
-            existingClaimId,
-            name,
-            memberRestrictionStatus.isRestricting ? memberRestrictionTierIds : [],
-            existingClaimId ? undefined : true
-          )
-        );
-      }
-
-      const { createClaim } = await import('web/setup/publish-v4-tasks');
-      const { pollPublishStatus } = await import('web/setup/publish-v4');
-
-      const token =
-        Lbry.getApiRequestHeaders() && Object.keys(Lbry.getApiRequestHeaders()).includes(X_LBRY_AUTH_TOKEN)
-          ? Lbry.getApiRequestHeaders()[X_LBRY_AUTH_TOKEN]
-          : '';
-
-      const { uploadUrl, guid: _guid, remote_url, publishId: _pid, ...sdkParams } = publishPayload;
-
-      // Commits the draft row created on Next: backend overwrites Body with
-      // these final params and sets ready_to_run=true (queues SDK if forklift
-      // already arrived). If no draft exists (e.g. legacy flow), this just
-      // creates the row normally.
-      const publishId = await createClaim(token, tusUrl, sdkParams, {
-        onSuccess: () => {},
-        onFailure: () => {},
-      });
-
-      const signingChannel = myChannels?.find((ch: any) => ch.claim_id === channelClaimId);
-      const channelBaseUrl =
-        signingChannel?.short_url || signingChannel?.canonical_url || signingChannel?.permanent_url;
-      const publishedUri = channelBaseUrl
-        ? `${channelBaseUrl}/${publishData.name}`
-        : buildURI({ streamName: publishData.name, channelName: publishData.channel } as LbryUrlObj, true);
-      const isAudio = !!publishData.fileMime && publishData.fileMime.startsWith('audio/');
-      const sourceMediaType = publishData.fileMime || (publishData.fileVid ? 'video/mp4' : undefined);
-      const streamMetadata = publishData.fileVid
-        ? publishData.fileDur
-          ? { video: { duration: publishData.fileDur } }
-          : {}
-        : isAudio && publishData.fileDur
-          ? { audio: { duration: publishData.fileDur } }
-          : {};
-      const pendingClaimId = `pending-${guid}`;
-      const fakePendingClaim: any = {
-        claim_id: pendingClaimId,
-        name: publishData.name,
-        permanent_url: publishedUri,
-        canonical_url: publishedUri,
-        short_url: publishedUri,
-        type: 'claim',
-        value_type: 'stream',
-        confirmations: 0,
-        is_channel_signature_valid: !!signingChannel,
-        value: {
-          title: publishData.title,
-          description: publishData.description,
-          thumbnail: { url: publishData.thumbnail },
-          tags: publishData.tags?.map((t: any) => t.name) || [],
-          source: sourceMediaType ? { media_type: sourceMediaType } : undefined,
-          ...streamMetadata,
-        },
-        signing_channel: signingChannel
-          ? {
-              claim_id: signingChannel.claim_id,
-              name: signingChannel.name,
-              permanent_url: signingChannel.permanent_url,
-              canonical_url: signingChannel.canonical_url,
-              value: signingChannel.value,
-            }
-          : undefined,
-        txid: pendingClaimId,
-        nout: 0,
-        meta: { effective_amount: '0' },
-        timestamp: Math.floor(Date.now() / 1000),
-      };
-
-      dispatch({
-        type: ACTIONS.UPDATE_PENDING_CLAIMS,
-        data: {
-          claims: [fakePendingClaim],
-          options: { overrideTags: true, overrideSigningChannel: true },
-        },
-      } as UpdatePendingClaimsAction);
-      dispatch({ type: ACTIONS.PUBLISH_SET_ACTIVE_FORM, data: { id: null } });
-      dispatch({ type: ACTIONS.PUBLISH_SUCCESS, data: {} });
-
-      pollPublishStatus(token, publishId, guid, dispatch)
-        .then((sdkResult) => {
-          const pendingClaim = sdkResult.outputs[0];
-          dispatch({ type: ACTIONS.REMOVE_PENDING_CLAIM_BY_ID, data: { claimId: pendingClaimId } });
-          dispatch({
-            type: ACTIONS.UPDATE_PENDING_CLAIMS,
-            data: {
-              claims: [pendingClaim],
-              options: { overrideTags: true, overrideSigningChannel: true },
-            },
-          } as UpdatePendingClaimsAction);
-          dispatch({
-            type: ACTIONS.PUBLISH_PIPELINE_UPDATE,
-            data: {
-              id: guid,
-              updates: {
-                stage: 'published',
-                progress: 100,
-                uri: pendingClaim.permanent_url || publishedUri,
-              },
-            },
-          });
-          dispatch(doCheckPendingClaims(undefined));
-        })
-        .catch((err: any) => {
-          dispatch({ type: ACTIONS.REMOVE_PENDING_CLAIM_BY_ID, data: { claimId: pendingClaimId } });
-          dispatch({
-            type: ACTIONS.PUBLISH_PIPELINE_UPDATE,
-            data: {
-              id: guid,
-              updates: {
-                stage: 'error',
-                error:
-                  err?.message ||
-                  'Publish confirmation failed. Your upload may have been blocked by a browser extension.',
-              },
-            },
-          });
-          dispatch(
-            doToast({
-              isError: true,
-              message: __('Publish failed.'),
-              subMessage:
-                err?.message || __('Confirmation timed out. A browser extension may be blocking the request.'),
-              duration: 'long',
-            })
-          );
-        });
-    } catch (error: any) {
-      dispatch({ type: ACTIONS.PUBLISH_FAIL });
-      dispatch({ type: ACTIONS.REMOVE_PENDING_CLAIM_BY_ID, data: { claimId: `pending-${guid}` } });
-      dispatch({
-        type: ACTIONS.PUBLISH_PIPELINE_UPDATE,
-        data: { id: guid, updates: { stage: 'error', error: error?.message } },
-      });
-      dispatch(doError({ message: publishErrorMessage(error), cause: error?.cause }));
-    }
+    return Promise.reject(new Error('This type of publish is not supported on this node yet.')).catch(fail);
   };
 
 // Calls file_list until any reflecting files are done
@@ -1708,67 +1450,5 @@ export const doCheckReflectingFiles = () => (dispatch: Dispatch, getState: GetSt
     }, 5000);
   }
 };
-export function doUpdateUploadAdd(
-  file: File | string,
-  params: Record<string, any>,
-  uploader: TusUploader | XMLHttpRequest,
-  backend: UploadBackendVersion
-) {
-  return (dispatch: Dispatch, getState: GetState) => {
-    dispatch({
-      type: ACTIONS.UPDATE_UPLOAD_ADD,
-      data: {
-        file,
-        params,
-        uploader,
-        backend,
-      },
-    });
-  };
-}
-export const doUpdateUploadProgress =
-  (props: { guid: string; progress?: string; status?: UploadStatus; publishId?: string | number }) =>
-  (dispatch: Dispatch) =>
-    dispatch({
-      type: ACTIONS.UPDATE_UPLOAD_PROGRESS,
-      data: props,
-    });
-
-/**
- * doUpdateUploadRemove
- *
- * @param guid
- * @param params Optional. Retain to allow removal of old keys, which are
- *               derived from `name#channel` instead of using a guid.
- *               Can be removed after January 2022.
- * @returns {(function(Dispatch, GetState): void)|*}
- */
-export function doUpdateUploadRemove(guid: string, params?: Record<string, any>) {
-  return (dispatch: Dispatch, getState: GetState) => {
-    // Clean up any cached optimized/converted files from IndexedDB
-    const state = getState();
-    const upload = state.publish.currentUploads?.[guid];
-    if (upload?.file) {
-      const f = upload.file;
-      const fileName = typeof f === 'string' ? f : f.name;
-      const fileSize = typeof f === 'object' && 'size' in f ? f.size : 0;
-      import('util/uploadCache')
-        .then(({ removeCachedFile }) => {
-          removeCachedFile(`optimized-${fileName}-${fileSize}`).catch(() => {});
-          removeCachedFile(`converted-${fileName}-${fileSize}`).catch(() => {});
-        })
-        .catch(() => {});
-    }
-
-    dispatch({
-      type: ACTIONS.UPDATE_UPLOAD_REMOVE,
-      data: {
-        guid,
-        params,
-      },
-    });
-  };
-}
 // -- Flow exports --
 export type DoPublishDesktop = typeof doPublishDesktop;
-export type DoUpdateUploadRemove = typeof doUpdateUploadRemove;

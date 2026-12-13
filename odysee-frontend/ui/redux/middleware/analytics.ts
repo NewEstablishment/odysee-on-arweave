@@ -70,16 +70,7 @@ function handleAnalyticsForAction(action: { type: string; data: any }) {
       {
         const { reason, extra } = action.data;
 
-        if (reason === 'newVersionFound') {
-          analytics.log('Displayed new version nag', {
-            level: 'info',
-            fingerprint: [reason],
-            tags: {
-              reloadReason: reason,
-              newVersion: extra,
-            },
-          });
-        } else if (reason === 'lazyImportFailed') {
+        if (reason === 'lazyImportFailed') {
           analytics.log(extra, {
             level: 'fatal',
             fingerprint: [reason],

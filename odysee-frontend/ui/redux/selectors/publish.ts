@@ -236,41 +236,9 @@ export const selectMemberRestrictionStatus = createSelector(
     return status;
   }
 );
-// ****************************************************************************
-// TUS/Upload
-// ****************************************************************************
-export const selectCurrentUploads = (state: State) => selectState(state).currentUploads;
-export const selectUploadCount = createSelector(
-  selectCurrentUploads,
-  (currentUploads) => currentUploads && Object.keys(currentUploads).length
-);
-export const selectActiveUploadActivity = createSelector(
-  selectCurrentUploads,
-  (state: State) => state.publish.pipelineItems,
-  (currentUploads, pipelineItems) => {
-    const legacyCount = currentUploads ? Object.keys(currentUploads).length : 0;
-    const items = pipelineItems ? Object.values(pipelineItems) : [];
-    const activeCount = (items as any[]).filter(
-      (item) => item.stage !== 'published' && item.stage !== 'error' && item.stage !== 'idle'
-    ).length;
-    return legacyCount + activeCount;
-  }
-);
-// ****************************************************************************
-// ****************************************************************************
 export const selectIsScheduled = (state: State) =>
   selectState(state).tags.some((t) => t.name === SCHEDULED_LIVESTREAM_TAG);
 export const selectIsNonPublicVisibilityAllowed = (state: State) => {
   const channel = selectPublishFormValue(state, 'channel');
   return channel && channel !== CHANNEL_ANONYMOUS;
 };
-
-export const selectPipelineItems = (state: State) => state.publish.pipelineItems || {};
-export const selectPipelineItemCount = (state: State) => Object.keys(state.publish.pipelineItems || {}).length;
-export const selectActivePipelineItems = createSelector(
-  (state: State) => state.publish.pipelineItems,
-  (pipelineItems) => {
-    const items = pipelineItems || {};
-    return Object.values(items).filter((item: any) => item.stage !== 'idle');
-  }
-);

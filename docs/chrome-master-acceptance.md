@@ -120,9 +120,9 @@ Analytics / policy enabled: yes/no + operator config reference
 - **PLAY-01:** Native and known legacy video: start, pause/resume, seek forward/back,
   near end, finish, replay, volume/mute, speed and fullscreen; refresh deep link.
   Test captions/audio controls where the fixture actually supplies them.
-- **PLAY-02:** Inspect media requests during seek: valid single-range responses
-  (206 when ranged), no repeated overlapping fetch storm or hidden second player
-  generating preview sprites. Legacy output-zero fixtures are especially useful.
+- **PLAY-02:** Seek through a legacy video. Confirm the node receives whole
+  object requests only and the worker answers the player. Check for repeated
+  overlapping fetches or a hidden second player generating preview sprites.
 - **PLAY-03:** Slow/offline interruption then online: player recovers or offers
   actionable retry without app crash. Missing media gets honest unavailable state.
 - **PLAY-04:** Related results load via node search, exclude current item and open

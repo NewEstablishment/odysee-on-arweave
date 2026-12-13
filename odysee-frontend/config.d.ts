@@ -1,15 +1,9 @@
 interface Config {
-  MINIMUM_VERSION: string | undefined;
-  IGNORE_MINIMUM_VERSION: string | undefined;
   WEBPACK_WEB_PORT: string | undefined;
   WEBPACK_ELECTRON_PORT: string | undefined;
   WEB_SERVER_PORT: string | undefined;
   LBRY_WEB_API: string | undefined;
   LBRY_WEB_API_NO_CF: string | undefined;
-  LBRY_WEB_PUBLISH_API: string | undefined;
-  LBRY_WEB_PUBLISH_API_V2: string | undefined;
-  LBRY_WEB_PUBLISH_API_V3: string | undefined;
-  LBRY_WEB_PUBLISH_API_V4: string | undefined;
   LBRY_API_URL: string | undefined;
   ODYSEE_HYPERBEAM_NODE_API: string | undefined;
   COMMENT_SERVER_API: string | undefined;
@@ -35,7 +29,6 @@ interface Config {
   THUMBNAIL_QUALITY: string | undefined;
   THUMBNAIL_CDN_SIZE_LIMIT_BYTES: string | undefined;
   PLAYER_SERVER: string | undefined;
-  HYPERBEAM_PLAYBACK_URL: string | undefined;
   HYPERBEAM_BASE_URL: string | undefined;
   HYPERBEAM_ALLOW_COMPATIBILITY_READS: boolean;
   SITE_TITLE: string | undefined;
@@ -54,7 +47,6 @@ interface Config {
   OG_IMAGE_URL: string | undefined;
   YRBL_HAPPY_IMG_URL: string | undefined;
   YRBL_SAD_IMG_URL: string | undefined;
-  LOGIN_IMG_URL: string | undefined;
   SITE_CANONICAL_URL: string | undefined;
   DEFAULT_LANGUAGE: string | undefined;
   AUTO_FOLLOW_CHANNELS: string | undefined;

@@ -54,17 +54,15 @@ policy message. Signed policy snapshots can be distributed and independently
 selected by node operators, while database acquisition and updates remain an
 operator responsibility.
 
-Historical media responses carry the committed LBRY claim and signing-channel
-identifiers needed by the response hook. Direct descriptor-hash media routes
-are disabled whenever policy providers are configured; the frontend uses the
-stream/outpoint route so a claim or channel rule cannot be bypassed.
+Legacy playback starts with the stream record. Its committed claim and
+signing-channel identifiers are available to a configured response hook.
+Whole descriptor and blob reads are addressed by hash and do not carry
+claim identity. A claim rule alone cannot restrict those reads.
 
 Country databases are heuristic data, not cryptographic proof of physical
 location. VPNs, relays, mobile routing, and database errors remain possible.
 Nodes also remain free to select a different policy or no policy, consistent
 with HyperBEAM's decentralized operator model.
 
-The implementation is maintained as
-[`patches/blacklist-content-restrictions.patch`](../patches/blacklist-content-restrictions.patch)
-until the accepted upstream change lands. The pinned HyperBEAM revision and
-default node configuration must not enable the response hook before that merge.
+Keep the request hook on stock v0.11.1. Enable response and geographic
+checks only after pinning an upstream release that supports them.
