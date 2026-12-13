@@ -129,9 +129,6 @@ const MAP = Object.freeze({
   [MODALS.MOBILE_SEARCH]: lazyImport(() => import('modal/modalMobileSearch'
   /* webpackChunkName: "modalMobileSearch" */
   )),
-  [MODALS.PHONE_COLLECTION]: lazyImport(() => import('modal/modalPhoneCollection'
-  /* webpackChunkName: "modalPhoneCollection" */
-  )),
   [MODALS.PREORDER_AND_PURCHASE_CONTENT]: lazyImport(() => import('modal/modalPreorderAndPurchaseContent'
   /* webpackChunkName: "modalPreorderAndPurchaseContent" */
   )),

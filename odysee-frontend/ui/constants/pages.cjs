@@ -35,7 +35,6 @@ const LIBRARY = 'library';
 const LISTS = 'lists';
 const PLAYLISTS = 'playlists';
 const WATCH_HISTORY = 'watchhistory';
-const INVITE = 'invite';
 const FEATURED_CHANNELS = 'featured_channels';
 const DEPRECATED__DOWNLOADED = 'downloaded';
 const DEPRECATED__PUBLISH = 'publish';
@@ -46,8 +45,6 @@ const UPLOADS = 'uploads';
 const GET_CREDITS = 'getcredits';
 const REPORT = 'report';
 const REPORT_CONTENT = 'report_content';
-const REWARDS = 'rewards';
-const REWARDS_VERIFY = 'rewards/verify';
 const REPOST_NEW = 'repost';
 const SEND = 'send';
 const SETTINGS = 'settings';
@@ -163,7 +160,6 @@ const PAGES = {
   HIDDEN_CONTENT,
   HOME,
   ICONS_VIEWER,
-  INVITE,
   LAB,
   LATEST,
   LIBRARY,
@@ -194,8 +190,6 @@ const PAGES = {
   REPORT,
   REPORT_CONTENT,
   REPOST_NEW,
-  REWARDS,
-  REWARDS_VERIFY,
   SCIENCE,
   SEARCH,
   SEND,

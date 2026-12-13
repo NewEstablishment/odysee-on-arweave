@@ -162,8 +162,6 @@ export default function HeaderProfileMenuButton() {
               {!isNative && (
                 <>
                   <hr className="menu__separator" />
-                  <HeaderMenuLink useMui page={PAGES.REWARDS} icon={ICONS.REWARDS} name={__('Credits')} />
-                  <HeaderMenuLink useMui page={PAGES.INVITE} icon={ICONS.INVITE} name={__('Invites')} />
                   <HeaderMenuLink
                     useMui
                     page={PAGES.MEMBERSHIPS_LANDING}

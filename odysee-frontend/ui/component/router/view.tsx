@@ -292,20 +292,6 @@ const HiddenContentPage = lazyImport(
       /* webpackChunkName: "hiddenContent" */
     )
 );
-const InvitePage = lazyImport(
-  () =>
-    import(
-      'page/invite'
-      /* webpackChunkName: "invite" */
-    )
-);
-const InvitedPage = lazyImport(
-  () =>
-    import(
-      'page/invited'
-      /* webpackChunkName: "invited" */
-    )
-);
 const LibraryPage = lazyImport(
   () =>
     import(
@@ -430,20 +416,6 @@ const RepostNew = lazyImport(
     import(
       'page/repost'
       /* webpackChunkName: "repost" */
-    )
-);
-const RewardsPage = lazyImport(
-  () =>
-    import(
-      'page/rewards'
-      /* webpackChunkName: "rewards" */
-    )
-);
-const RewardsVerifyPage = lazyImport(
-  () =>
-    import(
-      'page/rewardsVerify'
-      /* webpackChunkName: "rewardsVerify" */
     )
 );
 const SearchPage = lazyImport(
@@ -791,7 +763,6 @@ function AppRouter(props: Props) {
         <Route path={`/$/${PAGES.SEARCH}`} element={renderLegacyPage(SearchPage)} />
         <Route path={`/$/${PAGES.TOP}`} element={renderLegacyPage(TopPage)} />
         <Route path={`/$/${PAGES.SETTINGS}`} element={renderLegacyPage(SettingsPage)} />
-        <Route path={`/$/${PAGES.INVITE}/:referrer`} element={renderLegacyPage(InvitedPage)} />
         <Route path={`/$/${PAGES.CHECKOUT}`} element={renderLegacyPage(CheckoutPage)} />
         <Route path={`/$/${PAGES.REPORT_CONTENT}`} element={renderLegacyPage(ReportContentPage)} />
         <Route path={`/$/${PAGES.LIST}/:collectionId`} element={renderLegacyPage(CollectionPage)} />
@@ -828,10 +799,6 @@ function AppRouter(props: Props) {
           element={<PrivateRoute component={ChannelsFollowingManage} isAuthenticated={isAuthenticated} />}
         />
         <Route
-          path={`/$/${PAGES.INVITE}`}
-          element={<PrivateRoute component={InvitePage} isAuthenticated={isAuthenticated} />}
-        />
-        <Route
           path={`/$/${PAGES.CHANNEL_NEW}`}
           element={<PrivateRoute component={ChannelNew} isAuthenticated={isAuthenticated} />}
         />
@@ -860,14 +827,6 @@ function AppRouter(props: Props) {
         <Route
           path={`/$/${PAGES.REPORT}`}
           element={<PrivateRoute component={ReportPage} isAuthenticated={isAuthenticated} />}
-        />
-        <Route
-          path={`/$/${PAGES.REWARDS}`}
-          element={<PrivateRoute component={RewardsPage} isAuthenticated={isAuthenticated} />}
-        />
-        <Route
-          path={`/$/${PAGES.REWARDS_VERIFY}`}
-          element={<PrivateRoute component={RewardsVerifyPage} isAuthenticated={isAuthenticated} />}
         />
         <Route
           path={`/$/${PAGES.LIBRARY}`}

@@ -14,10 +14,6 @@ export function getNotificationTarget(notification: WebNotification) {
     case RULE.DAILY_WATCH_REMIND:
       return `/$/${PAGES.CHANNELS_FOLLOWING}`;
 
-    case RULE.MISSED_OUT:
-    case RULE.REWARDS_APPROVAL_PROMPT:
-      return `/$/${PAGES.REWARDS_VERIFY}?redirect=/$/${PAGES.REWARDS}`;
-
     case RULE.FIAT_TIP:
       return `/$/${PAGES.WALLET}?fiatType=incoming&tab=fiat-payment-history&currency=fiat&transactionType=tips`;
 
