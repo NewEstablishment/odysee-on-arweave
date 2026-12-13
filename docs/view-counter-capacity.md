@@ -195,7 +195,7 @@ The base suite included the retired collector. The candidate runs
 `HB_PORT=19441 rebar3 device test -m dev_odysee_file`. The six cases cover
 snapshot addition and disabled writes, bad inputs, caller identity, stale
 summaries, parallel writes and a deterministic day boundary. The production
-static build also passed. Excluded public integration tests, real remote
-range serving, a physical midnight wait, crash recovery, multi-node
+static build also passed. Excluded public integration tests,
+a physical midnight wait, crash recovery, multi-node
 coordination and a year-long soak. The [design review](../decisions/view-counter.md)
 describes the consistency and durability limits.

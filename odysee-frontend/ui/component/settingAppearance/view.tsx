@@ -33,7 +33,7 @@ export default function SettingAppearance() {
                 <HomepageSelector />
               </SettingsRow>}
 
-            <SettingsRow title={__('Language')} subtitle={__(HELP.LANGUAGE)}>
+            <SettingsRow title={__('Content language')}>
               <SettingLanguage />
             </SettingsRow>
 
@@ -59,8 +59,3 @@ export default function SettingAppearance() {
           </>} />
     </>;
 } // prettier-ignore
-
-const HELP = {
-  LANGUAGE:
-    'Multi-language support is community-driven and may be incomplete for some languages. Switching your language may have unintended consequences, like glossolalia.',
-};

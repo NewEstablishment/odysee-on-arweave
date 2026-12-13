@@ -1,3 +1,5 @@
+import { base64UrlToBytes, transactionId } from './lbryClaim.ts';
+
 export function hasLbryOutpointCommitment(payload: any, immutableId: string): boolean {
   const commitments = payload?.commitments;
   if (!commitments || typeof commitments !== 'object' || Array.isArray(commitments)) return false;
@@ -65,11 +67,7 @@ export async function verifyLbryOutpoint(
   if ((await lbryOutpointCommitmentId(txid, nout)) !== id) return null;
   if (proof['native-id'] !== txid + nout.toString(16).padStart(8, '0')) return null;
 
-  const raw = output['raw-transaction'];
-  if (typeof raw !== 'string' || raw.length % 4 === 1 || !/^[\w-]+$/.test(raw)) return null;
-  const bytes = Uint8Array.from(atob(raw.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-  const hash = await crypto.subtle.digest('SHA-256', await crypto.subtle.digest('SHA-256', bytes));
-  const derived = Array.from(new Uint8Array(hash).reverse(), (byte) => byte.toString(16).padStart(2, '0')).join('');
-  if (derived !== txid || !(await replay({ 'outpoint-id': id, output, proof }))) return null;
+  const raw = base64UrlToBytes(output['raw-transaction']);
+  if (!raw || (await transactionId(raw)) !== txid || !(await replay({ 'outpoint-id': id, output, proof }))) return null;
   return { ...output, commitments: { [id]: proof } };
 }

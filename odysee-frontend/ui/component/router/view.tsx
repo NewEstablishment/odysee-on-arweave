@@ -145,13 +145,6 @@ const SignUpPage = lazyImport(
       /* webpackChunkName: "signUp" */
     )
 );
-const SignInVerifyPage = lazyImport(
-  () =>
-    import(
-      'page/signInVerify'
-      /* webpackChunkName: "signInVerify" */
-    )
-);
 const ReceivePage = lazyImport(
   () =>
     import(
@@ -404,20 +397,6 @@ const OwnComments = lazyImport(
       /* webpackChunkName: "ownComments" */
     )
 );
-const PasswordResetPage = lazyImport(
-  () =>
-    import(
-      'page/passwordReset'
-      /* webpackChunkName: "passwordReset" */
-    )
-);
-const PasswordSetPage = lazyImport(
-  () =>
-    import(
-      'page/passwordSet'
-      /* webpackChunkName: "passwordSet" */
-    )
-);
 const UploadPage = lazyImport(
   () =>
     import(
@@ -522,13 +501,6 @@ const TopPage = lazyImport(
     import(
       'page/top'
       /* webpackChunkName: "top" */
-    )
-);
-const UpdatePasswordPage = lazyImport(
-  () =>
-    import(
-      'page/passwordUpdate'
-      /* webpackChunkName: "passwordUpdate" */
     )
 );
 const YoutubeSyncPage = lazyImport(
@@ -783,8 +755,6 @@ function AppRouter(props: Props) {
         {categoryPages}
 
         <Route path={`/$/${PAGES.AUTH_SIGNIN}`} element={renderLegacyPage(SignInPage)} />
-        <Route path={`/$/${PAGES.AUTH_PASSWORD_RESET}`} element={renderLegacyPage(PasswordResetPage)} />
-        <Route path={`/$/${PAGES.AUTH_PASSWORD_SET}`} element={renderLegacyPage(PasswordSetPage)} />
         <Route path={`/$/${PAGES.AUTH}`} element={renderLegacyPage(SignUpPage)} />
         <Route path={`/$/${PAGES.AUTH}/*`} element={renderLegacyPage(SignUpPage)} />
 
@@ -818,7 +788,6 @@ function AppRouter(props: Props) {
         <Route path={`/$/${PAGES.YOUTUBE_TOS}`} element={renderLegacyPage(YouTubeTOSPage)} />
         <Route path={`/$/${PAGES.ICONS_VIEWER}`} element={renderLegacyPage(IconsViewerPage)} />
 
-        <Route path={`/$/${PAGES.AUTH_VERIFY}`} element={renderLegacyPage(SignInVerifyPage)} />
         <Route path={`/$/${PAGES.SEARCH}`} element={renderLegacyPage(SearchPage)} />
         <Route path={`/$/${PAGES.TOP}`} element={renderLegacyPage(TopPage)} />
         <Route path={`/$/${PAGES.SETTINGS}`} element={renderLegacyPage(SettingsPage)} />
@@ -852,10 +821,6 @@ function AppRouter(props: Props) {
         <Route
           path={`/$/${PAGES.SETTINGS_STRIPE_ACCOUNT}`}
           element={<PrivateRoute component={SettingsStripeAccount} isAuthenticated={isAuthenticated} />}
-        />
-        <Route
-          path={`/$/${PAGES.SETTINGS_UPDATE_PWD}`}
-          element={<PrivateRoute component={UpdatePasswordPage} isAuthenticated={isAuthenticated} />}
         />
 
         <Route

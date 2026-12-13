@@ -7,12 +7,10 @@ import * as MODALS from 'constants/modal_types';
 import * as SHARED_PREFERENCES from 'constants/shared_preferences';
 import { doToast } from 'redux/actions/notifications';
 import analytics from 'analytics';
-import SUPPORTED_LANGUAGES from 'constants/supported_languages';
 import { selectClientSetting } from 'redux/selectors/settings';
 import { doSyncLoop, doSyncUnsubscribe, doSetSyncLock } from 'redux/actions/sync';
-import { doAlertWaitingForSync, doGetAndPopulatePreferences, doOpenModal, doSetChronoLocale } from 'redux/actions/app';
+import { doAlertWaitingForSync, doGetAndPopulatePreferences, doOpenModal } from 'redux/actions/app';
 import { selectPrefsReady } from 'redux/selectors/sync';
-import { Lbryio } from 'lbryinc';
 import HOMEPAGE_LANGUAGES from 'constants/homepage_languages';
 import { getDefaultLanguage } from 'util/default-languages';
 import { postProcessHomepageDb, updateHomepageDb } from 'util/homepages';
@@ -285,43 +283,6 @@ export function doExitSettingsPage() {
   };
 }
 
-async function fetchAndStoreLanguage(language: string) {
-  // this should match the behavior/logic in index-web.html
-  const url = `https://odysee.com/app-strings/${language}.json`;
-  return fetch(url)
-    .then((r) => r.json())
-    .then((j) => {
-      window.i18n_messages[language] = j;
-    })
-    .catch((err) => {
-      assert(false, `Failed: "${language}" from (${url})`, err);
-      throw err;
-    });
-}
-
-export function doFetchLanguage(language: string) {
-  return (dispatch: Dispatch, getState: GetState) => {
-    const { settings } = getState();
-
-    if (settings.language !== language || (settings.loadedLanguages && !settings.loadedLanguages.includes(language))) {
-      return fetchAndStoreLanguage(language)
-        .then(() => {
-          dispatch(doSetChronoLocale(language));
-          dispatch({
-            type: ACTIONS.DOWNLOAD_LANGUAGE_SUCCESS,
-            data: {
-              language,
-            },
-          });
-        })
-        .catch((e) => {
-          dispatch({
-            type: ACTIONS.DOWNLOAD_LANGUAGE_FAILURE,
-          });
-        });
-    }
-  };
-}
 export function doFetchDevStrings() {
   return (dispatch: Dispatch, getState: GetState) => {
     // @if process.env.NODE_ENV!='production'
@@ -427,76 +388,6 @@ export function doSetHomepage(code: string) {
     // bc3c56b8: Why reset to null -- makes it look like homepage was deleted.
     const languageCode = code === getDefaultLanguage() ? null : code;
     dispatch(doSetClientSetting(SETTINGS.HOMEPAGE, languageCode));
-  };
-}
-export function doSetLanguage(language: string) {
-  return (dispatch: Dispatch, getState: GetState) => {
-    const { settings } = getState();
-    const { daemonSettings } = settings;
-    const { share_usage_data: shareSetting } = daemonSettings;
-    const isSharingData = shareSetting || IS_WEB;
-    let languageSetting = language;
-
-    // @if TARGET='DISABLED_FOR_NOW'
-    if (language === getDefaultLanguage()) {
-      languageSetting = null;
-    }
-
-    // @endif
-    if (
-      settings.language !== languageSetting ||
-      (settings.loadedLanguages && !settings.loadedLanguages.includes(language))
-    ) {
-      return fetchAndStoreLanguage(language)
-        .then(() => {
-          dispatch(doSetChronoLocale(language));
-          dispatch({
-            type: ACTIONS.DOWNLOAD_LANGUAGE_SUCCESS,
-            data: {
-              language,
-            },
-          });
-        })
-        .then(() => {
-          dispatch(doSetClientSetting(SETTINGS.LANGUAGE, languageSetting));
-
-          if (isSharingData) {
-            Lbryio.call('user', 'language', {
-              language: language,
-            }).catch(() => {});
-          }
-        })
-        .catch((e) => {
-          dispatch(doSetClientSetting(SETTINGS.LANGUAGE, languageSetting));
-          const languageName = SUPPORTED_LANGUAGES[language] ? SUPPORTED_LANGUAGES[language] : language;
-          const fetched = Boolean(window.i18n_messages && window.i18n_messages[language]);
-          const log = `doSetLanguage-${fetched ? 'load' : 'fetch'}`;
-          analytics.log(
-            e,
-            {
-              fingerprint: [log],
-              tags: {
-                language,
-              },
-            },
-            log
-          );
-          dispatch(
-            doToast({
-              message: fetched
-                ? __('Failed to load %language% translations.', {
-                    language: languageName,
-                  })
-                : __('Failed to fetch %language% translations.', {
-                    language: languageName,
-                  }),
-              isError: true,
-            })
-          );
-        });
-    } else {
-      return Promise.resolve();
-    }
   };
 }
 export function doSetAppToTrayWhenClosed(value: any) {

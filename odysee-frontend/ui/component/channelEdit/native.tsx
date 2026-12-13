@@ -2,7 +2,7 @@ import React from 'react';
 import Card from 'component/common/card';
 import Button from 'component/button';
 import { FormField } from 'component/common/form';
-import { fetchHyperbeamProfile, fetchHyperbeamProfileSave } from 'util/hyperbeam';
+import { fetchHyperbeamProfile, fetchHyperbeamProfileSave, hyperbeamStoreReadPath } from 'util/hyperbeam';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import { validProfileMetadata, type ProfileMetadata } from 'util/nativeProfileRevisions';
 import { uploadProfileImage } from 'services/profileImageUpload';
@@ -118,7 +118,7 @@ export default function NativeProfileEditor({ uri, onDone }: { uri: string; onDo
                   {metadata[key] && (
                     <img
                       alt={key === 'avatar_id' ? __('Avatar preview') : __('Banner preview')}
-                      src={`${hyperbeamNodeBase()}/${metadata[key]}`}
+                      src={`${hyperbeamNodeBase()}/${hyperbeamStoreReadPath(metadata[key])}`}
                       style={{ maxWidth: '100%', maxHeight: 180 }}
                     />
                   )}

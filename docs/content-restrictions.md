@@ -1,8 +1,13 @@
 # Content restrictions
 
-Content restrictions are evaluated by the HyperBEAM node that serves the
-manifest and content. The browser does not call `api.odysee.com` for a locale or
-geoblock list and does not use browser GPS, language, or account-country data.
+Stock HyperBEAM v0.11.1 checks message IDs through its `blacklist@1.0`
+request hook. The browser renders the node's decision without querying
+a locale service or downloading policy lists.
+
+## Proposed upstream support
+
+The following design requires typed subjects, a response hook and local
+country resolution. The pinned release lacks those features.
 
 ```text
 signed policy snapshot                         local DB-IP MMDB
@@ -95,8 +100,7 @@ retains the last complete generation rather than installing a partial policy.
 
 ## Node configuration
 
-This configuration requires the upstream patch in this branch. Add the
-response hook only after pinning the merged HyperBEAM revision:
+This example requires a future HyperBEAM release with the proposed hooks.
 
 ```json
 {
@@ -149,7 +153,7 @@ be mirrored over content-addressed storage under its license, so request-time
 operation remains decentralized even if operators share the same monthly data
 release. No IP address is sent to the data publisher.
 
-The upstream device uses [Locus](https://hexdocs.pm/locus/) to load and query
+The proposed device uses [Locus](https://hexdocs.pm/locus/) to load and query
 the local MMDB file. The application footer supplies the required DB-IP
 attribution for the reference deployment. Operators that substitute a
 different compatible MMDB dataset must satisfy that dataset's license and
@@ -164,19 +168,17 @@ adjust attribution.
   evaluated. Other content is not blocked by that failure.
 - Policy data can identify content, but must never contain viewer IPs,
   credentials, cookies, or other request-private values.
-- Historical media must be requested by stream/outpoint. The direct
-  descriptor-hash routes are intentionally unavailable when policy providers
-  are configured because a hash-only request cannot prove which claim or
-  channel authorized the media.
+- The player starts from a stream record by outpoint. A rule on the claim
+  or signing channel can apply to that record. The subsequent whole-object
+  reads identify only a descriptor or blob hash.
 - Native uploads can be restricted by their generic HyperBEAM immutable ID.
 - Frontend rendering reflects the node result; it is not a second enforcement
   layer. A different node may deliberately select another policy.
 
 ## Rollout
 
-1. Submit `patches/blacklist-content-restrictions.patch` to upstream
-   HyperBEAM and land its tests.
-2. Update `rebar.config` to the merged upstream commit.
+1. Verify that upstream HyperBEAM supports the required subjects and hooks.
+2. Pin the supporting revision in `rebar.config`.
 3. Publish and sign an initial policy snapshot.
 4. Install a licensed MMDB artifact on each enforcing node.
 5. Configure providers, trusted signers, database path, proxy trust, and both

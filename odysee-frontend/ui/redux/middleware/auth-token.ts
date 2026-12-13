@@ -1,10 +1,8 @@
 import * as ACTIONS from 'constants/action_types';
-import * as PAGES from 'constants/pages';
 import { X_LBRY_AUTH_TOKEN } from 'constants/token';
 import Lbry from 'lbry';
 import { Lbryio } from 'lbryinc';
 import { getAuthToken } from 'util/saved-passwords';
-import { LocalStorage, LS } from 'util/storage';
 type Store = {
   dispatch: Dispatch;
   getState: GetState;
@@ -39,22 +37,11 @@ export const populateAuthTokenHeader = (store: Store) => {
         break;
 
       case ACTIONS.USER_LOGGED_IN_BROADCAST:
-        const isVerifyPage = location.href.includes(PAGES.AUTH_VERIFY) && !location.href.includes(PAGES.REWARDS_VERIFY);
-        const isNewAccount = LocalStorage.getItem(LS.IS_NEW_ACCOUNT) === 'true';
         const xAuth = (Lbry.getApiRequestHeaders() || {})[X_LBRY_AUTH_TOKEN] || '';
         const state = getState();
 
         if (!xAuth && !state.user.authenticationIsPending) {
-          if (isVerifyPage) {
-            if (isNewAccount) {
-              LocalStorage.removeItem(LS.IS_NEW_ACCOUNT);
-              window.location.assign(`/$/${PAGES.AUTH}`);
-            } else {
-              window.location.assign('/');
-            }
-          } else {
-            window.location.reload();
-          }
+          window.location.reload();
         }
 
         break;

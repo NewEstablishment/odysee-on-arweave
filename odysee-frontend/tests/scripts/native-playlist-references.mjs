@@ -169,7 +169,7 @@ assert.equal(
 function reference(message, { messageId, owner: messageOwner }) {
   const normalized = normalizeNativePlaylistReference({
     ...message,
-    'message-id': messageId,
+    message_id: messageId,
     'hyperbeam-owner': messageOwner,
   });
   assert.ok(normalized);

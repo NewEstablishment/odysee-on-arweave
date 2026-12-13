@@ -905,6 +905,17 @@ const isStaticManifestBuild = process.env.HYPERBEAM_STATIC_MANIFEST === 'true';
 function staticManifestBootstrapPlugin() {
   return {
     name: 'static-manifest-bootstrap',
+    async generateBundle() {
+      if (!isStaticManifestBuild) return;
+      // A worker in assets/ cannot control the page at the manifest root.
+      const { outputFiles } = await require('esbuild').build({
+        entryPoints: [path.resolve(WEB_ROOT, 'src/legacy-playback.ts')],
+        bundle: true,
+        minify: true,
+        write: false,
+      });
+      this.emitFile({ type: 'asset', fileName: 'legacy-playback.js', source: outputFiles[0].text });
+    },
     apply: 'build' as const,
     transformIndexHtml: {
       order: 'pre' as const,
@@ -1455,7 +1466,6 @@ export default defineConfig({
       're-reselect',
       'buffer',
       'proxy-polyfill',
-      'tus-js-client',
       'remark',
       'react-datepicker',
       'events',

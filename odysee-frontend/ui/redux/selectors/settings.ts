@@ -16,7 +16,6 @@ export const selectDaemonStatus = (state) => selectState(state).daemonStatus;
 export const selectFfmpegStatus = createSelector(selectDaemonStatus, (status) => status.ffmpeg_status);
 export const selectFindingFFmpeg = (state) => selectState(state).findingFFmpeg || false;
 export const selectClientSettings = (state) => selectState(state).clientSettings || EMPTY_OBJECT;
-export const selectLoadedLanguages = (state) => selectState(state).loadedLanguages || EMPTY_OBJECT;
 export const selectClientSetting = (state, setting) => {
   const clientSettings = selectClientSettings(state);
   return clientSettings ? clientSettings[setting] : undefined;

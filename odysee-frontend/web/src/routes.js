@@ -10,8 +10,6 @@ const { getHomepage } = require('./homepageApi');
 
 const { getHtml } = require('./html');
 
-const { getMinVersion } = require('./minVersion');
-
 const { getOEmbed } = require('./oEmbed');
 
 const { getRss } = require('./rss');
@@ -46,9 +44,8 @@ const HYPERBEAM_PUBLIC_STORE_LINK_DEPTH = 3;
 const HYPERBEAM_PUBLIC_STORE_LINK_FIELDS = new Set(['value', 'thumbnail']);
 const hyperbeamPublicStoreCache = new Map();
 const hyperbeamPublicStoreReads = new Map();
-const HYPERBEAM_UPLOAD_PATH = '/id?0.%21=true&committers=all';
-const HYPERBEAM_UPLOAD_CHUNK_PATH = '/id?0.%21=true&committers=all';
-const HYPERBEAM_UPLOAD_FINALIZE_PATH = '/id?0.%21=true&committers=all';
+const { NATIVE_WRITE_PATH, BYTE_WRITE_PATH } = require('../../ui/util/nativeWrite.mjs');
+const { Readable } = require('node:stream');
 const HYPERBEAM_UPLOAD_INDEX_PATH = '/~odysee-upload@1.0/index?!=true';
 const HYPERBEAM_UPLOAD_LIST_PATH = '/~odysee-upload@1.0/list';
 const HYPERBEAM_UPLOAD_DELETE_PATH = '/~odysee-upload@1.0/delete?!=true';
@@ -192,7 +189,7 @@ async function postHyperbeamPublicDevice(ctx) {
 
   ctx.status = response.statusCode;
   ctx.set('Cache-Control', 'no-store');
-  ['content-type', 'device', 'signature-input', 'signature', 'id', 'message-id', 'codec-device'].forEach((header) =>
+  ['content-type', 'device', 'signature-input', 'signature', 'id', 'codec-device'].forEach((header) =>
     copyHeader(ctx, response.headers, header)
   );
   ctx.body = response.body;
@@ -377,26 +374,19 @@ async function postHyperbeamUpload(ctx) {
     return;
   }
 
-  const authToken = getRequestAuthToken(ctx);
   const contentType = ctx.get('content-type') || 'application/octet-stream';
-  const authHeaders = {
-    ...(authToken ? { 'x-odysee-auth-token': authToken } : {}),
-    ...(ctx.get('cookie') ? { cookie: ctx.get('cookie') } : {}),
-    accept: ctx.get('accept') || 'application/json',
-    'accept-bundle': ctx.get('accept-bundle') || 'false',
-  };
+  const cookie = ctx.get('cookie');
   const response = contentType.includes('application/json')
-    ? await postJson(`${nodeUrl}${HYPERBEAM_UPLOAD_PATH}`, await readJsonBody(ctx), authHeaders)
-    : await postStream(`${nodeUrl}${HYPERBEAM_UPLOAD_PATH}`, ctx.req, {
-        'content-type': contentType,
-        ...(ctx.get('content-length') ? { 'content-length': ctx.get('content-length') } : {}),
-        ...authHeaders,
-      });
+    ? await postJson(
+        nodeUrl + NATIVE_WRITE_PATH,
+        { payload: await readJsonBody(ctx) },
+        { cookie, accept: 'application/json', 'accept-bundle': 'true' }
+      )
+    : await postUploadBytes(nodeUrl, cookie, ctx.req, contentType);
 
   ctx.status = response.statusCode;
   ctx.set('Cache-Control', 'no-store');
   copyHeader(ctx, response.headers, 'content-type');
-  copyHeader(ctx, response.headers, 'message-id');
   copyHeader(ctx, response.headers, 'id');
   copyHeader(ctx, response.headers, 'path');
   copyHeader(ctx, response.headers, 'read-path');
@@ -415,11 +405,11 @@ async function postHyperbeamLargeUpload(ctx) {
     return;
   }
 
-  const authToken = getRequestAuthToken(ctx);
-  if (!authToken) {
+  const cookie = ctx.get('cookie');
+  if (!cookie) {
     ctx.status = 401;
     ctx.set('Cache-Control', 'no-store');
-    ctx.body = { error: 'auth_token cookie required' };
+    ctx.body = { error: 'wallet cookie required' };
     return;
   }
 
@@ -437,14 +427,14 @@ async function postHyperbeamLargeUpload(ctx) {
     while (pending.length >= HYPERBEAM_UPLOAD_CHUNK_SIZE) {
       const chunk = pending.subarray(0, HYPERBEAM_UPLOAD_CHUNK_SIZE);
       pending = pending.subarray(HYPERBEAM_UPLOAD_CHUNK_SIZE);
-      chunks.push(await writeHyperbeamUploadChunk(nodeUrl, authToken, chunk, chunks.length));
+      chunks.push(await writeHyperbeamUploadChunk(nodeUrl, cookie, chunk, chunks.length));
       fileHash.update(chunk);
       totalBytes += chunk.length;
     }
   }
 
   if (pending.length) {
-    chunks.push(await writeHyperbeamUploadChunk(nodeUrl, authToken, pending, chunks.length));
+    chunks.push(await writeHyperbeamUploadChunk(nodeUrl, cookie, pending, chunks.length));
     fileHash.update(pending);
     totalBytes += pending.length;
   }
@@ -462,18 +452,12 @@ async function postHyperbeamLargeUpload(ctx) {
     created_at: new Date(startedAt).toISOString(),
   };
   const manifestBody = Buffer.from(JSON.stringify(manifest));
-  const finalizeResponse = await postBuffer(`${nodeUrl}${HYPERBEAM_UPLOAD_FINALIZE_PATH}`, manifestBody, {
-    'content-type': HYPERBEAM_UPLOAD_MANIFEST_TYPE,
-    'content-length': manifestBody.length,
-    'x-odysee-auth-token': authToken,
-  });
-  const finalizeJson = parseJsonBuffer(finalizeResponse.body);
-  const manifestId = storeIdFromResponse(finalizeResponse, finalizeJson);
+  const finalizeResponse = await postUploadBytes(nodeUrl, cookie, [manifestBody], HYPERBEAM_UPLOAD_MANIFEST_TYPE);
+  const manifestId = parseJsonBuffer(finalizeResponse.body)?.body;
 
   ctx.status = finalizeResponse.statusCode;
   ctx.set('Cache-Control', 'no-store');
   copyHeader(ctx, finalizeResponse.headers, 'content-type');
-  copyHeader(ctx, finalizeResponse.headers, 'message-id');
   copyHeader(ctx, finalizeResponse.headers, 'id');
   copyHeader(ctx, finalizeResponse.headers, 'path');
   copyHeader(ctx, finalizeResponse.headers, 'read-path');
@@ -482,10 +466,7 @@ async function postHyperbeamLargeUpload(ctx) {
   copyHeader(ctx, finalizeResponse.headers, 'signers+link');
   ctx.body = {
     id: manifestId,
-    read_path:
-      (finalizeJson && (finalizeJson.read_path || finalizeJson['read-path'])) ||
-      finalizeResponse.headers['read-path'] ||
-      (manifestId ? `/${manifestId}` : undefined),
+    read_path: manifestId ? `/${manifestId}` : undefined,
     size: totalBytes,
     sha256: manifest.sha256,
     chunk_size: HYPERBEAM_UPLOAD_CHUNK_SIZE,
@@ -1075,17 +1056,10 @@ function getRequestAuthToken(ctx) {
   );
 }
 
-async function writeHyperbeamUploadChunk(nodeUrl, authToken, chunk, index) {
+async function writeHyperbeamUploadChunk(nodeUrl, cookie, chunk, index) {
   const sha256 = crypto.createHash('sha256').update(chunk).digest('hex');
-  const response = await postBuffer(`${nodeUrl}${HYPERBEAM_UPLOAD_CHUNK_PATH}`, chunk, {
-    'content-type': 'application/octet-stream',
-    'content-length': chunk.length,
-    'x-odysee-auth-token': authToken,
-    'x-odysee-upload-chunk-index': String(index),
-    'x-odysee-upload-chunk-sha256': sha256,
-  });
-  const body = parseJsonBuffer(response.body);
-  const id = storeIdFromResponse(response, body);
+  const response = await postUploadBytes(nodeUrl, cookie, [chunk], 'application/octet-stream');
+  const id = parseJsonBuffer(response.body)?.body;
 
   if (response.statusCode < 200 || response.statusCode >= 300 || !id) {
     throw new Error(`HyperBEAM chunk write failed at ${index}: ${response.statusCode}`);
@@ -1110,18 +1084,6 @@ function parseJsonBuffer(body) {
   } catch {
     return null;
   }
-}
-
-function storeIdFromResponse(response, json) {
-  const value =
-    (json && (json['message-id'] || json.id || json.path || json['read-path'] || json.read_path || json.body)) ||
-    response.headers['message-id'] ||
-    response.headers.id ||
-    response.headers.path ||
-    response.headers['read-path'] ||
-    response.headers.url ||
-    (Buffer.isBuffer(response.body) ? response.body.toString('utf8') : String(response.body || ''));
-  return typeof value === 'string' ? value.trim().replace(/^\/+/, '') : '';
 }
 
 function parseJsonString(value) {
@@ -1160,7 +1122,22 @@ function postJson(url, payload, extraHeaders = {}) {
   });
 }
 
-function postStream(url, stream, extraHeaders = {}) {
+// Stream a single multipart subject without buffering the incoming file.
+function postUploadBytes(nodeUrl, cookie, parts, contentType) {
+  const boundary = crypto.randomUUID();
+  async function* multipart() {
+    yield `--${boundary}\r\nContent-Disposition: form-data; name="payload"; filename="data"\r\nContent-Type: ${contentType}\r\n\r\n`;
+    yield* parts;
+    yield `\r\n--${boundary}--\r\n`;
+  }
+  const stream = Readable.from(multipart());
+  const url = nodeUrl + BYTE_WRITE_PATH;
+  const extraHeaders = {
+    cookie,
+    accept: 'application/json',
+    'content-type': `multipart/form-data; boundary=${boundary}`,
+  };
+
   return new Promise((resolve, reject) => {
     const target = new URL(url);
     const client = target.protocol === 'https:' ? https : http;
@@ -1498,7 +1475,6 @@ router.get(`/$/favicon`, async (ctx) => {
   ctx.body = '';
 });
 
-router.get(`/$/minVersion/v1/get`, async (ctx) => getMinVersion(ctx));
 router.get(`/$/api/auth-token/v1/get`, async (ctx) => {
   const cookieHeader = ctx.get('cookie');
   const authToken = ctx.cookies.get(AUTH_TOKEN_COOKIE) || getCookieValue(cookieHeader, AUTH_TOKEN_COOKIE);

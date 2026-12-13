@@ -1,3 +1,4 @@
+import { writeMessage } from './stock-writes.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -8,17 +9,7 @@ const node = process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18811';
 const meili = process.env.MEILI_URL || 'http://127.0.0.1:7711';
 const index = process.env.MEILI_INDEX || 'upload_validation';
 const run = promisify(execFile);
-async function write(payload, cookie) {
-  const response = await fetch(`${node}//id?committers=all&%21`, {
-    method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
-    body: JSON.stringify(payload),
-  });
-  assert.equal(response.ok, true, `native write: ${response.status}`);
-  const id = response.headers.get('message-id');
-  assert.match(id, /^[\w-]{43}$/);
-  return { id, cookie: cookie || response.headers.get('set-cookie')?.split(';')[0] };
-}
+const write = writeMessage.bind(null, node);
 async function replay() {
   await run(
     process.execPath,

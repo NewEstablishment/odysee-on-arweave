@@ -8,12 +8,15 @@ wallet location. It grants no authority. The signer must independently return
 the same address as the exact verified channel commitment on login. Browser
 signatures go through the injected or connected wallet. Never fall back to the
 cookie on denial, unavailable API, wallet switch or verification failure.
-Keep the payment connection and hosted-wallet export out of this path.
+Keep the payment connection and Gateway Wallet export out of this path.
 See the [inventory and wallet API sources](../docs/wallet-inventory.md).
 
-Use `signDataItem` for browser writes. Send the signed ANS-104 bytes unchanged,
-without credentials, to the serving node's `/~bundler@1.0/item`. The exception
-is video bytes, sent signed to `//id?committers=all` for local storage.
+Use `signDataItem` for browser wallet signatures. Send the signed ANS-104
+bytes unchanged and without credentials. Wallet-signed metadata goes to the
+serving node's `/~bundler@1.0/item`. Store [video and disposable-key
+items](hls-video.md#where-the-signed-items-go) through the local ANS-104
+codec to keep them out of the dispatch queue. Both paths use the
+[default stores](stock-writes.md#default-stores-on-the-merged-candidate).
 The browser derives the item ID from SHA-256 of its signature and the address
 from SHA-256 of the RSA modulus. Require a matching receipt and an exact
 verified commitment. Use `ao-data-key=body` for comments, the default ANS-104 data field for
@@ -24,19 +27,17 @@ multi-valued field and break equality. Keep historical and revision records
 readable. The web connector accepts a runtime HTTPS URL, including a path.
 No default wallet origin or transaction is pinned.
 
-Gateway keeps stock `cookie@1.0` and `auth-hook@1.0` RSA-PSS/SHA-512 signing.
-A clean node gave HTTP 404 to the base build's signup and all three direct
-Chromium requests for comment, media and upload metadata on
-`//id?committers=all&%21`. The cookie hook ends the sequence with a set-cookie
-step, which needs a map. Resolve `//commitments?%21` with `accept-bundle: true`.
-The response keys are folded to lowercase. Hash the decoded signature to
-recover the case-sensitive ID. Read the session signer via same-origin
-`/~secret@1.0/commit/committers`, without exporting keys, minting an identity
-on login or depending on the application preference device. A stock
-HTTPSig alone cannot enter the ANS-104 queue. Keep Gateway writes local
-under that contract. Stock hosted-wallet persistence is a node concern.
+Gateway signup uses `GET /~secret@1.0/generate?persist=client`. The browser
+keeps the key in an HttpOnly cookie. Verify the owner on either host with
+`POST /~secret@1.0/commit/committers` and an empty JSON object. Use
+[the explicit subject commit](stock-writes.md) to sign and store each
+message. Use its case-sensitive commitment ID for JSON and resolve the
+signed ID in the same sequence for multipart bytes. Both wallets use
+cache device reads, including verification and the exact committer.
+See [the merged probes](stock-writes.md#selected-wallet-transport) for
+the node settings and the publication experiment.
 
-## Wire experiments
+## Original wire experiments on a plain host
 
 Unmodified v0.11.1, revision `acb90b1`. Cookie hook only on `!` or
 authorization, `auth-hook-commit-key=commit-stage`, `store-all-signed=true`,
@@ -78,9 +79,7 @@ the cookie and the commit flag. Responses requested JSON.
 
 ## Separate design review
 
-Changed three details after tracing the actual decoder and session code.
-Derive the Gateway ID from the signature because of key folding. Check
-the active address and returned item's owner on every browser write because
+Check the active address and returned item's owner on every browser write because
 profile hints survive reloads and the wallet can change mid-prompt. Treat
 PermawebOS as a distinct injection and check signing capability before
 connection. A missing method must never trigger a payment or Gateway write.
@@ -94,13 +93,12 @@ false for a byte array, even though the current connector source has wider
 types. Use exact UTF-8 strings for messages. The wallet may add an anchor.
 Reject changed tags, payload, recipient, signature or owner.
 
-For this connector only, sign local video bytes with a fresh, nonextractable
-WebCrypto key in the tab. This preserves the stock node's signed-only storage
-and the exact bytes without requiring the web wallet to sign a transaction.
-The user authorizes the upload by signing the descriptor that binds the
-immutable video ID. The video committer is distinct and has no profile
-authority. Restrict this exception to local video bytes. Reject binary
-attachments that would need a permanent signature from this web wallet.
+For this connector only, sign single-file video bytes with a fresh,
+nonextractable WebCrypto key in the tab. For all browser wallets use the
+same mechanism for HLS pieces and video thumbnails. The user signs the
+playlist as text and the upload record that binds the immutable media and
+thumbnail IDs. The disposable committer has no profile authority. Reject
+other binary attachments that require a signature from this web wallet.
 Never use an existing cookie to cover a missing signing capability.
 
 ## Payload size review

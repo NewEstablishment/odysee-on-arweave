@@ -1,3 +1,6 @@
+import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
+import { nativeWriteId } from '../../../ui/util/nativeMessageVerification';
+import { writeFixture } from './stock-writes';
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
 
@@ -14,11 +17,11 @@ test('profile metadata and images keep identity, reject unauthorized updates and
   const signup = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === '/id' &&
-      response.request().headers().type === 'channel'
+      new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
+      response.request().postDataJSON().payload.type === 'channel'
   );
   await page.getByRole('button', { name: 'Create account' }).click();
-  const rootId = (await signup).headers()['message-id'];
+  const rootId = nativeWriteId(await (await signup).json());
   await expect(page).not.toHaveURL(/#\/\$\/signup/, { timeout: 20000 });
   const channel = `${manifest}/#/@${handle}:${rootId}`;
   const editor = `${channel}?view=edit`;
@@ -39,7 +42,7 @@ test('profile metadata and images keep identity, reject unauthorized updates and
   await expect(page.getByRole('button', { name: 'Save profile', exact: true })).toBeEnabled();
   await page.screenshot({ path: '/tmp/odysee-profile-editor.png', fullPage: true });
   let failOnce = true;
-  await page.route('**/id?*', async (route) => {
+  await page.route('**' + NATIVE_WRITE_PATH, async (route) => {
     if (failOnce && (route.request().postData() || '').includes('"schema":"odysee-profile-revision@1.0"')) {
       failOnce = false;
       await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"test unavailable"}' });
@@ -51,14 +54,14 @@ test('profile metadata and images keep identity, reject unauthorized updates and
   const write = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === '/id' &&
+      new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
       (response.request().postData() || '').includes('"schema":"odysee-profile-revision@1.0"')
   );
   await page.getByRole('button', { name: 'Save profile', exact: true }).click();
   const saved = await write;
   expect(saved.ok()).toBe(true);
-  const versionId = saved.headers()['message-id'];
-  const payload = saved.request().postDataJSON();
+  const versionId = nativeWriteId(await saved.json());
+  const payload = saved.request().postDataJSON().payload;
   expect(payload['profile-id']).toBe(rootId);
   expect(payload.description).toBe('Profile QA biography');
   await expect(page).not.toHaveURL(/view=edit/, { timeout: 30000 });
@@ -66,7 +69,7 @@ test('profile metadata and images keep identity, reject unauthorized updates and
   await expect(page.getByText('Profile QA title', { exact: true }).first()).toBeVisible({ timeout: 30000 });
   await page.reload();
   await expect(page.getByText('Profile QA title', { exact: true }).first()).toBeVisible({ timeout: 30000 });
-  const avatar = page.locator(`img[src$="/${payload['avatar-id']}"]`).first();
+  const avatar = page.locator(`img[src$="/~cache@1.0/read?read=${payload['avatar-id']}"]`).first();
   await expect(avatar).toBeVisible();
   await expect.poll(() => avatar.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   const reader = await browser.newContext();
@@ -76,20 +79,24 @@ test('profile metadata and images keep identity, reject unauthorized updates and
     await expect(visitor.getByText('Profile QA title', { exact: true }).first()).toBeVisible({ timeout: 30000 });
     await visitor.goto(editor);
     await expect(visitor.locator('input[name="profile_display_name"]')).toHaveCount(0);
-    const forged = await reader.request.post(`${new URL(manifest).origin}//id?committers=all&%21`, {
-      data: { ...payload, revision: 2, 'previous-version': versionId, title: 'Foreign profile takeover' },
-    });
-    expect(forged.ok()).toBe(true); // Generic storage accepts evidence; product projection rejects this signer.
+    await writeFixture(reader.request, new URL(manifest).origin, {
+      ...payload,
+      revision: 2,
+      'previous-version': versionId,
+      title: 'Foreign profile takeover',
+    }); // Generic storage accepts evidence; product projection rejects this signer.
     await visitor.goto(channel);
     await expect(visitor.getByText('Profile QA title', { exact: true }).first()).toBeVisible({ timeout: 30000 });
     await expect(visitor.getByText('Foreign profile takeover')).toHaveCount(0);
   } finally {
     await reader.close();
   }
-  const stale = await page.request.post(`${new URL(manifest).origin}//id?committers=all&%21`, {
-    data: { ...payload, revision: 2, 'previous-version': rootId, title: 'Stale profile update' },
+  await writeFixture(page.request, new URL(manifest).origin, {
+    ...payload,
+    revision: 2,
+    'previous-version': rootId,
+    title: 'Stale profile update',
   });
-  expect(stale.ok()).toBe(true);
   await page.goto(editor);
   await expect(page.locator('input[name="profile_display_name"]')).toHaveValue('Profile QA title', { timeout: 30000 });
   await page.locator('input[name="profile_display_name"]').fill('Final profile title');

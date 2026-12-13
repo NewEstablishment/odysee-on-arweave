@@ -13,7 +13,7 @@ port=$3
 [[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 && $port != 8734 ]] || die "Invalid or reserved port: $port"
 dir="$PWD/_build/candidate/$port"
 url="http://127.0.0.1:$port"
-meili=http://127.0.0.1:7700
+meili=${CANDIDATE_MEILI_URL:-http://127.0.0.1:7700}
 
 listener() { lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true; }
 
@@ -26,10 +26,11 @@ detach() {
 # A stale pid file, a reused port or another process in this checkout
 # is insufficient. Both cwd and the process's open log must match.
 owned() {
-    local pid
+    local pid cwd="$PWD"
+    [[ $1 != node ]] || cwd=$dir
     pid=$(cat "$dir/$1.pid" 2>/dev/null) || return 1
     [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
-    [[ $(lsof -nP -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p') == "$PWD" ]] || return 1
+    [[ $(lsof -nP -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p') == "$cwd" ]] || return 1
     lsof -nP -a -p "$pid" -d 1 -t "$dir/$1.log" >/dev/null 2>&1 || return 1
     echo "$pid"
 }
@@ -114,8 +115,8 @@ esac
 
 [[ -z $(listener) ]] || die "Port $port is in use"
 if owned node || owned worker; then die "Candidate processes already running"; fi
-index=$(jq -er --arg meili "$meili" 'select(.["search-backend-url"] == $meili) | .["search-index"]' config.json)
-meili=${CANDIDATE_MEILI_URL:-$meili}
+[[ $meili =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || die "Expected local Meilisearch"
+index=$(jq -er 'select(.["search-backend-url"] == "http://127.0.0.1:7700") | .["search-index"]' config.json)
 curl -fsS "$meili/indexes/$index" >/dev/null
 mkdir -p "$dir"
 rm -f "$dir/url"
@@ -123,7 +124,7 @@ export HB_CONFIG="$dir/config.json" HB_PORT="$port" HB_KEY="$dir/hyperbeam-key.j
 # Hold the stock bundler: an item a browser wallet posts is stored and queued,
 # and no bundle is sent to Arweave. Remove the four limits once the node has a
 # funded wallet and a budget.
-jq --arg dir "$dir" --arg meili "$meili" --argjson port "$port" '
+jq --arg meili "$meili" --argjson port "$port" '
     .port = $port
     | .["search-backend-url"] = $meili
     | .["bundler-max-items"] = 100000000
@@ -131,15 +132,22 @@ jq --arg dir "$dir" --arg meili "$meili" --argjson port "$port" '
     | .["bundler-max-idle-time"] = 4000000000
     | .["bundler-max-bundle-dispatch-delay"] = 4000000000
     | .["priv-key-location"] = env.HB_KEY
-    | .["priv-store"] = [{"store-module":"hb_store_fs", "ao-types":"atom=(\"store-module\")", "name":($dir + "/priv")}]
-    | .["attested-store"] = {"store-module":"hb_store_lmdb", "ao-types":"atom=(\"store-module\")", "name":($dir + "/attested")}
-    | (.store[]?, .["match-index"][]?) |= (.name = ($dir + "/" + .name))
 ' config.json > "$HB_CONFIG"
 
 rebar3 compile
 # Hold the shell input open without a helper process (as in deploy/beta.sh).
 [[ -p $dir/stdin ]] || mkfifo "$dir/stdin"
-detach rebar3 device local --output-dir "$dir/devices" <>"$dir/stdin" >"$dir/node.log" 2>&1 &
+# Stock stores (including HTTP ingress) are relative to the node's cwd.
+# Share the compiled project, keeping each port's runtime data separate.
+mkdir -p "$dir/_build"
+ln -sfn "$PWD/_build/default" "$dir/_build/default"
+for path in rebar.config rebar.lock src scripts odysee-frontend; do
+    ln -sfn "$PWD/$path" "$dir/$path"
+done
+(
+    cd "$dir"
+    detach rebar3 device local --output-dir "$dir/devices"
+) <>"$dir/stdin" >"$dir/node.log" 2>&1 &
 pid=$!
 echo "$pid" > "$dir/node.pid"
 trap 'stop' EXIT
@@ -150,7 +158,7 @@ for ((i=0; i<600; i++)); do
 done
 [[ $i -lt 600 ]] || die "Node failed to start, see $dir/node.log"
 (
-    ids=$(scripts/load-homepage.sh "$dir/stdin")
+    ids=$(cd "$dir" && scripts/load-homepage.sh "$dir/stdin")
     read -r HOMEPAGE_SCRIPT_ID HOMEPAGE_PLAN_ID <<< "$ids"
     export HOMEPAGE_SCRIPT_ID HOMEPAGE_PLAN_ID
     cd odysee-frontend
@@ -158,21 +166,10 @@ done
     export HYPERBEAM_BASE_URL="$url" ODYSEE_HYPERBEAM_NODE_API="$url" HYPERBEAM_MANIFEST_NODE=''
     pnpm install --frozen-lockfile
     pnpm run build:manifest
-    # One new local publisher identity for all assets. Without a cookie jar
-    # the node generates a fresh RSA wallet for every file in the bundle.
     node --input-type=module > "$dir/manifest.log" <<'JS'
 import { publishStaticManifest } from './build/static-manifest.mjs';
 const nodeUrl = process.env.HYPERBEAM_BASE_URL;
-let cookie;
-const { id } = await publishStaticManifest({
-  directory: 'web/dist/public', nodeUrl,
-  async fetchImpl(url, options) {
-    if (cookie) options.headers.cookie = cookie;
-    const response = await fetch(url, { ...options, redirect: 'error' });
-    cookie ||= response.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
-    return response;
-  },
-});
+const { id } = await publishStaticManifest({ directory: 'web/dist/public', nodeUrl });
 console.log('Manifest ID: ' + id);
 JS
 )

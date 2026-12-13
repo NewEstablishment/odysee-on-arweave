@@ -128,6 +128,7 @@ to_hint(_Msg, Req, _Opts) ->
 %% @doc Replay the outpoint proof selected by a bare ID read. Carry the
 %% proof as data: AO-Core strips unsigned commitments from invocation inputs.
 %% Check the exact field set before allowing the caller to use the result.
+%% This key answers whether the proof holds. Malformed input proves nothing.
 verify_outpoint(_Base, Req, Opts) ->
     maybe
         ID = hb_maps:get(<<"outpoint-id">>, Req, undefined, Opts),

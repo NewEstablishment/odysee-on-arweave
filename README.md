@@ -9,12 +9,12 @@ The architecture is store-first:
 Static manifest frontend
     -> generic HyperBEAM HTTP routes
     -> generic committed messages and exact query
-    -> local cache, Odysee source stores, or remote nodes
+    -> stock stores, odysee-store@1.0, or remote nodes
 ```
 
 Legacy Odysee and LBRY services locate or transport source bytes for historical
-content. They are not browser backends. The source stores validate those bytes
-and produce content-addressed `lbry@1.0` evidence before serving or caching
+content. They are not browser backends. The source device validates those bytes
+and produces content-addressed `lbry@1.0` evidence before serving or caching
 them.
 
 ## Source of truth
@@ -23,8 +23,9 @@ The current implementation follows these decisions:
 
 - [`decisions/hb-dependency.md`](decisions/hb-dependency.md): depend on a pinned
   upstream HyperBEAM revision instead of vendoring the runtime.
-- [`decisions/store-first-no-app-devices.md`](decisions/store-first-no-app-devices.md):
-  reads are store reads; native writes are generic committed messages.
+- [Historical reads](decisions/store-devices.md) use `odysee-store@1.0` and
+  [browser verification](decisions/legacy-playback.md). Native messages
+  use the stock store stack.
 - [`decisions/single-commitment-device.md`](decisions/single-commitment-device.md):
   one `lbry@1.0` verification device covers all LBRY evidence kinds.
 - [`decisions/content-restrictions.md`](decisions/content-restrictions.md):
@@ -50,12 +51,11 @@ code, this store-first architecture wins.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `reply-id@1.0`, `odysee-auth@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
-| `src/hb_store_*.erl`, `src/hb_odysee_*.erl` | Node-side modules that are not devices: the source stores, stream reassembly and the seed-node helpers. They run only on a node started from this repository. |
+| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `odysee-store@1.0`, `odysee-auth@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
+| `src/hb_odysee_*.erl` | Seed-node and UI helpers. |
 | `odysee-frontend/` | The static React application and its HyperBEAM integration layer. It builds and deploys on its own. |
 | `docs/` | Architecture, data sourcing, evidence model, search, and node-operation documentation. |
 | `decisions/` | Durable architectural decisions and their tradeoffs. |
-| `patches/` | HyperBEAM changes proposed upstream. The build does not apply them; `scripts/kernel-patches.sh apply` does. |
 | `scripts/` | Operational scripts used by this architecture. |
 | `rebar.config` | The Forge device template, with HyperBEAM and the Forge plugin pinned to v0.11.1. |
 | `config.json` | Demo node configuration for cookie-authenticated committed writes and store-first reads. |
@@ -72,12 +72,12 @@ The application minimizes custom device surface:
 
 | Device | Role |
 | --- | --- |
+| `odysee-store@1.0` | Resolves historical locators and serves evidence, whole descriptors and encrypted blobs. |
 | `lbry@1.0` | Verifies transactions, claim outputs, channels, streams, descriptors, blobs, and attestations from their native evidence. |
 | `search@1.0` | Generic local full-text indexing and lookup. It is not an Odysee SDK proxy. |
 | `odysee-file@1.0` | Counts [daily viewers](docs/views.md) and adds the read-only historical snapshot. |
-| `reply-id@1.0` | Adds the committed message ID to cookie-auth write replies. |
 | `odysee-auth@1.0` | Compatibility authentication helper where an existing session must be translated. It is not the native account model. |
-| `blacklist@1.0` (upstream) | Enforces node-selected global and geographic content policy on request and response hooks. |
+| `blacklist@1.0` (upstream) | Checks request IDs against the node's configured blacklist. |
 | `odysee-preference@1.0` | Authenticated seal/open boundary for private preference ciphertext. It stores no state and owns no reference semantics. |
 
 There are no `odysee-claim@1.0`, `odysee-stream@1.0`,
@@ -88,16 +88,10 @@ not executable device endpoints.
 
 ### Stores
 
-| Store | Role |
-| --- | --- |
-| `hb_store_odysee` | Classifies Odysee/LBRY keys, performs mutable locator lookups, constructs evidence, and warms local addresses. |
-| `hb_store_lbry_transaction` | Fetches and verifies raw transactions. |
-| `hb_store_lbry_claim_output` | Materializes immutable outpoint evidence. |
-| `hb_store_lbry_stream_descriptor` | Fetches and verifies stream descriptors by SHA-384. |
-| `hb_store_lbry_blob` | Fetches and verifies encrypted blobs by SHA-384. |
-
-Local stores come first. Source stores fill misses and return committed evidence;
-they are not alternate UI APIs.
+Inherit the kernel's default stores and match index. The primary LMDB
+stores Gateway commits and signed ANS-104 items. The
+candidate launcher runs the node under `_build/candidate/<port>` so
+the default relative paths remain private to that run.
 
 ## Identity
 
@@ -115,52 +109,74 @@ they are not alternate UI APIs.
 | Native preference snapshot | Its verified immutable message ID. |
 | Native preference state | The canonical `reference@1.0` init commitment ID; same-owner set messages advance its snapshot value. |
 
-Fetch an exact message with `GET /<ID>?accept-bundle=true` and
+Read exact native IDs through `/~cache@1.0/read` on both plain and named
+hosts. Resolve mutable names and claim IDs through `odysee-store@1.0`.
+
+## Historical reads and playback
+
+Fetch an exact legacy output with `GET /<ID>?accept-bundle=true` and
 `Accept: application/json`. For legacy outputs this retains the selected
 LBRY commitment. The browser checks the transaction and outpoint hashes,
 then sends the committed fields and proof to `POST /~lbry@1.0/verify-outpoint`.
 See [exact evidence replay](decisions/legacy-exact-id.md).
-
-## Historical reads and playback
 
 Percent-encode the query values in these examples.
 
 ```text
 /~odysee-store@1.0/read?read=odysee/claim/<uri>
 /~odysee-store@1.0/read?read=odysee/claim-id/<claim-id>
-/~odysee-store@1.0/read?read=odysee/stream-id/<txid>:<nout>
+/~odysee-store@1.0/read?read=odysee/stream-id/<txid>:<nout>&accept-bundle=true
 /~odysee-store@1.0/read?read=odysee/outpoint/<txid>/<nout>
 /~odysee-store@1.0/list?list=<channel-id>/claim-outputs
-/~odysee-store@1.0/descriptor?hash=<sd-hash>
-/~odysee-store@1.0/blob?hash=<blob-hash>
+/~odysee-store@1.0/descriptor?hash=<descriptor-sha384-hex>
+/~odysee-store@1.0/blob?hash=<blob-sha384-hex>
 ```
 
-The last two endpoints return the entire SHA-384-checked object with HTTP
-200. The existing decrypted media bridge remains in the device. Browser
-range playback is outside the stock build validation.
+The source device verifies the transaction, descriptor and encrypted blobs
+before serving them. Mutable reads use `cache-control: no-store, no-cache`.
 
-The source device verifies transaction, descriptor, and blob evidence before
-returning bytes. Hash mismatches fail closed. Mutable reads use `cache-control:
-no-store, no-cache`; immutable ID reads may be cached indefinitely.
+The manifest [playback worker](decisions/legacy-playback.md) checks the
+raw transaction against the selected outpoint, reads the descriptor hash
+from that output and verifies the descriptor and each encrypted blob before
+decryption. Only the worker handles video byte ranges. Legacy playback and
+downloads require a secure context (HTTPS or loopback) and service workers.
+A separate data origin must allow cross-origin GETs.
 
 ## Native account and writes
 
-Gateway Wallet is the default. The stock cookie hook mints a `secret-*`
-cookie on signup and reuses its hosted wallet on later writes. A user may
-instead select Wander, PermawebOS or the Arweave web wallet at signup or
-login. The last option requires a trusted HTTPS wallet URL. No wallet
-host is built into the signing code. Only an exact verified profile with
-the active committer restores an account. Local storage holds a profile
-and provider hint.
+Gateway Wallet is the default. Users can also choose Wander, PermawebOS or
+a web wallet at a trusted HTTPS URL during signup or login. Only a verified
+profile whose committer matches the selected wallet restores an account.
+Local storage holds a profile and provider hint.
 
-Gateway writes use `POST //commitments?%21` with the session cookie.
-The browser derives the ID from the returned signature. Browser wallets
-sign ANS-104 items locally before a credential-free
-`POST /~bundler@1.0/item`. Video bytes go to `//id?committers=all`.
-Gateway HTTPSig writes remain local. Private preferences and private
-playlist encryption require the hosted wallet. See the
-[signer decision](decisions/wallet-signers.md) and
-[private-node validation and manual checks](docs/wallet-validation.md).
+Gateway signup uses
+`GET /~secret@1.0/generate?persist=client`. HyperBEAM returns Secure,
+HttpOnly cookies. The browser holds the wallet across node restarts.
+Serve the page and node on one HTTPS origin (localhost works for development).
+The node handles the key while signing. Losing the cookies loses the wallet.
+
+The page sends a JSON subject such as `{"payload":{"type":"channel","name":"example"}}`
+with the wallet cookies to
+
+```text
+POST /~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store
+```
+
+The node signs only the payload and stores the result. The page takes the
+single application commitment key as the ID, excluding a signature over
+only the response hashpath. It reads `/~cache@1.0/read?read=<ID>` even on
+a named host. See [stock writes](decisions/stock-writes.md) for the probes,
+the reason to bypass cached resolutions and exact reference verification.
+
+Browser accounts send signed ANS-104 items without cookies. Wallet-signed
+metadata goes to `POST /~bundler@1.0/item`. The stock bundler stores and
+queues it. The candidate launcher holds the queue to prevent publication.
+Video bytes and disposable-key thumbnails stay on the serving node via
+`POST /~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all`.
+Check the returned ID against the signature hash on both paths.
+Gateway HTTPSig writes remain local. Private preferences and private playlist
+encryption require Gateway Wallet. See the [signer decision](decisions/wallet-signers.md)
+and [private-node checks](docs/wallet-validation.md).
 
 ### Uploads
 
@@ -170,25 +186,28 @@ ID and handle remain stable; exact historical reads are preserved. See
 [profile revisions](decisions/native-profile-revisions.md). Google account
 linking and recovery remain a separate authentication workstream.
 
-The selected signer commits the file bytes first.
-It then writes a generic
-`odysee-upload@1.0` index record that links the name and metadata to the
-immutable data ID. Bare `lbry://<name>` resolution queries that record and
-hydrates the immutable object before any historical claim of the same name.
+For compatible H.264 MP4, the browser writes an initialization item,
+keyframe-aligned fMP4 pieces and a [signed HLS playlist](decisions/hls-video.md).
+The selected wallet signs the playlist and the upload record. Browser
+wallets need two signing requests regardless of segment count. A temporary
+key signs the pieces. Gateway signs everything with the hosted wallet.
+The player checks the playlist hash and each piece before playback or download.
+Download assembles an fMP4 with the original encoded streams. Other inputs
+retain the single-file upload and download path.
+
+Gateway Wallet submits each binary item as a multipart `payload` and appends
+`/id&committers=all` to the commit sequence to avoid echoing the file.
+Each signer then writes an `odysee-upload@1.0` index record that links
+the name and metadata to the immutable data ID. Bare `lbry://<name>`
+resolution queries that record and hydrates the immutable object before
+any historical claim of the same name.
 The uploads page queries the same records. A native record's signing profile
 is exposed as its channel only when both exact messages verify under the same
 committer. This also drives publisher selection, channel routing and
 creator controls.
 
-Direct immutable responses honor RFC 7233 single byte ranges. The generic
-cache read forwards range fields to range-aware source stores, while the HTTP
-boundary derives a `206` slice for locally stored immutable bodies and removes
-whole-object commitment headers from that partial representation. Historical
-LBRY open-ended ranges use a bounded, descriptor-aligned one-blob window by
-default, avoiding overlap between adjacent browser requests without making
-startup or a seek wait for a large response to be fully materialized; explicit
-ranges retain their exact bounds. The browser also avoids generating
-scrub-preview sprites by seeking a second hidden player across HyperBEAM media.
+The browser skips generated scrub previews for HyperBEAM media to avoid
+seeking through the video with a second hidden player.
 
 Native channel profiles are normalized at the frontend integration boundary
 into the same claim shape consumed by Redux and channel pages. Their permanent
@@ -256,26 +275,17 @@ proxy for comments.
 
 ### Content restrictions
 
-The serving node enforces content restrictions through the generic upstream
-`blacklist@1.0` device. Policies can name HyperBEAM messages or typed LBRY
-claim, channel, outpoint, and hash subjects. Country, continent, and country-
-group conditions are resolved from the direct request peer against a local
-MMDB database; no browser or node request is sent to an Odysee location API.
-Operators can keep the main blacklist global and configure separate signed
-sources by ISO country code. Global rules are checked first; the node resolves
-the viewer country only for a subject with regional entries and then evaluates
-the applicable country source from its refreshed local policy generation.
+Stock HyperBEAM v0.11.1 provides a `blacklist@1.0` request hook for message
+IDs. Typed LBRY subjects, response checks and geographic rules require
+[additional upstream support](docs/content-restrictions.md).
 
 The browser renders node `451` and affected `503 location-unavailable`
 responses. It does not download policy lists or determine the viewer's locale.
-Historical media is addressed through stream evidence so the response hook can
-evaluate its committed claim and signing-channel identifiers. See
-[`docs/content-restrictions.md`](docs/content-restrictions.md).
 
 ### Reactions
 
-Video and comment likes/dislikes are wallet-signed `odysee-reaction@1.0`
-messages written through the same generic stage-scoped `/id` route. One target-wide
+The selected wallet signs video and comment likes and dislikes as
+`odysee-reaction@1.0` messages. One target-wide
 `query@1.0/only` request discovers immutable paths, then the frontend hydrates
 and verifies every commitment and committer before counting it.
 
@@ -299,12 +309,12 @@ strictly newer reference set. Libraries hide the playlist; its stable URL shows
 a deleted state. Exact historical snapshots remain readable with their original
 public/private access rules. See [playlist deletion](decisions/playlist-deletion.md).
 
-User-created playlists pair cookie-signed immutable snapshots with the pinned
+User-created playlists pair wallet-signed immutable snapshots with the pinned
 generic `reference@1.0` device. The reference init commitment is the stable
 route `/$/playlist/<reference-id>`. Public contents use
 `odysee-playlist@1.0`; private contents use an
 `odysee-private-playlist@1.0` WeaveMail RSA-OAEP/AES-256-GCM envelope whose
-decrypted payload has the same playlist contract. The frontend uses generic stage-scoped `/id`
+decrypted payload has the same playlist contract. The frontend uses generic signed
 writes, `query@1.0/only` discovery, and exact commitment hydration; it does not
 call the LBRY `collection_*` API.
 
@@ -315,7 +325,7 @@ call the LBRY `collection_*` API.
   Earlier snapshots remain immutable and exactly addressable.
 - New and copied playlists default to private. Their title, description,
   thumbnail, tags, languages, profile metadata, and ordered item IDs are
-  ciphertext at rest, sealed to the owner's own hosted wallet; only that wallet
+  ciphertext at rest, sealed to the owner's own Gateway Wallet; only that wallet
   can open the snapshots, on any device that authenticates as the owner.
 - The reference declares and verifies its playlist owner so private discovery
   is owner-scoped before decryption. A private playlist may be made public by
@@ -343,7 +353,7 @@ confirmation, support/tip, report, or abandon-claim flow.
 `ui/util/weavemail.ts` carries the shared WeaveMail 1.0 client primitives,
 vendored from permaweb/PermawebOS-Browser. It creates a fresh AES-256-GCM key
 for every snapshot and wraps that key with RSA-OAEP/SHA-256 to the owner's
-hosted wallet, which the browser exports in-session through the
+Gateway Wallet, which the browser exports in-session through the
 cookie-authenticated `~secret@1.0/export` boundary and holds in memory only.
 Encryption and decryption are entirely local: the node receives only the
 generic committed ciphertext snapshot and reference messages. There is no
@@ -359,7 +369,7 @@ the stable preference ID; each update writes a new snapshot and a strictly
 newer same-owner set message. Earlier snapshots remain exactly addressable.
 
 - `odysee-preference@1.0` seals and opens preference plaintext with an
-  owner-bound key derived inside the authenticated hosted-wallet boundary. It
+  owner-bound key derived inside the authenticated cookie wallet boundary. It
   does not persist snapshots, implement references, or return wallet material.
 - Seal/open responses are `no-store, private`. Cookies and plaintext never
   enter a committed preference message or the match index.
@@ -424,7 +434,7 @@ is part of the product data path.
 
 A manifest pins two signed ANS-104 IDs, the Lua homepage program and its
 editorial plan. The browser asks the serving node for this hour and the
-previous one. Stock Lua runs on demand against the configured source stores.
+previous one. Stock Lua runs on demand against the legacy source device.
 A complete result requests storage. Concurrent callers share the execution.
 Rows and category routes use the same ordered immutable selections.
 
@@ -451,20 +461,7 @@ HB_CONFIG=config.json rebar3 device local
 rebar3 device publish --key wallet.json
 ```
 
-The build uses HyperBEAM v0.11.1 as published. Four changes this repository
-proposes upstream are in [`patches/`](patches/README.md); a node that plays
-legacy video needs them until they land:
-
-```sh
-scripts/kernel-patches.sh status|apply|revert
-```
-
-| Patch | Without it |
-| --- | --- |
-| `hb-http-single-range` | A `Range` request gets the whole body with `200`, so a video cannot seek. |
-| `dev-cache-forward-range` | `~cache@1.0/read` does not pass the range to the store, which reassembles the whole stream for every request. |
-| `secret-default-persist` | Hosted wallets live in memory only: a cookie resolves to a different wallet after a restart. |
-| `reference-message-operations` | `/<reference-id>/verify` verifies the pointed-at snapshot instead of the reference. |
+The build and launcher use HyperBEAM v0.11.1 as published.
 
 Frontend:
 
@@ -506,12 +503,16 @@ sequence.
   settings are not implemented.
 - Mutable-name currentness still depends on an external locator; the evidence
   proves content integrity, not canonical-chain freshness.
-- HTTP multi-range responses are not implemented; browser single-range seeking
-  is supported for native immutable uploads and range-aware source stores.
+- Stock nodes return a native upload in full even when the player asks for
+  part of a file, so seeking in single-file videos such as WebM is not
+  guaranteed. Seeking in new HLS videos uses whole pieces. The original
+  container is discarded.
+- The legacy playback worker handles one byte range per request. Browser
+  codec support determines which media can play.
 - The cookie account is local to a node/browser and is not yet a portable or
   recoverable production identity.
 - Private-playlist recovery is therefore bounded by the same limit: the
-  recipient key is the hosted wallet, so private snapshots are recoverable
+  recipient key is the Gateway Wallet, so private snapshots are recoverable
   exactly where the account is.
 - The global per-IP rate limiter counts manifest assets as requests. The demo
   configuration raises the bucket to 10,000 requests/minute because one cold

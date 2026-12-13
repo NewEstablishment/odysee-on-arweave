@@ -7,10 +7,9 @@ import Card from 'component/common/card';
 import SettingsRow from 'component/settingsRow';
 import { useAppSelector } from 'redux/hooks';
 import { selectHasChannels } from 'redux/selectors/claims';
-import { selectUserAuthenticated, selectUserIsNative } from 'redux/selectors/user';
+import { selectUserIsNative } from 'redux/selectors/user';
 
 export default function SettingAccount() {
-  const isAuthenticated = useAppSelector(selectUserAuthenticated);
   const isNative = useAppSelector(selectUserIsNative);
   const hasChannels = useAppSelector(selectHasChannels);
   return (
@@ -22,17 +21,6 @@ export default function SettingAccount() {
         isBodyList
         body={
           <>
-            {isAuthenticated && !isNative && (
-              <SettingsRow title={__('Password')}>
-                <Button
-                  button="inverse"
-                  label={__('Manage')}
-                  icon={ICONS.ARROW_RIGHT}
-                  navigate={`/$/${PAGES.SETTINGS_UPDATE_PWD}`}
-                />
-              </SettingsRow>
-            )}
-
             {hasChannels && (
               <SettingsRow title={__('Comments')} subtitle={__('View your past comments.')}>
                 <Button

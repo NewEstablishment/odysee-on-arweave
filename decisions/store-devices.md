@@ -14,7 +14,7 @@ sources. Ship the legacy source and the LBRY commitment device through Forge.
 
 | Source in stack order | Accepted keys and result | Local data |
 | --- | --- | --- |
-| Odysee | `read` classifies bare claim IDs, outpoints, transactions and hashes, including immutable `ao:` forms. The `odysee/` namespace serves claim and channel lookups, streams, outpoints, transactions, descriptors, blobs, ranged media, display metadata and discovery. `list` returns claim IDs or outpoints for a channel. | The facade verifies and narrows evidence and writes to local scope. It warms live maps in the configured local store or local scope, linking only bare outpoints and their requested `ao:` form. |
+| Odysee | `read` classifies bare claim IDs, outpoints, transactions and hashes, including immutable `ao:` forms. The `odysee/` namespace serves claim and channel lookups, streams, outpoints, transactions, descriptors, blobs, display metadata and discovery. `list` returns claim IDs or outpoints for a channel. | The facade verifies and narrows evidence and writes to local scope. It warms live maps in the configured local store or local scope, linking only bare outpoints and their requested `ao:` form. |
 | Claim output | `read` of `txid:nout` constructs claim, stream or channel evidence, optionally walking parent transactions. | Uses the transaction reader. |
 | Transaction | `read` of a 64-digit hex txid returns transaction evidence. | Checks the optional local store first and links fetched evidence by txid. |
 | Descriptor | `read` accepts bare SHA-384 and explicit descriptor paths under `lbry/` or `odysee/`. Only the bare form falls through on a parse miss. | Uses the blob reader. |
@@ -65,7 +65,7 @@ The stream route verifies a signed envelope against embedded channel evidence
 and binds its channel ID before attaching an attestation. A generic outpoint
 read alone does not promise that attestation. Unsigned streams can be served.
 Descriptors and encrypted blobs are checked by SHA-384, and descriptors are
-parsed before reassembly. Media bytes are derived from these inputs.
+parsed before use. The manifest worker verifies both again before decryption.
 Discovery, display metadata and name currentness remain source assertions.
 A canonical header chain, inclusion and ClaimTrie proofs would be needed to
 establish currentness independently. This change adds no verification.
@@ -84,7 +84,7 @@ bare-key classification, discovery POSTs and error handling in one place.
 Separate per-kind evidence keys would duplicate that dispatcher. Keep
 `lbry@1.0` a verifier. For whole encrypted blobs and descriptor JSON expose
 the existing checked bytes directly via `blob` and `descriptor` with a
-`hash` argument. The bridge remains until browser decryption replaces it.
+`hash` argument. See [browser verification](legacy-playback.md).
 
 The caller survey found legacy reads in browser hydration, playback and
 debug URLs, the manifest materializer, development web helpers and the

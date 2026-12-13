@@ -32,7 +32,6 @@ type PublishState = {
   nsfw: boolean;
   tags: Array<Tag>;
   optimize: boolean;
-  useLBRYUploader: boolean;
   publishType: PublishType;
   [key: string]: any;
 };
@@ -58,14 +57,6 @@ type FileUploadSdkParams = {
   [key: string]: any;
 };
 
-type FileUploadItem = {
-  params: FileUploadSdkParams;
-  file: File;
-  resumable?: boolean;
-  publishId?: string;
-  [key: string]: any;
-};
-
 type UploadTemplate = {
   name: string;
   title?: string;
@@ -83,19 +74,6 @@ type UploadTemplate = {
 };
 
 type UploadTemplateData = UploadTemplate;
-
-type UploadStatus = {
-  progress?: number;
-  status?: string;
-  error?: string;
-};
-
-type UploadBackendVersion = 'v3' | 'v4';
-
-type TusUploader = {
-  abort: () => void;
-  [key: string]: any;
-};
 
 type FileListItem = {
   claim_id: string;

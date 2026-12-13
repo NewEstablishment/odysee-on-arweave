@@ -58,7 +58,7 @@ export function notificationReceiptEnvelope(verified: VerifiedNativeMessage, own
     schema: 'odysee-preferences@1.0',
     type: 'preferences',
     'signature-scope': 'native-preferences-v1',
-    'message-id': verified.messageId,
+    message_id: verified.messageId,
     'hyperbeam-owner': verified.owner,
   });
 }

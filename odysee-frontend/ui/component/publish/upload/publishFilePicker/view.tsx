@@ -1,16 +1,12 @@
-import { SITE_NAME, WEB_PUBLISH_SIZE_LIMIT_GB } from 'config';
+import { WEB_PUBLISH_SIZE_LIMIT_GB } from 'config';
 import * as ICONS from 'constants/icons';
-import { BITRATE } from 'constants/publish';
-import { hyperbeamUploadEnabled } from 'util/hyperbeamDevices';
 import React from 'react';
 import Button from 'component/button';
 import Icon from 'component/common/icon';
 import classnames from 'classnames';
-import VideoOptimizer from 'component/videoOptimizer/view';
-import VideoFormatNotice from 'component/videoFormatNotice/view';
 import PublishStatusCard from 'component/publish/shared/publishStatusCard';
 import { useAppSelector, useAppDispatch } from 'redux/hooks';
-import { selectIsStillEditing, selectPublishFormValue, selectPrevFileSizeTooBig } from 'redux/selectors/publish';
+import { selectPublishFormValue } from 'redux/selectors/publish';
 import { doUpdateFile } from 'redux/actions/publish';
 import './style.scss';
 import '../publishFile/style.scss';
@@ -23,59 +19,20 @@ export default function PublishFilePicker(props: Props) {
   const { disabled } = props;
   const dispatch = useAppDispatch();
   const filePath = useAppSelector((state) => selectPublishFormValue(state, 'filePath'));
-  const fileBitrate = useAppSelector((state) => state.publish.fileBitrate);
-  const fileSizeTooBig = useAppSelector((state) => state.publish.fileSizeTooBig);
-  const fileNeedsTransmux = useAppSelector((state) => state.publish.fileNeedsTransmux);
-  const fileFormat = useAppSelector((state) => state.publish.fileFormat);
   const fileVideoCodec = useAppSelector((state) => state.publish.fileVideoCodec);
-  const fileAudioCodec = useAppSelector((state) => state.publish.fileAudioCodec);
-  const fileWidth = useAppSelector((state) => state.publish.fileWidth);
-  const fileHeight = useAppSelector((state) => state.publish.fileHeight);
-  const fileFps = useAppSelector((state) => state.publish.fileFps);
-  const isStillEditing = useAppSelector(selectIsStillEditing);
   const duration = useAppSelector((state) => selectPublishFormValue(state, 'fileDur'));
   const isVid = useAppSelector((state) => selectPublishFormValue(state, 'fileVid'));
-  const name = useAppSelector((state) => selectPublishFormValue(state, 'name'));
-  const prevFileSizeTooBig = useAppSelector(selectPrevFileSizeTooBig);
 
   const TV_PUBLISH_SIZE_LIMIT_GB_STR = String(WEB_PUBLISH_SIZE_LIMIT_GB);
   const currentPath = typeof filePath === 'string' ? filePath : filePath?.name;
   const hasFile = !!filePath;
-  const [optimizerDismissed, setOptimizerDismissed] = React.useState(false);
   const [isDragging, setIsDragging] = React.useState(false);
-  const [fileSizeReduceMode, setFileSizeReduceMode] = React.useState<'' | 'resolution' | 'quality' | 'balanced'>('');
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
-  const isMkv = fileFormat && fileFormat.toLowerCase() === 'mkv';
   const isBadCodec = isVid && !duration && fileVideoCodec !== '';
-  // The bitrate and file-size ceilings exist for the legacy transcoding
-  // pipeline. A HyperBEAM node stores the raw file and plays it directly, so
-  // neither limit applies.
-  const isBitrateTooHigh = !hyperbeamUploadEnabled() && fileBitrate > BITRATE.MAX;
-  const isBitrateWarn = fileBitrate > BITRATE.RECOMMENDED && !isBitrateTooHigh;
-  const isFileTooLarge = !hyperbeamUploadEnabled() && fileSizeTooBig && !(isStillEditing && prevFileSizeTooBig);
-  const showOptimizer =
-    !hyperbeamUploadEnabled() &&
-    isVid &&
-    (fileBitrate > BITRATE.RECOMMENDED || isFileTooLarge) &&
-    filePath instanceof File &&
-    !optimizerDismissed;
-
-  const hasCriticalIssue = Boolean(isFileTooLarge || isBitrateTooHigh || isBadCodec);
-  const hasIssues = hasCriticalIssue || isBitrateWarn || fileNeedsTransmux || isMkv;
-
-  const formatOk = fileFormat && !isMkv;
-  const codecOk = fileVideoCodec && !isBadCodec;
-  const bitrateOk = fileBitrate > 0 && fileBitrate <= BITRATE.RECOMMENDED;
 
   function handleFileChange(file: File) {
-    setOptimizerDismissed(false);
     dispatch(doUpdateFile(file as WebFile, true));
-  }
-
-  function handleOptimizedFile(optimizedFile: File) {
-    dispatch(doUpdateFile(optimizedFile as WebFile, false));
-    setOptimizerDismissed(true);
   }
 
   function handleInputChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -153,20 +110,6 @@ export default function PublishFilePicker(props: Props) {
             />
           </div>
 
-          {isBitrateTooHigh && !isFileTooLarge && (
-            <PublishStatusCard
-              variant="error"
-              icon={<Icon icon={ICONS.ALERT} size={20} />}
-              title={__('Bitrate Too High')}
-              description={
-                <>
-                  {__('Your video has a bitrate over ~16 Mbps and cannot be processed at this time.')}{' '}
-                  <Button button="link" label={__('Upload Guide')} href="https://help.odysee.tv/category-uploading/" />
-                </>
-              }
-            />
-          )}
-
           {isBadCodec && (
             <PublishStatusCard
               variant="error"
@@ -181,28 +124,7 @@ export default function PublishFilePicker(props: Props) {
             />
           )}
 
-          {fileNeedsTransmux && filePath instanceof File && fileFormat && (
-            <VideoFormatNotice
-              file={filePath}
-              format={fileFormat}
-              videoCodec={fileVideoCodec || ''}
-              audioCodec={fileAudioCodec || ''}
-              variant="recommended"
-            />
-          )}
-
-          {showOptimizer && (
-            <VideoOptimizer
-              file={filePath}
-              fileBitrate={fileBitrate}
-              fileSizeTooBig={isFileTooLarge}
-              variant={isFileTooLarge ? 'mandatory' : 'recommended'}
-              onOptimized={handleOptimizedFile}
-              onSkip={() => setOptimizerDismissed(true)}
-            />
-          )}
-
-          {isVid && filePath && !hasIssues && (
+          {isVid && filePath && !isBadCodec && (
             <PublishStatusCard
               variant="recommended"
               icon={<Icon icon={ICONS.COMPLETE} size={20} />}

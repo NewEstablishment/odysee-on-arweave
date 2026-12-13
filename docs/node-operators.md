@@ -23,15 +23,15 @@ export HB_PRELOADED_STORE="$PRELOAD"
 Boot the node with this environment. The Forge index supplies both
 implementations. No application ebin directory or remote signer is needed.
 The full demo also uses application hooks, so preload all of `src` for that
-configuration. A two-device seed can omit the homepage job, reply-ID
-and search hooks. Leave `store` and `match-index` at their kernel defaults.
+configuration. A two-device seed can omit the homepage job and search
+hooks. Leave `store` and `match-index` at their kernel defaults.
 
 Ask `/~odysee-store@1.0/read?read=odysee%2Fclaim-id%2F<id>` for evidence,
 or `/~odysee-store@1.0/list?list=<channel-id>%2Fclaims` for locators.
 The operator selects the device code. Readers rely on the node for path
 answers. See [source checks](data-sourcing.md) for the limits of native
 proof. Use `/descriptor?hash=` and `/blob?hash=` on the same device to
-retrieve entire objects independently of HTTP range support.
+retrieve whole objects for verification in the browser.
 
 ## Serving node
 

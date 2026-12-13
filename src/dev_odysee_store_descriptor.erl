@@ -140,12 +140,14 @@ read_returns_committed_descriptor_message_test() ->
     [Commitment] = maps:values(maps:get(<<"commitments">>, Msg)),
     ?assertEqual(<<"lbry@1.0">>, maps:get(<<"commitment-device">>, Commitment)),
     ?assertEqual(<<"descriptor">>, maps:get(<<"evidence">>, Commitment)),
+    ?assertEqual(<<"sha-384">>, maps:get(<<"type">>, Commitment)),
+    ?assertEqual(SDHash, maps:get(<<"native-id">>, Commitment)),
     ?assertEqual(
         true,
         hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
-direct_hash_http_get_exposes_native_signature_input_test() ->
+descriptor_http_get_signs_hashpath_and_returns_exact_bytes_test() ->
     application:ensure_all_started(inets),
     {Raw, SDHash} = sample_descriptor(),
     Store = (dev_odysee_store_fixtures:store(<<"descriptor">>))#{
@@ -162,19 +164,26 @@ direct_hash_http_get_exposes_native_signature_input_test() ->
         ),
     {ok, {{_, 200, _}, Headers, _Body}} =
         httpc:request(get, {URL, []}, [], [{body_format, binary}]),
+    % AO-Core normalizes unsigned commitments on device replies. The
+    % node signs the hashpath. Bind the returned bytes to the requested hash.
     SignatureInput = http_header(<<"signature-input">>, Headers),
     ?assertNotEqual(not_found, SignatureInput),
     ?assertNotEqual(
         nomatch,
-        binary:match(
-            SignatureInput,
-            <<"alg=\"lbry@1.0/sha-384\"">>
-        )
+        binary:match(SignatureInput, <<"(\"hashpath\");alg=\"rsa-pss-sha512\"">>)
     ),
     ?assertNotEqual(
         nomatch,
-        binary:match(SignatureInput, <<"native-id=\"", SDHash/binary, "\"">>)
-    ).
+        binary:match(
+            SignatureInput,
+            <<"(\"raw\" \"sd-hash\");alg=\"hmac-sha256\";keyid=\"hmac:constant:ao\"">>
+        )
+    ),
+    ?assertEqual(nomatch, binary:match(SignatureInput, <<"lbry@1.0">>)),
+    ?assertEqual(SDHash, http_header(<<"sd-hash">>, Headers)),
+    Returned = http_header(<<"raw">>, Headers),
+    ?assertEqual(Raw, Returned),
+    ?assertEqual(SDHash, lib_lbry_stream_descriptor:blob_hash(Returned)).
 
 bare_non_descriptor_hash_returns_not_found_test() ->
     Bytes = <<"encrypted blob, not descriptor json">>,

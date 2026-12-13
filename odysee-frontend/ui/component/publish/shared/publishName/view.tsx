@@ -14,7 +14,6 @@ import {
   selectIsStillEditing,
   selectMyClaimForUri,
   selectTakeOverAmount,
-  selectCurrentUploads,
 } from 'redux/selectors/publish';
 import { selectActiveChannelClaim, selectIncognito } from 'redux/selectors/app';
 type Props = {
@@ -33,7 +32,6 @@ function PublishName(props: Props) {
   const isStillEditing = useAppSelector((state) => selectIsStillEditing(state));
   const myClaimForUri = useAppSelector((state) => (selectMyClaimForUri as any)(state, true));
   const myClaimForUriCaseInsensitive = useAppSelector((state) => (selectMyClaimForUri as any)(state, false));
-  const currentUploads = useAppSelector((state) => selectCurrentUploads(state));
   const activeChannelClaim = useAppSelector((state) => selectActiveChannelClaim(state));
   const incognito = useAppSelector((state) => selectIncognito(state));
   const amountNeededForTakeover = useAppSelector((state) => selectTakeOverAmount(state));
@@ -130,7 +128,6 @@ function PublishName(props: Props) {
           isStillEditing={shouldLockName}
           myClaimForUri={myClaimForUri}
           myClaimForUriCaseInsensitive={myClaimForUriCaseInsensitive}
-          currentUploads={currentUploads}
           onEditMyClaim={editExistingClaim}
         />
       </div>

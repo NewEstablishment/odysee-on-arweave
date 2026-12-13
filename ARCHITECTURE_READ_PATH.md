@@ -3,11 +3,10 @@
 What executes when a browser asks this node for an Odysee video, with code
 references. Traced against the running demo, not from memory.
 
-The existing media bridge uses this request. Stock range playback is outside
-the [read comparison](docs/store-device-validation.md).
+The manifest worker starts with the selected output's stream record.
 
 ```
-GET /~odysee-store@1.0/read?read=odysee%2Fmedia%2Fstream-id%2F0e1b0b33...%3A0
+GET /~odysee-store@1.0/read?read=odysee/stream-id/0e1b0b33...:0&accept-bundle=true
 ```
 
 Paths below are relative to the repo root. HyperBEAM dependency sources are
@@ -33,8 +32,8 @@ under `_build/default/lib/hb/src`, shown as `hb/...`.
 In `src/dev_odysee_store.erl`, the first source, `odysee`, classifies the
 key. Bare SHA-384 hashes address blobs, txids address transactions,
 40-hex claim IDs need a locator lookup and `txid:nout` names an immutable
-output. A fixture hit skips warming. On live reads, `read_live/4` routes
-media through stream evidence before reassembly. SDK lookups use
+output. A fixture hit skips warming. On live reads, `read_live/3` dispatches
+by key. SDK lookups use
 `lib_odysee_client`. Native reads call helpers within the archive.
 Unknown keys return a miss. The device also serves whole checked objects
 via `/~odysee-store@1.0/descriptor?hash=<hash>` and
@@ -51,8 +50,8 @@ via `/~odysee-store@1.0/descriptor?hash=<hash>` and
   Plain outpoint reads use `read_native_outpoint` and can omit attestation.
 - `evidence_result/2` calls `hb_message:verify` with `ids` set to `all`,
   narrows to committed keys and writes locally. The verifier is `lbry@1.0`.
-- `dev_odysee_store_bridge` reassembles media using the descriptor and
-  SHA-384-checked blobs. The media response itself is a derived byte range.
+- The [browser worker](decisions/legacy-playback.md) verifies the outpoint,
+  descriptor and each encrypted blob before decrypting and slicing locally.
 
 ## Layer 4: caching, addressing, response
 

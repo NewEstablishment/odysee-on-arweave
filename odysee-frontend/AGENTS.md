@@ -56,7 +56,7 @@ categories use `/$/<category-name>` alongside it.
 - hash routing;
 - relative asset paths;
 - filenames and paths accepted by the node manifest handler;
-- JSON-like assets stored opaquely so `/id` does not parse them as message
+- JSON-like assets stored opaquely so the node does not parse them as message
   fields;
 - use the serving origin without embedding a node address.
 
@@ -66,7 +66,7 @@ repository's SSR server or same-origin API bridge. SSR files may remain for
 development or inherited application tooling, but they are not a second
 product-data architecture.
 
-Keep the manifest and node on the same origin for the `secret-*` cookie.
+Keep the manifest and node on the same origin for Gateway Wallet cookies.
 `DEPLOY.md` covers publishing the inputs and frontend locally or on Arweave.
 
 ## Identity and account UI
@@ -81,13 +81,16 @@ Keep the manifest and node on the same origin for the `secret-*` cookie.
   `../decisions/wallet-signers.md` over older cookie-only examples here.
   Test with `pnpm run test:native-wallet-signers` on the isolated setup in
   `../docs/wallet-validation.md`.
-- Default to Gateway Wallet with the hosted cookie. Browser accounts
+- Default to Gateway Wallet with client-held cookies. Browser accounts
   sign ANS-104 items and post them without credentials. Verify the exact
   profile committer against the selected provider on login and recovery.
 - Store only a profile and provider hint. Sign out keeps the hint and
-  the cookie. Only a new Gateway signup clears the previous cookie.
-- Keep private preferences and hosted-wallet export separate from
+  the cookie. A second Gateway signup reuses that wallet.
+- Keep private preferences and Gateway Wallet export separate from
   injected and web wallet signers.
+- Ask `/~secret@1.0/generate?persist=client` for the Gateway Wallet. Its
+  cookies preserve the committer across node restarts. Commit the explicit
+  subject as described in [stock writes](../decisions/stock-writes.md).
 - Do not reintroduce email, password, verified-email, Odysee-token, or LBRY
   channel-signature gates for native writes.
 
@@ -100,10 +103,11 @@ same-owner ancestry and preserve exact historical routes. See
 `../decisions/native-profile-revisions.md`. Do not route edits to legacy channel
 updates or modify Google authentication for this feature.
 
-Locate legacy outputs on `odysee-store@1.0`. Fetch exact IDs with a bare
-bundled GET. Preserve the selected proof and replay the committed fields
-through `lbry@1.0/verify-outpoint`. Native IDs require `verify?ids=<ID>`
-and the committer on that exact commitment. See
+Read native IDs through `~cache@1.0/read` on plain and named hosts.
+Mutable names and claim IDs are locators only. Locate historical records
+with `~odysee-store@1.0`, then fetch the exact legacy ID with a bundled
+bare GET. Preserve the selected proof and replay the committed fields
+through `lbry@1.0/verify-outpoint`. See
 [the verification boundary](../decisions/legacy-exact-id.md).
 
 - Preserve immutable IDs through Redux and navigation.
@@ -112,8 +116,11 @@ and the committer on that exact commitment. See
   ID and do not spread raw HTTP or codec fields into Redux claim state.
 - A bare native `lbry://<name>` resolves by querying the
   `odysee-upload@1.0` index message and hydrating its immutable record ID.
-- Playback reads historical stream/media paths or a native upload's immutable
-  data ID; it does not call a custom stream device.
+- Legacy playback and downloads require control by `web/src/legacy-playback.ts`.
+  Keep whole-object reads in `ui/util/lbryReads.ts` and verify the selected
+  output, descriptor and each blob before releasing plaintext. Only the
+  worker handles ranges. See [legacy playback](../decisions/legacy-playback.md).
+  Native uploads keep their immutable data IDs.
 - Mutable reads send `cache-control: no-store, no-cache`.
 - Response parsing must preserve HyperBEAM header/multipart fields and exact
   commitment identity.
@@ -125,8 +132,19 @@ and the committer on that exact commitment. See
 
 ## Uploads and thumbnails
 
-- The selected signer writes the file before the upload record.
-- It writes a generic `odysee-upload@1.0` record after the data write.
+- Use the selected wallet for the HLS playlist and record. Pass video
+  pieces to the same signer with `channel-id` and `hls-key` so the browser
+  can sign them with one disposable key per upload. Keep node addresses
+  out of the playlist. See `../decisions/hls-video.md`.
+- Preserve the single-file write for inputs that cannot be fragmented.
+  Check the whole playlist and each piece before playback or download.
+- For Gateway, send a file as multipart `payload` with wallet cookies. Append
+  `/id&committers=all` after the commit stage to receive its signed ID.
+- Send browser ANS-104 items without cookies. Keep video bytes and all
+  disposable signatures on the node through the local ANS-104 codec.
+  Only wallet-signed metadata can go to `/~bundler@1.0/item`. Verify
+  each receipt against the signed item ID.
+- Write a generic `odysee-upload@1.0` record after the data write.
 - The uploads page queries those records rather than `claim_list`.
 - Upload edits are full editable metadata snapshots; preserve explicit empty
   strings/lists and tags/languages. New predecessor links use exact immutable
@@ -176,7 +194,7 @@ and the committer on that exact commitment. See
 ## Reactions
 
 - Video and comment likes/dislikes are generic `odysee-reaction@1.0` messages
-  written through `/id?0.%21=true&committers=all`.
+  written through the selected signer.
 - Discover them by target and subject through stock `query@1.0/only`, hydrate
   exact paths, and verify commitments and committers before projection.
 - A like/dislike switch and removal creates a contiguous append-only revision
@@ -203,7 +221,7 @@ logical comment links. Exact historical message reads remain unchanged.
 
 - Public playlists are generic `odysee-playlist@1.0` messages and private
   playlists are generic `odysee-private-playlist@1.0` ciphertext messages,
-  both written through `/id?0.%21=true&committers=all`; do not call
+  both written through the selected signer; do not call
   `collection_*` or add a playlist write device.
 - Store a complete ordered immutable item list in every snapshot. Native IDs
   and legacy outpoints are allowed; mutable claim IDs, names, and URIs are not.
@@ -220,7 +238,7 @@ logical comment links. Exact historical message reads remain unchanged.
   see `../decisions/playlist-deletion.md`. Preserve exact historical reads.
 - New and copied playlists default private. `ui/util/weavemail.ts` carries the
   shared WeaveMail 1.0 client primitives (vendored from PermawebOS-Browser; do
-  not reimplement them). The recipient key is the verified owner's hosted
+  not reimplement them). The recipient key is the verified owner's cookie
   wallet, exported through `~secret@1.0/export` and held in memory only. Do not
   call or add a private-playlist or WeaveMail HTTP device, and do not generate
   or persist browser keys. Verify the exact ciphertext commitment and owner
@@ -238,7 +256,7 @@ logical comment links. Exact historical message reads remain unchanged.
 ## Subscriptions
 
 - Free follows use generic `odysee-subscription@1.0` messages written through
-  `/id?0.%21=true&committers=all`; do not call the legacy `subscription` API,
+  `/~message@1.0/commit`; do not call the legacy `subscription` API,
   wallet sync, or add a subscription device.
 - Build a deterministic owner/channel `subscription-ref` from the verified
   committer and a stable native profile ID or full legacy channel claim ID.
@@ -259,7 +277,7 @@ logical comment links. Exact historical message reads remain unchanged.
   configured HyperBEAM node routes them through `ui/util/hyperbeam.ts`. Do not
   fall back to the legacy daemon after a native request fails.
 - Persist an immutable encrypted `odysee-preferences@1.0` snapshot through the
-  generic stage-scoped ID write, then move its generic `reference@1.0` head
+  generic message commit, then move its generic `reference@1.0` head
   with a strictly newer same-owner set message.
 - Discover only reference locators through `query@1.0`; hydrate and verify the
   exact init, set, and snapshot messages. Reference discovery includes the
@@ -357,9 +375,9 @@ HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-subscripti
 HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-preferences
 ```
 
-Also verify the actual browser lifecycle: manifest loads, signup mints the
-cookie, raw upload resolves and plays, comments, playlists, and subscriptions render after
-reload, and no
+Verify that the manifest loads, signup mints the cookie and the HLS upload
+resolves and plays. For video, run `node tests/e2e/candidate.mjs <URL> --video`.
+Check that comments, playlists and subscriptions render after reload and no
 normal-flow request reaches a legacy host.
 
 ## Current limitations
@@ -369,9 +387,10 @@ normal-flow request reaches a legacy host.
   are not implemented.
 - Upload conflicts stop at the last unambiguous version; automatic merging of
   genuinely conflicting edits is not supported.
-- Only single HTTP byte ranges are supported; multipart range responses are not.
+- The legacy playback worker supports a single byte range per request.
+- HLS downloads contain the original encoded streams in a new fMP4 container.
 - The cookie identity is node/browser-local and is not yet portable or
-  recoverable. Preference recovery consequently remains local to the same hosted
+  recoverable. Preference recovery consequently remains local to the same cookie
   wallet until a portable identity or secret-sync contract exists.
 
 Update this guide whenever the manifest, account, upload, comment, playback,

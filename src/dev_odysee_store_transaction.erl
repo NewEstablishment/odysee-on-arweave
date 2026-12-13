@@ -20,9 +20,8 @@ read(StoreOpts, #{ <<"read">> := TxID }, NodeOpts) ->
 
 %% The SDK proxy intermittently fails single requests, exactly as the ancestry
 %% walk in `dev_odysee_store_claim_output' already documents. A transient failure
-%% here is worse than a slow read: callers that degrade to a weaker claim kind
-%% turn it into evidence with no `sd-hash', and the media read then fails with
-%% `missing_sd_hash' for a claim that is perfectly readable a moment later.
+%% can leave callers that fall back to generic claim evidence without
+%% the stream's `sd-hash'.
 %% Give the fetch one retry before reporting failure.
 fetch_transaction(StoreOpts, TxID, NodeOpts, Attempts) ->
     case do_fetch_transaction(StoreOpts, TxID, NodeOpts) of

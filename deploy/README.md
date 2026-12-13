@@ -61,7 +61,7 @@ later commands need only the stage.
 | --- | --- | --- | --- |
 | `toolchain` | apt packages for building; Erlang/OTP 28.5 from source, Rust 1.95.0, rebar3 3.27.0, Node.js 22.22.3, pnpm 10.33.0, Meilisearch 1.60.1 and Caddy 2.11.9 from their publishers, each checked against a pinned SHA-256, into `/opt/odysee/toolchain` | it ends with the list of versions | not on Linux; the Erlang/OTP build will be the long part |
 | `fetch` | checks the commit out in `/opt/odysee/app`, owned by the service user `odysee` | `cat /opt/odysee/state/deployed-ref` | 1 s |
-| `build` | `rebar3 get-deps`, `scripts/kernel-patches.sh apply`, `rebar3 compile` | it prints four `applied` lines and ends without error | 70 to 80 s |
+| `build` | `rebar3 get-deps`, `rebar3 compile` | both commands finish without errors | unmeasured on stock v0.11.1 |
 | `config` | writes `/opt/odysee/etc/node.json` from the commit's `config.json`: port, public name, Meilisearch address and key | `sudo jq '."node-host", .port' /opt/odysee/etc/node.json` | under 1 s |
 | `index` | loads the dump into `/opt/odysee/data/meili/data.ms` and creates the two API keys | it prints the document count: 649,090 for the dump above | 85 to 100 s |
 | `services` | starts `odysee-meilisearch`, `odysee-node`, `odysee-search-worker`; enabled at boot, restarted when they fail | `systemctl status 'odysee-*'`; `ss -ltn` shows `0.0.0.0%lo:8734` and `127.0.0.1:7700` | 16 s |

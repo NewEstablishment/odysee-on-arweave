@@ -63,7 +63,7 @@ export function normalizeNativeReaction(source: any): NativeReaction | null {
     previous_version: optionalString(field(source, 'previous-version', 'previous_version')),
     event_timestamp: integer(field(source, 'event-timestamp', 'event_timestamp'), 0),
     signature_scope: String(field(source, 'signature-scope', 'signature_scope') || ''),
-    message_id: normalizeMessageId(field(source, 'message-id', 'message_id', 'hyperbeam_message_id')),
+    message_id: normalizeMessageId(field(source, 'message_id', 'hyperbeam_message_id')),
     owner: String(field(source, 'hyperbeam-owner', 'hyperbeam_owner', 'owner') || ''),
     profile_id: optionalString(field(source, 'profile-id', 'profile_id', 'author')),
     profile_name: optionalString(field(source, 'profile-name', 'profile_name')),
