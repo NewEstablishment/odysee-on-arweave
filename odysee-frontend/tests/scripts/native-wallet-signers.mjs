@@ -191,6 +191,7 @@ async function run(mode) {
         const target = bundle ? submitted : sent;
         assert(!target.has(id), 'Repeated item POST ' + id);
         assert.equal((await req.allHeaders()).cookie, undefined);
+        if (bundle) await bundler.credit(raw);
         target.set(id, raw);
       }
       if (external) assert.ok(!url.pathname.startsWith('/~message@1.0/commit') && !url.pathname.startsWith('/~secret'));
@@ -497,6 +498,7 @@ async function run(mode) {
 
 const records = [];
 for (const mode of ['gateway', 'wander', 'permaweb', 'web']) records.push(await run(mode));
+console.log(await bundler.balances());
 
 const documents = uploadSearchDocuments(await collectUploads(node));
 for (const row of records) {

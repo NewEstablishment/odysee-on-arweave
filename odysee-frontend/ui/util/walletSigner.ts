@@ -149,7 +149,10 @@ function gatewaySigner(base: string) {
       const video = !bundler;
       const response = await post(
         base + (video ? BYTE_WRITE_PATH : SIGN_ITEM_PATH),
-        file ? bytePayload(message) : JSON.stringify({ payload: message }),
+        // Keep lists inline like browser-wallet tags. P4 cannot load links to the signing node's store.
+        file
+          ? bytePayload(message)
+          : JSON.stringify({ payload: message }, (_, value) => (Array.isArray(value) ? JSON.stringify(value) : value)),
         file ? undefined : 'application/json',
         true,
         video ? 'application/json' : 'application/ans104'

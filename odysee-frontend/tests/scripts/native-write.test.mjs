@@ -69,6 +69,12 @@ test('a failed discovery is retried on the next write and a valid answer is reus
   assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx, store, SIGN_ITEM_PATH, tx, store]);
 });
 
+test('Gateway upload lists are self-contained tags for the charging bundler', async (t) => {
+  const { base, requests } = setup(t);
+  await walletSigner(base).write({ tags: ['one', 'two'], languages: ['en'] }, 'upload');
+  assert.deepEqual(JSON.parse(requests[1].body).payload, { tags: '["one","two"]', languages: '["en"]' });
+});
+
 test('a different bundler ID prevents storage', async (t) => {
   const { write, paths } = setup(t, { receipt: Response.json({ id: 'other' }) });
   await assert.rejects(write(), /different data item ID/);

@@ -18,7 +18,14 @@ sink_port=${BUNDLER_SINK_PORT:-1}
 prepare_node
 mkdir -p "$dir/src"
 # Keep cache misses local. Never forward from the stand-in to a public origin.
-jq -n --arg sink "http://127.0.0.1:$sink_port" '{
+# Estimate zero so P4 checks the payer after the bundler has metered the item.
+jq -n --arg sink "http://127.0.0.1:$sink_port" '
+    {device:"p4@1.0", "ledger-device":"simple-pay@1.0", "pricing-device":"metering@1.0"} as $p4 |
+{
+    on: {request:$p4, response:$p4},
+    "metering-default-estimate": 0,
+    "metering-rates": {"arweave-bytes":4},
+    "simple-pay-ledger": {},
     "bundler-ans104": $sink,
     gateway: $sink,
     "arweave-routes": [{template:{path:"^/arweave/"},node:{prefix:$sink}}],

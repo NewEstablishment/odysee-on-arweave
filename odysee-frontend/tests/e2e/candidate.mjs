@@ -131,10 +131,13 @@ async function readBack(write, step) {
 
 // Keep external image requests observable. Only the named stand-in can
 // receive a submission off the app origin.
-await context.route('**/*', (route) => {
+await context.route('**/*', async (route) => {
   const req = route.request();
   if (new URL(req.url()).origin === origin) return route.continue();
-  if (req.url() === bundler.url && req.method() === 'POST') return route.continue();
+  if (req.url() === bundler.url && req.method() === 'POST') {
+    await bundler.credit(req.postDataBuffer());
+    return route.continue();
+  }
   return req.isNavigationRequest() || !['GET', 'HEAD', 'OPTIONS'].includes(req.method())
     ? route.abort()
     : route.continue();
@@ -734,6 +737,7 @@ try {
     handle,
     title,
     hosts: hosts(steps.flatMap((s) => s.network)),
+    balances: await bundler.balances(),
     writes: writes(),
     passed: steps.filter((s) => !s.errors.length).length,
     steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),
