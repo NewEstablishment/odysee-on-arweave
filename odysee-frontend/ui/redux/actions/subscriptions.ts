@@ -186,7 +186,8 @@ export function doFetchLastActiveSubs(forceFetch: boolean = false, count: number
     };
     dispatch(doClaimSearch(searchOptions))
       .then((results) => {
-        const values = Object.values(results || {});
+        if (!results) return dispatch({ type: ACTIONS.FETCH_LAST_ACTIVE_SUBS_FAIL });
+        const values = Object.values(results);
         dispatch({
           type: ACTIONS.FETCH_LAST_ACTIVE_SUBS_DONE,
           data: values.map((v: any) => getChannelFromClaim(v.stream)),

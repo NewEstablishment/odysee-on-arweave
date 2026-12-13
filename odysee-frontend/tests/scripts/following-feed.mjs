@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { hyperbeamClaimSearchRequest } from '../../ui/util/hyperbeamSearch.ts';
+import { fetchSearchPage, hyperbeamClaimSearchRequest } from '../../ui/util/hyperbeamSearch.ts';
 import { searchPageHasMore, searchPageNeedsFetch } from '../../ui/util/searchPagination.ts';
 
 // Exercise the actual integration function with controlled discovery and exact
@@ -17,24 +17,26 @@ const corpus = Array.from({ length: 9 }, (_, i) => ({
   channel: i % 2 ? legacy : native,
   release_time: 100 - i,
 }));
-let requests = [];
+const requests = [];
+let now = 1234000;
 let unavailable = new Set();
 const context = {
   exports: {},
   paramValues: () => [],
   toNumber: (value, fallback) => Number(value ?? fallback),
   hyperbeamClaimSearchRequest,
-  SEARCH_DEVICE: 'search@1.0',
-  responsePayload: (value) => value,
-  searchResultIds: async (value) => value,
-  fetchPublicOrProxiedDeviceJson: async (path, request) => {
-    assert.equal(path, 'search@1.0/query');
+  fetchSearchPage,
+  Date: { now: () => now },
+  resolveStoreClaimForUri: async (uri) =>
+    uri === 'lbry://@channel' ? { claim_id: legacy, value_type: 'channel' } : null,
+  fetchSearchLocators: async (request) => {
     requests.push(request);
-    const selector = request.filter.find((filter) => filter.startsWith('channel_claim_id IN '));
-    const channels = JSON.parse(selector.slice('channel_claim_id IN '.length));
+    const channels = [].concat(JSON.parse(request.where).channel);
     const ranked = corpus.filter((item) => channels.includes(item.channel));
-    if (request.sort[0] === 'release_time:asc') ranked.reverse();
-    return ranked.slice(request.offset || 0, (request.offset || 0) + request.limit).map((item) => item.id);
+    if (request.sort === 'oldest') ranked.reverse();
+    const start = request.cursor ? ranked.findIndex((item) => item.id === request.cursor) + 1 : 0;
+    const ids = ranked.slice(start, start + request.limit).map((item) => item.id);
+    return { ids, cursor: ids.length === request.limit ? ids.at(-1) : undefined };
   },
   resolveImmutableClaimById: async (id) => {
     // Resolve out of order to catch accidental completion-order merging.
@@ -52,7 +54,11 @@ assert.deepEqual(
 );
 assert.equal(first.has_more, true);
 unavailable = new Set(['exact-4', 'exact-5']);
-const second = await search({ ...options, page: 2 });
+now += 90000;
+const second = await search({ ...options, page: 2, continuation: first.continuation });
+assert.equal(requests.length, 2);
+assert.deepEqual(requests[1], { ...requests[0], cursor: 'exact-3' });
+assert.equal(JSON.parse(requests[1].where).until, 1234);
 assert.deepEqual(
   Array.from(second.items, (item) => item.id),
   ['exact-6', 'exact-7']
@@ -60,7 +66,8 @@ assert.deepEqual(
 assert.equal(second.has_more, true, 'missing hydration must not truncate discovery');
 assert.equal(searchPageHasMore(second.has_more, second.items.length, 4), true);
 assert.equal(searchPageNeedsFetch(3, second.page), true, 'short hydrated pages can advance');
-const third = await search({ ...options, page: 3 });
+const third = await search({ ...options, page: 3, continuation: second.continuation });
+assert.equal(requests[2].cursor, 'exact-7');
 assert.equal(third.has_more, false);
 assert.deepEqual(
   Array.from(third.items, (item) => item.id),
@@ -78,9 +85,9 @@ assert.deepEqual(
   Array.from(oldest.items, (item) => item.id),
   ['exact-8', 'exact-7', 'exact-6', 'exact-5']
 );
-const unfollowed = await search({ ...options, channel_ids: [native], page: 1 });
+const unfollowed = await search({ ...options, channel_ids: [native], page: 1, continuation: second.continuation });
 assert.ok(unfollowed.items.every((item) => item.channel === native));
-assert.equal(requests.at(-1).offset, undefined, 'changed following starts with page one');
+assert.equal(requests.at(-1).cursor, undefined, 'changed following starts with page one');
 const refreshed = await search({ ...options, channel_ids: [native], page: 1 });
 assert.deepEqual(
   Array.from(refreshed.items, (item) => item.id),
@@ -88,6 +95,18 @@ assert.deepEqual(
 );
 assert.equal(searchPageHasMore(undefined, 4, 4), true, 'legacy callers retain count fallback');
 assert.equal(searchPageHasMore(false, 4, 4), false, 'explicit exhaustion wins');
+
+const latest = await search({ channel: 'lbry://@channel', page: 1, stream_types: ['audio', 'video'] });
+assert.deepEqual(JSON.parse(requests.at(-1).where), {
+  nsfw: 0,
+  channel: legacy,
+  media: ['audio', 'video'],
+  until: 1324,
+});
+assert.ok(latest.items.length && latest.items.every((item) => item.channel === legacy));
+const before = requests.length;
+await assert.rejects(search({ channel: 'lbry://@missing' }), /Search channel unavailable/);
+assert.equal(requests.length, before, 'a failed channel resolution cannot broaden a search');
 
 // Exercise the production reducer, not just the standalone pagination helper.
 const reducer = fs.readFileSync(new URL('../../ui/redux/reducers/claims.ts', import.meta.url), 'utf8');
@@ -109,11 +128,13 @@ const state = reducerContext.reducers.completed(
       page: 2,
       pageSize: 4,
       hasMore: true,
+      continuation: second.continuation,
     },
   }
 );
 assert.equal(state.claimSearchByQueryLastPageReached['{}'], false);
 assert.equal(state.claimSearchByQueryMiscInfo['{}'].page, 2);
+assert.equal(state.claimSearchByQueryMiscInfo['{}'].continuation.cursor, 'exact-7');
 assert.equal(state.claimSearchByQueryMiscInfo['{}'].hasMore, true);
 // Actual component page selection: hash/filter navigation can be POP, not PUSH.
 const component = fs.readFileSync(new URL('../../ui/component/claimListDiscover/view.tsx', import.meta.url), 'utf8');

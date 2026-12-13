@@ -133,7 +133,7 @@ function FileListPublished() {
       any_tags: Object.values(SCHEDULED_TAGS),
       channel_ids: channelIdsClaimSearch,
       claim_type: ['stream'],
-      order_by: ['height'],
+      order_by: ['^release_time'],
       remove_duplicates: true,
       release_time: `>${Math.floor(Date.now() / 1000)}`,
     };

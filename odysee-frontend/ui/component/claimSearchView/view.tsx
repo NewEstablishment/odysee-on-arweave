@@ -62,6 +62,7 @@ function ClaimSearchView(props: Props) {
   const containerRef = React.useRef<HTMLDivElement | null | undefined>(null);
   const [page, setPage] = React.useState(1);
   const hasMorePages = React.useMemo(() => {
+    if (csResultsMiscInfo?.error) return false;
     if (csResultsMiscInfo && csResultsMiscInfo.page && csResultsMiscInfo.totalPages) {
       return csResultsMiscInfo.page < csResultsMiscInfo.totalPages;
     }
@@ -102,6 +103,7 @@ function ClaimSearchView(props: Props) {
       return null;
     }
 
+    if (csResultsMiscInfo?.error) return <p role="alert">{csResultsMiscInfo.error}</p>;
     return (
       <div className="cs-view__no-results" onClick={advanceToNextPage}>
         {csResults === null && <p>{__('Sorry, your request timed out. Try refreshing in a bit.')}</p>}

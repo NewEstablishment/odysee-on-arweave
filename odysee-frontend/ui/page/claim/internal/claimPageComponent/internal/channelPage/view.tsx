@@ -53,6 +53,8 @@ import { selectYoutubeChannels, selectUser } from 'redux/selectors/user';
 import { selectIsSubscribedForUri } from 'redux/selectors/subscriptions';
 import { selectModerationBlockList } from 'redux/selectors/comments';
 import { doSyncCommentModerationData } from 'redux/actions/comments';
+import { searchErrorMessage } from 'util/search';
+import { doToast } from 'redux/actions/notifications';
 import { selectMutedChannels } from 'redux/selectors/blocked';
 import { doOpenModal } from 'redux/actions/app';
 import { selectLanguage, selectClientSetting } from 'redux/selectors/settings';
@@ -233,16 +235,14 @@ function ChannelPage(props: Props) {
           setHasShorts(items.length > 0);
         }
       })
-      .catch(() => {
-        if (!cancelled && currentView !== CHANNEL_PAGE.VIEWS.SHORTS) {
-          setHasShorts(false);
-        }
+      .catch((error) => {
+        if (!cancelled) dispatch(doToast({ isError: true, message: searchErrorMessage(error) }));
       });
 
     return () => {
       cancelled = true;
     };
-  }, [claimId, currentView, hideShorts, showClaims]);
+  }, [claimId, currentView, dispatch, hideShorts, showClaims]);
   let collectionEmpty;
 
   if (channelIsMine) {
