@@ -39,9 +39,10 @@ returns 500 from a node.
 ## How to build
 
 ```sh
-cd frontend
-pnpm install          # once
-NODE_ENV=production pnpm build
+cd odysee-frontend
+pnpm install
+# Export HOMEPAGE_SCRIPT_ID and HOMEPAGE_PLAN_ID as described in DEPLOY.md.
+pnpm run build:manifest
 ```
 
 Output: `web/dist/public/`. Upload that directory as an Arweave path manifest
@@ -96,12 +97,13 @@ BrowserRouter`). See "Routing decision" below.
   serving the app is the node to talk to, so the HyperBEAM base URL is
   `window.location.origin` in every build. The only override is in the
   address the page is opened with, `?hb-node=<origin>`, kept for that tab
-  in `sessionStorage`.
+  in `sessionStorage`. The static build works at the origin root and under
+  a manifest ID, and pins the two homepage IDs.
   `vite.config.ts` never compiles `ODYSEE_HYPERBEAM_NODE_API`,
   `HYPERBEAM_BASE_URL` or `HYPERBEAM_PLAYBACK_URL` into a bundle; the dev
   server and the web server read them and forward the page's node requests
-  (see `DEPLOY.md`). The `odysee-hyperbeam-mode` localStorage switch
-  continues to work unchanged.
+  (see [DEPLOY.md](DEPLOY.md)). The `odysee-hyperbeam-mode` localStorage
+  switch continues to work unchanged.
 
 - **`web/src/push-notifications/push-supported.ts` — push disabled under
   manifest serving.** There is no origin-root `/sw.js` to register on a
@@ -109,10 +111,9 @@ BrowserRouter`). See "Routing decision" below.
   registration is ever attempted (verified: zero SW registrations, zero
   `/sw.js` requests).
 
-- **`ui/redux/actions/settings.ts` — `doFetchHomepages` guard.** The homepage
-  JSON endpoint (`/$/api/content/v2/get`) is a Koa route that does not exist
-  under manifest serving; the action dispatches `FETCH_HOMEPAGES_FAILED`
-  directly instead of fetching, keeping the console clean.
+- **`ui/redux/actions/settings.ts`** requests the current and previous
+  epoch hours from the pinned Lua program. The newest verified, complete
+  selection wins. Both requests can take minutes on a cold store.
 
 - **`ui/effects/use-get-poster.ts`** — the static poster placeholder is
   prefixed with `manifestPrefix()` so it hits a real manifest path.

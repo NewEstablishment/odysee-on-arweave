@@ -10,7 +10,6 @@ const directory = path.resolve(process.argv[2] || 'web/dist/public');
 const files = await validateStaticBuild(directory);
 const index = await fs.readFile(path.join(directory, 'index.html'), 'utf8');
 const serverTemplate = await fs.readFile(path.join(directory, 'index-web.html'), 'utf8');
-const homepageModule = await fs.readFile(path.resolve('custom/homepages/v2/index.ts'), 'utf8').catch(() => '');
 
 function fail(message) {
   throw new Error(`Static manifest build check failed: ${message}`);
@@ -47,16 +46,15 @@ for (const file of files) {
   if (nodeAddresses.some((address) => contents.includes(address))) fail(`${file.path} embeds a node address`);
 }
 
-const localContentLocator = homepageModule.match(/["']([A-Za-z0-9_-]{43}|[0-9a-f]{64}:[0-9]+)["']/i)?.[1];
-if (!localContentLocator) fail('materialized local-content data is missing');
-let localContentBundled = false;
+const ids = new Set([process.env.HOMEPAGE_SCRIPT_ID, process.env.HOMEPAGE_PLAN_ID]);
 for (const file of assetFiles.filter((file) => file.path.endsWith('.js'))) {
-  if ((await fs.readFile(file.absolutePath, 'utf8')).includes(localContentLocator)) {
-    localContentBundled = true;
-    break;
+  const js = await fs.readFile(file.absolutePath, 'utf8');
+  if (/https?:\/\/(?:127\.0\.0\.1|localhost):\d+/.test(js)) fail(`${file.path} embeds a node address`);
+  for (const id of ids) {
+    if (id && js.includes(id)) ids.delete(id);
   }
 }
-if (!localContentBundled) fail('materialized local-content locators were not bundled');
+if (ids.size) fail('homepage script or plan ID missing from the bundle');
 
 const templateAssetUrls = [...serverTemplate.matchAll(/(?:src|href)="([^"]*assets\/[^"]+)"/g)].map((match) => match[1]);
 if (!templateAssetUrls.length || templateAssetUrls.some((url) => !url.startsWith('/public/assets/'))) {

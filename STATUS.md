@@ -1,0 +1,183 @@
+# Wallet signers
+
+Work on `feat/wallet-signers`, starting at `9fe4b3d`. Stock v0.11.1 only.
+Use private loopback clients, ports 19300–19319, disposable wallets generated
+during the run, and a non-dispatching local queue. No public writes or pushes.
+
+- [x] Survey native and payment paths, wallet APIs and connector origins.
+- [x] Base check (six warnings), TypeScript and static-manifest (15 passed).
+- [x] Stock HTTP and ANS-104 probes including signers, query and exact bytes.
+- [x] Capture the base Gateway browser behavior. Record design and review.
+- [x] Implement signer selection, account ownership and all specified writes.
+- [x] Run Chromium against the stock node with both identities, compare
+      builds, verify stored comments and uploads and document manual checks.
+- [x] Remove temporary identities and stop all private listeners.
+
+The worktree dependency has local patches. The first wire probes used the
+clean v0.11.1 build. Its source directory disappeared during testing.
+Pivoting from the shared build to a private build because that path vanished.
+Compiled the release sources from the tag in scratch with the stock
+preloaded device store copied at launch. The scratch folder is
+`agent-wallets/candidate`.
+
+The [inventory](docs/wallet-inventory.md), [design and review](decisions/wallet-signers.md)
+and [validation record](docs/wallet-validation.md) cover the candidate.
+All four Chromium paths passed. Real wallets still need a manual check.
+Gateway remains local. Two older cookie tests need application functionality
+unavailable in the private stock setup. All test servers are stopped, the
+sink received zero requests, and the disposable stores and keys were deleted.
+The ignored candidate build remains under `odysee-frontend/web/dist/public`.
+
+# Homepage computation on stock v0.11.1
+
+Tested on feat/homepage-compute against 9abe9a5. The [decision and review](decisions/homepage-compute.md)
+explain the two input IDs, signature verification, storage and failure handling.
+[DEPLOY.md](odysee-frontend/DEPLOY.md) covers local publication and the separate
+operator action for Arweave. No public publication was performed.
+
+## Chromium evidence
+
+The private base node used its old HTTP options with automatic homepage work
+disabled to bound legacy reads. The branch used the new HTTP options. Search
+went through a read-only proxy. The three node ports were 19420–19422, the
+test port was 19438 and the proxies used 19429 and 19439. All were stopped.
+
+The final local build requested the two paths below once each per navigation.
+No name lookup or structured homepage query appeared. Six of the 17 category
+selections changed between the two hours. The rendered Artists and Comedy
+links each matched all 12 signed IDs in order.
+
+```text
+/(R3tAudfXGVOR7Q_6ZKXU3msfj6g2mftYnSm-MFNhidk~lua@5.3a/homepage&language=en&hour+integer=499201)
+/(R3tAudfXGVOR7Q_6ZKXU3msfj6g2mftYnSm-MFNhidk~lua@5.3a/homepage&language=en&hour+integer=499200)
+```
+
+| State | Observed from navigation |
+| --- | --- |
+| Neither stored | Loading text and spinner at 4.50 s. Previous rows at 134.91 s. Current selection at 136.58 s. |
+| Previous stored | Restored the genuine previous entry into a fresh lookup store. Confirmed previous hit and current miss. Rows at 1.54 s, current selection at 106.80 s. One compute write. |
+| Both stored | Three independent loads showed the current selection in 2.25, 1.65 and 1.33 s. No regression to the older hour. |
+
+Ten cold executions total. The first publication exercised a previous fill,
+a shared transport failure, the healthy retry, two hours on an empty node
+and a shared missing-channel result. After aligning ANS-104 data fields,
+one operator-signed run missed a featured channel and correctly refused
+storage. The final local build computed both hours from empty and repeated
+the mixed case. Both bodies matched the empty-node run byte for byte.
+
+In separate ten-browser runs a featured lookup returning 404 gave ten
+incomplete, non-storable responses. A 503 escaped stock Lua encoding as
+HTTP 500. Every page kept the previous complete rows. The next healthy
+request after the 500 computed successfully.
+
+## Freshness and checks
+
+| Probe | Base and branch |
+| --- | --- |
+| POST `/~odysee-preference@1.0/owner` | Alternating absent and present cookies returned 401, 200, 401, 200. |
+| POST `//id?committers=all&%21` and `/~query@1.0/only` | Identical comment and upload queries went from no match to the new ID. Full file readback and Chromium SVG rendering passed. |
+| POST `/~analytics@1.0/count` | Same subject changed from 0 to 1 after 30 active seconds of engagement. |
+| POST `/~search@1.0/query` | Arweave, TechHut, Arweave returned A, B, A. The shared index was never written. |
+| Browser | Created a disposable cookie identity, searched, played the same video, commented and followed a native test channel. Comment and follow survived reload. |
+
+Of 1,482 same-origin requests in the branch lifecycle, none requested storage.
+Only the eight hourly replies across four navigations granted it. The two
+unique hour keys were present in the attested store. The other eleven
+sampled computation keys were absent. Explicit `cache-control=store` on
+`/(<ID>~lua@5.3a/id&committers=none&cache-control=store)` gave zero writes
+on base and one on branch. The no-store form had no entry. No page opt-out
+was needed. Signed writes and verified source warming remain separate.
+
+The device test passed 2/2 on base and 1/1 on branch after deleting the old
+module. Both TypeScript runs passed and both checks found six warnings and
+zero errors. Static manifest tests passed 15/15 and 16/16. Homepage tests
+passed 8/8 and 11/11. The branch rejected either missing input and an injected
+node URL. Both cookie suites passed comments, subscriptions and reactions.
+
+Both versions failed the upload smoke range assertion with 200 instead of 206,
+returned 502 missing_node_wallet for historical view counts and showed
+settings sync and JSON parsing errors. No live search indexing or permanent
+publication was tested. The private run's logs and screenshots are in the
+agent-homepage-build scratch directory.
+
+## Candidate merge review
+
+The merge from `21364b4` is for the lead to stage. The plan and program use
+the publisher's ordinary signer lookup, byte comparison, pacing and retry
+path. A script with identical bytes can still name a different plan or pool
+size, so reuse also requires matching execution tags. A single worker keeps
+the plan ahead of the program. The static check enforces both build IDs and
+the serving-origin rules.
+
+A second pass found two more integration points. Vite had duplicate node
+defines, and the beta UI and check stages still expected a precomputed page.
+Both launchers now use the same local publication step. The beta check asks
+for the current hour, checks the plan and rejects an incomplete answer.
+Its positive and wrong-plan cases ran locally. The beta deployment itself
+and permanent publication were not run.
+
+### Cold reads
+
+Call and return traces of `hb_store_odysee:read/3` and
+`lib_odysee_client:call/3` on stock v0.11.1 isolated each computation by
+process. At hour 499201, 519 store reads led to 774 sequential legacy RPCs.
+746 transaction reads took 84.52 s, 23 searches took 17.16 s and five
+resolves took 0.60 s. The slowest individual RPC took 2.96 s during the
+TechHut lookup. The other 33.45 s includes store work, verification, Lua and
+response processing. In another run three five-second search timeouts cost
+15.02 s.
+
+Stock Lua's `ao.resolve` executes a sequence through `hb_ao:resolve_many`.
+A smaller pool would change the selection. The program now shares the
+verified ID for an identical outpoint and kind across categories and
+featured items within one evaluation. It still checks the source item and
+reads the exact immutable ID. It retains no failed reads or cross-hour state.
+The store itself may fetch a channel transaction twice while trying stream
+and channel evidence in order. That separate issue is outside the Lua change.
+
+Against the same plan ID and hour, the revised program made 433 store reads
+and 637 RPCs, including 609 transaction reads. The 456,240-byte JSON bodies
+compared equal. Node time fell from 135.73 s to 82.72 s in that pair.
+Network time varied substantially. The 86 duplicate outpoint reads in the
+original trace accounted for 15.45 s, so attributing the entire difference
+to the code would overstate the saving.
+
+The second pair used a fresh node and its own plan ID, again held fixed for
+both programs. At 499201 the same JSON took 88.73 s and 772 RPCs before,
+77.25 s and 638 RPCs after. The original spent 10.71 s rereading the same
+86 outpoints. At 499200 the bodies also matched across the two launches.
+The two hours run concurrently when both are absent.
+
+### Candidate evidence
+
+Seven cold hour computations in this round, three original and four
+revised. The launcher ran on 19420 with a read-only Meilisearch proxy on
+19439. The publisher tests used 19438. All four patches reported stock.
+The first load used the empty store. The mixed run pointed just the
+computation index at a fresh directory with the real previous-hour entry.
+The shell confirmed hit/miss before the load and restored the original
+index before the twelve-step check.
+
+| Chromium on the revised build | Observed from navigation |
+| --- | --- |
+| Neither hour stored | Loading at 2.07 s, previous tiles at 104.72 s, current selection at 110.01 s |
+| Both stored, three loads | Both replies in 21–102 ms from request, current tiles at 2.05, 2.61 and 2.33 s |
+| Only previous stored | Previous tiles at 1.57 s, current selection at 78.29 s. All 12 Gaming links matched each response in order and seven positions changed. |
+
+Every load issued two parenthesised GETs, one for each typed hour.
+Publisher 16/16, static manifest 21/21 including the publisher, homepage
+11/11. Routing, legacy boundary and thumbnail checks passed. TypeScript
+passed and check found zero errors and six livestream warnings. The build
+rejected missing IDs. The static check rejected wrong pins, an injected
+loopback or configured URL and a nonempty node meta field.
+
+The unmodified candidate check passed eight of twelve steps. Homepage,
+signup, profile, upload, native playback, comment/reaction, follow and
+sign-out passed. The native clip played from a full 200 response. Load
+saw external English strings and images. Keyword search worked, but the
+read-only proxy refused the upload index write with 405. Legacy playback
+showed no progress for 45 seconds. Views timed out before and after reload
+despite 32.25 seconds watched. The analytics script and count both returned
+multipart bodies, byte-identical when replayed with the old HTTP options.
+The node, worker and proxy were stopped. The report, screenshots, network
+logs and call traces are under `agent-homepage-build/round2` in scratch.

@@ -49,15 +49,20 @@ export function hyperbeamNodeOrigin(): string {
   return typeof window === 'undefined' ? '' : tabNode || window.location.origin;
 }
 
-// Stock HyperBEAM does not resolve bare store paths; arbitrary store paths
-// are served by the cache device (`~cache@1.0/read?read=<path>`), the same
-// shape hb_store_remote_node uses. Every odysee/* read builds its request
-// path here, so a node-side bare-path surface would be a one-line change.
-// A read by ID is built here as well, `key` naming a key of that message. A
-// node that serves the page under a name resolves the first part of a path
-// inside the page's manifest, so an ID is never that part.
+export const LEGACY_READ = '~odysee-store@1.0/read';
+
+// The broader immutable-ID pattern also accepts 64- and 96-digit LBRY hashes.
+export function isAoId(id: any): boolean {
+  return /^[A-Za-z0-9_-]{43}$/.test(id);
+}
+
+// Every read builds its request path here. Legacy keys go to the source
+// device. Exact AO IDs belong to the node's cache, `key` naming a key of
+// that message. A node that serves the page under a name resolves the first
+// part of a path inside the page's manifest, so an ID is never that part.
 export function hyperbeamStoreReadPath(path: string, key: string = ''): string {
-  return `~cache@1.0/read${key && `/${key}`}?read=${encodeURIComponent(path)}`;
+  const device = isAoId(path) ? '~cache@1.0/read' : LEGACY_READ;
+  return `${device}${key && `/${key}`}?read=${encodeURIComponent(path)}`;
 }
 
 // A stored media reference is a full URL, a device path, or the bytes of a
@@ -67,5 +72,6 @@ export function resolveHyperbeamMediaUrl(baseUrl: string, url: any): string {
   if (typeof url !== 'string' || !url) return '';
   if (/^https?:\/\//.test(url)) return url;
   if (!baseUrl || !url.startsWith('/')) return url;
-  return url.startsWith('/~') ? `${baseUrl}${url}` : `${baseUrl}/${hyperbeamStoreReadPath(url.slice(1), 'body')}`;
+  const id = url.slice(1);
+  return isAoId(id) ? `${baseUrl}/${hyperbeamStoreReadPath(id, 'body')}` : `${baseUrl}${url}`;
 }

@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { homepageBase } from './build/homepage.mjs';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import fs from 'fs';
@@ -22,7 +23,10 @@ const UI_ROOT = path.resolve(__dirname, 'ui');
 const WEB_ROOT = path.resolve(__dirname, 'web');
 const CUSTOM_HOMEPAGES_ROOT = path.resolve(__dirname, 'custom/homepages/v2');
 const CUSTOM_MEMES_ROOT = path.resolve(__dirname, 'custom/homepages/meme/index');
-const useCustomHomepages = process.env.CUSTOM_HOMEPAGE === 'true' && fs.existsSync(CUSTOM_HOMEPAGES_ROOT);
+const useCustomHomepages =
+  process.env.HYPERBEAM_STATIC_MANIFEST !== 'true' &&
+  process.env.CUSTOM_HOMEPAGE === 'true' &&
+  fs.existsSync(CUSTOM_HOMEPAGES_ROOT);
 const useCustomMemes = process.env.CUSTOM_HOMEPAGE === 'true' && fs.existsSync(CUSTOM_MEMES_ROOT);
 const DEV_AUTH_TOKEN_COOKIE = 'auth_token';
 const DEV_HYPERBEAM_AUTH_DEVICE_PREFIX = '/$/api/hyperbeam-auth-device/v1';
@@ -69,7 +73,6 @@ const DEV_HYPERBEAM_AUTH_DEVICE_PATHS = new Set([
   '/~odysee-comment@1.0/moderation-remove-delegate',
   '/~odysee-comment@1.0/moderation-list-delegates',
   '/~odysee-comment@1.0/moderation-am-i',
-  '/~odysee-file@1.0/view-count',
   '/~odysee-file-reaction@1.0/list',
   '/~odysee-account@1.0/sub-count',
 ]);
@@ -141,7 +144,13 @@ function buildEnvDefines() {
   // so it carries none of upstream's Firebase project. Code that holds its
   // own upstream identifiers checks the flag.
   defines['process.env.HYPERBEAM_STATIC_MANIFEST'] = JSON.stringify(process.env.HYPERBEAM_STATIC_MANIFEST || '');
+  defines['process.env.HOMEPAGE_SCRIPT_BASE'] = JSON.stringify(homepageBase(process.env.HOMEPAGE_PLAN_ID));
   if (process.env.HYPERBEAM_STATIC_MANIFEST === 'true') {
+    for (const key of ['HOMEPAGE_SCRIPT_ID', 'HOMEPAGE_PLAN_ID']) {
+      if (!/^[A-Za-z0-9_-]{43}$/.test(process.env[key] || '')) {
+        throw new Error(`${key} must be a 43-character ANS-104 ID. See DEPLOY.md.`);
+      }
+    }
     for (const key of envKeys) {
       if (key.startsWith('FIREBASE_')) defines[`process.env.${key}`] = JSON.stringify('');
     }

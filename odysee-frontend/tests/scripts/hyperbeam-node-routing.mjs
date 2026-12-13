@@ -132,7 +132,7 @@ assert.equal(
 );
 assert.equal(
   hyperbeamStoreReadPath('odysee/media/stream-id/ab:0'),
-  '~cache@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Fab%3A0'
+  '~odysee-store@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Fab%3A0'
 );
 assert.equal(
   resolveHyperbeamMediaUrl(node, `/${messageId}`),
@@ -140,8 +140,8 @@ assert.equal(
   "a native upload's stored `/<id>` is the body of that message"
 );
 assert.equal(
-  resolveHyperbeamMediaUrl(node, '/~cache@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Fab%3A0'),
-  `${node}/~cache@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Fab%3A0`,
+  resolveHyperbeamMediaUrl(node, '/~odysee-store@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Fab%3A0'),
+  `${node}/~odysee-store@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Fab%3A0`,
   'a device path is kept'
 );
 assert.equal(resolveHyperbeamMediaUrl(node, 'https://cdn.example/a.mp4'), 'https://cdn.example/a.mp4');

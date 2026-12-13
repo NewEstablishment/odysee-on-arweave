@@ -25,7 +25,8 @@ function getPreferenceMetadata(state) {
   const syncEnabled = state?.settings?.clientSettings?.enable_sync;
   const hasVerifiedEmail = state?.user?.user?.has_verified_email;
   const prefsReady = state?.sync?.prefsReady;
-  const nativePreferences = hyperbeamPreferencesEnabled() && Boolean(getHyperbeamAccount());
+  const account = getHyperbeamAccount();
+  const nativePreferences = hyperbeamPreferencesEnabled() && Boolean(account) && !account?.wallet;
   return {
     preferenceKey: nativePreferences || (syncEnabled && hasVerifiedEmail && prefsReady) ? 'shared' : 'local',
     nativePreferences,

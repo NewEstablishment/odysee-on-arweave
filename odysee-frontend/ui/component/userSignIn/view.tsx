@@ -1,4 +1,6 @@
 import React from 'react';
+import WalletField from 'component/hyperbeamSignUp/walletChoice';
+import type { WalletChoice } from 'util/walletSigner';
 import UserEmailReturning from 'component/userEmailReturning';
 import UserSignInPassword from 'component/userSignInPassword';
 import Spinner from 'component/spinner';
@@ -12,6 +14,7 @@ import { recoverHyperbeamAccount } from 'util/hyperbeamAccount';
 import { hyperbeamNodeEnabled } from 'util/hyperbeamDevices';
 
 function HyperbeamSignIn() {
+  const [wallet, setWallet] = React.useState<WalletChoice>({ provider: 'gateway' });
   const location = useLocation();
   const navigate = useNavigate();
   const redirect = new URLSearchParams(location.search).get('redirect') || '/';
@@ -22,9 +25,9 @@ function HyperbeamSignIn() {
     setError(null);
     setIsPending(true);
     try {
-      const account = await recoverHyperbeamAccount();
+      const account = await recoverHyperbeamAccount(wallet);
       if (!account) {
-        setError(__('No account is associated with this browser session.'));
+        setError(__('No profile was found for this wallet.'));
         return;
       }
       navigate(redirect, { replace: true });
@@ -42,6 +45,7 @@ function HyperbeamSignIn() {
         title={__('Log In')}
         actions={
           <div>
+            <WalletField value={wallet} onChange={setWallet} disabled={isPending} />
             {error && <p className="error__text">{error}</p>}
             <div className="section__actions">
               <Button
@@ -102,22 +106,7 @@ function LegacySignIn() {
 }
 
 function UserSignIn() {
-  const [useBrowserSession, setUseBrowserSession] = React.useState(false);
-
-  if (!hyperbeamNodeEnabled()) return <LegacySignIn />;
-
-  return (
-    <>
-      {useBrowserSession ? <HyperbeamSignIn /> : <LegacySignIn />}
-      <div className="section__actions section__actions--centered">
-        <Button
-          button="link"
-          label={useBrowserSession ? __('Use email and password') : __('Use HyperBEAM browser session')}
-          onClick={() => setUseBrowserSession((current) => !current)}
-        />
-      </div>
-    </>
-  );
+  return hyperbeamNodeEnabled() ? <HyperbeamSignIn /> : <LegacySignIn />;
 }
 
 export default UserSignIn;

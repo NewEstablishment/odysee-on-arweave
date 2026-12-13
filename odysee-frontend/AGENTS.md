@@ -43,7 +43,7 @@ Full-text search calls generic `search@1.0` through `ui/util/hyperbeam.ts`.
 `ui/util/hyperbeamSearch.ts` maps product options to bounded generic filters,
 sort, limit, and offset. Hydrate the ordered immutable locators afterward;
 never implement ranking-affecting filters or pagination in a page component.
-Empty-query homepage/category discovery uses this same path. Native channel
+The homepage uses the pinned computation described below. Native channel
 uploads in public discovery use the verified operator projection's
 `channel_claim_id` search selector. Exact query enumeration remains for owner
 library/account summaries; do not merge separately ranked native/legacy pages.
@@ -53,25 +53,23 @@ Following resets list state when followed channel IDs change. See
 `../docs/following-feed-acceptance.md` for controlled versus live acceptance.
 
 Keep `/$/discover` mounted without tag or moderator prerequisites. Existing
-links use its query parameters for generic search filters; materialized named
+links use its query parameters for generic search filters; named
 categories use `/$/<category-name>` alongside it.
 
 ## Static manifest
 
 `pnpm run build:manifest` is the production build contract:
 
-- materialize ranked homepage/category `immutableIds` from the configured
-  node's generic `search@1.0` result and exact-read every locator before build;
-- require a populated search backend and fail rather than emit a homepage that
-  depends on the absent SSR `/$/api/content/v2/get` route;
-- enable `CUSTOM_HOMEPAGE=true` inside the script and verify that a materialized
-  locator reached the emitted JavaScript;
+- publish the two ANS-104 inputs and export `HOMEPAGE_SCRIPT_ID` and
+  `HOMEPAGE_PLAN_ID` from the same publication as described in `DEPLOY.md`
+- resolve both hours through the serving node, verify the signed hashpath
+  and response bytes and hydrate the immutable selections in order
 - hash routing;
 - relative asset paths;
 - filenames and paths accepted by the node manifest handler;
 - JSON-like assets stored opaquely so `/id` does not parse them as message
   fields;
-- no node address in the emitted JavaScript: the node is the serving origin.
+- use the serving origin without embedding a node address.
 
 The built SPA is published with `pnpm run publish:manifest` and served through
 the node's generic `manifest@1.0` request hook. Production does not require the
@@ -79,15 +77,8 @@ repository's SSR server or same-origin API bridge. SSR files may remain for
 development or inherited application tooling, but they are not a second
 product-data architecture.
 
-`custom/homepages/v2/index.ts` is ignored generated build input. Regenerate it
-with `pnpm run materialize:manifest-homepage`; never hand-maintain search IDs in
-that file. Use `HYPERBEAM_BASE_URL` to override the materializer's node.
-
-The manifest and node should be same-origin so the `secret-*` identity cookie
-is sent on native writes.
-
-`DEPLOY.md` covers publishing the bundle to a node or to Arweave
-(`build/arweave-manifest.mjs`) and what a manifest build leaves out.
+Keep the manifest and node on the same origin for the `secret-*` cookie.
+`DEPLOY.md` covers publishing the inputs and frontend locally or on Arweave.
 
 ## Identity and account UI
 
@@ -97,16 +88,17 @@ is sent on native writes.
   deduplication and cache valid empty query results. Offline retry must re-read
   owner/reference evidence without a page reload or TTL wait.
 
-- The node's `cookie@1.0` provider mints identity on the first committed write.
-- Its private non-volatile wallet store lets the same cookie recover the same
-  committer across node restarts.
-- Signup asks only for a display name and commits a channel-profile message.
-- The cookie signer owns later uploads, comments, reactions, playlists,
-  subscriptions, and encrypted preference snapshots.
-- Local storage holds only the profile ID/name and signed-in display state. It
-  is not an authority source.
-- Sign out hides the local profile but retains the cookie so login can restore
-  it. Creating a new account clears the old identity cookie first.
+- `ui/util/walletSigner.ts` owns native write transport. Follow
+  `../decisions/wallet-signers.md` over older cookie-only examples here.
+  Test with `pnpm run test:native-wallet-signers` on the isolated setup in
+  `../docs/wallet-validation.md`.
+- Default to Gateway Wallet with the hosted cookie. Browser accounts
+  sign ANS-104 items and post them without credentials. Verify the exact
+  profile committer against the selected provider on login and recovery.
+- Store only a profile and provider hint. Sign out keeps the hint and
+  the cookie. Only a new Gateway signup clears the previous cookie.
+- Keep private preferences and hosted-wallet export separate from
+  injected and web wallet signers.
 - Do not reintroduce email, password, verified-email, Odysee-token, or LBRY
   channel-signature gates for native writes.
 
@@ -146,8 +138,7 @@ reads use exact committed IDs. Mutable names and claim IDs are locators only.
 
 ## Uploads and thumbnails
 
-- HyperBEAM mode posts raw bytes directly to
-  `/id?0.%21=true&committers=all` with cookie credentials.
+- The selected signer writes the file before the upload record.
 - It writes a generic `odysee-upload@1.0` record after the data write.
 - The uploads page queries those records rather than `claim_list`.
 - Upload edits are full editable metadata snapshots; preserve explicit empty
@@ -327,18 +318,14 @@ logical comment links. Exact historical message reads remain unchanged.
   `test:native-cookie-notifications`; its Vite/node setup is documented in
   `../aidocs/native-notifications.md`.
 
-## Analytics
+## Playback views
 
-- `analytics@1.0` is a generic observational device. Odysee playback maps to
-  its engagement lifecycle through `ui/analytics/hyperbeam.ts` and
-  `ui/analytics/watchman.ts`.
-- Browser playback and view-count code must not call the legacy Watchman or
-  view-count APIs. Public counts are aggregates. A narrow node-side Odysee file
-  adapter may obtain a missing historical count and submit a node-signed
-  immutable baseline when the configured analytics site explicitly enables
-  its node signer; reports remain wallet-authenticated.
-- Analytics are non-authoritative signals and must never affect content
-  identity, verification, discovery order, or access.
+- Use `ui/util/views.ts` for one bodyless POST after 30 seconds of active
+  playback. The stock node resolves the peer and supplies the user agent.
+- Read batches of up to 100 totals from `odysee-file@1.0/view-count`.
+  The device adds the frozen historical count. Keep all view requests
+  on the node and preserve native ID case.
+- Views must never affect identity, verification, ordering or access.
 
 ## Publish and route guards
 
@@ -390,10 +377,7 @@ normal-flow request reaches a legacy host.
 
 ## Current limitations
 
-- View totals combine a node- or owner-imported historical baseline with
-  qualified generic `analytics@1.0` engagement. The device does not serve a dashboard;
-  the upstream dashboard is an independently hosted frontend. An Odysee-owned
-  dashboard is not yet implemented.
+- Historical views require the operator to mount the snapshot.
 - Native subscriber counts, moderation delegates, and blocked-word settings
   are not implemented.
 - Upload conflicts stop at the last unambiguous version; automatic merging of

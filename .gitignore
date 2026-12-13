@@ -34,3 +34,7 @@ wallet.json
 /config-test.json
 
 /logs/
+
+# Forge
+ebin/
+.eunit/

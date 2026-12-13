@@ -1,6 +1,6 @@
 // Operator reconciliation of native upload search documents. --watch keeps it current.
 import { setTimeout as delay } from "node:timers/promises";
-import { collectUploads, uploadSearchDocuments } from "./native-upload-search.mjs";
+import { collectUploads, uploadSearchDocuments } from "../odysee-frontend/scripts/native-upload-search.mjs";
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);

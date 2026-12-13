@@ -16,9 +16,6 @@ import { selectIsActiveLivestreamForUri, selectLiveThumbnailForUri } from 'redux
 import { selectStreamingUrlForUri } from 'redux/selectors/file_info';
 import { selectClientSetting } from 'redux/selectors/settings';
 import * as SETTINGS from 'constants/settings';
-import { sendAnalyticsEvent } from 'analytics/hyperbeam';
-
-const previewImpressionSubjectIds = new Set<string>();
 
 function parseVttTime(str: string): number {
   const parts = str.split(':');
@@ -353,18 +350,6 @@ function FileThumbnail(props: Props) {
   }, [hasFrames, framePreviewActive, framesFadedIn]);
 
   const isPreviewActive = hlsPreviewActive || (framePreviewActive && framesFadedIn);
-
-  const claimId = claim?.claim_id;
-
-  React.useEffect(() => {
-    if (!isPreviewActive || !claimId || previewImpressionSubjectIds.has(claimId)) return;
-    const timer = setTimeout(() => {
-      if (previewImpressionSubjectIds.has(claimId)) return;
-      previewImpressionSubjectIds.add(claimId);
-      void sendAnalyticsEvent('impression', claimId).catch(() => {});
-    }, 3000);
-    return () => clearTimeout(timer);
-  }, [isPreviewActive, claimId]);
 
   if (!gettingThumbnail) {
     return (

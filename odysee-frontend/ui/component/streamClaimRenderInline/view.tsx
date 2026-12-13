@@ -43,7 +43,6 @@ import {
 } from 'redux/selectors/claims';
 import { selectClientSetting, selectTheme } from 'redux/selectors/settings';
 import { makeSelectFileRenderModeForUri } from 'redux/selectors/content';
-import { doAnalyticsViewForUri } from 'redux/actions/app';
 import { doClaimEligiblePurchaseRewards } from 'redux/actions/rewards';
 import withStreamClaimRender from 'hocs/withStreamClaimRender';
 
@@ -74,7 +73,7 @@ function StreamClaimRenderInline(props: Props) {
 
     if (uri && streamingUrl) {
       prevUriRef.current = uri;
-      dispatch(doAnalyticsViewForUri(uri)).then(() => dispatch(doClaimEligiblePurchaseRewards()));
+      dispatch(doClaimEligiblePurchaseRewards());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -82,7 +81,7 @@ function StreamClaimRenderInline(props: Props) {
   React.useEffect(() => {
     if (uri && streamingUrl && uri !== prevUriRef.current) {
       prevUriRef.current = uri;
-      dispatch(doAnalyticsViewForUri(uri)).then(() => dispatch(doClaimEligiblePurchaseRewards()));
+      dispatch(doClaimEligiblePurchaseRewards());
     }
   }, [uri, streamingUrl, dispatch]);
 

@@ -1,0 +1,597 @@
+// node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh>
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { chromium } from 'playwright';
+import { expect } from '@playwright/test';
+
+const base = new URL(process.argv[2]);
+const { origin } = base;
+assert(
+  base.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(base.hostname) && !base.username && !base.password,
+  'Pass the local candidate URL'
+);
+const home = origin + base.pathname.replace(/\/*$/, '/');
+const stamp = Date.now().toString(36);
+const handle = 'viewer-' + stamp;
+const title = 'Candidate ' + stamp;
+const comment = 'Watching ' + stamp;
+const out = path.resolve(
+  process.env.CANDIDATE_OUTPUT || path.join(import.meta.dirname, '../../test-results/candidate-' + stamp)
+);
+mkdirSync(out, { recursive: true });
+console.log(out);
+const save = (file, data) => writeFileSync(path.join(out, file), JSON.stringify(data, null, 2) + '\n');
+const browser = await chromium.launch({
+  headless: true,
+  // Sandboxed macOS denies Mach port registration for Chromium child processes.
+  args: process.platform === 'darwin' ? ['--single-process', '--no-zygote', '--disable-gpu'] : [],
+});
+const context = await browser.newContext({ viewport: { width: 1440, height: 990 }, locale: 'en-US' });
+const page = await context.newPage();
+page.setDefaultTimeout(20000);
+page.setDefaultNavigationTimeout(90000);
+const steps = [];
+const requests = new Map();
+const pending = new Set();
+const media = new Map();
+let current, account, upload, legacy;
+const idPattern = /^[\w-]{43}$/;
+const hosts = (events) => [...new Set(events.map((e) => new URL(e.url).host).filter(Boolean))].sort();
+const writes = () => steps.flatMap((s) => s.writes);
+
+function capture(promise, record) {
+  pending.add(promise);
+  promise
+    .catch((error) => {
+      record.error = error.message;
+    })
+    .finally(() => pending.delete(promise));
+}
+
+// A Gateway Wallet write replies with the signed message's commitments. The
+// ID is the hash of its one signature, as the page derives it.
+function messageId(reply) {
+  if (reply['message-id']) return reply['message-id'];
+  const signed = Object.values(reply).filter((commitment) => commitment?.committer && commitment.signature);
+  assert.equal(signed.length, 1, 'Expected one signature in the write reply');
+  return createHash('sha256').update(Buffer.from(signed[0].signature, 'base64')).digest('base64url');
+}
+
+// Fetch exact committed evidence without a browser cookie. Keep the binary
+// itself for the raw upload. Never dump browser headers or session storage.
+async function readBack(write, step) {
+  const { id, type } = write;
+  assert.match(id || '', idPattern, 'Write did not return a message ID');
+  async function get(suffix) {
+    const url = origin + '/' + id + suffix;
+    const response = await fetch(url, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(20000),
+      headers: suffix ? { accept: 'application/json', 'accept-bundle': 'true' } : { accept: type },
+    });
+    step.network.push({ method: 'GET', url, status: response.status, source: 'readback' });
+    assert(response.ok, url + ' returned ' + response.status);
+    if (!suffix) return Buffer.from(await response.arrayBuffer());
+    const text = await response.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text;
+    }
+  }
+  const binary = /^(video|image)\//.test(type);
+  const [payload, verified, signer] = await Promise.all([
+    get(binary ? '' : '/serialize~json@1.0'),
+    get('/verify?commitment-ids=' + id),
+    get('/commitments/' + id + '/committer'),
+  ]);
+  write.signer = signer.body ?? signer;
+  write.verified = String(verified.body ?? verified) === 'true';
+  if (binary) {
+    write.file = id + '.bin';
+    writeFileSync(path.join(out, write.file), payload);
+    write.bytes = payload.length;
+  } else {
+    write.file = id + '.json';
+    save(write.file, payload);
+    write.kind = payload.schema || payload.type;
+  }
+  assert.equal(typeof write.signer, 'string');
+  assert(write.signer.length, 'No committer on ' + id);
+  assert(write.verified, 'Named commitment failed verification');
+}
+
+// Keep external image requests observable, prevent any off-node submissions.
+await context.route('**/*', (route) => {
+  const req = route.request();
+  const external = new URL(req.url()).origin !== origin;
+  return external && (req.isNavigationRequest() || !['GET', 'HEAD', 'OPTIONS'].includes(req.method()))
+    ? route.abort()
+    : route.continue();
+});
+context.on('request', (req) => {
+  const url = req.url();
+  if (!/^https?:/.test(url)) return;
+  const entry = { at: new Date().toISOString(), method: req.method(), url, type: req.resourceType(), status: null };
+  if (req.headers().range) entry.range = req.headers().range;
+  if (url.startsWith(origin + '/') && /\/(query|engagement|event|view-count|only)$/.test(new URL(url).pathname)) {
+    try {
+      entry.body = req.postDataJSON();
+    } catch {}
+  }
+  requests.set(req, { step: current, entry });
+  current.network.push(entry);
+});
+context.on('requestfailed', (req) => {
+  const record = requests.get(req);
+  if (record) record.entry.failure = req.failure()?.errorText;
+});
+context.on('response', (res) => {
+  const req = res.request();
+  const record = requests.get(req);
+  if (!record) return;
+  const { step, entry } = record;
+  entry.status = res.status();
+  const url = new URL(res.url());
+  if (url.origin !== origin) return;
+  if (res.headers()['content-range']) entry.contentRange = res.headers()['content-range'];
+  if (req.method() === 'POST' && /^\/+(id|commitments)$/.test(url.pathname)) {
+    const write = { type: req.headers()['content-type'] || req.headers().type };
+    step.writes.push(write);
+    capture(
+      (async () => {
+        assert(res.ok(), 'Write returned HTTP ' + res.status());
+        write.id = res.headers()['message-id'];
+        // Chromium can evict the binary POST from its inspector buffer. The
+        // verified upload record also commits the full ID of the video.
+        if (!write.id) {
+          try {
+            write.id = messageId(await res.json());
+          } catch (error) {
+            if (!write.type?.startsWith('video/')) throw error;
+            await expect.poll(() => step.evidence.media, { timeout: 30000 }).toBeTruthy();
+            write.id = step.evidence.media;
+            write.idSource = 'upload data-id';
+          }
+        }
+        entry.id = write.id;
+        await readBack(write, step);
+      })(),
+      write
+    );
+  }
+  if (/\/(engagement|event|view-count|query)$/.test(url.pathname)) {
+    entry.contentType = res.headers()['content-type'];
+    capture(
+      res.text().then((text) => {
+        try {
+          entry.reply = JSON.parse(text);
+        } catch (error) {
+          entry.error = error.message;
+          entry.reply = text.slice(0, 2000);
+        }
+      }),
+      entry
+    );
+  }
+});
+page.on('console', (msg) => {
+  if (['warning', 'error'].includes(msg.type())) current.console.push([msg.type(), msg.text(), msg.location()]);
+});
+page.on('websocket', (socket) => current.network.push({ type: 'websocket', url: socket.url() }));
+
+// Chromium counts received bytes even for streams cancelled before EOF.
+const cdp = await context.newCDPSession(page);
+cdp.on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => {
+  current.console.push(['exception', d.exception?.description || d.text, d.url, d.lineNumber + 1, d.columnNumber + 1]);
+});
+await cdp.send('Runtime.enable');
+await cdp.send('Network.enable');
+cdp.on('Network.responseReceived', ({ requestId, response, type }) => {
+  if (type !== 'Media') return;
+  const chunk = { url: response.url, status: response.status, bytes: 0 };
+  media.set(requestId, chunk);
+  current.media.push(chunk);
+});
+cdp.on('Network.dataReceived', ({ requestId, dataLength }) => {
+  const chunk = media.get(requestId);
+  if (chunk) chunk.bytes += dataLength;
+});
+
+const button = (name) => page.getByRole('button', { name, exact: true });
+const goto = (route) => page.goto(home + '#/' + route, { waitUntil: 'domcontentloaded' });
+const reload = () => page.reload({ waitUntil: 'domcontentloaded' });
+const profile = page.locator('#basic-button');
+const signOut = page.locator('.menu__link--sign-out');
+const searchInput = page.locator('.wunderbar__input');
+const videoTile = '.claim-preview__wrapper[data-hyperbeam-claim-type="stream"]:has(.icon--Video)';
+const tiles = page.locator(videoTile);
+const visible = (locator) => locator.first().waitFor({ state: 'visible' });
+const screenshot = (name) => page.screenshot({ path: path.join(out, name + '.png'), timeout: 10000 });
+
+async function attempt(label, run) {
+  try {
+    await run();
+  } catch (error) {
+    current.errors.push(label + ' — ' + error.message);
+  }
+}
+
+async function step(name, run) {
+  const file = String(steps.length + 1).padStart(2, '0') + '-' + name;
+  current = { name, file, errors: [], network: [], console: [], media: [], writes: [], evidence: {} };
+  steps.push(current);
+  await attempt(name, () => run(current.evidence));
+  await attempt('screenshot', () => screenshot(file));
+  await Promise.allSettled(pending);
+  current.url = page.url();
+  for (const write of current.writes) {
+    if (write.error) current.errors.push(write.error);
+    if (account && write.signer !== account.signer) current.errors.push('Wrong signer for ' + write.id);
+  }
+  if (current.errors.length)
+    current.text = await page
+      .locator('body')
+      .innerText({ timeout: 2000 })
+      .catch(() => '');
+  save(file + '.json', current);
+  console.log(current.errors.length ? 'FAIL' : 'PASS', file, current.errors, current.evidence);
+}
+
+async function stored(kind) {
+  const find = () => current.writes.find((w) => w.kind === kind);
+  await expect.poll(find, { timeout: 20000, message: 'Missing committed ' + kind }).toBeTruthy();
+  const write = find();
+  assert(!write.error, write.error);
+  return { ...write, data: JSON.parse(readFileSync(path.join(out, write.file))) };
+}
+
+async function nativePage() {
+  assert(upload, 'No uploaded record available');
+  await goto('$/id/' + upload.id);
+  await visible(page.getByText(title, { exact: true }));
+}
+
+async function play(evidence, expected) {
+  const player = page
+    .locator('video[src*="' + encodeURIComponent(expected) + '"]:visible, video[src*="' + expected + '"]:visible')
+    .first();
+  await visible(player);
+  const state = () =>
+    player.evaluate((v) => ({
+      src: v.currentSrc,
+      time: v.currentTime,
+      paused: v.paused,
+      duration: v.duration,
+      buffered: v.buffered.length ? v.buffered.end(0) : 0,
+      error: v.error?.message,
+    }));
+  evidence.before = await state();
+  if (evidence.before.paused) {
+    const playButton = page.locator('.media-button--play:visible').first();
+    if (await playButton.isVisible()) await playButton.click();
+    else await player.click();
+  }
+  await expect
+    .poll(
+      async () => {
+        const frame = (evidence.after = await state());
+        return frame.time - evidence.before.time;
+      },
+      { timeout: 45000, message: 'Player did not advance' }
+    )
+    .toBeGreaterThan(1);
+  const { src, buffered } = evidence.after;
+  assert.equal(new URL(src).origin, origin);
+  assert(decodeURIComponent(src).includes(expected), 'Unexpected media ' + src);
+  evidence.bytes = current.media
+    .filter((r) => r.url === src && [200, 206].includes(r.status))
+    .reduce((sum, r) => sum + r.bytes, 0);
+  assert(evidence.bytes > 0 && buffered > 0, 'No media bytes from the node');
+}
+
+try {
+  await step('load', async (evidence) => {
+    const response = await page.goto(home, { waitUntil: 'domcontentloaded' });
+    assert.equal(response.status(), 200);
+    await searchInput.first().waitFor({ timeout: 60000 });
+    // Include asynchronous homepage thumbnails in the initial load.
+    await tiles
+      .first()
+      .waitFor({ timeout: 45000 })
+      .catch(() => {});
+    await delay(1500);
+    evidence.hosts = hosts(current.network);
+    assert.deepEqual(evidence.hosts, [base.host]);
+  });
+
+  await step('homepage', async (evidence) => {
+    // WaitUntilOnPage defers later categories until the viewer scrolls.
+    const rows = page.locator('.claim-grid').filter({ has: tiles });
+    await rows.first().waitFor({ timeout: 45000 });
+    await screenshot('02-first-row');
+    await page.locator('.homePage-wrapper .claim-grid__wrapper').nth(1).scrollIntoViewIfNeeded();
+    await expect
+      .poll(
+        async () => {
+          evidence.grids = await rows.evaluateAll(
+            (grids, selector) =>
+              grids.map((grid) => {
+                const videos = [...grid.querySelectorAll(selector)].filter(
+                  (tile) => tile.offsetHeight > 0 && tile.dataset.hyperbeamClaimTitle
+                );
+                return { count: videos.length, rows: [...new Set(videos.map((tile) => tile.offsetTop))] };
+              }),
+            videoTile
+          );
+          return evidence.grids.filter((grid) => grid.count >= 2).length;
+        },
+        { timeout: 45000, message: 'Expected multiple rows of real video tiles' }
+      )
+      .toBeGreaterThanOrEqual(2);
+  });
+
+  await step('signup', async (evidence) => {
+    await goto('$/signup');
+    await page.locator('input[name="hyperbeam_name"]').fill(handle);
+    await button('Create account').click();
+    account = await stored('channel');
+    assert.equal(account.data.name, handle);
+    await profile.waitFor({ timeout: 60000 });
+    await reload();
+    await profile.click();
+    await expect(signOut).toContainText(handle);
+    // Playwright's URL filter excludes Secure cookies on HTTP loopback IPs.
+    evidence.identityCookies = (await context.cookies()).filter(
+      (c) => c.domain === base.hostname && c.name.startsWith('secret-')
+    ).length;
+    assert.equal(evidence.identityCookies, 1);
+    evidence.profile = account.id;
+  });
+
+  await step('profile', async (evidence) => {
+    await page.keyboard.press('Escape');
+    assert(account, 'No profile from signup');
+    await goto('@' + handle + ':' + account.id + '?view=edit');
+    const display = 'Viewer ' + stamp;
+    await page.locator('input[name="profile_display_name"]').fill(display);
+    await button('Save profile').click();
+    const revision = await stored('odysee-profile-revision@1.0');
+    assert.equal(revision.data['profile-id'], account.id);
+    assert.equal(revision.data.title, display);
+    await page.waitForURL((url) => !url.hash.includes('view=edit'));
+    await reload();
+    await visible(page.getByText(display, { exact: true }));
+    evidence.display = display;
+  });
+
+  await step('upload', async (evidence) => {
+    // 30 seconds of active playback are required for a qualified view.
+    const file = path.join(out, 'clip-' + stamp + '.mp4');
+    execFileSync('ffmpeg', [
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc=size=320x180:rate=10',
+      '-t',
+      '38',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:v',
+      'libx264',
+      '-movflags',
+      '+faststart',
+      file,
+    ]);
+    await goto('$/upload');
+    await page.locator('.publish-file-picker input[type=file]').setInputFiles(file);
+    const footer = page.locator('.publish-wizard__footer');
+    const next = footer.getByRole('button', { name: 'Next', exact: true });
+    await next.click();
+    const field = page.locator('input[name="content_title"]');
+    await field.fill(title);
+    await field.blur();
+    await next.click();
+    await next.click();
+    await footer.getByRole('button', { name: 'Publish', exact: true }).click();
+    upload = await stored('odysee-upload@1.0');
+    evidence.id = upload.id;
+    evidence.title = title;
+    evidence.media = upload.data['data-id'];
+    assert.equal(upload.data.title, title);
+    assert.equal(upload.data['channel-id'], account.id);
+    await visible(page.getByText('Success', { exact: true }));
+    await expect.poll(() => current.writes.find((w) => w.id === evidence.media)?.file, { timeout: 25000 }).toBeTruthy();
+    const video = current.writes.find((w) => w.id === evidence.media);
+    assert(readFileSync(path.join(out, video.file)).equals(readFileSync(file)), 'Stored video differs');
+  });
+
+  await step('native-play', async (evidence) => {
+    const close = button('Close').first();
+    if (await close.isVisible()) await close.click();
+    await nativePage();
+    await play(evidence, upload.data['data-id']);
+  });
+
+  await step('comment-reaction', async (evidence) => {
+    await nativePage();
+    const like = page.locator('.ratio-wrapper .button-like').first();
+    const posted = page.locator('li.comment').getByText(comment, { exact: true }).first();
+    await attempt('comment', async () => {
+      await page.locator('textarea#create__comment').first().fill(comment);
+      await page.locator('form.comment-create').getByRole('button', { name: 'Comment', exact: true }).click();
+      const saved = await stored('odysee-comment@1.0');
+      assert.equal(saved.data['claim-id'], upload.id);
+      assert.equal(saved.data.body, comment);
+      await visible(posted);
+      evidence.comment = saved.id;
+    });
+    await attempt('like', async () => {
+      await like.click();
+      const saved = await stored('odysee-reaction@1.0');
+      assert.equal(saved.data.target, upload.id);
+      assert.equal(saved.data.reaction, 'like');
+      await expect(like).toHaveClass(/button--fire/);
+      evidence.like = saved.id;
+    });
+    await reload();
+    await attempt('comment after reload', async () => {
+      await visible(posted);
+      await posted.scrollIntoViewIfNeeded();
+      await screenshot('07-comment');
+      evidence.commentAfterReload = await posted.innerText();
+    });
+    await attempt('like after reload', async () => {
+      await expect(like).toHaveClass(/button--fire/, { timeout: 20000 });
+      await like.scrollIntoViewIfNeeded();
+      await expect(like.locator('.digit-stack')).toHaveAttribute('style', /translateY\(-10%\)/);
+      evidence.likeAfterReload = 1;
+    });
+  });
+
+  await step('follow', async (evidence) => {
+    const id = 'fb364ef587872515f545a5b4b3182b58073f230f';
+    await goto('@veritasium:' + id);
+    await page.getByTitle('Follow this channel', { exact: true }).first().click();
+    const saved = await stored('odysee-subscription@1.0');
+    assert.equal(saved.data['channel-ref'], 'lbry:' + id);
+    assert.equal(saved.data.operation, 'follow');
+    evidence.channel = saved.data['channel-ref'];
+    await screenshot('08-channel');
+    await goto('$/following/manage');
+    await visible(page.getByText('Followed Channels', { exact: true }));
+    await reload();
+    const followed = page.locator('.claim-preview__wrapper[data-hyperbeam-claim-id="' + id + '"]').first();
+    await visible(followed);
+    evidence.followed = await followed.innerText();
+    assert.match(evidence.followed, /veritasium/i);
+  });
+
+  await step('search', async (evidence) => {
+    async function search(term) {
+      await searchInput.fill(term);
+      await searchInput.press('Enter');
+      await page.waitForURL((url) => decodeURIComponent(url.hash.replaceAll('+', ' ')).includes(term));
+    }
+    await attempt('keyword', async () => {
+      await search('bitcoin');
+      const result = tiles.filter({ has: page.locator('.claim-preview__title', { hasText: /bitcoin/i }) }).first();
+      await visible(result);
+      const data = await result.evaluate((el) => ({
+        ...el.dataset,
+        href: el.querySelector('a:has(.claim-preview__title)')?.href,
+      }));
+      const outpoint = data.hyperbeamClaimTxid + ':' + data.hyperbeamClaimNout;
+      assert.match(outpoint, /^[0-9a-f]{64}:\d+$/);
+      assert.equal(new URL(data.href).origin, origin);
+      legacy = evidence.legacy = { href: data.href, title: data.hyperbeamClaimTitle, outpoint };
+      await screenshot('09-keyword');
+    });
+    await attempt('upload title', async () => {
+      await search(title);
+      const result = page
+        .locator('.claim-preview__wrapper')
+        .filter({ has: page.getByText(title, { exact: true }) })
+        .first();
+      await result.waitFor({ timeout: 30000 });
+      evidence.native = await result.getAttribute('data-hyperbeam-claim-id');
+      assert.equal(evidence.native, upload.id);
+    });
+  });
+
+  await step('legacy-play', async (evidence) => {
+    // Also exercise playback if the keyword search failed.
+    const outpoint = legacy?.outpoint || '6b63ac30e740324581a588142e32029a2f269cb8e54adf54b26f992a9ff864a7:0';
+    await page.goto(legacy?.href || home + '#/$/id/' + outpoint, { waitUntil: 'domcontentloaded' });
+    await play(evidence, outpoint);
+  });
+
+  await step('views', async (evidence) => {
+    // Start a fresh visit without a floating player from the previous route.
+    await page.goto('about:blank');
+    await nativePage();
+    const count = page
+      .locator('.file__viewdate .media__subtitle--centered')
+      .filter({ hasText: /[\d,]+ views?/ })
+      .first();
+    const read = async () => {
+      await visible(count);
+      return Number((await count.innerText()).replace(/[^\d]/g, ''));
+    };
+    await play(evidence, upload.data['data-id']);
+    await attempt('initial count', async () => {
+      evidence.initial = await read();
+    });
+    await screenshot('11-before');
+    await page.waitForFunction(
+      ({ src, time }) =>
+        [...document.querySelectorAll('video')].some(
+          (v) => v.currentSrc === src && v.currentTime - time >= 32 && !v.paused
+        ),
+      evidence.before,
+      { timeout: 50000 }
+    );
+    evidence.watched = await page
+      .locator('video[src*="' + upload.data['data-id'] + '"]')
+      .first()
+      .evaluate((v) => v.currentTime);
+    await screenshot('11-watched');
+    const url = origin + '/~odysee-file@1.0/view-count';
+    await attempt('aggregate', async () => {
+      const aggregate = await fetch(url, {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify({ 'claim-ids': [upload.id] }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      });
+      current.network.push({
+        method: 'POST',
+        url,
+        status: aggregate.status,
+        source: 'readback',
+        reply: await aggregate.text(),
+      });
+      assert(aggregate.ok, 'Count readback returned HTTP ' + aggregate.status);
+    });
+    await reload();
+    evidence.afterReload = await read();
+    assert(evidence.afterReload > evidence.initial, 'Displayed view count did not increase');
+  });
+
+  await step('sign-out', async (evidence) => {
+    await profile.click();
+    await signOut.click();
+    const loggedOut = page.locator('.header__authButtons');
+    await visible(loggedOut);
+    await reload();
+    await expect(loggedOut).toContainText('Log In', { timeout: 20000 });
+    await expect(loggedOut).toContainText('Sign Up');
+    assert(!(await profile.isVisible()));
+    evidence.activeAccountGone = await page.evaluate(() => localStorage.getItem('hyperbeam-account') === null);
+    assert(evidence.activeAccountGone);
+  });
+} finally {
+  await context.close();
+  await browser.close();
+  await Promise.allSettled(pending);
+  for (const step of steps) save(step.file + '.json', step);
+  const report = {
+    home,
+    handle,
+    title,
+    hosts: hosts(steps.flatMap((s) => s.network)),
+    writes: writes(),
+    passed: steps.filter((s) => !s.errors.length).length,
+    steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),
+  };
+  save('report.json', report);
+  console.log(report.passed + '/12 passed', report.hosts);
+  if (report.passed !== 12) process.exitCode = 1;
+}

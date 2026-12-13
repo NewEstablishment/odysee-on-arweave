@@ -3,7 +3,7 @@
 %%% It is not tied to any application -- it indexes whatever fields a
 %%% written message carries and answers relevance-ranked full-text queries.
 %%% The index is owned by Meilisearch and accessed by the node-scoped
-%%% `hb_search' server; this device is the thin surface over it.
+%%% `dev_search_engine' server; this device is the thin surface over it.
 %%%
 %%% == Indexing (the `write' hook) ==
 %%%
@@ -45,17 +45,31 @@ info(_Opts) ->
     #{ exports => [<<"query">>, <<"write">>] }.
 
 %% @doc The `write' hook handler. Indexes the written message's fields and
-%% returns the request unchanged (a transparent hook).
+%% returns the request unchanged (a transparent hook). Only the kernel's
+%% `cache-write' hook is served: it marks its request in a private key,
+%% which a request over HTTP cannot carry.
 write(_Base, Req, Opts) ->
+    case hb_private:get(<<"hook-caller">>, Req, Opts) of
+        <<"kernel">> -> index_message(Req, Opts);
+        _ ->
+            {error,
+                #{
+                    <<"status">> => 401,
+                    <<"body">> => <<"Unauthorized caller.">>
+                }
+            }
+    end.
+
+index_message(Req, Opts) ->
     Msg = hb_maps:get(<<"body">>, Req, #{}, Opts),
     case is_map(Msg) andalso indexable(Msg, Opts) andalso message_id(Req, Opts) of
         Id when is_binary(Id) ->
             catch begin
-                hb_search:ensure_started(Opts),
+                dev_search_engine:ensure_started(Opts),
                 %% A message's searchable text often sits in linked
                 %% sub-messages (`value/title', tags): load them so the
                 %% document carries the content, not just the link.
-                hb_search:node_index(Id, loaded(Msg, Opts), schema(Opts))
+                dev_search_engine:node_index(Id, loaded(Msg, Opts), schema(Opts))
             end;
         _ ->
             ok
@@ -158,10 +172,10 @@ message_id(Req, Opts) ->
 %% that shape when hit maps can be embedded or index keys are canonical
 %% message ids.
 query(_Base, Req, Opts) ->
-    hb_search:ensure_started(Opts),
+    dev_search_engine:ensure_started(Opts),
     QueryString = hb_maps:get(<<"q">>, Req, <<>>, Opts),
     SearchParams = search_params(Req, Opts),
-    Hits = hb_search:node_query(QueryString, SearchParams, Opts),
+    Hits = dev_search_engine:node_query(QueryString, SearchParams, Opts),
     {ok, [Id || {Id, _Rank} <- Hits]}.
 
 search_params(Req, Opts) ->
@@ -218,9 +232,33 @@ write_is_transparent_without_backend_test() ->
     Opts = #{ <<"search-backend-url">> => <<"http://127.0.0.1:1">> },
     Req = #{
         <<"id">> => <<"msg-1">>,
-        <<"body">> => #{ <<"title">> => <<"HyperBEAM search device">> }
+        <<"body">> => #{ <<"title">> => <<"HyperBEAM search device">> },
+        <<"priv">> => #{ <<"hook-caller">> => <<"kernel">> }
     },
     ?assertEqual({ok, Req}, write(#{}, Req, Opts)).
+
+%% A request over HTTP loses its private keys, so it is not the kernel's
+%% hook: it is refused before the index is reached.
+unauthorized_write_test() ->
+    Node =
+        hb_http_server:start_node(#{
+            <<"port">> => 0,
+            <<"store">> => [hb_test_utils:test_store()],
+            <<"search-backend-url">> => <<"http://127.0.0.1:1">>
+        }),
+    Res =
+        hb_http:post(
+            Node,
+            #{
+                <<"path">> => <<"/~search@1.0/write">>,
+                <<"id">> => <<"msg-1">>,
+                <<"body">> =>
+                    #{ <<"title">> => <<"HyperBEAM search device">> },
+                <<"priv">> => #{ <<"hook-caller">> => <<"kernel">> }
+            },
+            #{}
+        ),
+    ?assertMatch({error, #{ <<"status">> := 401 }}, Res).
 
 %% Presence markers match any message carrying the field; value markers
 %% narrow that to named kinds, so private records sharing the field stay
@@ -293,10 +331,11 @@ live_write_then_query_test_() ->
 
 live_write_then_query() ->
     Opts = #{ <<"search-index">> => <<"dev_search_test">> },
-    hb_search:ensure_started(Opts),
+    dev_search_engine:ensure_started(Opts),
     {ok, _} = write(#{}, #{
         <<"id">> => <<"msg-1">>,
-        <<"body">> => #{ <<"title">> => <<"HyperBEAM search device">> }
+        <<"body">> => #{ <<"title">> => <<"HyperBEAM search device">> },
+        <<"priv">> => #{ <<"hook-caller">> => <<"kernel">> }
     }, Opts),
     timer:sleep(1000),
     {ok, Hits} =

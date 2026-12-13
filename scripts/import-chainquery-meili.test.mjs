@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import test from 'node:test';
 
 import {
   activeLegacyDocument,
+  chainqueryHttpQuery,
+  chainquerySource,
   chainquerySql,
   checkpointScope,
   checkpointState,
@@ -14,6 +17,9 @@ import {
   nextCursor,
   normalizeDoc,
   normalizeNativeDoc,
+  readChainquery,
+  readChainqueryWatermark,
+  readPublisherClaims,
   rebuildCutoverAction,
   replaceNativeDocuments,
   recencyScore,
@@ -249,17 +255,13 @@ test('ranking balances recency with bounded views and channel subscribers', () =
   assert.ok(oldHighEngagement > freshLowEngagement);
 });
 
-test('engagement enrichment batches view and channel subscriber counts into ranking documents', async () => {
+test('engagement enrichment preserves indexed views and fetches only subscriber counts', async () => {
   const originalFetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (url, init) => {
     const params = new URLSearchParams(String(init.body));
     requests.push({ url: String(url), params });
-    const data = String(url).endsWith('/file/view_count')
-      ? [12, 3]
-      : {
-          aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 45,
-        };
+    const data = { aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 45 };
     return new Response(JSON.stringify({ success: true, error: null, data }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
@@ -270,6 +272,7 @@ test('engagement enrichment batches view and channel subscriber counts into rank
     const documents = [
       normalizeDoc({
         doc_id: 'tx:0',
+        view_count: 12,
         claim_id: '1111111111111111111111111111111111111111',
         channel_claim_id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         claim_type: 'stream',
@@ -277,6 +280,7 @@ test('engagement enrichment batches view and channel subscriber counts into rank
       }),
       normalizeDoc({
         doc_id: 'tx:1',
+        view_cnt: 3,
         claim_id: '2222222222222222222222222222222222222222',
         channel_claim_id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         claim_type: 'stream',
@@ -285,7 +289,8 @@ test('engagement enrichment batches view and channel subscriber counts into rank
     ];
     const enriched = await enrichEngagement(documents, 'https://api.example.test', 'request-token');
 
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, 'https://api.example.test/subscription/sub_count');
     assert.equal(requests[0].params.get('auth_token'), 'request-token');
     assert.equal(enriched[0].view_cnt, 12);
     assert.equal(enriched[1].view_cnt, 3);
@@ -342,4 +347,161 @@ test('native replacement clears staging and copies only current native rows', as
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+const PUBLIC_CHAINQUERY_HTTP = 'https://chainquery.lbry.com/api/sql';
+const TIMEOUT_ERROR = 'Queries must take less than 10 seconds or they are cancelled';
+
+// A local stand-in for the public SQL API: it answers the statements the
+// importer sends from a dense in-memory claim table and records each one.
+async function sqlApi(t, { maxId, tooSlow = () => false }) {
+  const queries = [];
+  const server = createServer((request, response) => {
+    const query = new URL(request.url, 'http://localhost').searchParams.get('query');
+    queries.push(query);
+    const reply = (status, payload) => {
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(payload));
+    };
+    if (/SELECT MAX\(id\)/.test(query)) return reply(200, { success: true, error: null, data: [{ max_id: maxId }] });
+    if (/UNIX_TIMESTAMP\(NOW\(\)\)/.test(query) && !/FROM claim/.test(query)) {
+      return reply(200, { success: true, error: null, data: [{ watermark: 1700000000 }] });
+    }
+    if (/c\.nope/.test(query)) {
+      return reply(400, { success: false, error: "Error 1054 (42S22): Unknown column 'c.nope'", data: null });
+    }
+    const lower = Number(/c\.id > (\d+)/.exec(query)[1]);
+    const upper = Number(/c\.id <= (\d+)/.exec(query)[1]);
+    const limit = Number(/LIMIT (\d+)$/.exec(query)[1]);
+    if (tooSlow(upper - lower)) return reply(400, { success: false, error: TIMEOUT_ERROR, data: null });
+    const data = [];
+    for (let id = lower + 1; id <= Math.min(upper, maxId) && data.length < limit; id += 1) {
+      data.push({ 'JSON_OBJECT(...)': JSON.stringify({ id, claim_id: String(id).padStart(40, '0') }) });
+    }
+    return reply(200, { success: true, error: null, data });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const source = chainquerySource({ httpUrl: `http://127.0.0.1:${server.address().port}/api/sql/`, window: 400 });
+  source.minIntervalMs = 0;
+  source.backoffMs = 1;
+  return { queries, source };
+}
+
+test('windowed scans bound the row-id range and claim lookups replace the scan', () => {
+  const windowed = chainquerySql({ id: 42 }, 100, '', '', 'id', { upperId: 142 });
+  assert.match(windowed, /WHERE c\.id > 42 AND c\.id <= 142\n/);
+  assert.match(chainquerySql({ id: 42 }, 100, '', '', 'id', { untilId: 900 }), /c\.id > 42 AND c\.id <= 900\n/);
+  assert.doesNotMatch(chainquerySql({ id: 42 }, 100, '', '', 'id'), /c\.id <=/);
+
+  const claimId = 'ab'.repeat(20);
+  assert.match(
+    chainquerySql({ id: 42 }, 100, '', '', 'id', { channelId: claimId }),
+    new RegExp(`WHERE c\\.publisher_id = '${claimId}' AND c\\.id > 42\\n`)
+  );
+  const lookup = chainquerySql({ id: 0 }, 2, '', '', 'id', { claimIds: [claimId, "x' OR 1=1 --"] });
+  assert.match(lookup, new RegExp(`WHERE c\\.claim_id IN \\('${claimId}'\\)\\n`));
+  assert.doesNotMatch(lookup, /OR 1=1/);
+  assert.throws(() => chainquerySql({ id: 0 }, 1, '', '', 'id', { claimIds: ['nope'] }), /hex claim id/);
+});
+
+test('HTTP sources are part of the checkpoint scope and need no password', () => {
+  const base = { mode: 'id', targetIndex: 'odysee_claims', stagingIndex: '', searchTerm: '', exactTerm: '' };
+  const mysqlScope = checkpointScope(base);
+  const httpScope = checkpointScope({ ...base, chainqueryHttp: PUBLIC_CHAINQUERY_HTTP });
+  assert.equal(httpScope.chainquery_host, PUBLIC_CHAINQUERY_HTTP);
+  assert.deepEqual(Object.keys(httpScope), Object.keys(mysqlScope));
+  assert.throws(
+    () => validateCheckpoint(checkpointState('id', { id: 9 }, 'odysee_claims', { scope: mysqlScope }), 'id', 'odysee_claims', httpScope),
+    /scope does not match/
+  );
+  assert.equal(chainquerySource({ httpUrl: `${PUBLIC_CHAINQUERY_HTTP}//` }).httpUrl, PUBLIC_CHAINQUERY_HTTP);
+  assert.equal(checkpointScope({ ...base, channelId: 'ab'.repeat(20) }).channel_id, 'ab'.repeat(20));
+});
+
+test('HTTP scans fill a batch from consecutive row-id windows and stop at the last row', async (t) => {
+  const { queries, source } = await sqlApi(t, { maxId: 1000 });
+  const first = await readChainquery(source, { id: 0 }, 600, '', '', 'id');
+  assert.equal(first.length, 600);
+  assert.deepEqual([first[0].id, first[599].id], [1, 600]);
+  assert.match(queries[0], /SELECT MAX\(id\)/);
+  assert.match(queries[1], /c\.id > 0 AND c\.id <= 400\n/);
+  assert.match(queries[2], /c\.id > 400 AND c\.id <= 800\n/);
+  assert.match(queries[2], /LIMIT 200$/);
+  assert.equal(source.window, 400);
+
+  const resumed = await readChainquery(source, nextCursor('id', first), 600, '', '', 'id');
+  assert.deepEqual([resumed.length, resumed[0].id, resumed.at(-1).id], [400, 601, 1000]);
+  assert.deepEqual(await readChainquery(source, nextCursor('id', resumed), 600, '', '', 'id'), []);
+
+  const bounded = await readChainquery(source, { id: 0 }, 600, '', '', 'id', { untilId: 250 });
+  assert.deepEqual([bounded.length, bounded.at(-1).id], [250, 250]);
+  assert.equal(await readChainqueryWatermark(source), 1700000000);
+});
+
+test('a cancelled HTTP query halves the window, backs off and loses no rows', async (t) => {
+  const { queries, source } = await sqlApi(t, { maxId: 2000, tooSlow: (width) => width > 100 });
+  const rows = await readChainquery(source, { id: 0 }, 300, '', '', 'id');
+  assert.deepEqual(rows.map((row) => row.id), Array.from({ length: 300 }, (_, index) => index + 1));
+  const widths = queries
+    .filter((query) => /c\.id <=/.test(query))
+    .map((query) => Number(/c\.id <= (\d+)/.exec(query)[1]) - Number(/c\.id > (\d+)/.exec(query)[1]));
+  assert.deepEqual(widths, [400, 200, 100, 100, 100]);
+  assert.equal(source.window, 100);
+});
+
+test('HTTP scans fail fast on SQL errors and refuse full-table sorts', async (t) => {
+  const { queries, source } = await sqlApi(t, { maxId: 1000 });
+  await assert.rejects(chainqueryHttpQuery(source, 'SELECT c.nope FROM claim c'), /Error 1054/);
+  assert.equal(queries.length, 1);
+  await assert.rejects(readChainquery(source, { id: 0, sort_time: 0 }, 10, '', '', 'recent'), /--order id/);
+  assert.equal(queries.length, 1);
+
+  const unreachable = chainquerySource({ httpUrl: 'http://127.0.0.1:9/api/sql', window: 100 });
+  unreachable.minIntervalMs = 0;
+  unreachable.backoffMs = 1;
+  await assert.rejects(readChainquery(unreachable, { id: 0 }, 10, '', '', 'id'));
+});
+
+test('publisher lookups read each channel once and skip channels already in the batch', async () => {
+  const channel = (digit) => digit.repeat(40);
+  const seen = new Set();
+  const lookups = [];
+  const source = chainquerySource({
+    httpUrl: 'http://chainquery.invalid/api/sql',
+    fetchImpl: async (url) => {
+      const query = new URL(url).searchParams.get('query');
+      lookups.push(query);
+      const ids = [...query.matchAll(/'([0-9a-f]{40})'/g)].map((match) => match[1]);
+      const data = ids.map((id) => ({ doc: JSON.stringify({ claim_id: id, claim_type: 'channel' }) }));
+      return new Response(JSON.stringify({ success: true, error: null, data }), { status: 200 });
+    },
+  });
+  source.minIntervalMs = 0;
+  const rows = [
+    { claim_id: channel('a'), claim_type: 'channel' },
+    { claim_id: '1'.repeat(40), claim_type: 'stream', channel_claim_id: channel('a') },
+    { claim_id: '2'.repeat(40), claim_type: 'stream', channel_claim_id: channel('b') },
+    { claim_id: '3'.repeat(40), claim_type: 'stream', channel_claim_id: channel('b') },
+    { claim_id: '4'.repeat(40), claim_type: 'stream', channel_claim_id: null },
+  ];
+  assert.deepEqual(await readPublisherClaims(source, rows, seen), [{ claim_id: channel('b'), claim_type: 'channel' }]);
+  assert.equal(lookups.length, 1);
+  assert.match(lookups[0], new RegExp(`c\\.claim_id IN \\('${channel('b')}'\\)`));
+  assert.deepEqual(await readPublisherClaims(source, rows, seen), []);
+  assert.equal(lookups.length, 1);
+});
+
+test('the public Chainquery SQL API answers the importer over HTTP', { skip: Boolean(process.env.CHAINQUERY_HTTP_SKIP_LIVE) }, async () => {
+  const source = chainquerySource({ httpUrl: PUBLIC_CHAINQUERY_HTTP, window: 50 });
+  const [row] = await chainqueryHttpQuery(source, 'SELECT MAX(id) AS max_id FROM claim');
+  assert.ok(Number(row.max_id) > 52000000);
+  const rows = await readChainquery(source, { id: 52000000 }, 2, '', '', 'id');
+  assert.equal(rows.length, 2);
+  assert.ok(rows[0].id > 52000000 && rows[1].id > rows[0].id);
+  const [doc] = rows.map(normalizeDoc);
+  assert.match(doc.doc_id, /^[0-9a-f]{64}:\d+$/);
+  assert.match(doc.claim_id, /^[0-9a-f]{40}$/);
+  assert.equal(doc.source_system, 'legacy-chainquery');
+  assert.ok(Array.isArray(doc.tags));
 });

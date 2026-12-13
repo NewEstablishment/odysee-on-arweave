@@ -24,7 +24,7 @@ const ERR_LOG_METHOD_WHITELIST = ['support_create'];
 const Lbry: LbryTypes = {
   isConnected: false,
   connectPromise: null,
-  daemonConnectionString: 'http://localhost:5279',
+  daemonConnectionString: process.env.HYPERBEAM_STATIC_MANIFEST === 'true' ? '' : 'http://localhost:5279',
   alternateConnectionString: PROXY_URL_NO_CF,
   methodsUsingAlternateConnectionString: ['txo_list'],
   methodsWithNoArtificialTimeout: ['txo_list'],

@@ -76,7 +76,7 @@ Earlier implementation validation passed:
 - TypeScript type check and frontend check (zero errors; six existing warnings
   in unchanged livestream code).
 - Existing native comment revisions, message verification, comment controls,
-  reactions, playlists, subscriptions, preferences, homepage materialization,
+  reactions, playlists, subscriptions, preferences, homepage selection,
   and static-manifest regression suites.
 - Existing live cookie-owned comment, reaction, playlist, subscription, and
   preference lifecycle suites against the isolated local node.
@@ -95,12 +95,10 @@ the read-state persistence check. That failure remains unresolved; the current
 browser lifecycle cannot be reported as passing. The sample video also failed
 playback in the embedded demo browser.
 
-The full `build:manifest` command was attempted but stopped during homepage
-materialization: the isolated node has no populated search index, so search
-returned no immutable locators. The standalone production bundle compiled;
-a published production-manifest lifecycle still needs the configured populated
-search backend. Backend EUnit/core device suites were not run for this
-frontend-only change.
+At that revision the full `build:manifest` command stopped because the
+isolated node had no populated search index. The standalone production bundle
+compiled. Current build prerequisites are in `odysee-frontend/DEPLOY.md`.
+Backend EUnit/core device suites were not run for this frontend-only change.
 
 ## Reproducing the browser test
 

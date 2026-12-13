@@ -4,7 +4,7 @@ import * as COLLECTIONS_CONSTS from 'constants/collections';
 import * as PAGES from 'constants/pages';
 import { COL_TYPES } from 'constants/collections';
 import { navigateTo } from 'redux/router';
-import { doOpenModal, doAnalyticsViewForUri } from 'redux/actions/app';
+import { doOpenModal } from 'redux/actions/app';
 import { getChannelIdFromClaim, getClaimOutpoint, isClaimUnlisted, isClaimShort } from 'util/claim';
 import { toHex } from 'util/hex';
 import { formatLbryUrlForWeb, generateListSearchUrlParams } from 'util/url';
@@ -173,7 +173,7 @@ export function doPurchaseUriWrapper(uri: string, cost: number, cb: ((arg0: GetR
   };
 }
 export function doDownloadUri(uri: string) {
-  return (dispatch: Dispatch) => dispatch(doPlayUri(uri, false, true, () => dispatch(doAnalyticsViewForUri(uri))));
+  return (dispatch: Dispatch) => dispatch(doPlayUri(uri, false, true));
 }
 export const doStartFloatingPlayingUri =
   (playingOptions: PlayingUri) => async (dispatch: Dispatch, getState: () => any) => {
