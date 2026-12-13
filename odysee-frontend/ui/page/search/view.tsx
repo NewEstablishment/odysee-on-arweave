@@ -38,7 +38,7 @@ export default function SearchPage() {
     ...baseSearchOptions,
     isBackgroundSearch: false,
     nsfw: showMature,
-    not_channel_ids: blockedChannels,
+    hidden_channel_ids: blockedChannels,
     [SEARCH_OPTIONS.EXCLUDE_SHORTS]: hideShorts,
     [SEARCH_OPTIONS.EXCLUDE_SHORTS_ASPECT_RATIO_LTE]: SETTINGS.SHORTS_ASPECT_RATIO_LTE,
     [SEARCH_OPTIONS.EXCLUDE_SHORTS_DURATION_LTE]: SETTINGS.SHORTS_DURATION_LTE,

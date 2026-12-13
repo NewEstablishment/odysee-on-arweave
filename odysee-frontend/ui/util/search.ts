@@ -4,6 +4,7 @@ import * as CS from 'constants/claim_search';
 import { SEARCH_OPTIONS } from 'constants/search';
 import * as SETTINGS from 'constants/settings';
 import { getRecommendationSearchQuery } from 'util/relatedSearch';
+import { SearchLimitError } from 'util/hyperbeamSearch';
 
 const addLbryIfNot = (term: string) => {
   return term.startsWith('lbry://') ? term : `lbry://${term}`;
@@ -17,6 +18,7 @@ export function createNormalizedSearchKey(query: string, options: SearchOptions)
 }
 
 export function searchErrorMessage(error: { status?: number }) {
+  if (error instanceof SearchLimitError) return error.message;
   return error?.status ? __('Search failed (%status%)', { status: error.status }) : __('Search failed');
 }
 

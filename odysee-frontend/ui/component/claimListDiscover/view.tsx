@@ -438,7 +438,8 @@ function ClaimListDiscover(props: Props) {
     // no_totals makes it so the sdk doesn't have to calculate total number pages for pagination
     // it's faster, but we will need to remove it if we start using total_pages
     no_totals: true,
-    not_channel_ids: isChannel ? undefined : mutedAndBlockedChannelIds,
+    not_channel_ids: !isChannel && (homepageEligible || showHiddenByUser) ? mutedAndBlockedChannelIds : undefined,
+    hidden_channel_ids: !isChannel && !homepageEligible && !showHiddenByUser ? mutedAndBlockedChannelIds : undefined,
     not_tags: CsOptHelper.not_tags(notTagInput),
     order_by: resolveOrderByOption(orderParam, sortByParam),
     remove_duplicates: isChannel ? undefined : true,

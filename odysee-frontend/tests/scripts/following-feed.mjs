@@ -107,6 +107,9 @@ assert.ok(latest.items.length && latest.items.every((item) => item.channel === l
 const before = requests.length;
 await assert.rejects(search({ channel: 'lbry://@missing' }), /Search channel unavailable/);
 assert.equal(requests.length, before, 'a failed channel resolution cannot broaden a search');
+const followed = Array.from({ length: 2048 }, (_, i) => String(i).padStart(40, '0'));
+await assert.rejects(search({ channel_ids: followed }), /2048 values and 128 KiB/);
+assert.equal(requests.length, before, 'a feed over budget with nsfw must not send a partial subscription list');
 
 // Exercise the production reducer, not just the standalone pagination helper.
 const reducer = fs.readFileSync(new URL('../../ui/redux/reducers/claims.ts', import.meta.url), 'utf8');

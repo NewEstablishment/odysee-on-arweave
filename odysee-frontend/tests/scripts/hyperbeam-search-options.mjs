@@ -6,6 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import {
   SEARCH_HEADERS,
   SEARCH_PATH,
+  SearchLimitError,
   earliestReleaseTime,
   fetchSearchPage,
   hyperbeamChannelSearchRequest,
@@ -364,10 +365,82 @@ test('L17 dynamic tiles', () => {
   );
 });
 
-test('L18 candidate plan never selects optional Lua search', () => {
+test('L18 homepage has no search branch', () => {
   const plan = JSON.parse(gunzipSync(readFileSync(new URL('../../homepage/homepage-plan.json.gz', import.meta.url))));
   assert.doesNotMatch(JSON.stringify(plan), /"source":"search"/);
-  listing({ claim_type: 'stream', page_size: 100 }, 100, stream);
+  const script = readFileSync(new URL('../../homepage/homepage.lua', import.meta.url), 'utf8');
+  assert.doesNotMatch(script, /~search|local_search/);
+});
+
+const ids = Array.from({ length: 2048 }, (_, i) => String(i).padStart(40, '0'));
+const over = ids.concat(channel);
+const limitError = { message: 'Search filters are limited to 2048 values and 128 KiB.' };
+
+for (const [option, field] of [
+  ['channel_ids', 'channel'],
+  ['any_tags', 'tag'],
+  ['claim_ids', 'claim-id'],
+  ['not_channel_ids', 'not-channel'],
+  ['not_tags', 'not-tag'],
+]) {
+  test(field + ' is kept in full at 2048 values and refused one over', () => {
+    listing({ nsfw: true, [option]: ids }, 20, { [field]: ids, until: now });
+    assert.throws(() => list({ nsfw: true, [option]: over }), limitError);
+  });
+}
+
+test('not-claim-id stays mandatory even when other exclusions consume the budget', () => {
+  const excluded = ids.slice(1);
+  check(text('clip', { related_to: channel, not_channel_ids: excluded }), {
+    q: 'clip',
+    limit: 20,
+    where: { 'not-claim-id': channel, 'not-channel': excluded },
+  });
+  assert.throws(() => text('clip', { related_to: channel, not_channel_ids: ids }), SearchLimitError);
+});
+
+test('only render-hidden channels can be cut, after all required filters', () => {
+  for (const channels of [ids, over]) {
+    listing({ nsfw: true, hidden_channel_ids: channels }, 20, { 'not-channel': ids, until: now });
+  }
+  listing({ channel_ids: ids.slice(2), hidden_channel_ids: blocked }, 20, {
+    ...newest,
+    channel: ids.slice(2),
+    'not-channel': blocked[0],
+  });
+  listing({ channel_ids: ids.slice(1), hidden_channel_ids: blocked }, 20, { ...newest, channel: ids.slice(1) });
+  assert.throws(() => list({ channel_ids: ids, hidden_channel_ids: blocked }), SearchLimitError);
+  check(text('words', { hidden_channel_ids: ids, not_channel_ids: blocked, nsfw: false }), {
+    q: 'words',
+    limit: 20,
+    where: { nsfw: 0, 'not-channel': [...blocked, ...ids.slice(0, 2045)] },
+  });
+});
+
+test('128 KiB and one byte over count escaped UTF-8, including ranges', () => {
+  const tags = Array.from({ length: 1031 }, (_, i) => String(i).padEnd(124, 'x'));
+  function fill(where, field = 'tag') {
+    const values = [...tags, 'é"\\'];
+    const bytes = Buffer.byteLength(JSON.stringify({ ...where, [field]: values }));
+    values[values.length - 1] += 'x'.repeat(128 * 1024 - bytes);
+    return values;
+  }
+  const tag = fill({ ...newest, 'not-channel': channel });
+  const options = { any_tags: tag, hidden_channel_ids: [channel, ...blocked] };
+  listing(options, 20, { ...newest, tag, 'not-channel': channel });
+  assert.equal(Buffer.byteLength(list(options).where), 128 * 1024);
+  tag[0] += 'x';
+  listing(options, 20, { ...newest, tag });
+  assert.throws(() => list({ any_tags: tag, not_channel_ids: [channel] }), SearchLimitError);
+
+  const required = fill(newest);
+  assert.equal(Buffer.byteLength(list({ any_tags: required }).where), 128 * 1024);
+  required[0] += 'x';
+  assert.throws(() => list({ any_tags: required }), SearchLimitError);
+  const excluded = fill(newest, 'not-tag');
+  assert.equal(Buffer.byteLength(list({ not_tags: excluded }).where), 128 * 1024);
+  excluded[0] += 'x';
+  assert.throws(() => list({ not_tags: excluded }), SearchLimitError);
 });
 
 test('inclusive equality, tighter ceilings and malformed ranges', () => {

@@ -1,5 +1,5 @@
 // SEARCH_BENCH must contain the candidate image's real/ snapshot.
-// node tests/e2e/search-page.mjs <local manifest URL> [following5 following12 following30 tag channel text prefix related latest errors]
+// node tests/e2e/search-page.mjs <local manifest URL> [following5 following12 following30 tag channel text prefix related latest errors limits]
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -283,6 +283,27 @@ async function errors(page) {
   return evidence;
 }
 
+async function limits(page) {
+  const evidence = [];
+  let requests = 0;
+  page.on('request', (request) => {
+    if (request.url() === endpoint) requests++;
+  });
+  for (const [count, length] of [
+    [2049, 6],
+    [1150, 120],
+  ]) {
+    const tags = Array.from({ length: count }, (_, i) => ('t' + i).padEnd(length, 'a'));
+    await page.goto('about:blank');
+    await page.goto(home + '$/discover?t=' + tags.join(','), { waitUntil: 'domcontentloaded' });
+    const message = 'Search filters are limited to 2048 values and 128 KiB.';
+    await page.getByRole('alert').filter({ hasText: message }).first().waitFor();
+    assert.equal(requests, 0);
+    evidence.push({ count, length, requests, message });
+  }
+  return evidence;
+}
+
 const checks = {
   following5: (page) => following(page, 5),
   following12: (page) => following(page, 12),
@@ -300,6 +321,7 @@ const checks = {
   related,
   latest,
   errors,
+  limits,
 };
 
 for (const name of only.length ? only : Object.keys(checks)) {
@@ -337,7 +359,8 @@ for (const name of only.length ? only : Object.keys(checks)) {
     });
     try {
       result.evidence = await checks[name](page);
-      assert(requests.length && requests.every((r) => r.url === endpoint));
+      if (name === 'limits') assert.equal(requests.length, 0);
+      else assert(requests.length && requests.every((r) => r.url === endpoint));
       if (name !== 'errors')
         assert(
           requests.every((r) => r.status === 200),

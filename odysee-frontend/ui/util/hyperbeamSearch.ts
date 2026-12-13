@@ -19,6 +19,48 @@ type SearchPage = { ids: Array<string>; cursor?: string };
 export type SearchContinuation = { request: HyperbeamSearchRequest; page: number; cursor?: string };
 type Where = Record<string, number | string | Array<string>>;
 const MEDIA_TYPES = ['audio', 'video', 'text', 'image', 'application'];
+const MAX_WHERE_VALUES = 2048;
+const MAX_WHERE_BYTES = 128 * 1024;
+
+export class SearchLimitError extends Error {
+  constructor() {
+    super(`Search filters are limited to ${MAX_WHERE_VALUES} values and ${MAX_WHERE_BYTES / 1024} KiB.`);
+  }
+}
+
+// The index counts exact values. Ranges only consume space in the JSON.
+// Only add a partial list for channels the caller also hides when rendering.
+export function encodeSearchWhere(where: Where, hiddenChannelIds: Array<string> = []) {
+  let remaining = MAX_WHERE_VALUES;
+  for (const [key, value] of Object.entries(where)) {
+    if (['since', 'until', 'min-duration', 'max-duration'].includes(key)) continue;
+    remaining -= Array.isArray(value) ? value.length : 1;
+  }
+  if (remaining < 0) throw new SearchLimitError();
+
+  const encoder = new TextEncoder();
+  const excluded = stringList(where['not-channel']);
+  const encode = (count: number) => {
+    const filters = { ...where };
+    if (count) alternatives(filters, 'not-channel', excluded.concat(hiddenChannelIds.slice(0, count)));
+    const json = JSON.stringify(filters);
+    return encoder.encode(json).length <= MAX_WHERE_BYTES ? json : undefined;
+  };
+
+  let low = 0;
+  let high = Math.min(remaining, hiddenChannelIds.length);
+  const full = encode(high);
+  if (full) return full;
+  // Find the longest prefix that fits, including JSON escaping and UTF-8.
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (encode(mid)) low = mid;
+    else high = mid - 1;
+  }
+  const json = encode(low);
+  if (!json) throw new SearchLimitError();
+  return json;
+}
 
 export function hyperbeamSearchRequest(
   query: string,
@@ -33,6 +75,7 @@ export function hyperbeamSearchRequest(
   if (options.nsfw === false) where.nsfw = 0;
   if (options.free_only) where.fee = 0;
   if (options.related_to) where['not-claim-id'] = options.related_to;
+  alternatives(where, 'claim-id', options.claim_ids);
   alternatives(where, 'channel', options.channel_ids);
   alternatives(where, 'not-channel', options.not_channel_ids);
   alternatives(where, 'language', options.language);
@@ -47,7 +90,9 @@ export function hyperbeamSearchRequest(
   if (sort === 'newest') where.until = nowSeconds;
   return {
     ...searchText(query, options.mode, options.exact),
-    ...(Object.keys(where).length && { where: JSON.stringify(where) }),
+    ...((Object.keys(where).length || options.hidden_channel_ids?.length) && {
+      where: encodeSearchWhere(where, options.hidden_channel_ids),
+    }),
     ...(sort && { sort }),
     limit: searchLimit(options.size),
   };
@@ -88,7 +133,7 @@ export function hyperbeamChannelSearchRequest(
     request.sort = params.sortAscending ? 'oldest' : 'newest';
     if (!params.sortAscending) where.until = nowSeconds;
   }
-  return { ...request, where: JSON.stringify(where) };
+  return { ...request, where: encodeSearchWhere(where) };
 }
 
 export function hyperbeamClaimSearchRequest(
@@ -106,6 +151,7 @@ export function hyperbeamClaimSearchRequest(
     options.channel_ids || options.channelIds || options.channel_id || options['channel-id']
   );
   alternatives(where, 'not-channel', options.not_channel_ids);
+  alternatives(where, 'claim-id', options.claim_ids);
   alternatives(where, 'tag', options.any_tags);
   alternatives(where, 'all-tag', options.all_tags);
   alternatives(where, 'not-tag', options.not_tags);
@@ -116,7 +162,7 @@ export function hyperbeamClaimSearchRequest(
   applyRange(where, 'since', 'until', options.release_time);
   applyRange(where, 'since', 'until', options.timestamp);
   applyRange(where, 'min-duration', 'max-duration', options.duration);
-  return { where: JSON.stringify(where), sort, limit: searchLimit(options.page_size) };
+  return { where: encodeSearchWhere(where, options.hidden_channel_ids), sort, limit: searchLimit(options.page_size) };
 }
 
 function applyRange(where: Where, lower: string, upper: string, comparisons: string | Array<string>) {

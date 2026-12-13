@@ -149,10 +149,13 @@ export const doSearch =
     if (!text) return;
 
     const now = previous?.now ?? Math.floor(Date.now() / 1000);
-    const request = hyperbeamSearchRequest(text, searchOptions, now);
     dispatch({ type: ACTIONS.SEARCH_START, data: { query, previous } });
 
-    fetchSearchIds(cursor ? { ...request, cursor } : request)
+    Promise.resolve()
+      .then(() => {
+        const request = hyperbeamSearchRequest(text, searchOptions, now);
+        return fetchSearchIds(cursor ? { ...request, cursor } : request);
+      })
       .then(async ({ ids, cursor: nextCursor }) => {
         const candidates = uniqueUris(ids.map((id) => hyperbeamImmutableUri(id)));
         const publish = (uris: Array<string>, loading: boolean) =>

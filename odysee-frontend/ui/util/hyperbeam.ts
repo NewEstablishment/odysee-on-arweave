@@ -7,6 +7,7 @@ import { legacyPlaybackUrl } from 'util/hyperbeam-playback';
 import { readStreamRecord } from 'util/lbryReads';
 import { isServedFromManifest } from 'util/manifest-prefix';
 import {
+  encodeSearchWhere,
   SEARCH_HEADERS,
   SEARCH_PATH,
   fetchSearchPage,
@@ -3624,6 +3625,7 @@ async function fetchStoreClaimByAnyId(id: string): Promise<Array<Claim>> {
 
 export async function fetchHyperbeamResolveClaimIds(params: ClaimSearchOptions): Promise<ClaimSearchResponse | null> {
   const claimIds = stringList((params as any).claim_ids || (params as any).claimIds);
+  encodeSearchWhere({ 'claim-id': claimIds });
   const items = (await Promise.all(claimIds.map(fetchStoreClaimByAnyId))).flat().filter(Boolean);
 
   return {

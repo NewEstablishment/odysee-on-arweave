@@ -143,6 +143,7 @@ type ClaimSearchOptions = {
   channel_ids?: Array<string>;
   claim_ids?: Array<string>;
   not_channel_ids?: Array<string>;
+  hidden_channel_ids?: Array<string>;
   order_by?: Array<string>;
   release_time?: string;
   claim_type?: string | Array<string>;
