@@ -138,7 +138,8 @@ async function readBack(write, step) {
 // Playwright routes answer preflights themselves. Let Chromium send OPTIONS to the node.
 const cdp = await context.newCDPSession(page);
 await cdp.send('Fetch.enable');
-cdp.on('Fetch.requestPaused', async ({ requestId, request, resourceType }) => {
+let closing = false;
+async function handlePausedRequest({ requestId, request, resourceType }) {
   const { url, method } = request;
   const target = new URL(url).origin;
   if (
@@ -148,9 +149,15 @@ cdp.on('Fetch.requestPaused', async ({ requestId, request, resourceType }) => {
     return cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' });
   if (url === bundler.url && method === 'POST')
     await bundler.credit(Buffer.from(request.postDataEntries[0].bytes, 'base64'));
-  return cdp.send('Fetch.continueRequest', { requestId }).catch((error) => {
-    // Navigation cancels outstanding queries while their interception events are in flight.
-    if (url === bundler.url || !error.message.includes('Invalid InterceptionId')) throw error;
+  return cdp.send('Fetch.continueRequest', { requestId });
+}
+cdp.on('Fetch.requestPaused', (event) => {
+  const step = current;
+  handlePausedRequest(event).catch((error) => {
+    if (page.isClosed()) return;
+    // Navigation and Fetch.disable can cancel requests while their interception events are in flight.
+    if (event.request.url !== bundler.url && (closing || error.message.includes('Invalid InterceptionId'))) return;
+    step.errors.push(error.message);
   });
 });
 context.on('request', (req) => {
@@ -745,6 +752,10 @@ try {
     assert(evidence.activeAccountGone);
   });
 } finally {
+  closing = true;
+  await cdp.send('Fetch.disable').catch((error) => {
+    if (!page.isClosed()) current.errors.push(error.message);
+  });
   await context.close();
   await browser.close();
   await Promise.allSettled(pending);
