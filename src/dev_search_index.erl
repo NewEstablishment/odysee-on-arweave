@@ -777,7 +777,10 @@ local_reference_test() ->
     ?assertMatch({ok, _}, hb_cache:read(Key, Opts)),
     ID = write((catalogue_item())#{<<"badge">> => Key}, Opts),
     ?assertEqual([ID], search(#{<<"q">> => <<"linen">>}, Opts)),
-    ?assertEqual([], search(where(#{<<"maker">> => Key}), Opts)).
+    ?assertEqual([], search(where(#{<<"maker">> => Key}), Opts)),
+    Remote = Local#{<<"search-index-store">> := [Extra#{<<"scope">> => remote}]},
+    write(catalogue_item(), Remote),
+    ?assertEqual([], search(#{<<"q">> => <<"linen">>}, Remote)).
 
 %% @doc A stored signer name by itself is insufficient. Damage a local
 %% copy after a verified write and check that the reference fails closed.
@@ -829,6 +832,7 @@ admission() ->
     write(Spoof, Opts),
     write(Spoof#{<<"schema">> => <<"odysee-comment@1.0">>, <<"type">> => <<"upload">>}, Opts),
     write(Spoof#{<<"schema">> => <<"odysee-upload@1.0">>, <<"type">> => <<"comment">>}, Opts),
+    write((upload())#{<<"type">> := <<"comment">>, <<"title">> := <<"privateword">>}, Opts),
     {ok, _} = hb_cache:write((upload())#{<<"title">> => <<"unsignedword">>}, Opts),
     CID = write(#{<<"type">> => <<"channel">>, <<"title">> => <<"privateword">>}, Opts),
     ID = write((upload())#{<<"channel-id">> => CID}, Opts),
@@ -881,6 +885,7 @@ claim_admission_test() ->
     Q = #{<<"where">> => iolist_to_binary(json:encode(
         #{<<"claim-id">> => maps:get(<<"claim-id">>, Msg)}))},
     write(maps:remove(<<"commitments">>, Msg), Opts),
+    {ok, _} = hb_cache:write(Msg#{<<"claim-name">> := <<"forged">>}, Opts),
     ?assertEqual([], search(Q, Opts)),
     [Rule] = [R || R <- maps:get(<<"search-index-admit">>, Opts),
         maps:is_key(<<"projection">>, R)],
@@ -890,6 +895,9 @@ claim_admission_test() ->
     ID = <<(maps:get(<<"txid">>, Msg))/binary, ":0">>,
     Frozen = hb_test_utils:test_store(hb_store_lmdb),
     Key = dev_search_index_build:sequence(ID),
+    Remote = Frozen#{<<"scope">> => remote},
+    {ok, _} = hb_cache:write(Msg, Opts#{<<"search-index-segments">> => [Remote]}),
+    ?assertEqual([], search(Q, Opts)),
     ok = hb_store:write(Frozen, #{Key => <<0>>}, Opts),
     {ok, _} = hb_cache:write(Msg, Opts#{<<"search-index-segments">> => [Frozen]}),
     ?assertEqual([], search(Q, Opts)),
