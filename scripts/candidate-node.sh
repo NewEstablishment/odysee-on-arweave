@@ -10,7 +10,7 @@ cd -P -- "$2"
 [[ -f config.json && -f odysee-frontend/build/static-manifest.mjs ]] || die "Not an Odysee checkout: $PWD"
 port=$3
 [[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 && $port != 8734 ]] || die "Invalid or reserved port: $port"
-dir="$PWD/_build/candidate/${prefix}$port"
+dir="${CANDIDATE_ROOT:-$PWD/_build/candidate}/${prefix}$port"
 url="http://127.0.0.1:$port"
 
 listener() { lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true; }
@@ -24,8 +24,7 @@ detach() {
 # A stale pid file, a reused port or another process in this checkout
 # is insufficient. Both cwd and the process's open log must match.
 owned() {
-    local pid cwd="$PWD"
-    [[ $1 != node ]] || cwd=$dir
+    local pid cwd="$dir"
     pid=$(cat "$dir/$1.pid" 2>/dev/null) || return 1
     [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
     [[ $(lsof -nP -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p') == "$cwd" ]] || return 1
@@ -34,31 +33,24 @@ owned() {
 }
 
 stop() {
-    local name pid
-    for name in worker node; do
-        pid=$(owned "$name") || continue
-        # Signal only this launcher's shell and worker. Cross-session
-        # process signals are unavailable in the macOS sandbox.
-        if [[ $name == node ]]; then
-            [[ -p $dir/stdin ]] || die "Missing node input"
-            printf 'init:stop().\n' <>"$dir/stdin" >&0
-        else
-            touch "$dir/worker.stop"
-        fi
+    local pid
+    if pid=$(owned node); then
+        [[ -p $dir/stdin ]] || die "Missing node input"
+        printf 'init:stop().\n' <>"$dir/stdin" >&0
         for ((i=0; i<30; i++)); do
-            owned "$name" >/dev/null || break
+            owned node >/dev/null || break
             sleep 1
         done
-        if owned "$name" >/dev/null; then die "$name $pid still running"; fi
-        rm -f "$dir/$name.pid"
-    done
+        if owned node >/dev/null; then die "node $pid still running"; fi
+        rm "$dir/node.pid"
+    fi
     [[ -z $(listener) ]] || die "Port $port has another listener, left untouched"
     echo "Stopped $url"
 }
 
 prepare_node() {
     [[ -z $(listener) ]] || die "Port $port is in use"
-    if owned node || owned worker; then die "Candidate processes already running"; fi
+    if owned node; then die "Candidate node already running"; fi
     mkdir -p "$dir"
     rm -f "$dir/url"
     export HB_CONFIG="$dir/config.json" HB_PORT="$port" HB_KEY="$dir/hyperbeam-key.json"

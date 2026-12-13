@@ -60,6 +60,7 @@ write(_Base, Req, Opts) ->
             }
     end.
 
+index_message(Req, #{<<"search-disabled">> := true}) -> {ok, Req};
 index_message(Req, Opts) ->
     Msg = hb_maps:get(<<"body">>, Req, #{}, Opts),
     case is_map(Msg) andalso indexable(Msg, Opts) andalso message_id(Req, Opts) of
@@ -171,6 +172,8 @@ message_id(Req, Opts) ->
 %% `force-message', which a `no-store' node cannot serve back — revisit
 %% that shape when hit maps can be embedded or index keys are canonical
 %% message ids.
+query(_, _, #{<<"search-disabled">> := true}) ->
+    {error, #{<<"status">> => 503, <<"body">> => <<"search-disabled">>}};
 query(_Base, Req, Opts) ->
     dev_search_engine:ensure_started(Opts),
     QueryString = hb_maps:get(<<"q">>, Req, <<>>, Opts),
