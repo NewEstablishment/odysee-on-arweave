@@ -1,3 +1,15 @@
+# Reusable search device
+
+Round 3 starts at `9748f08` on `feat/search-wiring`. Keep the page
+contract frozen and the browser and kernel unchanged. See the
+[decision](decisions/search-wiring.md#make-the-device-reusable-round-3).
+Move native field, reference and revision choices into the operator policy.
+Serve legacy projection through the existing store device. Verify the
+default signed walker and hook locality on stock stores. Rebuild the image,
+run the independent scan and HTTP comparisons, measure the added write
+cost and run the complete device suite plus removal guards. The local
+export is in progress under the isolated benchmark root.
+
 # Store search wiring
 
 Branch `feat/search-wiring` is based on `9eaf4fa`. Leave the browser and
