@@ -21,21 +21,15 @@ prepare_node
 image=${CANDIDATE_SEARCH_IMAGE:?Set CANDIDATE_SEARCH_IMAGE to the frozen search store}
 [[ $image = /* && -s $image/data.mdb ]] || die "Expected an absolute path to a populated image"
 [[ ! $image -ef $dir/search-tail ]] || die "Image and tail must be separate stores"
-jq --arg bundler "$bundler" --arg image "$image" --slurpfile policy scripts/search/odysee.json '
+jq --arg bundler "$bundler" --arg image "$image" '
     def lmdb($path): {
         "store-module":"hb_store_lmdb", "ao-types":"atom=(\"store-module\")", name:$path
     };
-    # The launcher owns the complete search policy and its two stores.
-    with_entries(select(.key | startswith("search-") | not))
-    | if env.CANDIDATE_LOCAL_STORES == "1" then
+    if env.CANDIDATE_LOCAL_STORES == "1" then
         .store = [lmdb("cache-mainnet/lmdb")]
         | .["match-index"] = .store
       else . end
-    | . + $policy[0]
     | .["search-index-segments"] = [(lmdb($image) + {"read-only":true})]
-    | .["search-index-store"] = lmdb("search-tail")
-    | .on["cache-write"] |= (map(select(.device == "match@1.0"))
-        + [{device:"search-index@1.0", path:"index"}])
     | if $bundler == "default" then del(.["bundler-ans104"]) else .["bundler-ans104"] = $bundler end
 ' config.json > "$dir/options.json"
 

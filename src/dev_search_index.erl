@@ -906,8 +906,10 @@ simple_map_test() ->
 %% @doc The candidate's admission file is exercised through the real
 %% cache hook. Unrelated signatures and field names must not leak.
 candidate() ->
-    {ok, JSON} = file:read_file("scripts/search/odysee.json"),
-    maps:merge(test_opts(test_lmdb()), json:decode(JSON)).
+    {ok, Config} = hb_opts:load("config.json", #{}),
+    Policy = maps:with([<<"search-index-admit">>, <<"search-index-fields">>,
+        <<"search-index-filters">>, <<"search-index-withdrawals">>], Config),
+    maps:merge(test_opts(test_lmdb()), Policy).
 
 upload() ->
     #{<<"schema">> => <<"odysee-upload@1.0">>, <<"type">> => <<"video">>,
@@ -1162,6 +1164,59 @@ publication_order_test() ->
     ok = hb_store:write(Tail, Extra, #{}),
     ?assertMatch({error, #{<<"status">> := 422}}, request(Q, Opts)).
 
+%% @doc A long run of equal dates already has the required ID order.
+%% Reversing that run would spend one visibility check per candidate.
+oldest_budget_test_() ->
+    {timeout, 60, fun oldest_budget/0}.
+
+oldest_budget() ->
+    Store = test_lmdb(),
+    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    ID = fun(I) -> hb_util:bin(100000 + I) end,
+    Source = fun(Start, Count) -> [
+        {case I < 7 of true -> -15; false -> -5 end,
+            ID(I), #{<<"wleaf">> => 1}, {-1, 0, <<0,"leaf",0>>}}
+    ||
+        I <- lists:seq(Start, Start + Count - 1)
+    ] end,
+    dev_search_index_build:build(Store, Dir, 17000, Source, 2, Fields),
+    Tail = test_lmdb(),
+    Opts = Fields#{<<"search-index-store">> => Tail, <<"search-index-segments">> => [Store],
+        <<"search-index-withdrawals">> => true, <<"search-index-max-calls">> => 200},
+    Q = #{<<"q">> => <<"le">>, <<"mode">> => <<"prefix">>,
+        <<"sort">> => <<"oldest">>, <<"limit">> => 100},
+    Expected = [ID(I) || I <- lists:seq(7, 16999) ++ lists:seq(0, 6)],
+    ?assertEqual(Expected, pages(Q, Opts)).
+
+%% @doc A phrase scan needs one position read per group, and no
+%% locator read at all for a lane with no actual phrase matches.
+phrase_group_test() ->
+    Store = test_lmdb(),
+    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Source = fun(0, 256) ->
+        [
+            {I - 300, hb_util:bin(I), #{<<"win">> => 1, <<"wgo">> => 1}, {-1, 0,
+                case I rem 127 of
+                    0 -> <<0,"in",0,"go",0>>;
+                    _ -> <<0,"go",0,"in",0>>
+                end}}
+        ||
+            I <- lists:seq(1, 256)
+        ]
+    end,
+    dev_search_index_build:build(Store, Dir, 256, Source, 1, Fields),
+    Opts = Fields#{<<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 21},
+    Q = #{<<"q">> => <<"in go">>, <<"mode">> => <<"phrase">>, <<"limit">> => 100},
+    ?assertEqual([<<"127">>, <<"254">>], search(Q#{<<"sort">> => <<"newest">>}, Opts)),
+    ?assertEqual([<<"254">>, <<"127">>], search(Q#{<<"sort">> => <<"oldest">>}, Opts)),
+    ?assertEqual([<<"127">>, <<"254">>], search(Q, Opts)),
+    Low = Opts#{<<"search-index-max-calls">> := 20},
+    ?assertMatch({error, #{<<"status">> := 422}}, request(Q, Low)).
+
 %% @doc Include an exact word below the frequency cutoff. The two
 %% lexically last completions outnumber all the other longer words.
 suggestions(N, Stem) ->
@@ -1193,12 +1248,17 @@ suggestions(N, Stem) ->
     Q = #{<<"q">> => Stem, <<"mode">> => <<"prefix">>, <<"sort">> => <<"newest">>},
     {Q, Fields#{<<"search-index-segments">> => [Store]}, Expected}.
 
+prefix_128_test() ->
+    {Q, Opts, _} = suggestions(127, <<"al">>),
+    ?assertEqual([<<"al", (hb_util:bin(I))/binary>> || I <- lists:seq(1, 130)],
+        pages(Q, Opts)).
+
 prefix_129_test() -> broad(129).
 prefix_1000_test() -> broad(1000).
 prefix_50000_test_() -> {timeout, 120, fun() -> broad(50000) end}.
 
 broad(N) ->
-    {Q, Opts, Expected} = suggestions(N, <<"alpha">>),
+    {Q, Opts, Expected} = suggestions(N - 1, <<"alpha">>),
     % "alpha" is a longer completion here and takes one of the eight places.
     ?assertEqual(lists:sublist(Expected, 8) ++ lists:nthtail(9, Expected),
         pages(Q#{<<"q">> := <<"al">>}, Opts)).

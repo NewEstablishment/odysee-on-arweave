@@ -75,3 +75,7 @@ The image was 230,113,280 bytes. The local offset responder and populated
 chunk store used no public transaction. A port-zero HTTP test inserted
 a signed record between a frozen read and a mixed two-page walk.
 See [review checks and removal audit](search-verification.md).
+
+The [suggestion measurements](search-suggestions.md) cover the newer
+format with summaries and the five-page request matrix. The earlier
+selection measurements above predate that change.

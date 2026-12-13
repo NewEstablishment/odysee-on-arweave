@@ -17,7 +17,7 @@ Meilisearch itself returned a different order on many requests.
 
 ## Configured hook
 
-At `763555b` the candidate used the [operator policy](../scripts/search/odysee.json)
+The operator policy from `763555b` now lives in [the node configuration](../config.json)
 and the existing store device's `search-document` key. The [page request
 contract](search-index.md#page-request-contract) was byte-identical to
 `9748f08` (6,430 bytes). For the new signed fields see

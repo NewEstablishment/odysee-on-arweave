@@ -108,3 +108,18 @@ produce a clean runtime configuration even when the root template still
 describes the earlier route. Use the operator's read-only export only for
 offline construction. Read the same snapshot for independent comparisons
 so an external index change cannot move the reference mid-walk.
+
+## Final image and standalone configuration
+
+The [suggestion change](search-suggestions.md) supersedes marker 3
+with marker 4 for the configured image. Measure summary bytes and
+the final dictionary pass inside the timed build. Keep the original
+generic targets, report file and active tree separately, and compare the
+same six full-size builds, half from vectors and half with tokenization.
+Count refusals separately from exact answers. A rejected request is not a
+successful example of fast retrieval.
+
+The checked-in configuration now owns both hooks, policy and writable
+store so that a direct start has the same admission and revision rules.
+The launcher supplies a frozen store and checks readiness. The snapshot
+importer reads the policy from the same file.

@@ -32,8 +32,7 @@ run() ->
     hb:init(),
     {ok, Bin} = file:read_file(search_corpus:path("hook-input")),
     {Items, Claim} = binary_to_term(Bin, [safe]),
-    {ok, JSON} = file:read_file(os:getenv("POLICY", "scripts/search/odysee.json")),
-    Policy = json:decode(JSON),
+    Policy = search_legacy:options(os:getenv("POLICY", "config.json")),
     io:format("start ~s", [os:cmd("uptime")]),
     measure("native", Items, Policy, <<"periwinkle">>, 20),
     measure("legacy", lists:duplicate(length(Items), Claim), Policy, <<"direct">>, 1).

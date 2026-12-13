@@ -31,3 +31,19 @@ required. Bind the cursor to the original query and frozen generations.
 Keep every read within the existing budget. A filter, deep page or
 many competing segments may still exhaust it. Measure those separately
 from dictionary breadth. No new service, cache, lock or application rule.
+
+## Quoted text and the first date group
+
+The original phrase path fetched locators for rows that failed adjacency.
+Check compressed positions first, retaining just the current group of
+16 during the monotone lane traversal. The 256-row guard spends exactly
+21 calls with two winning locator groups. One fewer call must fail.
+
+A reverse scan of a long timestamp tie also spends a visibility check
+for each successive improvement in ID order. The legacy `th` request
+with `nsfw=0`, oldest first, spent 9,767 calls to fill its first page
+of 20. When the first 256 dates in a longer range tie, seek to the start
+of that date and walk the IDs forwards from the cursor. Scan the
+remaining date range in reverse only if the page is short. The same
+request then took 75 calls. Both changes use existing columns, the
+original budget and the original cursor key.

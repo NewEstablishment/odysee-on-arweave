@@ -2,7 +2,7 @@
 %%% candidate has already matched all its words in the inverted index.
 %%% Codes need only distinguish the words of that one document.
 -module(dev_search_index_column).
--export([pack/2, phrase/3, directory/3, buckets/1, absent/3]).
+-export([pack/2, phrase/4, directory/3, buckets/1, absent/3]).
 
 %% @doc Bound a phrase read to one group. Length prefixes permit an
 %% unusually large value without shifting the following group.
@@ -92,15 +92,22 @@ mark([W | Rest], Bits, Used, N) ->
         _ -> collision
     end.
 
-phrase(Ctx, N, #{phrase := Sequence}) ->
-    Block = dev_search_index_query:required(Ctx, key(N)),
-    case value(Block, N rem 16) of
+%% @doc Each group of 16 belongs to exactly one locator lane. The
+%% monotone scan can discard it as soon as it enters the next group.
+phrase(Ctx, N, #{phrase := Sequence}, Current) ->
+    Group = N div 16,
+    Block = case Current of
+        {Group, Loaded} -> Loaded;
+        _ -> dev_search_index_query:required(Ctx, key(N))
+    end,
+    Match = case value(Block, N rem 16) of
         <<0, Text/binary>> -> binary:match(Text, Sequence) =/= nomatch;
         <<Bits, Size:16, Seeds:Size/binary, Data/binary>> ->
             Pattern = << <<(code(W, Bits, Seeds)):Bits>> || W <- tokens(Sequence) >>,
             contains(Data, Pattern, bit_size(Pattern), Bits)
-    end;
-phrase(_, _, _) -> true.
+    end,
+    {Match, {Group, Block}};
+phrase(_, _, _, _) -> {true, none}.
 
 value(<<Size:32, Data:Size/binary, _/binary>>, 0) -> Data;
 value(<<Size:32, _:Size/binary, Rest/binary>>, I) -> value(Rest, I - 1).

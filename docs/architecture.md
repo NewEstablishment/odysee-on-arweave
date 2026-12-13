@@ -343,7 +343,7 @@ content uses live discovery and can include scheduled releases.
 The [candidate launcher](../scripts/candidate.sh) uses
 [`search-index@1.0`](search-index.md) over an offline image and a
 writable tail. Its cache hook admits committed upload versions and LBRY
-outpoints under [node policy](../scripts/search/odysee.json). The policy
+outpoints under [node policy](../config.json). The policy
 names native fields, reference checks and version markers. The writer
 [signs the derived fields](search-index.md#what-the-page-writes).
 After checking the selected outpoint commitment, the hook resolves

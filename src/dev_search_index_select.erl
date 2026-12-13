@@ -4,24 +4,52 @@
 -module(dev_search_index_select).
 -export([search/4, duration/2, time/2, phrase/2]).
 
-%% @doc Clip the ordinal range first. An oldest scan reverses windows,
-%% posting streams, lanes and bits together, including the two endpoints.
-search(Ctx, Count, Roots, P = #{sort := Sort, weights := Weights}) ->
+%% @doc Clip the ordinal range before opening any posting leaves.
+search(Ctx, Count, Roots, P = #{weights := Weights}) ->
     {Start, Stop} = range(Ctx, Count, P),
-    Last = (Stop - 1) div 16384,
-    First = Start div 16384,
-    Reverse = Sort =:= <<"oldest">>,
-    Order = fun(X) -> case Reverse of true -> lists:reverse(X); false -> X end end,
-    Streams = maps:map(fun(_, {_, Pages}) -> Order(bounds(Pages, Count)) end, Roots),
+    Streams = maps:map(fun(_, {_, Pages}) -> bounds(Pages, Count) end, Roots),
     Max = dev_search_index_plan:score(P, [
         {K, Q * (1 + lists:max([0 | [M || {_, M, _} <- Pages]]))}
     ||
         {K, Q} <- Weights, Q > 0, {_, Pages} <- [maps:get(K, Roots)]
     ]),
-    Windows = case Start < Stop of true -> Order(lists:seq(First, Last)); false -> [] end,
-    Plan = P#{maximum => Max, reverse => Reverse, start => Start, stop => Stop},
-    try scan(Windows, Streams, Ctx, Plan, gb_sets:empty())
+    Plan = P#{maximum => Max, start => Start, stop => Stop},
+    try traverse(Ctx, Streams, Plan)
     catch throw:{complete, Hits} -> Hits end.
+
+%% @doc A long leading tie (often missing dates) is already in ID
+%% order. Seek past the previous ID, then scan that date forwards.
+%% Only if the page is still short do we need the newer dates.
+traverse(Ctx, Streams, P = #{sort := <<"oldest">>, start := A, stop := Z}) when Z - A > 256 ->
+    {T, _} = dev_search_index_rank:locate(Ctx, Z - 1),
+    case dev_search_index_rank:locate(Ctx, Z - 256) of
+        {T, _} ->
+            First = dev_search_index_rank:lower_bound(Ctx, {T, <<>>}, A, Z),
+            From = case maps:get(cut, P) of
+                {_, T, ID} -> dev_search_index_rank:lower_bound(Ctx, {T, ID}, First, Z);
+                _ -> First
+            end,
+            Hits = windows(Ctx, Streams, P#{start := From}, false, gb_sets:empty()),
+            case length(Hits) =:= maps:get(limit, P) of
+                true -> Hits;
+                false -> windows(Ctx, Streams, P#{stop := First}, true, gb_sets:from_list(Hits))
+            end;
+        _ -> windows(Ctx, Streams, P, true, gb_sets:empty())
+    end;
+traverse(Ctx, Streams, P) ->
+    windows(Ctx, Streams, P, maps:get(sort, P) =:= <<"oldest">>, gb_sets:empty()).
+
+%% @doc Reverse windows, streams, lanes and bits together. Bounds are
+%% always half-open, including the two pieces of a split window.
+windows(_, _, #{start := A, stop := Z}, _, Top) when A >= Z -> gb_sets:to_list(Top);
+windows(Ctx, Streams, P = #{start := A, stop := Z}, Reverse, Top) ->
+    Ws = lists:seq(A div 16384, (Z - 1) div 16384),
+    case Reverse of
+        false -> scan(Ws, Streams, Ctx, P#{reverse => false}, Top);
+        true ->
+            Back = maps:map(fun(_, L) -> lists:reverse(L) end, Streams),
+            scan(lists:reverse(Ws), Back, Ctx, P#{reverse => true}, Top)
+    end.
 
 %% @doc A zero time is missing on an imported row. An explicit range
 %% requires a date. A cursor can also narrow a forward date scan.
@@ -114,7 +142,7 @@ lanes([I | Rest], Bits, W, Words, Ctx, P, Top) ->
             N = W * 16384 + I * 64,
             dev_search_index_query:charge(element(2, Ctx), 64),
             Numbers = numbers(Ctx, N, P),
-            collect(M, I * 64, Words, N, Numbers, Ctx, P#{base => N}, Top)
+            collect(M, I * 64, Words, {N, none}, Numbers, Ctx, P#{base => N}, Top)
     end,
     lanes(Rest, Bits, W, Words, Ctx, P, Next).
 
@@ -127,7 +155,7 @@ numbers(_, _, _) -> none.
 %% @doc Visit one lane in traversal order. Check eligibility before
 %% displacing a winner, and retain the locator block for the next bit.
 collect(0, _, _, _, _, _, _, Top) -> Top;
-collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
+collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort}, Top) ->
     I = position(M, maps:get(reverse, P)),
     Bit = 1 bsl I,
     {Duration, Amount} = case Numbers of
@@ -143,7 +171,11 @@ collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
         IScore <- [dev_search_index_rank:match(N + I, [B], 0)],
         IScore =/= miss
     ]),
-    {Later, Next} = case duration(Duration, P) andalso competitive(S, Top, P) of
+    {Match, Current} = case duration(Duration, P) andalso competitive(S, Top, P) of
+        false -> {false, Block};
+        true -> dev_search_index_column:phrase(Ctx, maps:get(base, P) + I, P, Block)
+    end,
+    {Later, Next} = case Match of
         false -> {Rows, Top};
         true ->
             Loaded = locators(Ctx, Rows),
@@ -151,12 +183,11 @@ collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
             complete(T, Top, P),
             Key = {dev_search_index_plan:order(Sort, S, -T, Amount), T, ID},
             Eligible = fun() ->
-                dev_search_index_column:phrase(Ctx, maps:get(base, P) + I, P) andalso
-                    dev_search_index_versions:visible(dev_search_index_versions:overlay(Ctx), ID)
+                dev_search_index_versions:visible(dev_search_index_versions:overlay(Ctx), ID)
             end,
             {Loaded, dev_search_index_plan:keep(Key, P, Top, Eligible)}
     end,
-    collect(M bxor Bit, N, Words, Later, Numbers, Ctx, P, Next).
+    collect(M bxor Bit, N, Words, {Later, Current}, Numbers, Ctx, P, Next).
 
 %% @doc Visit the oldest ordinal first even inside one lane. Splitting
 %% the high-bit lookup keeps a nearly full 64-bit mask from rounding up
@@ -168,6 +199,9 @@ position(M, true) -> trunc(math:log2(M)).
 %% @doc A ranked scan visits tied hits in final order. Once the heap
 %% fills, only a better score needs the locator column. Skip a whole
 %% lane read when no candidate passes the duration and score tests.
+competitive(_, Top, #{sort := Sort, limit := K, reverse := false})
+        when Sort =:= <<"newest">>; Sort =:= <<"oldest">> ->
+    gb_sets:size(Top) < K orelse throw({complete, gb_sets:to_list(Top)});
 competitive(S, Top, #{sort := <<"relevance">>, limit := K, maximum := Max}) ->
     case gb_sets:size(Top) =:= K of
         false -> true;
@@ -190,7 +224,6 @@ complete(T, Top, #{limit := Limit, sort := Sort}) ->
         true ->
             {_, Last, _} = gb_sets:largest(Top),
             case Sort of
-                <<"newest">> -> throw({complete, gb_sets:to_list(Top)});
                 <<"oldest">> when T < Last -> throw({complete, gb_sets:to_list(Top)});
                 _ -> ok
             end

@@ -11,15 +11,16 @@ local ARLMDB rehearsal.
 ## Wiring a node
 
 The launcher serves `search-index@1.0` for discovery. Use the
-[page contract](#page-request-contract) for new callers. The original
-[inventory](search-requests.md) and [parity report](search-parity.md)
-describe the migration. The [wiring decision](../decisions/search-wiring.md)
+[page contract](#page-request-contract) for new callers. See the [caller inventory](search-requests.md) and the
+[historical comparison](search-parity.md). The [wiring decision](../decisions/search-wiring.md)
 explains the policy boundary.
 
 Build the image and start the candidate as in the
 [measurement guide](../scripts/search/README.md). Supply an absolute
 `CANDIDATE_SEARCH_IMAGE` directory. The launcher checks a read before
-building the manifest and installs the exact match and search index hooks.
+building the manifest. The checked-in configuration installs both index
+hooks and a writable tail, so a direct node start can search new writes
+without an image. The launcher adds the read-only legacy segment.
 A fresh `search-tail` belongs to the node's own runtime directory.
 A test can set `CANDIDATE_LOCAL_STORES=1` to use local source and match
 stores too. This excludes remote hydration. The normal configuration
@@ -28,7 +29,7 @@ retains the stock source stores.
 For another node, without admission rules the default is all signed
 public messages and both keys and values. Only use this default on a
 public-only feed. The following is the generic store wiring. The candidate
-merges [its policy](../scripts/search/odysee.json) into the same options.
+sets [its policy](../config.json) in the same options.
 Keep the ordinary source stores and other hooks. The store module needs
 its atom type in a stock JSON configuration.
 
@@ -74,7 +75,7 @@ default returned the new result on the same request after a write.
 
 ### Operator policy
 
-The [complete candidate configuration](../scripts/search/odysee.json)
+The [complete candidate configuration](../config.json)
 is an example. Only the node supplies these options. Keys in a request
 or an indexed message cannot choose a path, a policy or a store.
 
@@ -241,7 +242,7 @@ looser backend is a separate measurement. Nothing below changes the page.
 | L15 | Exact | nsfw and optional media, limit 20. Resolve the channel URI separately to actually scope the request. |
 | L16 | Exact | One channel and stream, limit 20. Establishing source absence would require authoritative data. |
 | L17 | Exact | Type, languages, channels, media, tags and optional nsfw. |
-| L18 | Exact | Stream and nsfw=0, newest. Lua would have to use the new path and unwrap ids if this optional branch is selected. |
+| L18 | Exact | Stream and nsfw=0, newest. The device can answer this shape. The migrated Lua path uses source discovery. |
 
 No user control requires a wholly unavailable request shape. Features
 outside the old wire contract such as per-channel quotas, source

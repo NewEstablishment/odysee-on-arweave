@@ -3,7 +3,9 @@
 Start at `218e3b0` with the earlier limit, generator, compact columns and
 measurement tools. The [decision](../decisions/search-scale.md#review-before-rebuilding)
 explains the revisions. The [request contract](search-index.md#page-request-contract)
-through the coverage table is byte-identical to `b01f606`.
+through the coverage table was byte-identical to `b01f606` at `1f50ba5`.
+The later [suggestion rule](search-index.md#prefix-suggestions) supersedes
+the dictionary refusal.
 
 ## Defect reproductions
 
@@ -103,22 +105,19 @@ cache-write pipelines. The 14 retired tests were as follows.
 ### Remaining references
 
 The requested case-insensitive audit of source, scripts and documentation
-has 24 matching lines. None selects a search service at runtime.
+has 18 matching lines. None selects a search service at runtime.
 
 | File | Lines | Reason retained |
 | --- | --- | --- |
 | `src/hb_odysee_node.erl` | 555 | Negative host policy test for a loopback URL. No request. |
 | `src/lib_lbry_ancestry.erl` | 962 | Four digits inside serialized transaction evidence. |
-| `scripts/search/search_corpus.erl` | 33 | Offline, anonymous loopback GET with redirects disabled. |
+| `scripts/search/search_corpus.erl` | 34 | Offline, anonymous loopback GET with redirects disabled. |
 | `scripts/search/README.md` | 150 | Documents that input. |
-| `docs/search-requests.md` | 11, 20, 38, 88, 99, 100 | Inventory at `9eaf4fa`. Original endpoint, dependency, table heading, adapter, import and cache writers. |
 | `docs/search-parity.md` | 16, 33, 148, 152, 168, 211, 216, 225, 229, 336, 338 | Historical comparison. Summary and scope, paired query and offset method, table interpretation, two relevance examples, ranking settings, timestamp counterexample and two socket observations. |
 | `docs/legacy-parity-audit-2026-09-09.md` | 27 | The route on the dated audit baseline. |
 | `docs/store-device-validation.md` | 107 | Earlier test's database lock failure. |
 | `docs/wallet-validation.md` | 175 | Exclusion from an earlier wallet test. |
 
-The branch boundary excludes root files, deployment and browser code.
-The root configuration still names the retired route. Use the launcher,
-which supplies its own search policy, stores and cache-write pipeline.
-Bare root configuration and deployment consumers require the corresponding
-cutover outside this tree's four allowed directories.
+The checked-in configuration installs both hooks and the writable tail.
+The launcher supplies the image. The standalone demo instructions use
+the same policy and a search query for the preflight check.

@@ -1,11 +1,15 @@
 %%% @doc Offline import of the operator's frozen Chainquery export.
 %%% The serving hook independently admits verified LBRY commitments.
 -module(search_legacy).
--export([run/0, options/0, page/1]).
+-export([run/0, options/0, options/1, page/1]).
 
-options() ->
-    {ok, B} = file:read_file("scripts/search/odysee.json"),
-    json:decode(B).
+options() -> options("config.json").
+
+%% @doc Share the node policy without opening any of its stores.
+options(Path) ->
+    {ok, B} = file:read_file(Path),
+    maps:with([<<"search-index-admit">>, <<"search-index-fields">>,
+        <<"search-index-filters">>, <<"search-index-withdrawals">>], json:decode(B)).
 
 page(File) ->
     {ok, B} = file:read_file(File),

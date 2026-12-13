@@ -37,35 +37,63 @@
     "x-odysee-auth-token",
     "x-lbry-auth-token"
   ],
-  "search-backend-url": "http://127.0.0.1:7700",
-  "search-index": "odysee_claims",
-  "search-index-markers": [
+  "search-index-withdrawals": true,
+  "search-index-admit": [
     {
-      "field": "schema",
-      "values": [
-        "odysee-channel@1.0",
-        "odysee-playlist@1.0",
-        "odysee-comment@1.0"
-      ]
+      "signed": true,
+      "fields": {
+        "schema": "odysee-upload@1.0",
+        "type": ["upload", "video", "music", "image", "blog-post", "social-post"]
+      },
+      "required": ["data-id"],
+      "map": {
+        "title": "title",
+        "name": "name",
+        "description": "description",
+        "tag": "tags",
+        "language": "languages",
+        "media": "media",
+        "nsfw": "nsfw",
+        "channel": "channel-id",
+        "channel-name": "channel-name",
+        "timestamp": ["release-time", "timestamp"],
+        "duration": ["video-duration", "audio-duration"]
+      },
+      "lists": ["tags", "languages"],
+      "numbers": ["revision-timestamp", "nsfw"],
+      "values": {"type": "stream", "fee": 0},
+      "root-filter": "claim-id",
+      "reference": {
+        "field": "channel-id",
+        "fields": {"type": "channel"},
+        "dependent": ["channel-name"]
+      },
+      "versions": {
+        "root": "revision-of",
+        "previous": "previous-version",
+        "number": "revision",
+        "alias": "version-ref",
+        "defaults": {"state": "active"},
+        "initial": {"state": "active"},
+        "edit": {"type": "upload", "operation": "edit", "state": "active"},
+        "delete": {"type": "upload", "operation": "delete", "state": "deleted"},
+        "fixed": ["name", "timestamp", "data-id", "channel-id"],
+        "replace": ["title", "description", "tags", "languages", "release-time", "nsfw"],
+        "compare": ["revision-timestamp", "channel-name", "thumbnail-url", "license", "license-url"]
+      }
     },
-    "claim-name"
+    {
+      "proof": {"commitment-device": "lbry@1.0", "native-id-type": "outpoint", "evidence": ["claim", "channel"]},
+      "projection": "~odysee-store@1.0/search-document"
+    }
   ],
-  "search-skip-fields": [
-    "claim",
-    "claim-ancestry",
-    "claim-envelope",
-    "claim-id",
-    "claim-op",
-    "claim-proof-strength",
-    "channel-id",
-    "evidence",
-    "native-id",
-    "native-id-type",
-    "nout",
-    "raw-transaction",
-    "sd-hash",
-    "txid"
-  ],
+  "search-index-fields": ["title", "name", "channel-name", "description", "tag"],
+  "search-index-filters": ["channel", "type", "tag", "language", "media", "claim-id", "nsfw", "fee"],
+  "search-index-store": {
+    "store-module": "hb_store_lmdb",
+    "ao-types": "atom=(\"store-module\")",
+    "name": "search-tail"
+  },
   "http-extra-opts": {
     "force-message": true,
     "cache-control": []
@@ -81,8 +109,8 @@
         }
       },
       {
-        "device": "search@1.0",
-        "path": "write"
+        "device": "search-index@1.0",
+        "path": "index"
       }
     ],
     "request": [

@@ -44,6 +44,7 @@ run() ->
             end,
             search_bench:cases() ++ [
                 {phrase, #{<<"q">> => <<"music video">>, <<"mode">> => <<"phrase">>}},
+                {broad, #{<<"q">> => <<"th">>, <<"mode">> => <<"prefix">>}},
                 {prefix, #{<<"q">> => <<"photosynthesi">>, <<"mode">> => <<"prefix">>}}
             ]
         ),

@@ -26,7 +26,7 @@ remain addressable. Deletion is not access revocation or byte erasure.
 
 ## Search ownership
 
-The node's [policy](../scripts/search/odysee.json) binds the generic
+The node's [policy](../config.json) binds the generic
 [`search-index@1.0` cache hook](../docs/search-index.md#operator-policy)
 to signed uploads. Channel attribution requires a local profile verified
 under the same owner. The searchable version has its own immutable ID.
