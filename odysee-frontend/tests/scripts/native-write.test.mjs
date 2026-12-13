@@ -58,6 +58,17 @@ test('discover once across signers and submit identical signed bytes to the bund
   }
 });
 
+test('a failed discovery is retried on the next write and a valid answer is reused', async (t) => {
+  const { write, paths } = setup(t);
+  fetch.mock.mockImplementationOnce(async () => {
+    throw new TypeError('Connection dropped');
+  });
+  await assert.rejects(write(), /bundler/);
+  assert.equal(await write(), id);
+  assert.equal(await write(), id);
+  assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx, store, SIGN_ITEM_PATH, tx, store]);
+});
+
 test('a different bundler ID prevents storage', async (t) => {
   const { write, paths } = setup(t, { receipt: Response.json({ id: 'other' }) });
   await assert.rejects(write(), /different data item ID/);

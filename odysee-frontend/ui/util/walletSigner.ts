@@ -87,6 +87,7 @@ async function readBundler(base: string) {
     .catch(() => '');
   // Check the literal authority before URL normalizes paths like /.. away.
   if (!/^https?:\/\/[^\\/?#@\s]+$/i.test(value) || value.endsWith(':') || !URL.canParse(value)) {
+    bundlers.delete(base);
     throw new Error('This node did not provide a valid bundler address. Contact the node operator.');
   }
   return new URL(value).origin;
@@ -102,34 +103,28 @@ async function postItem(base: string, item: DataItem, label: string, bundler: st
   const raw = item.getRaw();
   if (!(raw.buffer instanceof ArrayBuffer)) throw new Error('Expected an unshared data item.');
   const bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.length);
-  if (bundler) {
-    const response = await post(bundler + BUNDLE_ITEM_PATH, bytes, 'application/ans104', false).catch(() => {
-      throw new Error('Could not reach the bundler. Check your connection and reload before trying again.');
-    });
-    // Payment can fail after acceptance. Never repeat the bundler request.
-    if (response.status === 402) throw new Error('The free upload allowance is used up.');
-    if (!response.ok) throw new Error(`Could not save the ${label} (${response.status}). Try again.`);
-    if ((await response.json()).id !== id) throw new Error('The bundler returned a different data item ID.');
+  const response = bundler
+    ? await post(bundler + BUNDLE_ITEM_PATH, bytes, 'application/ans104', false).catch(() => {
+        throw new Error('Could not reach the bundler. Check your connection and reload before trying again.');
+      })
+    : await post(base + STORE_VIDEO_PATH, bytes, 'application/octet-stream', false);
+  // Payment can fail after acceptance. Never repeat the bundler request.
+  if (response.status === 402) throw new Error('The free upload allowance is used up.');
+  if (!response.ok) throw new Error(`Could not save the ${label} (${response.status}). Try again.`);
+  const receipt = await response.json();
+  if (!bundler) {
+    if (receipt.body !== id) throw new Error('The node returned a different data item ID.');
+    return id;
   }
+  if (receipt.id !== id) throw new Error('The bundler returned a different data item ID.');
 
-  // Only video needs a scalar receipt. Resolving /id on a reference
-  // would return the ID of its current value.
-  const path = bundler ? STORE_ITEM_PATH : STORE_VIDEO_PATH;
+  // Resolving /id on a reference would return the ID of its current value.
   for (const delay of [0, 250, 750]) {
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-    try {
-      const response = await post(base + path, bytes, 'application/octet-stream', false);
-      if (!bundler && response.status === 402) throw new Error('The free upload allowance is used up.');
-      if (!response.ok) throw new Error(`Could not save the ${label} (${response.status}). Try again.`);
-      const receipt = await response.json();
-      if (!bundler) {
-        if (receipt.body !== id) throw new Error('The node returned a different data item ID.');
-        return id;
-      }
-      if (receipt.commitments?.[id]?.['commitment-device'] === 'ans104@1.0') return id;
-    } catch (error) {
-      if (!bundler) throw error;
-    }
+    const stored = await post(base + STORE_ITEM_PATH, bytes, 'application/octet-stream', false)
+      .then((result) => (result.ok ? result.json() : null))
+      .catch(() => null);
+    if (stored?.commitments?.[id]?.['commitment-device'] === 'ans104@1.0') return id;
   }
   throw new Error(
     `The bundler accepted the ${label}, but this node could not confirm storage. Do not submit it again. Contact the node operator with ID ${id}.`
