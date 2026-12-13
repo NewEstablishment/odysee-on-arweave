@@ -342,6 +342,12 @@ release time no later than the requested hour. Pinned claims take precedence
 and media rows contain at most one stream from a signing channel. Local
 content uses live discovery and can include scheduled releases.
 
+The separate [store-backed search candidate](search-index.md) tests
+`search-index@1.0` with immutable store segments and a signed cache-write
+hook. Its conjunctive predicates and cursor protocol have no production
+caller. A switch requires the verified projection and the remaining
+product filters described in that note.
+
 The player sends one qualified playback to `odysee-file@1.0/view`.
 The device stores a distinct marker per file, UTC day and viewer.
 Its batch `view-count` key adds the [historical snapshot](views.md#cutover)

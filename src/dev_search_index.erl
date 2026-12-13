@@ -1,0 +1,564 @@
+%%% @doc Full-text discovery over immutable store segments and a writable
+%%% tail. Configure `search-index-segments' with frozen stores and
+%%% `search-index-store' with one writable store. To index signed public
+%%% writes add this handler to `on/cache-write':
+%%%
+%%% ```
+%%% #{ <<"device">> => <<"search-index@1.0">>, <<"path">> => <<"index">> }
+%%% '''
+%%%
+%%% `GET /~search-index@1.0/query?q=green+tea&tag=drinks&limit=20'
+%%% returns ordered `ids', their integer `scores' and, for a full page,
+%%% a `cursor' to pass to the next query. Every word and filter must match.
+%%% `channel', `tag', `type' and `signer' are exact fields. A filtered
+%%% listing without text defaults to `sort=newest'. Text queries default
+%%% to `sort=relevance'. Hydrate and verify the IDs independently.
+-module(dev_search_index).
+-implements(<<"search-index@1.0">>).
+-export([info/1, index/3, query/3]).
+
+info(_Opts) ->
+    #{ exports => [<<"index">>, <<"query">>] }.
+
+%% @doc Only the cache hook can supply the private kernel marker.
+index(_Base, Req, Opts) ->
+    case hb_private:get(<<"hook-caller">>, Req, Opts) of
+        <<"kernel">> ->
+            dev_search_index_live:write(
+                hb_maps:get(<<"signed-ids">>, Req, [], Opts),
+                dev_search_index_live:stores(Opts),
+                Req,
+                Opts
+            );
+        _ ->
+            {error,
+                #{
+                    <<"status">> => 401,
+                    <<"body">> => <<"Unauthorized caller.">>
+                }
+            }
+    end.
+
+%% @doc Read all configured segments under one query budget.
+query(_Base, Req, Opts) ->
+    dev_search_index_query:run(Req, Opts).
+
+-ifdef(TEST).
+-include_lib("eunit/include/eunit.hrl").
+
+%% @doc Node options with the index in a fresh store and the hook switched on.
+test_opts() ->
+    test_opts(hb_test_utils:test_store()).
+test_opts(Store) ->
+    #{
+        <<"store">> => [Store],
+        <<"search-index-store">> => [Store],
+        <<"priv-wallet">> => ar_wallet:new(),
+        <<"on">> =>
+            #{
+                <<"cache-write">> =>
+                    [
+                        #{
+                            <<"device">> => <<"search-index@1.0">>,
+                            <<"path">> => <<"index">>
+                        }
+                    ]
+            }
+    }.
+
+%% @doc Sign a message and write it to the cache, which runs the hook. Returns
+%% its signed ID.
+write(Msg, Opts) ->
+    Signed = hb_message:commit(Msg, Opts),
+    {ok, _} = hb_cache:write(Signed, Opts),
+    hb_message:id(Signed, signed, Opts).
+
+%% @doc The results of a query, resolved through AO-Core.
+search(Req, Opts) ->
+    {ok, #{ <<"ids">> := IDs }} = request(Req, Opts),
+    IDs.
+
+request(Req, Opts) ->
+    hb_ao:resolve(
+        #{ <<"device">> => <<"search-index@1.0">> },
+        Req#{ <<"path">> => <<"query">> },
+        Opts
+    ).
+
+%% @doc A message is found by a word of a value, in any case.
+single_word_test() ->
+    Opts = test_opts(),
+    ID = write(#{ <<"title">> => <<"The Quick brown fox">> }, Opts),
+    write(#{ <<"title">> => <<"A lazy dog">> }, Opts),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"quick">> }, Opts)),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"QUICK">> }, Opts)).
+
+%% @doc A query of several words finds the messages that hold them all,
+%% whichever values hold them, on each kind of store.
+all_words_test() ->
+    all_words(test_opts()).
+all_words_lmdb_test() ->
+    all_words(test_opts(hb_test_utils:test_store(hb_store_lmdb))).
+all_words(Opts) ->
+    Both =
+        write(
+            #{ <<"title">> => <<"apple pie">>, <<"note">> => <<"with cream">> },
+            Opts
+        ),
+    write(#{ <<"title">> => <<"apple tart">> }, Opts),
+    write(#{ <<"title">> => <<"cream cheese">> }, Opts),
+    ?assertEqual([Both], search(#{ <<"q">> => <<"apple cream">> }, Opts)),
+    ?assertEqual([Both], search(#{ <<"q">> => <<"cream pie apple">> }, Opts)),
+    ?assertEqual([], search(#{ <<"q">> => <<"apple cheese">> }, Opts)).
+
+%% @doc A word of a nested message, of a list, or of a long value of a nested
+%% message finds the signed message that holds them, on each kind of store.
+nested_word_test() ->
+    nested_word(test_opts()).
+nested_word_lmdb_test() ->
+    nested_word(test_opts(hb_test_utils:test_store(hb_store_lmdb))).
+nested_word(Opts) ->
+    ID =
+        write(
+            #{
+                <<"title">> => <<"outer">>,
+                <<"tags">> => [<<"listed">>, <<"twice listed">>],
+                <<"inner">> =>
+                    #{
+                        <<"deeper">> => #{ <<"note">> => <<"buried">> },
+                        <<"text">> =>
+                            binary:copy(<<"a long lazily loaded value ">>, 5)
+                    }
+            },
+            Opts
+        ),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"buried">> }, Opts)),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"listed twice">> }, Opts)),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"lazily outer">> }, Opts)).
+
+%% @doc Commitments, private keys, typed numbers and identifiers are
+%% not words of a message.
+skipped_values_test() ->
+    Opts = test_opts(),
+    ID =
+        write(
+            #{
+                <<"title">> => <<"visible">>,
+                <<"heading">> => <<"plain">>,
+                <<"count">> => 4242,
+                <<"ref">> => <<"abcdefgh-0123456789abcdef0123456789abcdef">>,
+                <<"priv">> => #{ <<"note">> => <<"concealed">> }
+            },
+            Opts
+        ),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"visible">> }, Opts)),
+    ?assertEqual([], search(#{ <<"q">> => <<"httpsig">> }, Opts)),
+    ?assertEqual([], search(#{ <<"q">> => <<"concealed">> }, Opts)),
+    ?assertEqual([], search(#{ <<"q">> => <<"4242">> }, Opts)),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"heading">> }, Opts)),
+    ?assertEqual([], search(#{ <<"q">> => <<"abcdefgh">> }, Opts)).
+
+%% @doc A word that no message holds, and a query without words, find nothing.
+unknown_word_test() ->
+    Opts = test_opts(),
+    write(#{ <<"title">> => <<"something here">> }, Opts),
+    ?assertEqual([], search(#{ <<"q">> => <<"absent">> }, Opts)),
+    ?assertEqual([], search(#{ <<"q">> => <<"something absent">> }, Opts)),
+    ?assertEqual([], search(#{ <<"q">> => <<"? !">> }, Opts)),
+    ?assertEqual([], search(#{}, Opts)).
+
+%% @doc Context and capped frequency outrank a planted one-word message.
+ranking_test() ->
+    Opts = test_opts(),
+    Long = write(#{ <<"title">> => <<"tea tea tea with milk and sugar">> }, Opts),
+    Short = write(#{ <<"title">> => <<"tea tea tea tea tea tea">> }, Opts),
+    Middle = write(#{ <<"title">> => <<"green tea leaves grow">> }, Opts),
+    ?assertEqual(
+        [Long, Middle, Short],
+        search(#{ <<"q">> => <<"tea">> }, Opts)
+    ).
+
+%% @doc Search-after must preserve the same total order through ties.
+paging_test() ->
+    paging(test_opts()).
+paging_lmdb_test() ->
+    paging(test_opts(hb_test_utils:test_store(hb_store_lmdb))).
+paging(Opts) ->
+    IDs =
+        [
+            write(
+                #{
+                    <<"title">> => <<"page turner">>,
+                    <<"n">> => <<"number ", (hb_util:bin(N))/binary>>
+                },
+                Opts
+            )
+        ||
+            N <- lists:seq(1, 5)
+        ],
+    Query = #{ <<"q">> => <<"turner page">> },
+    All = search(Query, Opts),
+    ?assertEqual(lists:sort(IDs), lists:sort(All)),
+    [First, Second, Third, Fourth, Fifth] = All,
+    {ok, #{ <<"ids">> := A, <<"cursor">> := C1 }} =
+        request(Query#{ <<"limit">> => 2 }, Opts),
+    ?assertEqual([First, Second], A),
+    {ok, #{ <<"ids">> := B, <<"cursor">> := C2 }} =
+        request(Query#{ <<"limit">> => <<"2">>, <<"cursor">> => C1 }, Opts),
+    ?assertEqual([Third, Fourth], B),
+    ?assertEqual([Fifth], search(Query#{ <<"cursor">> => C2 }, Opts)),
+    ?assertMatch(
+        {error, #{ <<"status">> := 400 }},
+        request(#{ <<"q">> => <<"turner">>, <<"cursor">> => C1 }, Opts)
+    ).
+
+%% @doc Writing a message again leaves one key for each of its words.
+reindex_test() ->
+    Opts = #{ <<"search-index-store">> := Store } = test_opts(),
+    Signed = hb_message:commit(#{ <<"title">> => <<"written twice">> }, Opts),
+    {ok, _} = hb_cache:write(Signed, Opts),
+    {ok, _} = hb_cache:write(Signed, Opts),
+    ID = hb_message:id(Signed, signed, Opts),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"twice">> }, Opts)),
+    ?assertEqual(
+        {ok, [<<"999999999999999", ID/binary>>]},
+        hb_store:list(Store, <<"s1/live/", (hb_util:encode(<<"wtwice">>))/binary>>, Opts)
+    ).
+
+%% @doc An unsigned message is not indexed, and neither is any message on a
+%% node without a store for the index.
+unindexed_test() ->
+    Opts = test_opts(),
+    {ok, _} = hb_cache:write(#{ <<"title">> => <<"unsigned words">> }, Opts),
+    ?assertEqual([], search(#{ <<"q">> => <<"unsigned">> }, Opts)),
+    Without = maps:remove(<<"search-index-store">>, Opts),
+    write(#{ <<"title">> => <<"unsigned words">> }, Without),
+    ?assertEqual([], search(#{ <<"q">> => <<"unsigned">> }, Opts)),
+    ?assertEqual([], search(#{ <<"q">> => <<"unsigned">> }, Without)).
+
+%% @doc A link that the node does not hold, and a link that is not to an ID,
+%% do not stop the write, or the indexing of the other values.
+unreadable_link_test() ->
+    Opts = test_opts(),
+    Missing = hb_util:human_id(crypto:strong_rand_bytes(32)),
+    ID =
+        write(
+            #{
+                <<"title">> => <<"dangling">>,
+                <<"missing">> => <<"ao:", Missing/binary>>,
+                <<"elsewhere">> => <<"ao://example.invalid/remote">>
+            },
+            Opts
+        ),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"dangling">> }, Opts)),
+    ?assertEqual([], search(#{ <<"q">> => <<"remote">> }, Opts)).
+
+%% @doc On a node, a query over HTTP finds a written message, and a request
+%% over HTTP to the hook's handler is refused -- with a forged private key
+%% also -- and changes nothing in the index.
+http_test() ->
+    Opts = #{ <<"search-index-store">> := Store } = test_opts(),
+    Static = hb_test_utils:test_store(hb_store_lmdb),
+    Frozen = hb_util:human_id(crypto:strong_rand_bytes(32)),
+    build(Static, [{-1, Frozen, #{ <<"wofficial">> => 0 }}]),
+    Node =
+        hb_http_server:start_node(
+            Opts#{
+                <<"port">> => 0,
+                <<"search-index-segments">> => [Static],
+                <<"match-index">> => [Store],
+                <<"on">> =>
+                    #{
+                        <<"cache-write">> =>
+                            [
+                                #{
+                                    <<"device">> => <<"match@1.0">>,
+                                    <<"path">> => <<"index">>
+                                },
+                                #{
+                                    <<"device">> => <<"search-index@1.0">>,
+                                    <<"path">> => <<"index">>
+                                }
+                            ]
+                    }
+            }
+        ),
+    ID = write(#{ <<"title">> => <<"official words">>, <<"timestamp">> => 2 }, Opts),
+    Query =
+        fun(Words) ->
+            {ok, Res} =
+                hb_http:get(
+                    Node,
+                    <<"/~search-index@1.0/query?q=", Words/binary>>,
+                    #{}
+                ),
+            hb_util:message_to_ordered_list(hb_maps:get(<<"ids">>, Res))
+        end,
+    ?assertEqual([ID, Frozen], Query(<<"official">>)),
+    ?assertEqual([ID], Query(<<"words+official">>)),
+    ?assertMatch(
+        {error, #{ <<"status">> := 401 }},
+        hb_http:post(
+            Node,
+            #{
+                <<"path">> => <<"/~search-index@1.0/index">>,
+                <<"body">> => #{ <<"title">> => <<"official planted">> },
+                <<"signed-ids">> =>
+                    [hb_util:human_id(crypto:strong_rand_bytes(32))],
+                <<"priv">> => #{ <<"hook-caller">> => <<"kernel">> }
+            },
+            #{}
+        )
+    ),
+    ?assertEqual([], Query(<<"planted">>)),
+    ?assertEqual([ID, Frozen], Query(<<"official">>)),
+    ?assertEqual(
+        {error, not_found},
+        hb_store:list(Store, <<"s1/live/", (hb_util:encode(<<"wplanted">>))/binary>>, Opts)
+    ).
+
+%% @doc Build a genuine immutable segment in an isolated test store.
+build(Store, Rows) ->
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    dev_search_index_build:build(
+        Store, Dir, length(Rows),
+        fun(Offset, N) -> lists:sublist(Rows, Offset + 1, N) end,
+        2
+    ).
+
+%% @doc Unicode normalization covers compatibility forms and multi-codepoint
+%% folds. Unsegmented text is an exact run.
+unicode_test() ->
+    Opts = test_opts(),
+    ID = write(#{ <<"title">> => <<"Ｓtraße 東京駅"/utf8>> }, Opts),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"STRASSE">> }, Opts)),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"東京駅"/utf8>> }, Opts)),
+    ?assertEqual([], search(#{ <<"q">> => <<"東京"/utf8>> }, Opts)).
+
+%% @doc Filters are exact, do not split phrases, and derive the signer
+%% from the selected commitment even when the body makes another claim.
+filters_test() ->
+    Opts = test_opts(),
+    Signed = hb_message:commit(
+        #{
+            <<"title">> => <<"music to relax">>,
+            <<"type">> => <<"stream">>,
+            <<"channel">> => <<"CaseSensitive">>,
+            <<"tags">> => [<<"New Wave">>, <<"other">>],
+            <<"signer">> => <<"impostor">>,
+            <<"timestamp">> => 10
+        },
+        Opts
+    ),
+    {ok, _} = hb_cache:write(Signed, Opts),
+    ID = hb_message:id(Signed, signed, Opts),
+    Signer = hb_util:deep_get(
+        [ID, <<"committer">>], maps:get(<<"commitments">>, Signed), Opts
+    ),
+    ?assert(is_binary(Signer)),
+    New = write(#{ <<"tag">> => <<"new wave">>, <<"timestamp">> => 20 }, Opts),
+    Tag = #{ <<"tag">> => <<"NEW WAVE">> },
+    ?assertEqual([New, ID], search(Tag, Opts)),
+    ?assertEqual([], search(#{ <<"tag">> => <<"wave">> }, Opts)),
+    ?assertEqual([], search(#{ <<"channel">> => <<"casesensitive">> }, Opts)),
+    ?assertEqual([], search(#{ <<"signer">> => <<"impostor">> }, Opts)),
+    ?assertEqual(
+        [ID],
+        search(
+            Tag#{
+                <<"q">> => <<"relax">>,
+                <<"type">> => <<"stream">>,
+                <<"channel">> => <<"CaseSensitive">>,
+                <<"signer">> => Signer
+            },
+            Opts
+        )
+    ).
+
+%% @doc Neither a partial publication nor an interrupted generation is
+%% a complete result. A configured incomplete segment fails the page.
+publication_test() ->
+    Opts = #{ <<"search-index-store">> := Store } = test_opts(),
+    Key = hb_util:encode(<<"worphan">>),
+    ID = hb_util:encode(crypto:strong_rand_bytes(32)),
+    Path = <<"s1/live/", Key/binary, "/999999999999999", ID/binary>>,
+    ok = hb_store:write(Store, #{ Path => <<>> }, Opts),
+    ?assertEqual([], search(#{ <<"q">> => <<"orphan">> }, Opts)),
+    ok = hb_store:write(Store, #{ <<"s1/state">> => <<"building">> }, Opts),
+    ?assertMatch(
+        {error, #{ <<"status">> := 503 }},
+        request(#{ <<"q">> => <<"word">> }, Opts#{ <<"search-index-segments">> => Store })
+    ).
+
+%% @doc Simulate a short write by truncating a spilled run before the
+%% next window. The store remains unreadable and cannot be built over.
+incomplete_build_test_() -> {timeout, 30, fun incomplete_build/0}.
+incomplete_build() ->
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Source =
+        fun(0, N) ->
+            [
+                {I - N, hb_util:bin(I), #{ <<"wpartial">> => 1 }}
+            ||
+                I <- lists:seq(0, N - 1)
+            ];
+           (16384, 1) ->
+            {ok, [Run]} = file:list_dir(Dir),
+            ok = file:write_file(filename:join(Dir, Run), <<>>),
+            [{0, <<"last">>, #{}}]
+        end,
+    try
+        ?assertError(
+            {'build-failed', _},
+            dev_search_index_build:build(Store, Dir, 16385, Source, 1)
+        ),
+        ?assertEqual({ok, <<"building">>}, hb_store:read(Store, <<"s1/state">>, #{})),
+        ?assertError({badmatch, {ok, <<"building">>}}, build(Store, [{0, <<"x">>, #{}}]))
+    after
+        ok = file:del_dir_r(Dir)
+    end.
+
+%% @doc Require the last locator read to fit, even when positions are known.
+budget_test() ->
+    Static = hb_test_utils:test_store(),
+    build(Static, [{-1, <<"first">>, #{ <<"wbudget">> => 2 }}]),
+    Opts = #{ <<"search-index-segments">> => [Static] },
+    Req = #{ <<"q">> => <<"budget">> },
+    ?assertEqual([<<"first">>], search(Req, Opts)),
+    ?assertMatch(
+        {error, #{ <<"status">> := 422, <<"body">> := <<"query-budget-exceeded">> }},
+        request(Req, Opts#{ <<"search-index-max-calls">> => 2 })
+    ).
+
+%% @doc Reject an expensive query before lookup. A binary containing a
+%% million tokens cannot crowd out a separate small title.
+input_bounds_test() ->
+    Opts = test_opts(),
+    lists:foreach(
+        fun(Req) ->
+            ?assertMatch({error, #{ <<"status">> := 400 }}, request(Req, Opts))
+        end,
+        [
+            #{ <<"q">> => binary:copy(<<"abc ">>, 500) },
+            #{ <<"q">> => binary:copy(<<"x">>, 2049) },
+            #{ <<"limit">> => <<"NaN">> },
+            #{ <<"limit">> => 0 },
+            #{ <<"limit">> => 101 },
+            #{ <<"sort">> => <<"price">> },
+            #{ <<"q">> => <<255>> },
+            #{ <<"q">> => <<"word">>, <<"cursor">> => <<"bad">> },
+            #{ <<"cursor">> => <<"bad">> },
+            #{ <<"tag">> => binary:copy(<<16#FDFA/utf8>>, 32) },
+            #{ <<"filter">> => <<"type=video">> },
+            #{ <<"offset">> => 0 },
+            #{ <<"tag">> => <<>> }
+        ]
+    ),
+    Huge = << <<(integer_to_binary(I))/binary, 32>> || I <- lists:seq(10, 1000009) >>,
+    Terms = dev_search_index_text:document(
+        #{
+            <<"body">> => Huge,
+            <<"title">> => <<"surviving title">>,
+            <<"broken">> => <<255>>
+        },
+        #{}
+    ),
+    ?assertNot(is_map_key(<<"w100">>, Terms)),
+    ?assert(is_map_key(<<"wsurviving">>, Terms)),
+    Short = iolist_to_binary([[integer_to_binary(N), 32] || N <- lists:seq(10, 3010)]),
+    Limited = dev_search_index_text:document(#{ <<"body">> => Short }, #{}),
+    ?assertEqual(1001, map_size(Limited)).
+
+%% @doc A linked query must not read even a locally available message
+%% before the device has a chance to enforce its work budget.
+scalar_query_test() ->
+    Opts = test_opts(),
+    {ok, ID} = hb_cache:write(<<"linked text">>, Opts),
+    Link = {link, <<"ao:", ID/binary>>, #{}},
+    ?assertMatch(
+        {error, #{ <<"status">> := 400 }},
+        dev_search_index_query:run(#{ <<"q">> => Link }, Opts)
+    ).
+
+%% @doc Each simultaneous signed writer contributes exactly one result.
+concurrent_test_() -> {timeout, 60, fun concurrent/0}.
+concurrent() ->
+    Opts = test_opts(hb_test_utils:test_store(hb_store_lmdb)),
+    Parent = self(),
+    Pids = [
+        spawn_monitor(
+            fun() ->
+                ID = write(#{ <<"title">> => <<"shared">>, <<"n">> => I }, Opts),
+                Parent ! {self(), ID}
+            end
+        )
+    ||
+        I <- lists:seq(1, 16)
+    ],
+    IDs = [
+        receive
+            {Pid, ID} -> erlang:demonitor(Ref, [flush]), ID;
+            {'DOWN', Ref, process, Pid, Reason} -> error(Reason)
+        end
+    ||
+        {Pid, Ref} <- Pids
+    ],
+    ?assertEqual(lists:sort(IDs), search(#{ <<"q">> => <<"shared">> }, Opts)).
+
+%% @doc An exact multi-segment page can straddle score and time ties.
+merged_test() ->
+    A = hb_test_utils:test_store(),
+    B = hb_test_utils:test_store(),
+    Terms = #{ <<"wacross">> => 0, <<"gfirst">> => 0 },
+    build(A, [{-4, <<"a">>, Terms}, {-2, <<"b">>, Terms}]),
+    build(B, [{-4, <<"z">>, Terms}, {-1, <<"c">>, Terms#{ <<"wacross">> := 2 }}]),
+    Opts = (test_opts())#{ <<"search-index-segments">> => [A, B] },
+    ID = write(#{ <<"title">> => <<"across">>, <<"timestamp">> => 3 }, Opts),
+    Q = #{ <<"q">> => <<"across">>, <<"limit">> => 2 },
+    {ok, #{ <<"ids">> := First, <<"cursor">> := Cursor }} = request(Q, Opts),
+    ?assertEqual([<<"c">>, <<"a">>], First),
+    ?assertMatch(
+        {error, #{ <<"status">> := 400 }},
+        request(Q#{ <<"cursor">> => Cursor }, Opts#{ <<"search-index-segments">> => [A] })
+    ),
+    ?assertEqual([<<"z">>, ID], search(Q#{ <<"cursor">> => Cursor }, Opts)),
+    ?assertEqual([<<"a">>, <<"z">>], search(Q#{ <<"sort">> => <<"newest">> }, Opts)),
+    ?assertEqual(
+        [<<"a">>, <<"z">>, <<"b">>, <<"c">>],
+        search(#{ <<"tag">> => <<"first">> }, Opts)
+    ).
+
+%% @doc Cross 64-bit lanes, two leaf boundaries and an empty middle
+%% window. A late high score must displace every early low score.
+blocks_test_() -> {timeout, 90, fun blocks/0}.
+blocks() ->
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    ID = fun(N) -> integer_to_binary(100000 + N) end,
+    Rows = [
+        begin
+            Base = #{ <<"wfull">> => N rem 4, <<"tvideo">> => 0 },
+            Terms = case N rem 777 =:= 0 andalso N div 16384 =/= 1 of
+                true -> Base#{ <<"wsparse">> => N div 16384 };
+                false -> Base
+            end,
+            {N - 34000, ID(N), Terms}
+        end
+    ||
+        N <- lists:seq(0, 33999)
+    ],
+    build(Store, Rows),
+    Opts = #{ <<"search-index-segments">> => [Store] },
+    Q = #{ <<"q">> => <<"full">>, <<"type">> => <<"video">> },
+    ?assertEqual([ID(N) || N <- lists:seq(3, 79, 4)], search(Q, Opts)),
+    ?assertEqual(
+        [ID(33411), ID(0), ID(777)],
+        search(
+            #{ <<"q">> => <<"sparse">>, <<"type">> => <<"video">>, <<"limit">> => 3 },
+            Opts
+        )
+    ).
+
+-endif.
