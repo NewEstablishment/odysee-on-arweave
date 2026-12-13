@@ -64,3 +64,11 @@ stream. The codec had just verified that channel against the signature
 there is no independently selected channel version. Honour explicit
 channel outpoints and IDs as before. The candidate test then found the
 Bitcoin result inside its 20-second deadline.
+
+Channel outputs can contain the claim bytes without a separate decoded
+`value`. On the direct channel page this left the handle visible and the
+avatar and description empty. Use the same protobuf decoder as immutable
+hydration, after verification. Limit exact resource reads to 43-character
+AO IDs. The more permissive route parser also accepts raw transaction and
+media hashes, which belong to the source device and must never select the
+outpoint proof branch by shape alone.

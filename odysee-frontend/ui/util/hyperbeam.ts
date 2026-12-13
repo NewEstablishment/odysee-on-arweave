@@ -391,6 +391,7 @@ async function storeClaimEntry(result: any): Promise<any | null> {
   const payload = storePayload(result);
   if (!payload) return null;
 
+  if (payload['channel-evidence']) return storeClaimFromHyperbeam(payload, payload['channel-evidence']);
   const decoded = decodeClaimMetadata(payload);
   const channelResult = decoded?.signedChannelId
     ? await fetchLegacyOutput('channel', decoded.signedChannelId).catch(() => null)
@@ -4023,7 +4024,8 @@ function storeClaimFromHyperbeam(payload: any, channelPayload?: any, fallbackNam
   const txid = value(payload, 'txid');
   const nout = value(payload, 'nout');
   const outpoint = claimOutpoint(txid, nout);
-  const claimValue = isObject(value(payload, 'value')) ? value(payload, 'value') : {};
+  // Channels carry their metadata in the verified protobuf claim.
+  const claimValue = isObject(payload.value) ? payload.value : decodeClaimMetadata(payload)?.value || {};
   const source = isObject(value(claimValue, 'source')) ? value(claimValue, 'source') : {};
   const sdHash = value(payload, 'sd-hash', 'sd_hash') || value(source, 'sd_hash', 'sd-hash');
   const mediaType = value(source, 'media_type', 'media-type');
@@ -5436,13 +5438,13 @@ async function fetchLegacyOutput(kind: string, key: string): Promise<any | null>
 
 async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
   if (isOutpointId(id)) return fetchLegacyOutput('stream-id', id);
-  if (!isStandaloneImmutableId(id)) return null;
-  return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id));
+  if (!isAoId(id)) return null;
+  return fetchStoreJsonOrNull(id);
 }
 
 function fetchImmutableBundleOrNull(id: string): Promise<any | null> {
-  if (!isStandaloneImmutableId(id)) return Promise.resolve(null);
-  return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id), false);
+  if (!isAoId(id)) return Promise.resolve(null);
+  return fetchStoreJsonOrNull(id, false);
 }
 
 function fetchCachedImmutableChannelJsonOrNull(id: string): Promise<any | null> {
