@@ -53,7 +53,9 @@ parse(Req, Opts) ->
 exact(K, V) ->
     valid(is_binary(V) andalso byte_size(V) > 0 andalso byte_size(V) =< 128),
     valid(unicode:characters_to_binary(V) =:= V),
-    dev_search_index_text:filter(K, V).
+    Key = dev_search_index_text:filter(K, V),
+    valid(byte_size(Key) =< 129),
+    Key.
 
 limit(N) when is_integer(N), N >= 1, N =< 100 -> N;
 limit(B) when is_binary(B), byte_size(B) =< 3 ->
@@ -140,8 +142,9 @@ response(Hits, Limit, Digest) ->
 cursor(<<>>, _) -> none;
 cursor(B, Digest) when is_binary(B), byte_size(B) =< 192 ->
     case hb_util:safe_decode(B) of
-        {ok, <<Digest:32/binary, Score:32, Time:48, ID/binary>>}
+        {ok, Data = <<Digest:32/binary, Score:32, Time:48, ID/binary>>}
                 when byte_size(ID) >= 1, byte_size(ID) =< 96 ->
+            valid(hb_util:encode(Data) =:= B),
             {-Score, -Time, ID};
         _ -> throw('invalid-query')
     end;

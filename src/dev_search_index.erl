@@ -391,6 +391,36 @@ publication_test() ->
         request(#{ <<"q">> => <<"word">> }, Opts#{ <<"search-index-segments">> => Store })
     ).
 
+%% @doc Simulate a short write by truncating a spilled run before the
+%% next window. The store remains unreadable and cannot be built over.
+incomplete_build_test_() -> {timeout, 30, fun incomplete_build/0}.
+incomplete_build() ->
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Source =
+        fun(0, N) ->
+            [
+                {I - N, hb_util:bin(I), #{ <<"wpartial">> => 1 }}
+            ||
+                I <- lists:seq(0, N - 1)
+            ];
+           (16384, 1) ->
+            {ok, [Run]} = file:list_dir(Dir),
+            ok = file:write_file(filename:join(Dir, Run), <<>>),
+            [{0, <<"last">>, #{}}]
+        end,
+    try
+        ?assertError(
+            {'build-failed', _},
+            dev_search_index_build:build(Store, Dir, 16385, Source, 1)
+        ),
+        ?assertEqual({ok, <<"building">>}, hb_store:read(Store, <<"s1/state">>, #{})),
+        ?assertError({badmatch, {ok, <<"building">>}}, build(Store, [{0, <<"x">>, #{}}]))
+    after
+        ok = file:del_dir_r(Dir)
+    end.
+
 %% @doc Require the last locator read to fit, even when positions are known.
 budget_test() ->
     Static = hb_test_utils:test_store(),
@@ -418,18 +448,24 @@ input_bounds_test() ->
             #{ <<"limit">> => 0 },
             #{ <<"limit">> => 101 },
             #{ <<"sort">> => <<"price">> },
+            #{ <<"q">> => <<255>> },
+            #{ <<"q">> => <<"word">>, <<"cursor">> => <<"bad">> },
+            #{ <<"tag">> => binary:copy(<<16#FDFA/utf8>>, 32) },
+            #{ <<"filter">> => <<"type=video">> },
+            #{ <<"offset">> => 0 },
             #{ <<"tag">> => <<>> }
         ]
     ),
+    Huge = << <<(integer_to_binary(I))/binary, 32>> || I <- lists:seq(10, 1000009) >>,
     Terms = dev_search_index_text:document(
         #{
-            <<"body">> => binary:copy(<<"oversized ">>, 1000000),
+            <<"body">> => Huge,
             <<"title">> => <<"surviving title">>,
             <<"broken">> => <<255>>
         },
         #{}
     ),
-    ?assertNot(is_map_key(<<"woversized">>, Terms)),
+    ?assertNot(is_map_key(<<"w100">>, Terms)),
     ?assert(is_map_key(<<"wsurviving">>, Terms)),
     Short = iolist_to_binary([[integer_to_binary(N), 32] || N <- lists:seq(10, 3010)]),
     Limited = dev_search_index_text:document(#{ <<"body">> => Short }, #{}),
@@ -472,6 +508,10 @@ merged_test() ->
     Q = #{ <<"q">> => <<"across">>, <<"limit">> => 2 },
     {ok, #{ <<"ids">> := First, <<"cursor">> := Cursor }} = request(Q, Opts),
     ?assertEqual([<<"c">>, <<"a">>], First),
+    ?assertMatch(
+        {error, #{ <<"status">> := 400 }},
+        request(Q#{ <<"cursor">> => Cursor }, Opts#{ <<"search-index-segments">> => [A] })
+    ),
     ?assertEqual([<<"z">>, ID], search(Q#{ <<"cursor">> => Cursor }, Opts)),
     ?assertEqual([<<"a">>, <<"z">>], search(Q#{ <<"sort">> => <<"newest">> }, Opts)),
     ?assertEqual(

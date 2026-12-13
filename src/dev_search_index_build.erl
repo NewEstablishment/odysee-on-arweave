@@ -19,12 +19,13 @@ build(Store, Scratch, Count, Source, Workers)
     ok = hb_store:write(Store, #{ ?STATE => <<"building">> }, #{}),
     ok = hb_store:flush(Store, #{}),
     N = (Count + ?WINDOW - 1) div ?WINDOW,
-    Buckets = lists:seq(0, ?BUCKETS - 1),
     Write = fun(I) -> invert(I, Count, Source) end,
     Spill = fun(Result, Acc) -> spill(Store, Scratch, Result, Acc) end,
-    {_, Postings} = parallel(lists:seq(0, N - 1), Workers, Write, Spill, {none, 0}),
-    Merge = fun(B) -> merge(Store, bucket(Scratch, B)) end,
-    Terms = parallel(Buckets, min(4, Workers), Merge, fun erlang:'+'/2, 0),
+    {_, Postings, Sizes} =
+        parallel(lists:seq(0, N - 1), Workers, Write, Spill, {none, 0, #{}}),
+    Merge = fun({B, Size}) -> merge(Store, bucket(Scratch, B), Size) end,
+    Terms = parallel(lists:sort(maps:to_list(Sizes)), min(4, Workers),
+        Merge, fun erlang:'+'/2, 0),
     ok = file:del_dir(Scratch),
     ok = hb_store:flush(Store, #{}),
     ID = crypto:strong_rand_bytes(16),
@@ -114,36 +115,37 @@ partition(I, K, Positions, Acc) ->
 
 bucket(Scratch, I) -> filename:join(Scratch, integer_to_list(I)).
 
-spill(Store, Scratch, {First, Last, N, IDs, Groups}, {Prev, Count}) ->
+spill(Store, Scratch, {First, Last, N, IDs, Groups}, {Prev, Count, Sizes}) ->
     true = Prev =:= none orelse Prev < First,
     ok = hb_store:write(Store, IDs, #{}),
-    maps:foreach(
-        fun(B, Data) ->
-            ok = file:write_file(bucket(Scratch, B), Data, [append, raw, binary])
+    Next = maps:fold(
+        fun(B, Data, Acc) ->
+            Size = maps:get(B, Acc, 0) + byte_size(Data),
+            Size =< 256 * 1024 * 1024 orelse error('partition-too-large'),
+            ok = file:write_file(bucket(Scratch, B), Data, [append, raw, binary]),
+            Acc#{ B => Size }
         end,
-        Groups
+        Sizes, Groups
     ),
-    {Last, Count + N}.
+    {Last, Count + N, Next}.
 
-%% @doc Bound merge memory by the partition size and flush batches of
-%% keys to the destination. A missing run is valid for a tiny corpus.
-merge(Store, Path) ->
-    case file:read_file(Path) of
-        {error, enoent} -> 0;
-        {ok, Data} ->
-            Index = runs(Data, #{}),
-            Remaining = maps:fold(
-                fun(K, Windows, Batch) ->
-                    Entries = dev_search_index_block:entries(K, lists:reverse(Windows)),
-                    write(Store, Entries, Batch)
-                end,
-                #{},
-                Index
-            ),
-            flush(Store, Remaining),
-            ok = file:delete(Path),
-            map_size(Index)
-    end.
+%% @doc Require every run written during inversion. Group nearby keys in
+%% each batch and flush promptly to limit LMDB copy-on-write growth.
+merge(Store, Path, Size) ->
+    {ok, Data} = file:read_file(Path),
+    Size = byte_size(Data),
+    Index = runs(Data, #{}),
+    Remaining = maps:fold(
+        fun(K, Windows, Batch) ->
+            Entries = dev_search_index_block:entries(K, lists:reverse(Windows)),
+            write(Store, Entries, Batch)
+        end,
+        #{},
+        maps:iterator(Index, ordered)
+    ),
+    flush(Store, Remaining),
+    ok = file:delete(Path),
+    map_size(Index).
 
 runs(<<>>, Acc) -> Acc;
 runs(<<Len:16, K:Len/binary, Run/binary>>, Acc) ->
@@ -152,10 +154,11 @@ runs(<<Len:16, K:Len/binary, Run/binary>>, Acc) ->
     runs(Rest, Acc#{ K => [Block | maps:get(K, Acc, [])] }).
 
 write(_, [], Batch) -> Batch;
-write(Store, [{Key, Value} | Rest], Batch) when map_size(Batch) < 2048 ->
+write(Store, [{Key, Value} | Rest], Batch) when map_size(Batch) < 8192 ->
     write(Store, Rest, Batch#{ Key => Value });
 write(Store, Rest, Batch) ->
     flush(Store, Batch),
+    ok = hb_store:flush(Store, #{}),
     write(Store, Rest, #{}).
 
 flush(_, Batch) when map_size(Batch) =:= 0 -> ok;

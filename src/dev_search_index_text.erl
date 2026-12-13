@@ -104,7 +104,11 @@ add(Field, Text, Doc = #doc{ text = Values, filters = Filters }) ->
         none -> Next;
         Name when byte_size(Text) > 0, byte_size(Text) =< 128,
                 map_size(Filters) < 128 ->
-            Next#doc{ filters = Filters#{ filter(Name, Text) => 0 } };
+            case filter(Name, Text) of
+                Key when byte_size(Key) =< 129 ->
+                    Next#doc{ filters = Filters#{ Key => 0 } };
+                _ -> Next
+            end;
         _ -> Next
     end.
 
@@ -143,12 +147,13 @@ split(Text) ->
             case re:run(Normal, Pattern, [unicode, global, {capture, first, binary}]) of
                 nomatch -> [];
                 {match, Runs} ->
+                    Sep = binary:compile_pattern([<<"-">>, <<"_">>]),
                     [
                         Word
                     ||
                         [Run] <- Runs,
                         not identifier(Run),
-                        Word <- binary:split(Run, [<<"-">>, <<"_">>], [global]),
+                        Word <- binary:split(Run, Sep, [global]),
                         byte_size(Word) >= 2,
                         byte_size(Word) =< 64
                     ]
