@@ -57,11 +57,21 @@ its atom type in a stock JSON configuration.
 Use one writer store and up to 16 disjoint frozen segments. The device
 queries them explicitly. Passing them as a single fallback list would
 lose hits in later stores. A missing or remote write store disables the hook.
-Only the kernel-marked cache hook can call `index`. Each signed locator
+A segment marked remote is still read by queries. The hook's local
+scope applies to indexing only. Use local segments for a node that
+must never fetch during a query.
+
+Only the kernel-marked cache hook can call `index`. One message with
+two signatures has two locators in the default index. Each signed locator
 gets its own posting keys and then one document vector. Repeat writes
 to an immutable ID are idempotent. The committer on its selected
 commitment supplies the signer filter. Search is discovery only.
 Hydrate and verify each immutable object in returned order.
+
+Leave `http-extra-opts` → `cache-control` at the stock default `[]`.
+Forcing `["always"]` serves stale results after writes. It overrides the
+client header and can satisfy a request before this device runs. The stock
+default returned the new result on the same request after a write.
 
 ### Operator policy
 
@@ -95,9 +105,13 @@ Use `map` with a field list to name each output's source. A list of
 source names picks the first present field. Only mapped values, constants
 in `values` and the immutable ID under `root-filter` reach the analyzer.
 The latter two override any conflicting source. Numeric columns compare
-decimal tags and integer values equally across versions. `required` names nonempty
+decimal tags and integer values equally across versions. Declare additional
+numeric source fields in `numbers` for the same comparison. The candidate
+uses it for `revision-timestamp` and `nsfw`. Identifiers retain their bytes.
+`required` names nonempty
 binary inputs. `lists` names sources that can arrive as arrays, numbered
-fields or JSON arrays in signed tags. Only local immutable links are read.
+fields or JSON arrays in signed tags. Numbered fields use positive
+decimal keys in numeric order and may have gaps. Only local immutable links are read.
 
 An optional `reference` names a source `field` containing an immutable
 ID. Its exact commitment must verify locally under the same signer and
@@ -296,6 +310,10 @@ Refresh the frozen corpus to recalibrate.
 
 ## Building, recovery and rotation
 
+All frozen and live keys belong under `~search-index@1.0/`. Rebuild
+images and replay live records on upgrade from bare keys. The reader
+does not search both layouts.
+
 Call `dev_search_index_build:build(Store, Scratch, N, Source, Workers)`
 on a started, empty store with a fresh scratch path. One owner controls
 the build. The callback takes a zero-based offset and count and returns
@@ -343,7 +361,8 @@ metadata record and publishes the version entry last. No read-modify-write
 head or periodic reconciler exists. A crash before the last write leaves
 the prior version eligible. Replay the same signed writes from the local
 source in ancestry order after interrupted or out-of-order delivery.
-A revision arriving before its predecessor is ignored until replay.
+An edit arriving before its root or previous version is ignored until
+replay. Receiving the missing parent later does not apply that edit.
 Replaying a signed item is idempotent. Do not publish an active tail as
 a frozen image.
 
