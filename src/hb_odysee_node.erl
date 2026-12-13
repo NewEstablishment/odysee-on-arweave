@@ -280,7 +280,11 @@ skeleton_tampered_source_is_not_served_test() ->
     Path = <<"odysee/blob/", Hash/binary>>,
     {Node, _Store} =
         skeleton_node(#{ <<"lbry/blob/", Hash/binary>> => <<"tampered payload">> }),
-    ?assertMatch({error, _}, skeleton_read(Node, Path)).
+    % The upstream supplied bad bytes. hb_http classifies 5xx as failure.
+    ?assertMatch(
+        {failure, #{ <<"status">> := 502, <<"body">> := <<"hash_mismatch">> }},
+        skeleton_read(Node, Path)
+    ).
 
 skeleton_descriptor() ->
     Key = <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>,
