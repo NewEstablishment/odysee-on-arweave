@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { ArweaveVerifier } from 'arweave-wallet-connector';
 import { createData, ArweaveSigner } from 'warp-arbundles';
 import { chromium } from '@playwright/test';
+import { collectUploads, uploadSearchDocuments } from '../../../scripts/native-upload-search.mjs';
 import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
 import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 
@@ -92,6 +93,12 @@ async function webStandIn(context) {
   const address = walletAddress(key);
   const signer = new ArweaveSigner(key);
   const verifier = new ArweaveVerifier();
+  // Exercise the iframe transport. Do not also spawn the optional popup
+  // for the same test wallet in single-process Chromium.
+  await context.addInitScript((walletUrl) => {
+    const open = window.open;
+    window.open = (url, ...args) => (String(url).startsWith(walletUrl) ? null : open.call(window, url, ...args));
+  }, walletUrl);
   await context.exposeBinding('signTestItem', async ({ frame }, tx) => {
     assert.ok(frame.url().startsWith(walletUrl));
     assert.ok(verifier.signDataItem(tx));
@@ -103,16 +110,21 @@ async function webStandIn(context) {
     r.fulfill({
       contentType: 'text/html',
       body: `<script>
-    if(!window.opener){
+    if(window !== parent){
       const send=obj=>parent.postMessage(obj,'${node}');
       window.onmessage=async e=>{
         if(e.origin!=='${node}')return;
         const {method,params,id}=e.data;
-        if(method==='connect')send({method,params:'${address}'});
+        if(method==='connect'){
+          clearInterval(handshake);
+          send({method,params:'${address}'});
+        }
         if(method==='signDataItem')send({id,result:new Uint8Array(await window.signTestItem(params[0])),jsonrpc:'2.0'});
       };
-      send({method:'usePopup',params:false});
-      send({method:'ready'});
+      const handshake=setInterval(()=>{
+        send({method:'usePopup',params:false});
+        send({method:'ready'});
+      },100);
     }
     </script>`,
     })
@@ -284,11 +296,16 @@ async function run(mode) {
             () => true
           );
         const denied = await attempt();
+        window.arweaveWallet.signDataItem = async (item) => {
+          item.data[0] ^= 1;
+          return sign(item);
+        };
+        const altered = await attempt();
         window.arweaveWallet.signDataItem = sign;
         window.arweaveWallet.getActiveAddress = async () => 'x'.repeat(43);
-        return [denied, await attempt()];
+        return [denied, altered, await attempt()];
       }, result.upload);
-      assert.deepEqual(rejected, [true, true]);
+      assert.deepEqual(rejected, [true, true, true]);
       assert.equal(sent.size, count);
     }
 
@@ -298,21 +315,39 @@ async function run(mode) {
     await page.goto(node + '/#/$/signin');
     if (external) await picker.selectOption(mode);
     if (web) await page.locator('input[name=wallet_url]').fill(walletUrl);
-    await Promise.all([
-      page.waitForEvent('domcontentloaded'),
-      page.getByRole('button', { name: 'Log In', exact: true }).last().click(),
-    ]);
+    const restored = page
+      .waitForEvent('domcontentloaded')
+      .then(() =>
+        page.waitForResponse(
+          (response) => new URL(response.url()).pathname === '/' + account.id + '/verify' && response.ok()
+        )
+      );
+    await Promise.all([restored, page.getByRole('button', { name: 'Log In', exact: true }).last().click()]);
     await page.waitForFunction(() => Boolean(window.Buffer));
     await page.waitForURL((url) => !url.hash.includes('/signin'), { waitUntil: 'domcontentloaded' });
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('hyperbeam-account'))?.id), account.id);
-    await page.waitForLoadState('networkidle');
     await page.goto('about:blank');
     await page.unrouteAll({ behavior: 'wait' });
     await page.context().unrouteAll({ behavior: 'wait' });
-    console.log(JSON.stringify({ mode, owner, ...result, media, mediaOwner, follow }));
+    const row = { mode, owner, ...result, media, mediaOwner, follow };
+    console.log(JSON.stringify(row));
+    return row;
   } finally {
     await browser.close();
   }
 }
 
-for (const mode of ['web', 'gateway', 'wander', 'permaweb']) await run(mode);
+const records = [];
+for (const mode of ['gateway', 'wander', 'permaweb', 'web']) records.push(await run(mode));
+
+const documents = uploadSearchDocuments(await collectUploads(node));
+for (const row of records) {
+  const doc = documents.find((entry) => entry.id === row.upload);
+  assert.ok(doc);
+  assert.equal(doc.data_id, row.media);
+  assert.equal(doc.channel_claim_id, row.channel);
+  assert.equal(doc.title, 'Wallet video');
+  assert.equal(doc.description, 'Signed upload'.repeat(220));
+  assert.deepEqual(doc.tags, ['one', 'two']);
+  assert.deepEqual(doc.language, ['en']);
+}

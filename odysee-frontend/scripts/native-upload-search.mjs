@@ -82,7 +82,7 @@ export async function readVerifiedUpload(node, id, request = fetch) {
     }
   };
   const [payload, check, committer] = await Promise.all([
-    get(`${id}/serialize~json@1.0`),
+    get(id),
     get(`${id}/verify?commitment-ids=${id}`),
     get(`${id}/commitments/${id}/committer`),
   ]);
@@ -91,15 +91,6 @@ export async function readVerifiedUpload(node, id, request = fetch) {
   if (!payload || typeof payload !== 'object') return null;
   if (body(check) !== true && body(check) !== 'true') return null;
   if (typeof owner !== 'string' || !owner) return null;
-  // JSON serialization retains immutable links for list/multiline fields.
-  // Load only product fields; verification remains on the exact parent ID.
-  for (const field of ['title', 'description', 'thumbnail-url', 'license', 'license-url', 'tags', 'languages']) {
-    const link = payload[`${field}+link`];
-    if (link) {
-      if (!/^[\w-]{43}$/.test(link)) throw new Error('Invalid linked upload field');
-      payload[field] = body(await get(`${link}/serialize~json@1.0`));
-    }
-  }
   return { messageId: id, payload, owner };
 }
 
