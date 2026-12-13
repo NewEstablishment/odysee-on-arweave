@@ -3978,6 +3978,11 @@ function claimOutpoint(txid: any, nout: any): string | null {
   return `${txid}:${nout}`;
 }
 
+// A generic outpoint read includes the channel name but can omit the public key.
+function isChannelEvidence(payload: any, name: any): boolean {
+  return Boolean(value(payload, 'public-key', 'public_key')) || String(name || '').startsWith('@');
+}
+
 // Maps a store claim/channel evidence message (hyphenated wire keys:
 // claim-id, claim-name, txid, nout, sd-hash, value, public-key...) onto the
 // SDK claim shape the UI expects.
@@ -3995,7 +4000,7 @@ function storeClaimFromHyperbeam(payload: any, channelPayload?: any, fallbackNam
   const source = isObject(value(claimValue, 'source')) ? value(claimValue, 'source') : {};
   const sdHash = value(payload, 'sd-hash', 'sd_hash') || value(source, 'sd_hash', 'sd-hash');
   const mediaType = value(source, 'media_type', 'media-type');
-  const isChannel = Boolean(value(payload, 'public-key', 'public_key')) || String(name || '').startsWith('@');
+  const isChannel = isChannelEvidence(payload, name);
   const signingChannel = !isChannel && channelPayload ? storeClaimFromHyperbeam(channelPayload) : undefined;
   const mediaUrl = !isChannel ? hyperbeamMediaUrl(outpoint) : '';
   const url = name ? claimUrl(String(name), String(claimId)) : undefined;
@@ -4494,9 +4499,11 @@ function immutableClaimFromHyperbeam(
     lbryEvidenceCommitmentId(channelPayload, 'channel') ||
     (isStandaloneImmutableId(immutableSigningChannelId) ? immutableSigningChannelId : null) ||
     value(channelClaim0, 'immutable_id', 'immutable-id', 'outpoint');
-  const channelImmutableUri = immutableUri(channelImmutableId);
   const channelName = channelClaim0 && channelClaimName(value(channelClaim0, 'name', 'claim-name', 'claim_name'));
-  const channelNativeUri = nativeChannelUri(channelName, channelImmutableId);
+  // A stream's signing channel also updates the channel page in Redux.
+  const channelUrl = isClaimId(channelClaim0?.claim_id)
+    ? channelClaim0.permanent_url
+    : nativeChannelUri(channelName, channelImmutableId) || immutableUri(channelImmutableId);
   const channelClaim =
     channelClaim0 && channelImmutableId
       ? {
@@ -4507,9 +4514,9 @@ function immutableClaimFromHyperbeam(
           normalized_name: channelName?.toLowerCase(),
           type: 'claim',
           value_type: 'channel',
-          canonical_url: channelNativeUri || channelImmutableUri || channelClaim0.canonical_url,
-          permanent_url: channelNativeUri || channelImmutableUri || channelClaim0.permanent_url,
-          short_url: channelNativeUri || channelImmutableUri || channelClaim0.short_url,
+          canonical_url: channelUrl || channelClaim0.canonical_url,
+          permanent_url: channelUrl || channelClaim0.permanent_url,
+          short_url: channelUrl || channelClaim0.short_url,
           confirmations: toNumber(channelClaim0.confirmations, 1),
           meta: normalizeHyperbeamClaimMeta(channelClaim0.meta),
           value: compactParams({
@@ -4549,7 +4556,6 @@ function immutableClaimFromHyperbeam(
   );
   const device = value(payload, 'device');
   const isNativeChannelProfile = value(payload, 'type') === 'channel';
-  const isChannelEvidence = Boolean(value(payload, 'public-key', 'public_key'));
   const outpoint =
     typeof txid === 'string' && (typeof nout === 'number' || typeof nout === 'string') ? `${txid}:${nout}` : null;
   const storeId = immutableId || outpoint || value(payload, 'id') || sourceClaimId;
@@ -4563,9 +4569,11 @@ function immutableClaimFromHyperbeam(
     value(payload, 'claim-name', 'claim_name', 'name') ||
     value(claim, 'name') ||
     slugFromText(decodedTitle);
-  const name = isNativeChannelProfile
-    ? channelClaimName(rawName || `store-${String(storeId).slice(0, 8)}`)
-    : safeClaimName(rawName || `store-${String(storeId).slice(0, 8)}`);
+  const isLegacyChannel = isClaimId(sourceClaimId) && isChannelEvidence(payload, rawName);
+  const name =
+    isNativeChannelProfile || isLegacyChannel
+      ? channelClaimName(rawName || `store-${String(storeId).slice(0, 8)}`)
+      : safeClaimName(rawName || `store-${String(storeId).slice(0, 8)}`);
   const title = value(existingValue, 'title') || value(payload, 'title') || decodedTitle || rawName || name;
   const description =
     value(existingValue, 'description') || value(payload, 'description') || value(decodedValue, 'description') || '';
@@ -4606,7 +4614,7 @@ function immutableClaimFromHyperbeam(
   // A legacy claim cannot override its outpoint with a supplied URL.
   const legacy = isOutpointId(outpoint) || isClaimId(sourceClaimId);
   const mediaUrl = legacy ? hyperbeamMediaUrl(outpoint) : explicitMediaUrl || directMediaUrl;
-  const immutableCanonicalUrl = immutableUri(storeId);
+  const immutableCanonicalUrl = isLegacyChannel ? claimUrl(name, sourceClaimId) : immutableUri(storeId);
   const nativeChannelCanonicalUrl = isNativeChannelProfile ? nativeChannelUri(name, storeId) : undefined;
   const canonicalUrl =
     nativeChannelCanonicalUrl ||
@@ -4623,7 +4631,7 @@ function immutableClaimFromHyperbeam(
   const valueType =
     value(claim, 'value_type', 'value-type') ||
     value(payload, 'value_type', 'value-type') ||
-    (isNativeChannelProfile || isChannelEvidence || device === 'lbry-channel@1.0' || device === 'odysee-channel@1.0'
+    (isNativeChannelProfile || isLegacyChannel || device === 'lbry-channel@1.0' || device === 'odysee-channel@1.0'
       ? 'channel'
       : 'stream');
   const sourceName =
