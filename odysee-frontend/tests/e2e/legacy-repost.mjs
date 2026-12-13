@@ -1,0 +1,45 @@
+// node tests/e2e/legacy-repost.mjs <local manifest URL>
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { expect } from '@playwright/test';
+
+const home = new URL(process.argv[2]);
+assert.equal(home.hostname, '127.0.0.1');
+home.hash = '/Dubstar---Stars-(AI-scaled-HD-Rip):d899f19412fe63880cbf073d70d5e777351b6342';
+const target = '78800e9e84b359438cf5117f5d6998ea2f18d333';
+const outpoint = '70c038427139a1b9a9b7cf2f8c39f4a059c52ad1a2aff977fa2014c1fbd7fe4d:0';
+
+for (const missing of [false, true]) {
+  const browser = await chromium.launch({
+    args: process.platform === 'darwin' ? ['--single-process', '--no-zygote', '--disable-gpu'] : [],
+  });
+  try {
+    const page = await browser.newPage();
+    let requested = false;
+    await page.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== home.origin) return route.abort();
+      if (url.searchParams.get('read') === 'odysee/claim-id/' + target) {
+        requested = true;
+        if (missing) return route.fulfill({ status: 404 });
+      }
+      return route.continue();
+    });
+    await page.goto(home.href, { waitUntil: 'domcontentloaded' });
+    const expected = missing ? 'No Content Found' : 'Dubstar - Stars (AI scaled HD Rip)';
+    await page.getByText(expected, { exact: true }).or(page.getByText('Aw shucks!')).first().waitFor();
+    await expect(page.locator('body')).not.toContainText('Aw shucks!');
+    await expect(page.locator('main')).toContainText(expected);
+    assert(requested, 'Missing target lookup');
+    if (!missing) {
+      await expect(page.locator('main')).toContainText('@VTM');
+      const player = page.locator('video:visible').first();
+      await expect(player).toHaveAttribute('src', new RegExp(outpoint));
+      await player.evaluate((video) => video.play());
+      await expect.poll(() => player.evaluate((video) => video.currentTime), { timeout: 45000 }).toBeGreaterThan(1);
+    }
+    console.log('PASS', expected);
+  } finally {
+    await browser.close();
+  }
+}

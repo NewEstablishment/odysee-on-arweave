@@ -142,6 +142,18 @@ function outputClaim(transaction: Uint8Array, nout: number) {
   return claimEnvelope(claim).message;
 }
 
+export function repostTargetId(record: Record<string, any>): string | undefined {
+  if (typeof record.claim !== 'string') return;
+  const transaction = base64UrlToBytes(record['raw-transaction']);
+  if (!transaction) return;
+  // Claim.repost (4) -> ClaimReference.claim_hash (1), in wire byte order.
+  const repost = protoLengthField(outputClaim(transaction, record.nout), 4);
+  if (!repost) return;
+  const hash = protoLengthField(repost, 1);
+  if (hash?.length !== 20) throw new Error('Invalid repost target');
+  return bytesToHex(hash.reverse());
+}
+
 export async function transactionId(raw: Uint8Array<ArrayBuffer>): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', await crypto.subtle.digest('SHA-256', raw));
   return bytesToHex(new Uint8Array(hash).reverse());
