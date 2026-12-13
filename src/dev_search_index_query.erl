@@ -52,7 +52,7 @@ search(Plan, Cursor, Opts) ->
     response(lists:sublist(Hits, maps:get(limit, P)), P, Digest).
 
 open(Ctx, Keys) ->
-    case required(Ctx, <<"s1/state">>) of
+    case required(Ctx, dev_search_index_block:path(<<"s1/state">>)) of
         <<Format, Count:32, ID:16/binary>> when Format =:= 1; Format =:= 3 ->
             Configured = maps:is_key(<<"search-index-fields">>, element(3, Ctx)),
             (Format =:= 3) =:= Configured orelse throw('unavailable'),

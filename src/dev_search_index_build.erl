@@ -8,7 +8,7 @@
 
 -define(WINDOW, 16384).
 -define(BUCKETS, 256).
--define(STATE, <<"s1/state">>).
+-define(STATE, dev_search_index_block:path(<<"s1/state">>)).
 
 %% @doc A single producer owns the store. Refuse a retry in a dirty store.
 %% Readers accept only a complete generation after all data is flushed.
@@ -114,8 +114,8 @@ insert([{K, Score} | Rest], Ord, Acc)
     end.
 
 %% @doc Keep the numeric columns aligned with the 64-locator groups.
-details(N) -> <<"s2/n/", (integer_to_binary(N div 64))/binary>>.
-word(W) -> <<"s2/words/", (binary:encode_hex(W))/binary>>.
+details(N) -> dev_search_index_block:path(<<"s2/n/", (integer_to_binary(N div 64))/binary>>).
+word(W) -> dev_search_index_block:path(<<"s2/words/", (binary:encode_hex(W))/binary>>).
 
 extra([], _, Acc) -> Acc;
 extra(Rows, Ord, Acc) ->

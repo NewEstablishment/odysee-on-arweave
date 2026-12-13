@@ -141,7 +141,7 @@ writes(Name, Round, Mode, Signed) ->
         end
     ),
     % Count the common witness in the tail alone, outside the timed interval.
-    Key = <<"s1/live/", (hb_util:encode(<<"wscaleproof">>))/binary>>,
+    Key = <<"~search-index@1.0/s1/live/", (hb_util:encode(<<"wscaleproof">>))/binary>>,
     case Mode of
         on ->
             {ok, IDs} = hb_store:list(Tail, Key, Opts),

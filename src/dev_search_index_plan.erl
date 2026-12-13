@@ -126,7 +126,7 @@ expand(P, _) -> P.
 
 dictionary(Ctx, Prefix) ->
     Start = binary:encode_hex(Prefix),
-    Keys = dev_search_index_query:list(Ctx, <<"s2/words">>, Start, 129),
+    Keys = dev_search_index_query:list(Ctx, dev_search_index_block:path(<<"s2/words">>), Start, 129),
     [<<$w, (binary:decode_hex(K))/binary>> || K <- Keys, string:prefix(K, Start) =/= nomatch].
 
 simple(#{groups := G, exclude := X, sort := S} = P) ->

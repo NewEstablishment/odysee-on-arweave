@@ -222,7 +222,7 @@ reindex_test() ->
     ?assertEqual([ID], search(#{ <<"q">> => <<"twice">> }, Opts)),
     ?assertEqual(
         {ok, [<<"999999999999999", ID/binary>>]},
-        hb_store:list(Store, <<"s1/live/", (hb_util:encode(<<"wtwice">>))/binary>>, Opts)
+        hb_store:list(Store, <<"~search-index@1.0/s1/live/", (hb_util:encode(<<"wtwice">>))/binary>>, Opts)
     ).
 
 %% @doc An unsigned message is not indexed, and neither is any message on a
@@ -314,7 +314,7 @@ http_test() ->
     ?assertEqual([ID, Frozen], Query(<<"official">>)),
     ?assertEqual(
         {error, not_found},
-        hb_store:list(Store, <<"s1/live/", (hb_util:encode(<<"wplanted">>))/binary>>, Opts)
+        hb_store:list(Store, <<"~search-index@1.0/s1/live/", (hb_util:encode(<<"wplanted">>))/binary>>, Opts)
     ).
 
 %% @doc Build a genuine immutable segment in an isolated test store.
@@ -382,10 +382,10 @@ publication_test() ->
     Opts = #{ <<"search-index-store">> := Store } = test_opts(),
     Key = hb_util:encode(<<"worphan">>),
     ID = hb_util:encode(crypto:strong_rand_bytes(32)),
-    Path = <<"s1/live/", Key/binary, "/999999999999999", ID/binary>>,
+    Path = <<"~search-index@1.0/s1/live/", Key/binary, "/999999999999999", ID/binary>>,
     ok = hb_store:write(Store, #{ Path => <<>> }, Opts),
     ?assertEqual([], search(#{ <<"q">> => <<"orphan">> }, Opts)),
-    ok = hb_store:write(Store, #{ <<"s1/state">> => <<"building">> }, Opts),
+    ok = hb_store:write(Store, #{ <<"~search-index@1.0/s1/state">> => <<"building">> }, Opts),
     ?assertMatch(
         {error, #{ <<"status">> := 503 }},
         request(#{ <<"q">> => <<"word">> }, Opts#{ <<"search-index-segments">> => Store })
@@ -415,7 +415,7 @@ incomplete_build() ->
             {'build-failed', _},
             dev_search_index_build:build(Store, Dir, 16385, Source, 1)
         ),
-        ?assertEqual({ok, <<"building">>}, hb_store:read(Store, <<"s1/state">>, #{})),
+        ?assertEqual({ok, <<"building">>}, hb_store:read(Store, <<"~search-index@1.0/s1/state">>, #{})),
         ?assertError({badmatch, {ok, <<"building">>}}, build(Store, [{0, <<"x">>, #{}}]))
     after
         ok = file:del_dir_r(Dir)
@@ -664,7 +664,7 @@ columns_test() ->
     Phrase = #{<<"q">> => <<"green tea">>, <<"mode">> => <<"phrase">>},
     ?assertEqual([A], search(Phrase, Opts)),
     ?assertEqual([], search(Phrase#{<<"q">> => <<"tea green">>}, Opts)),
-    ok = hb_store:write(Store, #{<<"s1/state">> => <<2, 17:32, 0:128>>}, Opts),
+    ok = hb_store:write(Store, #{<<"~search-index@1.0/s1/state">> => <<2, 17:32, 0:128>>}, Opts),
     ?assertMatch({error, #{<<"status">> := 503}}, request(Phrase, Opts)).
 
 %% @doc The compact spelling of an exact value cannot merge two
@@ -1150,7 +1150,7 @@ publication_order_test() ->
     Q = #{<<"q">> => <<"botanical">>, <<"limit">> => 1},
     ?assertEqual([Root], search(Q, Opts)),
     Extra = maps:from_list([
-        {<<"s2/v/", Root/binary, "/", (integer_to_binary(N))/binary>>, <<>>}
+        {<<"~search-index@1.0/s2/v/", Root/binary, "/", (integer_to_binary(N))/binary>>, <<>>}
     ||
         N <- lists:seq(1, 128)
     ]),
@@ -1335,4 +1335,15 @@ candidate_numbers_test() ->
 device_info_test() ->
     Base = #{<<"device">> => <<"search-index@1.0">>},
     ?assertEqual(#{exports => [<<"index">>, <<"query">>]}, hb_device:device_info(Base, #{})).
+%% @doc A bare state key belongs to another application. It can neither
+%% block publication nor supply the generation for a query.
+namespace_test() ->
+    S = hb_test_utils:test_store(hb_store_lmdb),
+    ok = hb_store:write(S, #{<<"s1/state">> => <<"busy">>}, #{}),
+    build(S, [{-1, <<"a">>, #{<<"wleaf">> => 1}}]),
+    ?assertEqual({ok, <<"busy">>}, hb_store:read(S, <<"s1/state">>, #{})),
+    ?assertMatch({ok, <<1, _/binary>>}, hb_store:read(S, <<"~search-index@1.0/s1/state">>, #{})),
+    ?assertEqual([<<"a">>], search(#{<<"q">> => <<"leaf">>}, #{<<"search-index-segments">> => [S]})),
+    ?assertEqual({ok, [<<"state">>]}, hb_store:list(S, <<"s1">>, #{})).
+
 -endif.

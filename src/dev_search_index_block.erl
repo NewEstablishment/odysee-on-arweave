@@ -3,7 +3,12 @@
 %%% describes the first window and maximum impact of each leaf in two
 %%% bytes. Document ordinals increase from the newest to the oldest.
 -module(dev_search_index_block).
--export([term/2, leaf/2, rows/1, window/2, entries/2, root/1, row/2]).
+-export([path/1, term/2, leaf/2, rows/1, window/2, entries/2, root/1, row/2]).
+
+-define(ROOT, "~search-index@1.0/").
+
+%% @doc Share a store with other devices without claiming their keys.
+path(Key) -> <<?ROOT, Key/binary>>.
 
 %% @doc A missing exact key must never be the parent of another key.
 term({_, _, Opts}, Key) -> term(is_map_key(<<"search-index-fields">>, Opts), Key);
@@ -14,13 +19,14 @@ term(true, <<$f, N, Name:N/binary, V/binary>> = Key)
     try binary:decode_hex(V) of
         Bytes ->
             case binary:encode_hex(Bytes, lowercase) of
-                V -> <<"s3/h/", (hb_util:encode(<<N, Name/binary, Bytes/binary>>))/binary>>;
+                V -> path(<<"s3/h/", (hb_util:encode(<<N, Name/binary, Bytes/binary>>))/binary>>);
                 _ -> term(false, Key)
             end
     catch error:badarg -> term(false, Key) end;
-term(_, Key) -> <<"s1/t/", (hb_util:encode(Key))/binary>>.
-leaf(Key, First) -> <<"s1/p/", (integer_to_binary(First))/binary, "/", Key/binary>>.
-rows(N) -> <<"s1/d/", (integer_to_binary(N div 64))/binary>>.
+term(_, Key) -> path(<<"s1/t/", (hb_util:encode(Key))/binary>>).
+leaf(<<?ROOT, Key/binary>>, First) ->
+    path(<<"s1/p/", (integer_to_binary(First))/binary, "/", Key/binary>>).
+rows(N) -> path(<<"s1/d/", (integer_to_binary(N div 64))/binary>>).
 
 %% @doc Store 64 variable-length locators together. A timestamp has six
 %% bytes and the length of the locator one. A group fits in 6,592 bytes.

@@ -139,9 +139,9 @@ publish(Store, T, ID, Terms, Details, Opts) ->
         ok ?= hb_store:write(Store, #{ record_key(Row) => Vector }, Opts)
     end.
 
-ranked(Key) -> <<"s2/i/", (hb_util:encode(Key))/binary>>.
-group(Key) -> <<"s1/live/", (hb_util:encode(Key))/binary>>.
-record_key(Row) -> <<"s1/r/", Row/binary>>.
+ranked(Key) -> dev_search_index_block:path(<<"s2/i/", (hb_util:encode(Key))/binary>>).
+group(Key) -> dev_search_index_block:path(<<"s1/live/", (hb_util:encode(Key))/binary>>).
+record_key(Row) -> dev_search_index_block:path(<<"s1/r/", Row/binary>>).
 
 %% @doc A fixed-width decimal prefix orders the keys newest first.
 row(T, ID) ->

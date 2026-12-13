@@ -6,9 +6,9 @@
 
 -define(MAX, 128).
 
-directory(Root) -> <<"s2/v/", Root/binary>>.
-metadata(ID) -> <<"s2/m/", ID/binary>>.
-hidden(ID) -> <<"s2/h/", (hb_util:encode(ID))/binary>>.
+directory(Root) -> dev_search_index_block:path(<<"s2/v/", Root/binary>>).
+metadata(ID) -> dev_search_index_block:path(<<"s2/m/", ID/binary>>).
+hidden(ID) -> dev_search_index_block:path(<<"s2/h/", (hb_util:encode(ID))/binary>>).
 digest(Value) -> crypto:hash(sha256, term_to_binary(Value, [deterministic])).
 
 %% @doc Require a published predecessor. Exact locators and legacy version
