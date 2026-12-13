@@ -136,30 +136,22 @@ no-store, no-cache`; immutable ID reads may be cached indefinitely.
 
 ## Native account and writes
 
-The node's `auth-hook@1.0` uses `cookie@1.0`. The first committed write mints a
-`secret-*` cookie; later writes reuse the same signer. Hosted wallets use the
-private non-volatile store, so the same valid cookie recovers the same
-committer after a node restart. There is no email, password, browser wallet,
-or Web2 account.
+Gateway Wallet is the default. The stock cookie hook mints a `secret-*`
+cookie on signup and reuses its hosted wallet on later writes. A user may
+instead select Wander, PermawebOS or the Arweave web wallet at signup or
+login. The last option requires a trusted HTTPS wallet URL. No wallet
+host is built into the signing code. Only an exact verified profile with
+the active committer restores an account. Local storage holds a profile
+and provider hint.
 
-The frontend treats that cookie-owned committer as the authentication
-authority. Browser storage holds only the active/saved profile hint; startup
-and login hydrate the exact profile message and accept it only when its
-verified committer matches the current cookie owner. The resulting native
-Redux user unlocks account, settings, publish, channel, and moderation UI
-without pretending that the account has a legacy verified email.
-
-All native writes use the generic committed-ID route:
-
-```text
-POST //id?committers=all&%21
-```
-
-The leading `//` makes the request message itself the base, and the unscoped
-`!` asks the cookie hook to sign it. The node sets `auth-hook-commit-key` to a
-key no request uses, so the hook signs the request once and re-signs no stage.
-The cookie is a request credential and must not be copied into the committed
-message. The reply exposes the stored ID in `message-id`.
+Gateway writes use `POST //commitments?%21` with the session cookie.
+The browser derives the ID from the returned signature. Browser wallets
+sign ANS-104 items locally before a credential-free
+`POST /~bundler@1.0/item`. Video bytes go to `//id?committers=all`.
+Gateway HTTPSig writes remain local. Private preferences and private
+playlist encryption require the hosted wallet. See the
+[signer decision](decisions/wallet-signers.md) and
+[private-node validation and manual checks](docs/wallet-validation.md).
 
 ### Uploads
 
@@ -169,14 +161,14 @@ ID and handle remain stable; exact historical reads are preserved. See
 [profile revisions](decisions/native-profile-revisions.md). Google account
 linking and recovery remain a separate authentication workstream.
 
-The browser posts raw file bytes directly to the same stage-scoped `/id` write.
+The selected signer commits the file bytes first.
 It then writes a generic
 `odysee-upload@1.0` index record that links the name and metadata to the
 immutable data ID. Bare `lbry://<name>` resolution queries that record and
 hydrates the immutable object before any historical claim of the same name.
 The uploads page queries the same records. A native record's signing profile
 is exposed as its channel only when both exact messages verify under the same
-cookie committer; this also drives publisher selection, channel routing, and
+committer. This also drives publisher selection, channel routing and
 creator controls.
 
 Direct immutable responses honor RFC 7233 single byte ranges. The generic
@@ -237,8 +229,7 @@ concurrency, search ownership and validation. The worker uses `HYPERBEAM_BASE_UR
 
 ### Comments
 
-Comments are ordinary cookie-signed messages, not Commentron records and not
-calls to a custom comment device. `query@1.0/only` discovers them from the
+The selected wallet signs each comment. `query@1.0/only` discovers them from the
 match index, then the frontend hydrates and verifies exact immutable IDs.
 
 - Roots and replies are committed messages.
@@ -274,7 +265,7 @@ evaluate its committed claim and signing-channel identifiers. See
 
 ### Reactions
 
-Video and comment likes/dislikes are cookie-signed `odysee-reaction@1.0`
+Video and comment likes/dislikes are wallet-signed `odysee-reaction@1.0`
 messages written through the same generic stage-scoped `/id` route. One target-wide
 `query@1.0/only` request discovers immutable paths, then the frontend hydrates
 and verifies every commitment and committer before counting it.
@@ -384,8 +375,7 @@ newer same-owner set message. Earlier snapshots remain exactly addressable.
 
 ### Subscriptions
 
-Free channel follows are cookie-signed `odysee-subscription@1.0` messages, not
-paid memberships. A deterministic relationship reference binds the verified
+Free channel follows are wallet-signed `odysee-subscription@1.0` messages. A deterministic relationship reference binds the verified
 subscriber committer to either a native profile ID or a full legacy channel
 claim ID.
 

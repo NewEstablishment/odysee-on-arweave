@@ -167,9 +167,13 @@ shared projection, and an operator search worker. Public channel/Following
 search uses the shared indexed corpus and server-side filters/pagination.
 Older upload-device/SSR instructions below do not override that decision.
 
-The native browser identity is the node's `secret-*` cookie, minted by
-`cookie@1.0` on the first committed write. Local storage contains display
-metadata only and grants no authority.
+For wallet selection and write transport, follow `decisions/wallet-signers.md`
+and `docs/wallet-validation.md` over older cookie-only route examples below.
+Gateway Wallet uses the hosted cookie owner and `//commitments?%21`.
+Browser accounts use the selected wallet's address and signed ANS-104
+items without credentials. Keep selection, signature validation and
+transport in `odysee-frontend/ui/util/walletSigner.ts`. Local profile and
+provider hints grant no authority. Never switch signers on a rejected write.
 
 Uploads:
 

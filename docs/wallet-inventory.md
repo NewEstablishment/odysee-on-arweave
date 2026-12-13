@@ -57,7 +57,10 @@ arweave.app client or PermawebOS injected-provider integration at base.
 - [arweave.app's connector](https://github.com/jfbeats/ArweaveWalletConnector/blob/master/src/browser/Connector.ts)
   needs a runtime URL. Its [direct API](https://github.com/jfbeats/ArweaveWalletConnector/blob/master/src/Arweave.ts)
   exposes `signDataItem` and the [wallet provider](https://github.com/jfbeats/ArweaveWebWallet/blob/master/src/providers/Arweave.ts)
-  implements it. The emulated ArConnect namespace lacks it. The connector
+  implements it. The [wallet's RPC layer](https://github.com/jfbeats/ArweaveWebWallet/blob/master/src/functions/JsonRpc.ts)
+  checks the [locked connector version](https://github.com/jfbeats/ArweaveWebWallet/blob/master/package-lock.json).
+  Its 1.0.2 verifier accepts text and rejects byte arrays. The emulated
+  ArConnect namespace lacks the method. The connector
   compares message origins. A transaction path alone cannot identify a trusted
   wallet origin. Supply the HTTPS wallet location at connection time.
 - The second pass changed the plan from reusing the payment connection to

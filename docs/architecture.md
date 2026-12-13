@@ -260,27 +260,21 @@ exact historical reads do not advance. See
 [profile revisions](../decisions/native-profile-revisions.md). This does not
 change authentication or Google-account linking.
 
-There is no custom write device. Uploads, comments, reactions, playlists,
-subscriptions, encrypted preference snapshots, and moderation events are
-ordinary committed messages, using stock HyperBEAM machinery end to end:
+The [wallet signer](../decisions/wallet-signers.md) owns write transport.
 
-1. The client sends `POST //id?committers=all&%21`. On HyperBEAM v0.11.1 the
-   leading `//` makes the request message the base, and unscoped keys apply to
-   every stage, so the node sets `auth-hook-commit-key` to a key no request
-   uses: the hook then signs the request once and re-signs no stage, which
-   keeps one locator per semantic write. The stock `~auth-hook@1.0`
-   request hook (in the default `on/request` pipeline) matches the `!` commit
-   flag, derives a per-user secret via its secret provider (HTTP Basic by
-   default; a cookie provider for anonymous-but-stable identity), obtains the
-   user's node-hosted wallet from `~secret@1.0`, and signs the `!`-marked
-   application message with a real RSA-PSS commitment. Transport, credential,
-   browser fetch, and commit-control fields are removed before that commitment.
-   The user never handles key material.
-2. The node persists verified signed inbound messages to a dedicated
-   `cache-http` filesystem store (`store-all-signed`, default on); every
-   cache write also populates the `~match@1.0` reverse index in its target
-   store, so query-serving nodes include `cache-http` in their `store` and
-   `match-index` stacks.
+1. Gateway Wallet uses the stock auth hook on `POST //commitments?%21`.
+   Configure the cookie provider and a distinct `auth-hook-commit-key` so
+   that only the application message is committed. Strip request credentials
+   and transport fields before signing. Derive the exact ID from the single
+   returned signature. The frontend has no dependency on a reply-ID hook.
+2. Browser wallets sign ANS-104 data items. Check the active address, owner,
+   signature, target, payload and tags before sending the original bytes
+   without cookies to `/~bundler@1.0/item`. Submit video bytes to
+   `//id?committers=all` for local storage. Validate the receipt against
+   the locally computed ID. Store verified inbound HTTP messages with
+   `store-all-signed` and include the HTTP cache and the bundler's local
+   store in both `store` and `match-index`. Run `match@1.0/index` on
+   cache writes.
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
    author) returns matching message paths — and hydrate them with exact
@@ -289,7 +283,7 @@ ordinary committed messages, using stock HyperBEAM machinery end to end:
    deduplication preserves discovery order but prefers a locator whose exact
    named commitment verifies.
 4. Native account ownership is the verified committer established by the
-   cookie-derived node wallet. Claimed profile/channel fields are display
+   selected wallet. Claimed profile/channel fields are display
    metadata only. Product projections such as comment revisions, reactions,
    and subscriptions accept only contiguous same-committer chains. Public
    playlist content is an independently addressable immutable full snapshot;
@@ -299,9 +293,9 @@ ordinary committed messages, using stock HyperBEAM machinery end to end:
    source evidence.
 
    The browser keeps only an active/saved profile hint. At authentication it
-   asks the node for the cookie owner, exact-hydrates candidate channel
+   asks the signer for the owner, exact-hydrates candidate channel
    profiles, and creates a native Redux user only for a same-committer match.
-   Preference hydration follows that verification during startup.
+   Hosted preference hydration follows that verification for Gateway users.
 
 Free channel subscriptions use `odysee-subscription@1.0`. A deterministic
 `subscription-ref` combines the verified subscriber committer with a stable

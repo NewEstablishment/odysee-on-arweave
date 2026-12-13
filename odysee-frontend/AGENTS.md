@@ -87,16 +87,17 @@ a bundle served away from its node, and what a manifest build leaves out.
   deduplication and cache valid empty query results. Offline retry must re-read
   owner/reference evidence without a page reload or TTL wait.
 
-- The node's `cookie@1.0` provider mints identity on the first committed write.
-- Its private non-volatile wallet store lets the same cookie recover the same
-  committer across node restarts.
-- Signup asks only for a display name and commits a channel-profile message.
-- The cookie signer owns later uploads, comments, reactions, playlists,
-  subscriptions, and encrypted preference snapshots.
-- Local storage holds only the profile ID/name and signed-in display state. It
-  is not an authority source.
-- Sign out hides the local profile but retains the cookie so login can restore
-  it. Creating a new account clears the old identity cookie first.
+- `ui/util/walletSigner.ts` owns native write transport. Follow
+  `../decisions/wallet-signers.md` over older cookie-only examples here.
+  Test with `pnpm run test:native-wallet-signers` on the isolated setup in
+  `../docs/wallet-validation.md`.
+- Default to Gateway Wallet with the hosted cookie. Browser accounts
+  sign ANS-104 items and post them without credentials. Verify the exact
+  profile committer against the selected provider on login and recovery.
+- Store only a profile and provider hint. Sign out keeps the hint and
+  the cookie. Only a new Gateway signup clears the previous cookie.
+- Keep private preferences and hosted-wallet export separate from
+  injected and web wallet signers.
 - Do not reintroduce email, password, verified-email, Odysee-token, or LBRY
   channel-signature gates for native writes.
 
@@ -131,8 +132,7 @@ reads use exact committed IDs. Mutable names and claim IDs are locators only.
 
 ## Uploads and thumbnails
 
-- HyperBEAM mode posts raw bytes directly to
-  `/id?0.%21=true&committers=all` with cookie credentials.
+- The selected signer writes the file before the upload record.
 - It writes a generic `odysee-upload@1.0` record after the data write.
 - The uploads page queries those records rather than `claim_list`.
 - Upload edits are full editable metadata snapshots; preserve explicit empty
