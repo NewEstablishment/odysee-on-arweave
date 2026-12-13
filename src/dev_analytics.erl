@@ -2685,62 +2685,9 @@ demographics(Req, Opts) ->
         <<"location">> => Location#{ <<"location">> => location_label(Location, Opts) }
     }.
 
+%% The HTTP server resolves the peer and applies the node's proxy policy.
 client_ip(Req, Opts) ->
-    Raw =
-        hb_ao:get_first(
-            [
-                {Req, <<"cf-connecting-ip">>},
-                {Req, <<"true-client-ip">>},
-                {Req, <<"x-real-ip">>},
-                {Req, <<"x-forwarded-for">>},
-                {Req, <<"forwarded">>},
-                {Req, <<"remote-addr">>},
-                {Req, <<"remote_addr">>},
-                {Req, <<"peer">>}
-            ],
-            <<>>,
-            Opts
-        ),
-    case sanitize_ip(Raw) of
-        <<"unknown">> -> connection_ip(Req, Opts);
-        IP -> IP
-    end.
-
-%% @doc When no proxy IP header is present (e.g. the device is reached directly,
-%% with no CDN/reverse proxy injecting `x-forwarded-for'/`cf-connecting-ip'),
-%% fall back to the real connection IP. HyperBEAM resolves it from the
-%% `x-real-ip' header or the raw socket peer and stashes it in the message's
-%% private section under `ip'. Without this, every direct/same-origin visitor
-%% hashes to the same "unknown" address and collapses into a single visitor.
-connection_ip(Req, Opts) ->
-    sanitize_ip(hb_private:get(<<"ip">>, Req, <<>>, Opts)).
-
-sanitize_ip(Raw) ->
-    First = first_forwarded_ip(trim_bin(Raw)),
-    Clean0 =
-        case First of
-            <<"for=", Rest/binary>> -> Rest;
-            _ -> First
-        end,
-    Clean1 = binary:replace(Clean0, <<"\"">>, <<>>, [global]),
-    Clean2 = binary:replace(Clean1, <<"[">>, <<>>, [global]),
-    Clean3 = binary:replace(Clean2, <<"]">>, <<>>, [global]),
-    case trim_bin(Clean3) of
-        <<>> -> <<"unknown">>;
-        IP -> limit_binary(IP, 128)
-    end.
-
-first_forwarded_ip(Bin) ->
-    case binary:split(Bin, <<",">>) of
-        [Head, _Tail] -> first_forwarded_pair(Head);
-        [Head] -> first_forwarded_pair(Head)
-    end.
-
-first_forwarded_pair(Bin) ->
-    case binary:split(trim_bin(Bin), <<";">>) of
-        [Head, _Tail] -> trim_bin(Head);
-        [Head] -> trim_bin(Head)
-    end.
+    hb_private:get(<<"ip">>, Req, <<"unknown">>, Opts).
 
 location_record(Req, Opts) ->
     #{
@@ -4429,7 +4376,7 @@ completed_play_allows_one_evidenced_replay_test() ->
         #{
             <<"key">> => Key,
             <<"subject-id">> => <<"subject-1">>,
-            <<"x-forwarded-for">> => <<"203.0.113.10">>,
+            <<"priv">> => #{ <<"ip">> => <<"203.0.113.10">> },
             <<"user-agent">> => <<"analytics-test">>
         },
     First = Base#{ <<"interaction-id">> => <<"interaction-1">> },
@@ -4639,7 +4586,7 @@ track_updates_daily_report_test() ->
             <<"visit">> => <<"visit-1">>,
             <<"page">> => <<"/docs">>,
             <<"origin">> => <<"https://example.com">>,
-            <<"x-forwarded-for">> => <<"203.0.113.10, 10.0.0.1">>,
+            <<"priv">> => #{ <<"ip">> => <<"203.0.113.10">> },
             <<"x-vercel-ip-country">> => <<"US">>,
             <<"x-vercel-ip-country-region">> => <<"NY">>,
             <<"x-vercel-ip-city">> => <<"New York">>
@@ -4762,7 +4709,7 @@ page_loads_preserve_repeat_navigations_test() ->
             <<"key">> => Key,
             <<"page">> => <<"/same-page">>,
             <<"event">> => <<"start">>,
-            <<"remote-addr">> => <<"192.0.2.20">>,
+            <<"priv">> => #{ <<"ip">> => <<"192.0.2.20">> },
             <<"user-agent">> => <<"same-browser">>
         },
     {ok, _} = session(#{}, Base#{ <<"visit">> => <<"visit-1">> }, Opts),
@@ -4885,7 +4832,7 @@ acquisition_technology_and_events_test() ->
         #{
             <<"key">> => Key,
             <<"origin">> => <<"https://example.com">>,
-            <<"x-forwarded-for">> => <<"203.0.113.10">>,
+            <<"priv">> => #{ <<"ip">> => <<"203.0.113.10">> },
             <<"user-agent">> => UA,
             <<"referrer">> => <<"https://www.google.com/search?q=x">>,
             <<"utm_source">> => <<"newsletter">>,
@@ -4966,7 +4913,7 @@ bounce_counts_single_page_session_test() ->
             #{
                 <<"key">> => Key,
                 <<"origin">> => <<"https://example.com">>,
-                <<"x-forwarded-for">> => <<"203.0.113.99">>,
+                <<"priv">> => #{ <<"ip">> => <<"203.0.113.99">> },
                 <<"user-agent">> => <<"Mozilla/5.0 (Windows NT 10.0) Chrome/120 Safari/537.36">>,
                 <<"visit">> => <<"v1">>,
                 <<"page">> => <<"/">>,
@@ -5003,7 +4950,7 @@ page_scoped_sessions_and_bounces_test() ->
         #{
             <<"key">> => Key,
             <<"origin">> => <<"https://example.com">>,
-            <<"x-forwarded-for">> => <<"203.0.113.11">>,
+            <<"priv">> => #{ <<"ip">> => <<"203.0.113.11">> },
             <<"user-agent">> => <<"Mozilla/5.0 (Windows NT 10.0) Chrome/120 Safari/537.36">>,
             <<"event">> => <<"start">>
         },
@@ -5230,22 +5177,27 @@ ended_visit_is_not_active_test() ->
     Ping(<<"end">>),
     ?assertEqual(0, Active()).
 
-client_ip_falls_back_to_connection_ip_test() ->
+visitor_hash_uses_only_resolved_caller_test() ->
     Opts = test_opts(),
-    %% No proxy IP header: HyperBEAM stashes the resolved connection address
-    %% (x-real-ip or the raw socket peer) in the message's private `ip'.
-    Direct = hb_private:set(#{}, <<"ip">>, <<"198.51.100.7">>, Opts),
-    ?assertEqual(<<"198.51.100.7">>, client_ip(Direct, Opts)),
-    %% A proxy/CDN IP header still wins over the connection fallback.
-    Proxied =
-        hb_private:set(
-            #{ <<"x-forwarded-for">> => <<"203.0.113.10, 70.0.0.1">> },
-            <<"ip">>,
-            <<"198.51.100.7">>,
-            Opts
-        ),
-    ?assertEqual(<<"203.0.113.10">>, client_ip(Proxied, Opts)),
-    %% Nothing available at all stays "unknown".
+    Key = <<"peer-test">>,
+    Req = #{ <<"user-agent">> => <<"same-browser">> },
+    Direct = hb_private:set(Req, <<"ip">>, <<"198.51.100.7">>, Opts),
+    Forged = Direct#{
+        <<"cf-connecting-ip">> => <<"203.0.113.10">>,
+        <<"x-real-ip">> => <<"203.0.113.11">>,
+        <<"x-forwarded-for">> => <<"203.0.113.12">>
+    },
+    Other = hb_private:set(Req, <<"ip">>, <<"198.51.100.8">>, Opts),
+    Hash = fun(R) ->
+        visitor_hash(Key, today(), demographics(R, Opts), R, undefined, Opts)
+    end,
+    ?assertEqual(<<"198.51.100.7">>, client_ip(Forged, Opts)),
+    ?assertEqual(Hash(Direct), Hash(Forged)),
+    ?assertNotEqual(Hash(Direct), Hash(Other)),
+    ?assertEqual(
+        engagement_viewer_id(Key, #{}, Direct, Opts),
+        engagement_viewer_id(Key, #{}, Forged, Opts)
+    ),
     ?assertEqual(<<"unknown">>, client_ip(#{}, Opts)).
 
 persistent_visitors_and_engaged_sessions_test() ->
@@ -5266,7 +5218,7 @@ persistent_visitors_and_engaged_sessions_test() ->
             <<"key">> => <<"persistent-site">>,
             <<"visitor-id">> => <<"browser-random-id">>,
             <<"user-agent">> => <<"analytics-test">>,
-            <<"remote-addr">> => <<"192.0.2.10">>,
+            <<"priv">> => #{ <<"ip">> => <<"192.0.2.10">> },
             <<"page">> => <<"/video">>
         },
     {ok, _} = session(#{}, Base#{ <<"visit">> => <<"visit-1">>, <<"event">> => <<"start">> }, Opts),

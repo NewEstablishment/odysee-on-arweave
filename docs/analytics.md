@@ -30,8 +30,8 @@ metrics.
 - location breakdowns from CDN/proxy geo headers when available
 
 The device never stores raw user agents, full referrer URLs, cookies,
-fingerprints, or raw browser identifiers. It stores the visitor IP reported by
-common proxy headers and best-effort location fields. In default `daily` mode,
+fingerprints, or raw browser identifiers. It stores the visitor IP resolved by
+the HyperBEAM HTTP server and best-effort location fields. In default `daily` mode,
 the device uses rotating per-day salted IP/User-Agent hashes. In opt-in
 `persistent` mode, the tracker keeps a random ID in localStorage and the device
 stores only its per-site salted hash. Stable hashes remain private and are
@@ -190,9 +190,8 @@ ANALYTICS_GEOIP_DB=/home/hb/geoip/dbip-country-lite.mmdb \
 
 DB-IP's free "IP to Country Lite" and MaxMind's GeoLite2-Country both work;
 without a header or a configured database, countries read as `Unknown`. The
-lookup uses the client IP the reverse proxy forwards (`X-Real-IP` /
-`X-Forwarded-For`), so that header must reach the node for geolocation — and
-unique-visitor counts — to be accurate.
+server supplies the peer address in `priv/ip`. Configure `http-trusted-proxies`
+for proxies that overwrite `X-Real-IP` with the actual client address.
 
 ## License
 

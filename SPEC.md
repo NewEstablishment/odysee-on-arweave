@@ -32,9 +32,8 @@ The device stores:
 - event timestamps
 - active duration in milliseconds
 - daily aggregate counters
-- client IP from common proxy headers, falling back to the connection peer
-  (the `x-real-ip` header or raw socket address) when the device is reached
-  directly with no proxy/CDN in front
+- client IP from HyperBEAM's private request field. Only the HTTP server
+  resolves proxy addresses according to its configured trust policy
 - location fields from common CDN/edge geo headers when available; without an
   edge/CDN that injects geo headers (e.g. local direct access) country/region/
   city are left blank and surface as `Unknown`
