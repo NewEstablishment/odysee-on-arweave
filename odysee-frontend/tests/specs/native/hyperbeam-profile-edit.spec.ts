@@ -69,7 +69,7 @@ test('profile metadata and images keep identity, reject unauthorized updates and
   await expect(page.getByText('Profile QA title', { exact: true }).first()).toBeVisible({ timeout: 30000 });
   await page.reload();
   await expect(page.getByText('Profile QA title', { exact: true }).first()).toBeVisible({ timeout: 30000 });
-  const avatar = page.locator(`img[src$="/${payload['avatar-id']}"]`).first();
+  const avatar = page.locator(`img[src$="/~cache@1.0/read?read=${payload['avatar-id']}"]`).first();
   await expect(avatar).toBeVisible();
   await expect.poll(() => avatar.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   const reader = await browser.newContext();

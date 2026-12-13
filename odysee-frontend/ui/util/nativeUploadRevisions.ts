@@ -1,5 +1,5 @@
 // Upload edit/delete without any app device: like comments, an upload edit
-// is an append-only revision message written through the generic `/id` path,
+// is an append-only revision message written through the generic `message@1.0/commit` path,
 // and a delete is an empty tombstone revision. The original upload message id
 // stays the claim id, so URLs never change; readers collapse each chain to
 // its tip and hide deleted tips. Chain legality is enforced client-side

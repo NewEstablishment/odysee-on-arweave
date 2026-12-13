@@ -64,7 +64,7 @@ export function canDeleteThroughHyperbeam(claim: any) {
 }
 
 // Edit and delete are append-only revision messages through the generic
-// `/id` write path (no app device): see ui/util/nativeUploadRevisions.ts.
+// `message@1.0/commit` path (no app device): see ui/util/nativeUploadRevisions.ts.
 export async function updateThroughHyperbeam(
   claim: any,
   publishPayload: PublishParams,

@@ -822,7 +822,7 @@ async function currentProfileVersion(root: ProfileVersion): Promise<ProfileVersi
 }
 
 function overlayProfile(claim: any, version: ProfileVersion): any {
-  const image = (id: string) => (id ? { url: `${hyperbeamBaseUrl()}/${id}` } : undefined);
+  const image = (id: string) => (id ? { url: `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(id)}` } : undefined);
   return {
     ...claim,
     value: {
@@ -2636,7 +2636,7 @@ function fetchPreferenceDeviceJson(method: 'owner' | 'seal' | 'open', body: Reco
   return fetchAuthDeviceJson(PREFERENCE_DEVICE, method, body);
 }
 
-// The signed-in owner's hosted wallet, exported through the cookie-authenticated
+// The signed-in owner's Gateway Wallet, exported through the cookie-authenticated
 // secret@1.0 boundary and held in memory only. It is the WeaveMail recipient:
 // identity and key are the same wallet, so recovery follows the account.
 // Always requested bundled: an unbundled reply offloads its nested wallet record
@@ -3562,7 +3562,7 @@ function sourceClaimQuery(params: ClaimSearchOptions): Record<string, any> {
 // List the active cookie identity's native uploads as claims. The match-index
 // discovers every `odysee-upload@1.0' record on the node, so ownership is
 // verified from each exact commitment before pagination.
-// ── Upload revisions (edit/delete as plain /id writes) ─────────────────────
+// ── Upload revisions (edit/delete as signed messages) ─────────────────────
 
 async function fetchNativeUploadRevisionItem(id: string): Promise<NativeUploadRevision | null> {
   const normalizedId = String(id || '').replace(/^\/+/, '');
