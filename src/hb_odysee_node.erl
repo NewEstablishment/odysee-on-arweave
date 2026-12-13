@@ -193,6 +193,14 @@ serving_store(Peers) ->
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 
+%% Exercise the JSON codec too. Both scope and store-module must decode
+%% as atoms for the store stack to dispatch these reads.
+configured_source_stores_test() ->
+    {ok, #{ <<"store">> := Stores }} = hb_opts:load("config.json", #{}),
+    Sources = hb_store:scope(Stores, remote),
+    ?assertEqual(5, length(Sources)),
+    ?assertEqual(hb_store:scope(odysee_stores(#{}), remote), Sources).
+
 %%% The vertical slice: a node built by `seed_opts/1' and driven over HTTP
 %%% as a client drives it, asserting what comes back still verifies. Source
 %%% bytes come from the `fixtures' seam, so these prove the layers compose,
