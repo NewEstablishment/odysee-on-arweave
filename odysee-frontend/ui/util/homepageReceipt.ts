@@ -1,4 +1,4 @@
-import { committerAddress } from './nativeMessageVerification.ts';
+import { committerAddress, unsignedId } from './nativeMessageVerification.ts';
 
 const encoder = new TextEncoder();
 
@@ -19,18 +19,6 @@ function id(bytes: ArrayBuffer) {
 
 function decode(value: string) {
   return Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-}
-
-// Stock httpsig@1.0 uses a public constant for the unsigned message ID.
-// Compute the two IDs from the expected fields, never a supplied field list.
-async function unsignedId(fields: Record<string, string>) {
-  const key = await crypto.subtle.importKey('raw', encoder.encode('ao'), { name: 'HMAC', hash: 'SHA-256' }, false, [
-    'sign',
-  ]);
-  const names = Object.keys(fields).map((name) => `"${name}"`);
-  const lines = Object.values(fields).map((value, index) => `${names[index]}: ${value}`);
-  lines.push(`"@signature-params": (${names.join(' ')});alg="hmac-sha256";keyid="hmac:constant:ao"`);
-  return id(await crypto.subtle.sign('HMAC', key, encoder.encode(lines.join('\n'))));
 }
 
 async function signedByNode(headers: Headers, hashpath: string, address: string) {

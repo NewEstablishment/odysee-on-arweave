@@ -144,8 +144,7 @@ export async function publishThroughHyperbeam(
     : `/${hyperbeamStoreReadPath(dataId, account.wallet ? 'data' : 'body')}`;
   const recordId = await signer.write(uploadRecord(dataId, readPath, uploadPayload), 'upload');
 
-  // Read the record back through the verified resolver so the claim carries
-  // the node-checked committer and channel attribution, not a client claim.
+  // Read back the signed record to establish the committer and channel.
   // All writes are committed by now, so a missed readback is retried once
   // and then reported without pretending the upload failed.
   const uri = `lbry://immutable_${recordId}`;
@@ -175,12 +174,10 @@ export async function publishThroughHyperbeam(
 export async function storeVideoItem(blob: Blob, hash: string, profile: string, signer: WalletSigner) {
   const fields = { 'channel-id': profile, 'hls-key': hash };
   for (const id of await fetchHyperbeamQueryPaths(fields)) {
-    const response = await fetch(`${hyperbeamNodeBase()}/${hyperbeamStoreReadPath(id)}`, { redirect: 'error' });
-    if (response.status !== 200) throw new Error('Could not read the previous upload. Retry publishing.');
-    const item = await fetchVerifiedNativeMessage(id, Object.fromEntries(response.headers));
+    const item = await fetchVerifiedNativeMessage(id);
     if (!item) throw new Error('Could not verify the previous upload. Retry publishing.');
     if (item.payload['hls-key'] !== hash || item.payload['content-type'] !== blob.type) continue;
-    if ((await sha256(await response.arrayBuffer())) === hash) return id;
+    if ((await sha256(item.payload.data)) === hash) return id;
   }
   return signer.write(blob, 'video piece', fields);
 }
@@ -191,15 +188,9 @@ async function storePlaylist(message: Record<string, string>, signer: WalletSign
   if (paths.length) {
     const owner = await signer.owner();
     for (const id of paths) {
-      const response = await fetch(`${hyperbeamNodeBase()}/${hyperbeamStoreReadPath(id)}`, {
-        headers: { accept: 'application/json', 'accept-bundle': 'true' },
-        redirect: 'error',
-      });
-      if (!response.ok) throw new Error('Could not read the previous playlist.');
-      const payload = await response.json();
-      const item = await fetchVerifiedNativeMessage(id, payload);
+      const item = await fetchVerifiedNativeMessage(id);
       if (!item || item.owner !== owner) continue;
-      // ANS-104 uses data. Gateway HTTP signatures cover body.
+      const { payload } = item;
       if ((payload.data ?? payload.body) !== message.body) continue;
       if (
         Object.keys(payload).filter((key) => key.startsWith('topic:')).length !==

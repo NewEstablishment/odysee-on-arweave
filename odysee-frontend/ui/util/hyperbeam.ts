@@ -631,8 +631,7 @@ async function fetchNativePreferenceReferenceMessageById(id: string): Promise<Na
 async function fetchNativePreferenceSnapshotById(id: string): Promise<NativePreferenceSnapshot | null> {
   if (!isNativeMessageId(id)) return null;
   const normalizedId = id.replace(/^\/+/, '');
-  const result = await fetchCachedImmutableJsonOrNull(normalizedId);
-  const verified = await fetchVerifiedNativeMessage(normalizedId, storePayload(result));
+  const verified = await fetchVerifiedNativeMessage(normalizedId);
   if (!verified) return null;
   return normalizeNativePreferenceSnapshot({
     ...verified.payload,
@@ -1227,8 +1226,7 @@ async function resolveNativePlaylistPaths(paths: Array<string>): Promise<Array<N
 async function fetchNativePlaylistById(id: string): Promise<NativePlaylist | null> {
   if (!isNativeMessageId(id)) return null;
   const normalizedId = id.replace(/^\/+/, '');
-  const result = await fetchCachedImmutableJsonOrNull(normalizedId);
-  const verified = await fetchVerifiedNativeMessage(normalizedId, storePayload(result));
+  const verified = await fetchVerifiedNativeMessage(normalizedId);
   if (!verified) return null;
   const playlist = normalizeNativePlaylist({
     ...verified.payload,
@@ -1249,8 +1247,7 @@ async function fetchNativePlaylistSnapshotById(id: string): Promise<NativePlayli
 async function fetchNativePrivatePlaylistById(id: string): Promise<NativePlaylist | null> {
   if (!isNativeMessageId(id)) return null;
   const normalizedId = id.replace(/^\/+/, '');
-  const result = await fetchCachedImmutableJsonOrNull(normalizedId);
-  const verified = await fetchVerifiedNativeMessage(normalizedId, storePayload(result));
+  const verified = await fetchVerifiedNativeMessage(normalizedId);
   if (!verified) return null;
   const snapshot = normalizeNativePrivatePlaylistSnapshot({
     ...verified.payload,
@@ -1536,8 +1533,7 @@ async function resolveNativeSubscriptionPaths(paths: Array<string>): Promise<Arr
 async function fetchNativeSubscriptionById(id: string): Promise<NativeSubscription | null> {
   if (!isNativeMessageId(id)) return null;
   const normalizedId = id.replace(/^\/+/, '');
-  const result = await fetchCachedImmutableJsonOrNull(normalizedId);
-  const verified = await fetchVerifiedNativeMessage(normalizedId, storePayload(result));
+  const verified = await fetchVerifiedNativeMessage(normalizedId);
   if (!verified) return null;
   const subscription = normalizeNativeSubscription({
     ...verified.payload,
@@ -1807,8 +1803,7 @@ async function resolveNativeReactionPaths(paths: Array<string>): Promise<Array<N
 async function fetchNativeReactionById(id: string): Promise<NativeReaction | null> {
   if (!isNativeMessageId(id)) return null;
   const normalizedId = id.replace(/^\/+/, '');
-  const result = await fetchCachedImmutableJsonOrNull(normalizedId);
-  const verified = await fetchVerifiedNativeMessage(normalizedId, storePayload(result));
+  const verified = await fetchVerifiedNativeMessage(normalizedId);
   if (!verified) return null;
   return normalizeNativeReaction({
     ...verified.payload,
@@ -2117,8 +2112,7 @@ async function fetchNativeCommentRoot(rootId: string): Promise<any | null> {
 async function fetchNativeCommentVersionById(id: string): Promise<any | null> {
   if (!isNativeMessageId(id)) return null;
   const normalizedId = id.replace(/^\/+/, '');
-  const result = await fetchCachedImmutableJsonOrNull(normalizedId);
-  const verified = await fetchVerifiedNativeMessage(normalizedId, storePayload(result));
+  const verified = await fetchVerifiedNativeMessage(normalizedId);
   const payload = verified?.payload;
   if (!payload || !verified) return null;
   const profile = await verifiedNativeCommentProfile(payload, verified.owner);
@@ -2305,15 +2299,14 @@ async function resolveNativeCommentControlPaths(paths: Array<string>): Promise<A
 async function fetchNativeCommentControlById(id: string): Promise<NativeCommentControl | null> {
   if (!isNativeMessageId(id)) return null;
   const normalizedId = id.replace(/^\/+/, '');
-  const result = await fetchCachedImmutableJsonOrNull(normalizedId);
-  const verified = await fetchVerifiedNativeMessage(normalizedId, storePayload(result));
+  const verified = await fetchVerifiedNativeMessage(normalizedId);
   if (!verified) return null;
   const control = normalizeNativeCommentControl({
     ...verified.payload,
     message_id: normalizedId,
-    hyperbeam_owner: verified.owner,
-    hyperbeam_committers: verified.committers,
-    hyperbeam_commitment_verification: 'verified',
+    'hyperbeam-owner': verified.owner,
+    'hyperbeam-committers': verified.committers,
+    'hyperbeam-commitment-verification': 'verified',
   });
   if (!isNativeCommentControl(control)) return null;
   return control;
@@ -3424,7 +3417,7 @@ function withSourceClaimMediaMetadata(claim: any, sourceClaim?: Record<string, a
 }
 
 function withClaimMediaMetadata(claim: any, mediaMetadata?: Record<string, any>): any {
-  if (!claim || !mediaMetadata) return claim;
+  if (!claim || !mediaMetadata || claim.hyperbeam?.commitment_verification === 'verified') return claim;
   const sourceAudio = isObject(value(mediaMetadata, 'audio')) ? value(mediaMetadata, 'audio') : null;
   const sourceVideo = isObject(value(mediaMetadata, 'video')) ? value(mediaMetadata, 'video') : null;
   if (!sourceAudio && !sourceVideo) return claim;
@@ -3488,8 +3481,6 @@ function sourceClaimQuery(params: ClaimSearchOptions): Record<string, any> {
 async function fetchNativeUploadRevisionItem(id: string): Promise<NativeUploadRevision | null> {
   const normalizedId = String(id || '').replace(/^\/+/, '');
   if (!isNativeMessageId(normalizedId)) return null;
-  // Compact JSON retains links for lists/multiline metadata. Hydrate the
-  // complete exact bundle before projecting or copying fields into a save.
   const verified = await fetchVerifiedNativeMessage(normalizedId);
   if (!verified) return null;
   return normalizeNativeUploadRevision(verified.payload, normalizedId, verified.owner);
@@ -4178,7 +4169,11 @@ async function resolveImmutableClaimById(
   if (isContentRestriction(result)) {
     return contentRestrictionClaim(immutableUri(immutableId) || `lbry://immutable_${immutableId}`, result, immutableId);
   }
-  const payload = storePayload(result);
+  const isNativeRecord = isNativeMessageId(immutableId) && !hasLbryOutpointCommitment(result, immutableId);
+  const nativeRecord = isNativeRecord ? await fetchVerifiedNativeMessage(immutableId) : null;
+  if (isNativeRecord && !nativeRecord) return null;
+  if (nativeRecord) result = nativeRecord.payload;
+  const payload = nativeRecord?.payload || storePayload(result);
   if (!payload) return null;
   const outpoint = claimOutpoint(payload?.txid, payload?.nout);
   if (isOutpointId(immutableId) && outpoint !== immutableId) return null;
@@ -4190,21 +4185,14 @@ async function resolveImmutableClaimById(
   if (value(payload, 'schema') === NATIVE_PROFILE_SCHEMA) return exactProfileRevision(canonicalImmutableId);
   const decodedClaim = decodeClaimMetadata(payload);
   const nativeSigningChannelId = value(payload, 'channel-id', 'channel_id');
-  const signingChannelId = immutableSigningChannelId || nativeSigningChannelId || decodedClaim?.signedChannelId;
-  const isNativeRecord = isNativeMessageId(immutableId) && !hasLbryOutpointCommitment(result, immutableId);
-  const nativeRecord = isNativeRecord
-    ? await fetchVerifiedNativeMessage(canonicalImmutableId, payload).catch(() => null)
-    : null;
-  if (isNativeRecord && !nativeRecord) return null;
+  const signingChannelId = nativeRecord
+    ? nativeSigningChannelId
+    : immutableSigningChannelId || nativeSigningChannelId || decodedClaim?.signedChannelId;
+  let version: NativeUploadRevision | null = null;
   // A revision is an exact snapshot. Verify its ancestry, but never query a
   // later head to replace an exact ID (including an old playlist item).
-  if (
-    isNativeRecord &&
-    nativeRecord &&
-    value(payload, 'schema') === NATIVE_UPLOAD_SCHEMA &&
-    value(payload, 'type') === 'upload'
-  ) {
-    const version = await fetchNativeUploadRevisionItem(canonicalImmutableId);
+  if (nativeRecord && payload.schema === NATIVE_UPLOAD_SCHEMA) {
+    version = normalizeNativeUploadRevision(payload, canonicalImmutableId, nativeRecord.owner);
     if (version?.revision_of) {
       const root = await fetchNativeUploadRevisionItem(version.revision_of);
       if (!root || root.revision_of || root.hyperbeam_owner !== version.hyperbeam_owner) return null;
@@ -4249,39 +4237,32 @@ async function resolveImmutableClaimById(
   // a separate channel locator when the caller selected a specific version
   // or the output did not carry the channel.
   let signingChannel = !isNativeRecord && !immutableSigningChannelId ? payload['channel-evidence'] : null;
-  if (!signingChannel && signingChannelId) {
+  if (nativeRecord && nativeSigningChannelId) {
+    const profile = await fetchVerifiedNativeMessage(String(nativeSigningChannelId));
+    if (profile?.owner === nativeRecord.owner && profile.payload.type === 'channel') signingChannel = profile.payload;
+  } else if (!signingChannel && signingChannelId) {
     signingChannel = await fetchCachedImmutableChannelJsonOrNull(signingChannelId).catch(() => null);
-    if (!isNativeRecord && signingChannel) {
+    if (signingChannel) {
       const attested = await verifySigningChannel(payload, signingChannel);
       if (attested) result = attested;
       else signingChannel = null;
     }
   }
-  if (isNativeRecord && nativeSigningChannelId && signingChannel) {
-    const profile = await fetchVerifiedNativeMessage(String(nativeSigningChannelId), storePayload(signingChannel));
-    if (
-      !nativeRecord ||
-      !profile ||
-      nativeRecord.owner !== profile.owner ||
-      value(profile.payload, 'type') !== 'channel'
-    ) {
-      signingChannel = null;
-    }
-  }
   const claim = await withCompatibilityDate(
-    immutableClaimFromHyperbeam(result, canonicalImmutableId, signingChannel, decodedClaim, name, signingChannelId)
+    immutableClaimFromHyperbeam(
+      result,
+      canonicalImmutableId,
+      signingChannel,
+      decodedClaim,
+      nativeRecord ? undefined : name,
+      signingChannelId
+    )
   );
   if (!claim) return null;
 
   if (name && claim.name !== name) return null;
   if (!nativeRecord) return claim;
-  const uploadMessage =
-    value(payload, 'schema') === NATIVE_UPLOAD_SCHEMA
-      ? await fetchVerifiedNativeMessage(canonicalImmutableId)
-      : nativeRecord;
-  const upload =
-    uploadMessage && normalizeNativeUploadRevision(uploadMessage.payload, canonicalImmutableId, nativeRecord.owner);
-  const revisedClaim = upload ? overlayNativeUploadTip(claim, upload) : claim;
+  const revisedClaim = version ? overlayNativeUploadTip(claim, version) : claim;
   const activeOwner = await activeHyperbeamAccountOwner();
   return {
     ...revisedClaim,
@@ -4363,107 +4344,25 @@ function fetchCachedImmutableJsonOrNull(id: string): Promise<any | null> {
   );
 }
 
-export async function fetchVerifiedNativeMessage<T extends Record<string, any> = Record<string, any>>(
-  messageId: string,
-  knownPayload?: T | null
-): Promise<VerifiedNativeMessage<T> | null> {
-  return verifyNativeMessage<T>(
-    messageId,
-    {
-      loadPayload: async (id) => storePayload(await fetchImmutableBundleOrNull(id)) as T | null,
-      verifyCommitment: fetchNativeMessageCommitmentVerification,
-      loadCommitter: fetchNativeMessageCommitter,
-    },
-    knownPayload
-  );
-}
-
-// A reference delegates /verify to its current value. Give message@1.0
-// the exact record and just its selected commitment as the subject.
-async function fetchVerifiedReference(id: string): Promise<VerifiedNativeMessage | null> {
+export async function fetchVerifiedNativeMessage(messageId: string): Promise<VerifiedNativeMessage | null> {
   const base = hyperbeamBaseUrl();
-  if (!base || !isNativeMessageId(id)) return null;
-  const response = await fetch(`${base}/${hyperbeamStoreReadPath(id)}&accept-bundle=true`, {
-    headers: { accept: 'application/json' },
-    signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-  });
-  if (!response.ok) return null;
-  const record = await response.json();
-  const commitment = record.commitments?.[id];
-  if (record.device !== REFERENCE_DEVICE || !commitment?.committer) return null;
-  record.commitments = { [id]: commitment };
-  return verifyNativeMessage(id, {
-    loadPayload: async () => record,
-    loadCommitter: async () => commitment.committer,
-    verifyCommitment: async () => {
-      const result = await fetch(`${base}/~message@1.0/verify`, {
-        method: 'POST',
-        headers: { accept: 'application/json', 'content-type': 'application/json' },
-        body: JSON.stringify({ 'message-subject': 'record', record, ids: id }),
+  if (!base) return null;
+  return verifyNativeMessage(messageId, {
+    loadItem: async (id) => {
+      const response = await fetch(`${base}/${hyperbeamStoreReadPath(id)}`, {
+        headers: { accept: 'application/ans104' },
+        redirect: 'error',
         signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
       });
-      return result.ok && String((await result.json()).body) === 'true';
+      return response.ok ? response.arrayBuffer() : null;
     },
+    loadPayload: fetchCachedImmutableJsonOrNull,
   });
 }
 
-async function fetchNativeMessageCommitmentVerification(messageId: string): Promise<boolean> {
-  const baseUrl = hyperbeamBaseUrl();
-  if (!baseUrl) return false;
-
-  try {
-    const encodedId = encodeURIComponent(messageId);
-    const response = await fetch(`${baseUrl}/${CACHE_DEVICE}/read/verify?read=${encodedId}&ids=${encodedId}`, {
-      method: 'GET',
-      credentials: hyperbeamFetchCredentials(baseUrl),
-      headers: { accept: 'application/json' },
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    });
-    if (!response.ok) return false;
-    const parsed = parseDeviceJson(await response.text());
-    const result = isObject(parsed) ? value(parsed, 'body', 'result', 'value') : parsed;
-    return (
-      result === true ||
-      String(result || '')
-        .trim()
-        .toLowerCase() === 'true'
-    );
-  } catch {
-    return false;
-  }
-}
-
-async function fetchNativeMessageCommitter(messageId: string): Promise<string | null> {
-  const baseUrl = hyperbeamBaseUrl();
-  if (!baseUrl) return null;
-
-  try {
-    const encodedId = encodeURIComponent(messageId);
-    // Bind authority to the exact verified commitment named by the query
-    // path. `/<id>/committers/1` is shorter, but byte-identical messages may
-    // be co-signed and share a stored content group; selecting the first
-    // group committer could then attribute a record to the wrong owner.
-    const response = await fetch(
-      `${baseUrl}/${CACHE_DEVICE}/read?read=${encodedId}/commitments/${encodedId}/committer`,
-      {
-        method: 'GET',
-        credentials: hyperbeamFetchCredentials(baseUrl),
-        headers: { accept: 'application/json' },
-        signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-      }
-    );
-    if (!response.ok) return null;
-    const text = await response.text();
-    const parsed = parseDeviceJson(text);
-    const committer =
-      (isObject(parsed) && value(parsed, 'committer', 'owner', 'body')) || (typeof parsed === 'string' ? parsed : text);
-    const normalized = String(committer || '')
-      .replace(/^"|"$/g, '')
-      .trim();
-    return normalized && normalized.length <= 1024 ? normalized : null;
-  } catch {
-    return null;
-  }
+async function fetchVerifiedReference(id: string): Promise<VerifiedNativeMessage | null> {
+  const verified = await fetchVerifiedNativeMessage(id);
+  return verified?.payload.device === REFERENCE_DEVICE ? verified : null;
 }
 
 function playbackPayloadFromUploadClaim(claim: any): any | null {
@@ -5409,11 +5308,6 @@ async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
     return fetchCachedOutpoint(id);
   }
   return record;
-}
-
-function fetchImmutableBundleOrNull(id: string): Promise<any | null> {
-  if (!isStandaloneImmutableId(id)) return Promise.resolve(null);
-  return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id), false);
 }
 
 function fetchCachedImmutableChannelJsonOrNull(id: string): Promise<any | null> {

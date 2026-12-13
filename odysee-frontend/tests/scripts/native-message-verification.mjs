@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   isNativeMessageId,
@@ -22,13 +23,6 @@ assert.equal(nativeWriteId({ commitments: { [otherId]: transport, [messageId]: s
 assert.throws(() => nativeWriteId({ commitments: { [otherId]: transport } }));
 assert.throws(() => nativeWriteId({ commitments: { [otherId]: subject, [messageId]: subject } }));
 assert.throws(() => nativeWriteId({ commitments: { invalid: subject } }));
-const payload = { schema: 'example@1.0', type: 'example' };
-const dependencies = {
-  loadPayload: async () => payload,
-  verifyCommitment: async () => true,
-  loadCommitter: async () => 'owner-a',
-};
-
 assert.equal(isNativeMessageId(messageId), true);
 assert.equal(isNativeMessageId('short'), false);
 assert.equal(
@@ -77,14 +71,17 @@ assert.equal(
   ),
   null
 );
-assert.deepEqual(await verifyNativeMessage(`/${messageId}`, dependencies), {
-  messageId,
-  payload,
-  owner: 'owner-a',
-  committers: ['owner-a'],
-});
-assert.equal(await verifyNativeMessage(messageId, { ...dependencies, verifyCommitment: async () => false }), null);
-assert.equal(await verifyNativeMessage(messageId, { ...dependencies, loadCommitter: async () => null }), null);
+const profile = 'Qa0Au9iRIvRa2MwtxdddcPTv2wSXEmlGLkK9-HQMyfY';
+const owner = 'lBdZtRu7TbxWJO7RsWjgw5qijUikjckg00xN4c6sE6k';
+const bytes = readFileSync(new URL(`../fixtures/native/${profile}.ans104`, import.meta.url));
+const dependencies = { loadItem: async () => bytes };
+const verified = await verifyNativeMessage(`/${profile}`, dependencies);
+assert.equal(verified.messageId, profile);
+assert.deepEqual({ ...verified.payload }, { type: 'channel', name: 'viewer-mxlrrqmi' });
+assert.equal(verified.owner, owner);
+assert.deepEqual(verified.committers, [owner]);
+assert.equal(await verifyNativeMessage(messageId, dependencies), null);
+assert.equal(await verifyNativeMessage(profile, { loadItem: async () => null }), null);
 assert.equal(verifiedNativeOwnerMatches('owner-a', 'owner-a'), true);
 assert.equal(verifiedNativeOwnerMatches('owner-b', 'owner-a'), false);
 assert.equal(verifiedNativeOwnerMatches('owner-a', null), false);
@@ -92,9 +89,7 @@ assert.equal(verifiedNativeOwnerMatches('owner-a', null), false);
 let invalidCalled = false;
 assert.equal(
   await verifyNativeMessage('not-an-id', {
-    loadPayload: async () => ((invalidCalled = true), payload),
-    verifyCommitment: async () => ((invalidCalled = true), true),
-    loadCommitter: async () => ((invalidCalled = true), 'owner-a'),
+    loadItem: async () => ((invalidCalled = true), bytes),
   }),
   null
 );
