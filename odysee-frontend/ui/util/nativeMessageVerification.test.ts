@@ -199,12 +199,13 @@ describe('native record display', () => {
     vi.resetModules();
   });
 
-  function serve(items: Array<typeof record>, ids = items.map((item) => item.id), owner?: string) {
+  function serve(items: Array<typeof record>, ids: string[] | null = items.map((item) => item.id), owner?: string) {
     vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
       const { pathname, searchParams } = new URL(url, window.location.origin);
       if (pathname.endsWith('/~search@1.0/query')) return Response.json(ids);
       if (pathname === '/~query@1.0/only') {
         const { schema } = JSON.parse(options.body as string);
+        if (schema === 'odysee-upload@1.0' && !ids) return new Response(null, { status: 503 });
         return Response.json(schema === 'odysee-upload@1.0' ? ids : []);
       }
       if (pathname.endsWith('/commit/committers')) return Response.json({ 1: owner });
@@ -276,6 +277,23 @@ describe('native record display', () => {
     expect(result[urls[3]]).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 
+  it('dates an upload without a release time from its signed timestamp alone', async () => {
+    const root = await sign({
+      type: 'upload',
+      schema: 'odysee-upload@1.0',
+      name: 'movie',
+      'data-id': piece,
+      timestamp: '123',
+    });
+    serve([root]);
+    const { fetchHyperbeamResolve } = await import('./hyperbeam');
+    const uri = 'lbry://immutable_' + root.id;
+    const requests = vi.spyOn(globalThis, 'fetch');
+    const result = await fetchHyperbeamResolve({ urls: [uri] });
+    expect(result[uri].meta.creation_timestamp).toBe(123);
+    expect(requests).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores claim IDs and unsigned dates supplied for a native upload', async () => {
     const root = await sign({
       type: 'upload',
@@ -320,9 +338,14 @@ describe('native record display', () => {
     const { FETCH_CHANNEL_LIST_COMPLETED } = await import('constants/action_types');
     const action = { type: FETCH_CHANNEL_LIST_COMPLETED, data: { claims: list.items } };
     const previous = claimsReducer(undefined, action);
+    serve([channel], null, owner);
+    const failed = await fetchHyperbeamChannelListMine();
+    expect.soft(failed.items[0].meta).not.toHaveProperty('claims_in_channel');
+    const retained = claimsReducer(previous, { ...action, data: { claims: failed.items } });
+    expect.soft(retained.byId[channel.id].meta.claims_in_channel).toBe(1);
     serve([channel], [], owner);
     const refresh = await fetchHyperbeamChannelListMine();
-    const next = claimsReducer(previous, { ...action, data: { claims: refresh.items } });
+    const next = claimsReducer(retained, { ...action, data: { claims: refresh.items } });
     expect(next.byId[channel.id].meta.claims_in_channel).toBe(0);
   });
 

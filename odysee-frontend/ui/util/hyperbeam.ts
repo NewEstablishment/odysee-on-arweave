@@ -857,13 +857,7 @@ export async function fetchHyperbeamChannelListMine(
 
   const [claim, uploads] = await Promise.all([
     fetchHyperbeamProfile(account.id),
-    fetchNativeChannelClaimSearch({ page: 1, page_size: 100 }, [account.id]).catch(() => ({
-      items: [],
-      page: 1,
-      page_size: 100,
-      total_items: 0,
-      total_pages: 0,
-    })),
+    fetchNativeChannelClaimSearch({ page: 1, page_size: 100 }, [account.id]).catch(() => null),
   ]);
   const items =
     claim?.value_type === 'channel'
@@ -871,7 +865,7 @@ export async function fetchHyperbeamChannelListMine(
           {
             ...claim,
             is_my_output: true,
-            meta: { ...claim.meta, claims_in_channel: uploads.total_items },
+            meta: uploads ? { ...claim.meta, claims_in_channel: uploads.total_items } : claim.meta,
           },
         ]
       : [];
@@ -4293,7 +4287,7 @@ async function resolveImmutableClaimById(
     }
     return withCompatibilityDate(claim);
   }
-  const revisedClaim = version ? overlayNativeUploadTip(claim, version) : claim;
+  const revisedClaim = version ? await withCompatibilityDate(overlayNativeUploadTip(claim, version)) : claim;
   const activeOwner = await activeHyperbeamAccountOwner();
   return {
     ...revisedClaim,
