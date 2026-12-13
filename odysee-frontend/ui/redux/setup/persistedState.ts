@@ -38,7 +38,6 @@ const FILTERS = {
     'collectionLastPlayedUris',
   ]),
   subscriptions: createFilter('subscriptions', ['subscriptions', 'following']),
-  settings: createBlacklistFilter('settings', ['loadedLanguages']),
   collections: createFilter('collections', [
     'builtin',
     'savedIds',

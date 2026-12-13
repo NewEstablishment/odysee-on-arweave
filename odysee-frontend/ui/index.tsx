@@ -66,7 +66,6 @@ import { Provider } from 'react-redux';
 import { doDaemonReady, doOpenModal, doHideModal, doToggle3PAnalytics, doMinVersionSubscribe } from 'redux/actions/app';
 import Lbry, { apiCall } from 'lbry';
 import {
-  doFetchLanguage,
   doFetchDevStrings,
   doFetchHomepages,
   doUpdateIsNightAsync,
@@ -80,7 +79,7 @@ import { PersistGate } from 'redux-persist/integration/react';
 import analytics from 'analytics';
 import { getAuthToken, setAuthToken, doAuthTokenRefresh } from 'util/saved-passwords';
 import { X_LBRY_AUTH_TOKEN } from 'constants/token';
-import { PROXY_URL, DEFAULT_LANGUAGE, LBRY_API_URL } from 'config';
+import { PROXY_URL, LBRY_API_URL } from 'config';
 import {
   navigateTo,
   setRouterNavigator,
@@ -284,10 +283,6 @@ function AppWrapper() {
       });
 
       const cancelAfterPaint = scheduleAfterPaint(() => {
-        if (DEFAULT_LANGUAGE) {
-          app.store.dispatch(doFetchLanguage(DEFAULT_LANGUAGE));
-        }
-
         app.store.dispatch(doUpdateIsNightAsync());
         app.store.dispatch(doBlackListedDataSubscribe());
         app.store.dispatch(doFilteredDataSubscribe());

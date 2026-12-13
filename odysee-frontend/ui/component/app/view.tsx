@@ -35,8 +35,6 @@ import {
   STATUS_DOWN,
 } from 'web/effects/use-degraded-performance';
 import LANGUAGE_MIGRATIONS from 'constants/language-migrations';
-import SUPPORTED_BROWSER_LANGUAGES from 'constants/supported_browser_languages';
-import SUPPORTED_LANGUAGES from 'constants/supported_languages';
 import { useIsMobile } from 'effects/use-screensize';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppSelector, useAppDispatch } from 'redux/hooks';
@@ -53,7 +51,6 @@ import { selectUser, selectUserAuthenticated, selectUserLocale } from 'redux/sel
 import { selectMyChannelClaimIds } from 'redux/selectors/claims';
 import {
   selectLanguage,
-  selectLoadedLanguages,
   selectThemePath,
   selectDefaultChannelClaim,
   selectHomepageAnnouncement,
@@ -63,13 +60,7 @@ import { selectModal, selectActiveChannelClaim } from 'redux/selectors/app';
 import { selectUploadCount } from 'redux/selectors/publish';
 import { selectPersonalRecommendations } from 'redux/selectors/search';
 import { selectAutoplayCountdownUri, selectPlayingUri } from 'redux/selectors/content';
-import {
-  doOpenAnnouncements,
-  doSetLanguage,
-  doSetDefaultChannel,
-  doFetchLanguage,
-  doSetClientSetting,
-} from 'redux/actions/settings';
+import { doOpenAnnouncements, doSetDefaultChannel, doSetClientSetting } from 'redux/actions/settings';
 import { doToast } from 'redux/actions/notifications';
 import { doSyncLoop } from 'redux/actions/sync';
 import { doFetchSubscriptions } from 'redux/actions/subscriptions';
@@ -198,11 +189,7 @@ const oneTrustScriptSrc = 'https://cdn.cookielaw.org/scripttemplates/otSDKStub.j
 const LATEST_PATH = `/$/${PAGES.LATEST}/`;
 const LIVE_PATH = `/$/${PAGES.LIVE_NOW}/`;
 const EMBED_PATH = `/$/${PAGES.EMBED}/`;
-const RTL_LANGUAGE_CODES = new Set(['ar', 'fa', 'he', 'ur']);
 const REWARD_TYPE_REFEREE = 'referee';
-const AVAILABLE_BROWSER_LANGUAGES = [...new Set(Object.values(SUPPORTED_BROWSER_LANGUAGES))];
-const areLanguageListsEqual = (lhs: Array<string>, rhs: Array<string>) =>
-  lhs.length === rhs.length && rhs.every((language) => lhs.includes(language));
 type HomepageOrder = {
   active: Array<string> | null | undefined;
   hidden: Array<string> | null | undefined;
@@ -214,7 +201,6 @@ function App() {
   const locale = useAppSelector(selectUserLocale);
   const theme = useAppSelector(selectThemePath);
   const language = useAppSelector(selectLanguage);
-  const languages = useAppSelector(selectLoadedLanguages);
   const reloadRequired = useAppSelector((state) => state.app.reloadRequired);
   const prefsReady = useAppSelector(selectPrefsReady);
   const syncApplyPasswordError = useAppSelector(selectSyncApplyPasswordError);
@@ -236,10 +222,6 @@ function App() {
   const announcement = useAppSelector(selectHomepageAnnouncement);
   const homepageOrder = useAppSelector((state) => selectClientSetting(state, SETTINGS.HOMEPAGE_ORDER)) as HomepageOrder;
   const isFypModalShown = useAppSelector((state) => selectClientSetting(state, SETTINGS.FYP_MODAL_SHOWN));
-  const availableLanguages = useAppSelector((state) => selectClientSetting(state, SETTINGS.AVAILABLE_LANGUAGES)) as
-    | Array<string>
-    | null
-    | undefined;
   const personalRecommendations = useAppSelector(selectPersonalRecommendations);
 
   const doSetAssignedLbrynetServer_ = React.useCallback(
@@ -258,7 +240,6 @@ function App() {
   const navigate = useNavigate();
   const { pathname, hash, search } = location;
   const [retryingSync, setRetryingSync] = useState(false);
-  const [langRenderKey, setLangRenderKey] = useState(0);
   const [seenSunsestMessage, setSeenSunsetMessage] = usePersistedState('lbrytv-sunset', false);
   const urlParams = new URLSearchParams(search);
   const rawReferrerParam = urlParams.get('r');
@@ -561,68 +542,10 @@ function App() {
     );
   }, [dispatch, isFypModalShown, prefsReady, homepageOrder, personalRecommendations]);
   useEffect(() => {
-    document.documentElement.setAttribute('lang', language);
-  }, [language]);
-  useEffect(() => {
-    if (!languages.includes(language)) {
-      dispatch(doFetchLanguage(language));
-
-      if (document && document.documentElement && RTL_LANGUAGE_CODES.has(language)) {
-        document.documentElement.dir = 'rtl';
-      }
-    } // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language, languages]);
-  useEffect(() => {
     if (shouldMigrateLanguage) {
-      dispatch(doSetLanguage(shouldMigrateLanguage));
+      dispatch(doSetClientSetting(SETTINGS.LANGUAGE, shouldMigrateLanguage));
     }
   }, [dispatch, shouldMigrateLanguage]);
-  useEffect(() => {
-    if (embedPath || !prefsReady) return;
-    const previouslyAvailableLanguages = Array.isArray(availableLanguages) ? availableLanguages : [];
-    const browserLanguage = window.navigator.language;
-    const browserLanguageKey = SUPPORTED_BROWSER_LANGUAGES[browserLanguage] || browserLanguage.split('-')[0];
-    const newlyAvailableLanguage =
-      browserLanguageKey &&
-      AVAILABLE_BROWSER_LANGUAGES.includes(browserLanguageKey) &&
-      !previouslyAvailableLanguages.includes(browserLanguageKey)
-        ? browserLanguageKey
-        : null;
-
-    if (currentModal) return;
-
-    if (!newlyAvailableLanguage || newlyAvailableLanguage === language) {
-      if (!areLanguageListsEqual(previouslyAvailableLanguages, AVAILABLE_BROWSER_LANGUAGES)) {
-        dispatch(doSetClientSetting(SETTINGS.AVAILABLE_LANGUAGES, AVAILABLE_BROWSER_LANGUAGES));
-      }
-
-      return;
-    }
-
-    const languageName = SUPPORTED_LANGUAGES[newlyAvailableLanguage] || newlyAvailableLanguage;
-    dispatch(
-      doOpenModal(MODALS.CONFIRM, {
-        title: __('There are language translations available for your location! Do you want to switch?'),
-        subtitle: __('Switch your language to %language%?', {
-          language: languageName,
-        }),
-        labelOk: __('Switch Now'),
-        labelCancel: __('Later'),
-        onConfirm: (closeModal, setIsBusy) => {
-          setIsBusy(true);
-          dispatch(doSetClientSetting(SETTINGS.AVAILABLE_LANGUAGES, AVAILABLE_BROWSER_LANGUAGES));
-          Promise.resolve(dispatch(doSetLanguage(newlyAvailableLanguage))).finally(() => {
-            setIsBusy(false);
-            closeModal();
-          });
-        },
-        onCancel: (closeModal) => {
-          dispatch(doSetClientSetting(SETTINGS.AVAILABLE_LANGUAGES, AVAILABLE_BROWSER_LANGUAGES));
-          closeModal();
-        },
-      })
-    );
-  }, [dispatch, embedPath, prefsReady, availableLanguages, language, currentModal]);
   useEffect(() => {
     if (embedPath) return;
     if (previousHasVerifiedEmail === false && hasVerifiedEmail) {
@@ -744,12 +667,6 @@ function App() {
     }
   }, [dispatch, isAuthenticated, hasSignedIn]);
   useDegradedPerformance(setLbryTvApiStatus, user, doSetAssignedLbrynetServer_);
-  useEffect(() => {
-    if (!syncIsLocked) {
-      // When language is changed or translations are fetched, we render.
-      setLangRenderKey(Date.now());
-    } // eslint-disable-next-line react-hooks/exhaustive-deps -- don't respond to syncIsLocked, but skip action when locked.
-  }, [language, languages]);
   const appRef = React.useCallback((wrapperElement) => {
     if (wrapperElement) {
       ReactModal.setAppElement(wrapperElement);
@@ -778,7 +695,7 @@ function App() {
 
   return (
     <LivestreamPublishProvider>
-      <div className={MAIN_WRAPPER_CLASS} ref={appRef} key={langRenderKey}>
+      <div className={MAIN_WRAPPER_CLASS} ref={appRef}>
         {lbryTvApiStatus === STATUS_DOWN ? (
           <Yrbl
             className="main--empty"
