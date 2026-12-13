@@ -79,7 +79,7 @@
 %%%   <li>`attestation': the claim recipe for the stream claim at the
 %%%       recorded outpoint, plus the committed claim envelope's secp256k1
 %%%       signature verified against the recorded channel public key over
-%%%       the LBRY v2 signature digest, with the envelope's embedded
+%%%       the LBRY claim signature digest, with the envelope's embedded
 %%%       signing-channel hash bound to the recorded channel claim id. The
 %%%       key-to-channel binding is proven by the embedded channel evidence
 %%%       message's own `channel' commitment.</li>

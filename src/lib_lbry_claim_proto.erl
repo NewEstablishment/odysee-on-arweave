@@ -1,5 +1,5 @@
 -module(lib_lbry_claim_proto).
--export([stream_sd_hash/1, channel_public_key/1, decode_metadata/1]).
+-export([stream_sd_hash/1, channel_public_key/1, decode_metadata/1, v1_signature/1]).
 
 %% @doc Decode a stream claim protobuf message into a native, Odysee-shaped
 %% `value' map (title/description/thumbnail/tags/source/video/...), matching the
@@ -264,6 +264,24 @@ channel_public_key(Message) when is_binary(Message) ->
         {ok, PublicKey} ?= length_field(Channel, 1),
         {ok, PublicKey}
     end.
+
+%% V1 signs the serialized claim without its final publisherSignature.
+%% Require exactly one stream followed by one signature. Keep the original
+%% unsigned bytes, including the stream's field tag and length.
+v1_signature(<<8, 1, 16, 1, Rest/binary>> = Claim) ->
+    maybe
+        {ok, 3, 2, _, Tail} ?= read_field(Rest),
+        {ok, 5, 2, Publisher, <<>>} ?= read_field(Tail),
+        1 ?= varint_field(Publisher, 1),
+        ok ?= v1_key_type(varint_field(Publisher, 2)),
+        {ok, <<Sig:64/binary>>} ?= length_field(Publisher, 3),
+        {ok, <<ID:20/binary>>} ?= length_field(Publisher, 4),
+        {ok, binary:part(Claim, 0, byte_size(Claim) - byte_size(Tail)), Sig, ID}
+    else
+        _ -> not_found
+    end;
+v1_signature(_) ->
+    not_found.
 
 %% Only key type 3 is secp256k1. The key bytes still have to normalize.
 v1_key_type(3) -> ok;
