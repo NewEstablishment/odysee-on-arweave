@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { gatewayWriter } from './native-gateway.mjs';
 
 import {
   NATIVE_REACTION_SCHEMA,
@@ -10,6 +11,7 @@ import {
 } from '../../ui/util/nativeReactions.ts';
 
 const nodeBase = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18801').replace(/\/+$/, '');
+const write = gatewayWriter(nodeBase);
 const target = `reaction-smoke-${Date.now()}`;
 
 const profileA = await write({ type: 'channel', name: `reaction-a-${Date.now()}` });
@@ -155,23 +157,6 @@ function reactionMessage({
   };
 }
 
-async function write(message, cookie) {
-  const response = await fetch(`${nodeBase}//id?committers=all&%21`, {
-    method: 'POST',
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-      ...(cookie ? { cookie } : {}),
-    },
-    body: JSON.stringify(message),
-  });
-  const body = await response.text();
-  assert.equal(response.ok, true, `write failed: ${response.status} ${body.slice(0, 500)}`);
-  const id = response.headers.get('message-id') || scalar(body);
-  assert.match(id, /^[0-9A-Za-z_-]{41,128}$/);
-  return { id, cookie: cookie || cookiePair(response.headers.get('set-cookie')) };
-}
-
 async function read(id) {
   const response = await fetch(`${nodeBase}/${encodeURIComponent(id)}?accept-bundle=true`, {
     headers: { accept: 'application/json' },
@@ -211,10 +196,6 @@ async function query(selectors) {
     .filter((key) => /^\d+$/.test(key))
     .sort((left, right) => Number(left) - Number(right))
     .map((key) => String(payload[key]).replace(/^\/+/, ''));
-}
-
-function cookiePair(setCookie) {
-  return String(setCookie || '').split(';', 1)[0];
 }
 
 function parse(text) {
