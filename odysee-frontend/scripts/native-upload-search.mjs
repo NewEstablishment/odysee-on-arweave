@@ -109,8 +109,7 @@ export async function collectUploads(node, request = fetch) {
     headers: { accept: 'application/json', 'content-type': 'application/json' },
     body: JSON.stringify({
       schema: 'odysee-upload@1.0',
-      type: 'upload',
-      only: ['schema', 'type'],
+      only: ['schema'],
       return: 'paths',
       'cache-control': ['no-store', 'no-cache'],
     }),
