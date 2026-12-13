@@ -7,7 +7,7 @@ during the run, and a non-dispatching local queue. No public writes or pushes.
 - [x] Survey native and payment paths, wallet APIs and connector origins.
 - [x] Base check (six warnings), TypeScript and static-manifest (15 passed).
 - [x] Stock HTTP and ANS-104 probes including signers, query and exact bytes.
-- [ ] Capture the base Gateway browser behavior. Record design and review.
+- [x] Capture the base Gateway browser behavior. Record design and review.
 - [ ] Implement signer selection, account ownership and all specified writes.
 - [ ] Run Chromium against the stock node with both identities, compare
       builds, verify stored comments and uploads and document manual checks.
