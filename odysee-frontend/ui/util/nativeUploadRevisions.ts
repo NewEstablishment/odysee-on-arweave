@@ -44,6 +44,14 @@ export type NativeUploadMetadata = {
   languages?: Array<string>;
 };
 
+// Only the root supplies a MIME type. Edits sign the flag for the whole snapshot.
+export function nativeUploadSearchFields(tags?: Array<string>, contentType?: string) {
+  return {
+    ...(contentType && { media: contentType.split('/')[0].toLowerCase() }),
+    nsfw: tags?.some((tag) => /^(nsfw|mature)$/i.test(tag.trim())) ? 1 : 0,
+  };
+}
+
 export function normalizeNativeUploadRevision(
   payload: Record<string, any>,
   messageId: string,
@@ -127,6 +135,7 @@ export function nativeUploadRevisionMessage(
           'license-url': snapshot.license_url ?? '',
           'release-time': snapshot.release_time ?? root.timestamp ?? 0,
           tags: snapshot.tags ?? [],
+          ...nativeUploadSearchFields(snapshot.tags),
           languages: snapshot.languages ?? [],
         }
       : {}),

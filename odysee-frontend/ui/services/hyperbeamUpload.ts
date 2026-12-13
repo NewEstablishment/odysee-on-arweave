@@ -19,7 +19,7 @@ import {
   hyperbeamStoreReadPath,
 } from 'util/hyperbeam';
 import { sha256 } from 'util/nativeHls';
-import type { NativeUploadMetadata } from 'util/nativeUploadRevisions';
+import { nativeUploadSearchFields, type NativeUploadMetadata } from 'util/nativeUploadRevisions';
 
 const METADATA_KEYS = [
   'title',
@@ -230,6 +230,7 @@ function uploadRecord(dataId: string, readPath: string, uploadPayload: Record<st
     // message's own `content-type` field, so the resolver would otherwise
     // never see `video/*` and would render the upload as a plain file.
     'media-type': uploadPayload.content_type,
+    ...nativeUploadSearchFields(metadata.tags, uploadPayload.content_type),
     'source-size': String(uploadPayload.size || ''),
     'data-id': dataId,
     'streaming-url': readPath,

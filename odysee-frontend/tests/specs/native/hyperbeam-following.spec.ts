@@ -32,6 +32,8 @@ test('Following paginates past unavailable locators and persists unfollow after 
       'channel-name': profile.name,
       'data-id': dataId,
       'content-type': 'video/mp4',
+      media: 'video',
+      nsfw: 0,
       timestamp: Math.floor(stamp / 1000) - i - 60,
     });
     records.push({ id, title });
