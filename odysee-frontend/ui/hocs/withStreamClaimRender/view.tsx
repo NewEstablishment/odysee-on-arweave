@@ -1,5 +1,6 @@
 import React from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { matchPath, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { HYPERBEAM_IMMUTABLE_WEB_PREFIX, hyperbeamImmutableUri } from 'util/hyperbeam-route';
 import { isCastSessionActive } from 'component/viewers/videoViewer/internal/hooks/useChromecast';
 import analytics from 'analytics';
 import * as RENDER_MODES from 'constants/file_render_modes';
@@ -269,8 +270,14 @@ const withStreamClaimRender = (StreamClaimComponent: FunctionalComponentParam) =
       cut = cut.substring(cut.indexOf('/') + 1, cut.length);
       cut = cut.substring(0, cut.indexOf(':'));
       const isExternaleEmbed = decodedPathname.includes('/$/embed');
-      const uriIsActive = uri.includes(uriChannel) && uri.includes(cut);
-      const playingUriIsActive = playingUri?.uri?.includes(uriChannel) && playingUri?.uri?.includes(cut);
+      const exactRoute = matchPath(`${HYPERBEAM_IMMUTABLE_WEB_PREFIX}:immutableId`, pathname);
+      const pageUri = hyperbeamImmutableUri(exactRoute?.params.immutableId);
+      const uriIsActive = pageUri ? uri === pageUri : uri.includes(uriChannel) && uri.includes(cut);
+      const playingUriIsActive = pageUri
+        ? playingUri?.uri === pageUri
+        : playingUri?.uri?.includes(uriChannel) && playingUri?.uri?.includes(cut);
+      // A previous player can still be mounted when the exact route changes.
+      if (pageUri && !uriIsActive) return;
       const isHome = pathname === '/' || pathname === '/$/embed/home';
       const hasDifferentUriAlreadyPlaying = Boolean(playingUri?.uri && !currentUriPlaying);
 
