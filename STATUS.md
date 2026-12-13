@@ -7,9 +7,12 @@ admission, visibility, live ranking, launcher and real parity checks.
 
 - Inventory committed. Local snapshot at unchanged metadata contains
   651,306 documents, 649,090 unique imported outpoints.
-- Next prove the request predicates and admission controls, exercise
-  revisions, measure the live threshold, run the real candidate and
-  compare all request families. Keep stores under 15 GB and retire them.
+- Contract, groups, ranges, projections, revisions and live impacts are
+  implemented. All 32 search tests pass. The new tail used 41 store calls
+  at 75,000 records. The original refused at 41,987. Both benchmark
+  tails are removed. The configured image contains 649,090 rows.
+- Next run the real launcher, compare all request families, test the full
+  candidate and retire stores and services. Keep stores under 15 GB.
 - Git cannot create the linked index lock. The shared branch is advanced
   with compare-and-swap from verified scratch commits and a separate index.
 

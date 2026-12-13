@@ -76,15 +76,25 @@ index(Store, ID, Owner, Msg, Opts) ->
     T = dev_search_index_text:time(maps:get(<<"timestamp">>, Msg, 0)),
     ok = publish(Store, T, ID, dev_search_index_text:signer(Owner, Terms), Details, Opts).
 
-%% @doc One key per term and one small, independently readable vector.
+%% @doc One time key per term, one impact key per word and one
+%% independently readable vector. The word list never owns visibility.
 publish(_, _, _, Terms, _, _) when map_size(Terms) =:= 0 -> ok;
 publish(Store, T, ID, Terms, Details, Opts) ->
     Row = row(T, ID),
-    Postings = maps:from_list([
+    Chronological = maps:from_list([
         {<<(group(Key))/binary, "/", Row/binary>>, <<>>}
     ||
         Key <- maps:keys(Terms)
     ]),
+    Postings = maps:fold(
+        fun
+            (<<$w, _/binary>> = K, Impact, Acc) ->
+                Key = <<(ranked(K))/binary, "/", ($3 - Impact), Row/binary>>,
+                Acc#{Key => <<>>};
+            (_, _, Acc) -> Acc
+        end,
+        Chronological, Terms
+    ),
     Index = case maps:is_key(<<"search-index-fields">>, Opts) of
         true ->
             maps:merge(Postings, maps:from_list([
@@ -98,6 +108,7 @@ publish(Store, T, ID, Terms, Details, Opts) ->
         ok ?= hb_store:write(Store, #{ record_key(Row) => Vector }, Opts)
     end.
 
+ranked(Key) -> <<"s2/i/", (hb_util:encode(Key))/binary>>.
 group(Key) -> <<"s1/live/", (hb_util:encode(Key))/binary>>.
 record_key(Row) -> <<"s1/r/", Row/binary>>.
 
@@ -106,22 +117,27 @@ row(T, ID) ->
     Prefix = integer_to_binary(999999999999999 - T),
     <<Prefix/binary, ID/binary>>.
 
-%% @doc Search one required group in its entirety. Each union member is
-%% in time order and shares the same top K. Other conditions are checked
-%% on the publication record before a candidate can displace a result.
-search(Ctx, P = #{groups := Groups}) ->
-    {_, Driver} = lists:min([{priority(G), G} || G <- Groups]),
+%% @doc A single required group covers every possible result. Prefer
+%% selective fields, then the highest-weight word. Group members share K.
+search(Ctx, P = #{groups := Groups, weights := Weights}) ->
+    Weight = maps:from_list(Weights),
+    {_, _, Driver} = lists:min([{priority(G), -maps:get(hd(G), Weight), G} || G <- Groups]),
     Start = case P of
         #{sort := <<"newest">>, cut := {_, T, ID}} -> row(-T, ID);
         _ -> <<>>
     end,
+    Max = lists:sum([4 * W || {_, W} <- Weights]),
     Top = lists:foldl(
-        fun(K, A) -> scan(Ctx, group(K), Start, P, A) end,
+        fun(K, A) ->
+            case maps:get(K, Weight) of
+                0 -> scan(Ctx, group(K), Start, P, A);
+                W -> scan(Ctx, ranked(K), <<>>, P#{impact => {Max, W}}, A)
+            end
+        end,
         gb_sets:empty(), Driver
     ),
     gb_sets:to_list(Top).
 
-priority([]) -> 0;
 priority([<<Kind, _/binary>> | _]) when Kind =:= $c; Kind =:= $s; Kind =:= $g -> 1;
 priority([<<$w, _/binary>> | _]) -> 2;
 priority(_) -> 3.
@@ -136,9 +152,12 @@ scan(Ctx, Group, Start, P, Top) ->
     end.
 
 collect([], _, _, Top) -> {more, Top};
-collect([Row = <<Time:15/binary, ID/binary>> | Rest], Ctx, P, Top) ->
+collect([Key | Rest], Ctx, P, Top) ->
+    {Row, Best} = bound(Key, P),
+    <<Time:15/binary, ID/binary>> = Row,
     T = 999999999999999 - hb_util:int(Time),
-    case done(T, ID, P, Top) of
+    case Best =/= none andalso gb_sets:size(Top) =:= maps:get(limit, P)
+            andalso {Best, -T, ID} >= gb_sets:largest(Top) of
         true -> {stop, Top};
         false ->
             Next = case dev_search_index_select:time(T, P) of
@@ -148,9 +167,11 @@ collect([Row = <<Time:15/binary, ID/binary>> | Rest], Ctx, P, Top) ->
             collect(Rest, Ctx, P, Next)
     end.
 
-done(T, ID, #{sort := <<"newest">>, limit := K}, Top) ->
-    gb_sets:size(Top) =:= K andalso {0, -T, ID} >= gb_sets:largest(Top);
-done(_, _, _, _) -> false.
+%% @doc Unseen postings cannot improve this impact. Give every other
+%% word its maximum. Within one impact the order is already the tie-break.
+bound(<<Loss, Row/binary>>, #{impact := {Max, W}}) -> {Row, (Loss - $0) * W - Max};
+bound(Row, #{sort := <<"newest">>}) -> {Row, 0};
+bound(Row, _) -> {Row, none}.
 
 candidate(Ctx, Row, T, ID, P = #{sort := Sort, weights := Weights}, Top) ->
     case dev_search_index_query:read(Ctx, record_key(Row)) of

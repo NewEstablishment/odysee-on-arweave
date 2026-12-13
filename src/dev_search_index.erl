@@ -776,4 +776,42 @@ withdraw_test() ->
     ?assertMatch({error, #{<<"status">> := 422}},
         request(Q, Opts#{<<"search-index-max-calls">> => 4})).
 
+
+%% @doc At most one page read and K vector reads for this ranked
+%% word. The earlier time scan cannot reach the planted late high scores.
+impact_test() ->
+    Tail = hb_test_utils:test_store(hb_store_lmdb),
+    Opts = #{<<"search-index-store">> => Tail, <<"search-index-max-calls">> => 21},
+    Rows = [
+        begin
+            ID = integer_to_binary(1000 + I),
+            Terms = #{<<"wcommon">> => I rem 4, <<"wother">> => (I div 5) rem 4},
+            ok = dev_search_index_live:publish(Tail, 600 - I, ID, Terms, {-1, 0, <<>>}, Opts),
+            {I, ID}
+        end
+    ||
+        I <- lists:seq(1, 512)
+    ],
+    Q = #{<<"q">> => <<"common">>},
+    Expected = lists:sublist([ID || {I, ID} <- Rows, I rem 4 =:= 3], 20),
+    ?assertEqual(Expected, search(Q, Opts)),
+    ?assertMatch({error, #{<<"status">> := 422}},
+        request(Q, Opts#{<<"search-index-max-calls">> := 20})),
+    Both = lists:sort([{-(I rem 4 + (I div 5) rem 4), I, ID} || {I, ID} <- Rows]),
+    ?assertEqual([ID || {_, _, ID} <- Both], pages(#{<<"q">> => <<"common other">>,
+        <<"limit">> => 50}, maps:remove(<<"search-index-max-calls">>, Opts))).
+
+%% @doc A field list is a whitelist for values. A custom exact column
+%% does not by itself add words or make the key name searchable.
+field_list_test() ->
+    Opts = (test_opts())#{
+        <<"search-index-fields">> => [<<"caption">>],
+        <<"search-index-filters">> => [<<"edition">>]
+    },
+    ID = write(#{<<"caption">> => <<"Pavilion">>, <<"edition">> => <<"untold">>}, Opts),
+    ?assertEqual([ID], search(#{<<"q">> => <<"pavilion">>,
+        <<"where">> => <<"{\"edition\":\"untold\"}">>}, Opts)),
+    ?assertEqual([], search(#{<<"q">> => <<"caption">>}, Opts)),
+    ?assertEqual([], search(#{<<"q">> => <<"untold">>}, Opts)).
+
 -endif.

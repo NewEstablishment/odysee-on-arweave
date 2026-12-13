@@ -44,7 +44,10 @@ search(Plan, Cursor, Opts) ->
     Weights = [{K, weight(K, Sort, Frozen)} || K <- Keys],
     P = Query#{cut => cursor(Cursor, Digest), weights => Weights},
     StaticHits = [segment(F, P) || F <- Frozen],
-    LiveHits = [dev_search_index_live:search(C, P) || C <- Live],
+    LiveHits = case lists:member([], maps:get(groups, P)) of
+        true -> [];
+        false -> [dev_search_index_live:search(C, P) || C <- Live]
+    end,
     Hits = lists:usort(lists:append(StaticHits ++ LiveHits)),
     response(lists:sublist(Hits, maps:get(limit, P)), P, Digest).
 
