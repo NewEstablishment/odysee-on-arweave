@@ -125,11 +125,18 @@ Historical keys use `~odysee-store@1.0`. Read exact 43-character IDs through
 
 ## Uploads and thumbnails
 
-- The selected signer writes the file before the upload record.
+- Use the selected wallet for the HLS playlist and record. Pass video
+  pieces to the same signer with `channel-id` and `hls-key` so the browser
+  can sign them with one disposable key per upload. Keep node addresses
+  out of the playlist. See `../decisions/hls-video.md`.
+- Preserve the single-file write for inputs that cannot be fragmented.
+  Check the whole playlist and each piece before playback or download.
 - For Gateway, send a file as multipart `payload` with wallet cookies. Append
   `/id&committers=all` after the commit stage to receive its signed ID.
-- Browser wallets send signed ANS-104 records and bytes without cookies to
-  `/~bundler@1.0/item`. Verify the receipt against the signed item ID.
+- Send browser ANS-104 items without cookies. Keep video bytes and all
+  disposable signatures on the node through the local ANS-104 codec.
+  Only wallet-signed metadata can go to `/~bundler@1.0/item`. Verify
+  each receipt against the signed item ID.
 - Write a generic `odysee-upload@1.0` record after the data write.
 - The uploads page queries those records rather than `claim_list`.
 - Upload edits are full editable metadata snapshots; preserve explicit empty
@@ -361,9 +368,9 @@ HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-subscripti
 HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-preferences
 ```
 
-Also verify the actual browser lifecycle: manifest loads, signup mints the
-cookie, raw upload resolves and plays, comments, playlists, and subscriptions render after
-reload, and no
+Verify that the manifest loads, signup mints the cookie and the HLS upload
+resolves and plays. For video, run `node tests/e2e/candidate.mjs <URL> --video`.
+Check that comments, playlists and subscriptions render after reload and no
 normal-flow request reaches a legacy host.
 
 ## Current limitations
@@ -373,7 +380,7 @@ normal-flow request reaches a legacy host.
   are not implemented.
 - Upload conflicts stop at the last unambiguous version; automatic merging of
   genuinely conflicting edits is not supported.
-- Only single HTTP byte ranges are supported; multipart range responses are not.
+- HLS downloads contain the original encoded streams in a new fMP4 container.
 - The cookie identity is node/browser-local and is not yet portable or
   recoverable. Preference recovery consequently remains local to the same cookie
   wallet until a portable identity or secret-sync contract exists.

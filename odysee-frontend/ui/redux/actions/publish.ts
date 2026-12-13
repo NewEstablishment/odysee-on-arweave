@@ -651,7 +651,7 @@ export const doUpdateFile = (file: WebFile, clearName: boolean = true) => {
 };
 export const doUploadThumbnail =
   (filePath?: string, thumbnailBlob?: File, fsAdapter?: any, fs?: any, path?: any, cb?: (arg0: string) => void) =>
-  (dispatch: Dispatch) => {
+  (dispatch: Dispatch, getState: GetState) => {
     let thumbnail, fileExt, fileName, fileType, stats, size;
 
     const uploadError = (error: string | { message: string; cause: string } = '') => {
@@ -678,7 +678,8 @@ export const doUploadThumbnail =
     });
 
     const doUpload = (data) => {
-      return uploadThumbnail(data)
+      const source = selectPublishFormValue(getState(), 'filePath');
+      return uploadThumbnail(data, source instanceof Blob && source.type.startsWith('video/'))
         .then((json) => {
           if (json.type !== 'success') {
             return uploadError(

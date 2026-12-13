@@ -89,7 +89,7 @@ not executable device endpoints.
 ### Stores
 
 Inherit the kernel's default stores and match index. The primary LMDB
-stores Gateway commits and signed items accepted by the bundler. The
+stores Gateway commits and signed ANS-104 items. The
 candidate launcher runs the node under `_build/candidate/<port>` so
 the default relative paths remain private to that run.
 
@@ -154,10 +154,12 @@ only the response hashpath. It reads `/~cache@1.0/read?read=<ID>` even on
 a named host. See [stock writes](decisions/stock-writes.md) for the probes,
 the reason to bypass cached resolutions and exact reference verification.
 
-Browser wallets sign ANS-104 items locally. Send the original bytes without
-cookies to `POST /~bundler@1.0/item`, including video. Check the returned
-`id` against the signature hash. The stock bundler stores and queues each
-item. The candidate launcher holds the queue to prevent publication.
+Browser accounts send signed ANS-104 items without cookies. Wallet-signed
+metadata goes to `POST /~bundler@1.0/item`. The stock bundler stores and
+queues it. The candidate launcher holds the queue to prevent publication.
+Video bytes and disposable-key thumbnails stay on the serving node via
+`POST /~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all`.
+Check the returned ID against the signature hash on both paths.
 Gateway HTTPSig writes remain local. Private preferences and private playlist
 encryption require Gateway Wallet. See the [signer decision](decisions/wallet-signers.md)
 and [private-node checks](docs/wallet-validation.md).
@@ -170,13 +172,21 @@ ID and handle remain stable; exact historical reads are preserved. See
 [profile revisions](decisions/native-profile-revisions.md). Google account
 linking and recovery remain a separate authentication workstream.
 
-The selected signer commits the file bytes first.
-Gateway Wallet submits the file as a multipart `payload` and appends
+For compatible H.264 MP4, the browser writes an initialization item,
+keyframe-aligned fMP4 pieces and a [signed HLS playlist](decisions/hls-video.md).
+The selected wallet signs the playlist and the upload record. Browser
+wallets need two signing requests regardless of segment count. A temporary
+key signs the pieces. Gateway signs everything with the hosted wallet.
+The player checks the playlist hash and each piece before playback or download.
+Download assembles an fMP4 with the original encoded streams. Other inputs
+retain the single-file upload and download path.
+
+Gateway Wallet submits each binary item as a multipart `payload` and appends
 `/id&committers=all` to the commit sequence to avoid echoing the file.
 Each signer then writes an `odysee-upload@1.0` index record that links
-the name and metadata to the
-immutable data ID. Bare `lbry://<name>` resolution queries that record and
-hydrates the immutable object before any historical claim of the same name.
+the name and metadata to the immutable data ID. Bare `lbry://<name>`
+resolution queries that record and hydrates the immutable object before
+any historical claim of the same name.
 The uploads page queries the same records. A native record's signing profile
 is exposed as its channel only when both exact messages verify under the same
 committer. This also drives publisher selection, channel routing and
@@ -495,8 +505,9 @@ sequence.
   settings are not implemented.
 - Mutable-name currentness still depends on an external locator; the evidence
   proves content integrity, not canonical-chain freshness.
-- Native immutable uploads can return a full response for a range request.
-  Legacy media supports single ranges.
+- Stock nodes can return an entire native file for a range request, so
+  seeking in single-file videos such as WebM is not guaranteed.
+  Seeking in new HLS videos uses whole pieces. The original container is discarded.
 - The cookie account is local to a node/browser and is not yet a portable or
   recoverable production identity.
 - Private-playlist recovery is therefore bounded by the same limit: the

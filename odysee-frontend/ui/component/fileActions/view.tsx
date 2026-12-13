@@ -13,6 +13,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import FileReactions from 'component/fileReactions';
 import { Menu, MenuButton, MenuList, MenuItem } from 'component/common/menu';
 import Icon from 'component/common/icon';
+import { nativeHlsDigest } from 'util/nativeHls';
+import { verifiedVideoBlob } from 'services/hlsPlayback';
 import { webDownloadClaim } from 'util/downloadClaim';
 import ClaimShareButton from 'component/claimShareButton';
 import ClaimRepostButton from 'component/claimRepostButton';
@@ -132,7 +134,23 @@ export default function FileActions(props: Props) {
 
   const canReactToFile = claimIsMine || ((!isFiatRequired || isFiatPaid) && isTierUnlocked); // should it be OR instead?
 
-  function handleWebDownload() {
+  async function handleWebDownload() {
+    const source = claim?.streaming_url || value?.source?.url;
+    const digest = nativeHlsDigest(source);
+    if (digest) {
+      try {
+        const video = await verifiedVideoBlob(source, digest);
+        const url = URL.createObjectURL(video);
+        const link = document.createElement('a');
+        link.download = fileName || 'video.mp4';
+        link.href = url;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } catch {
+        doToast_({ message: __('Video could not be downloaded or verified.'), isError: true });
+      }
+      return;
+    }
     // doDownloadUri() causes 'streamingUrl' to be populated.
     doDownloadUri_(uri);
     setDownloadClicked(true);

@@ -272,11 +272,12 @@ The [wallet signer](../decisions/wallet-signers.md) owns write transport.
    for each wallet and stores the result in the primary indexed store.
    The subject commitment key identifies the write. Files use a multipart
    subject and a final `/id&committers=all` stage.
-2. Browser wallets sign ANS-104 data items. Check the active address, owner,
-   signature, target, payload and tags before sending the original bytes
-   without cookies to `/~bundler@1.0/item`, including video bytes.
-   Validate the receipt against the locally computed ID. The bundler
-   stores and queues the item. Both paths use the [kernel's default stores
+2. Browser accounts send signed ANS-104 items without cookies. Check the
+   active address, signer, signature, target, payload and tags before
+   sending the original bytes. The node's `/~bundler@1.0/item` stores and
+   queues wallet-signed metadata. Store video and disposable-key thumbnails
+   on the serving node through the [stock ANS-104 codec](../decisions/hls-video.md#where-the-signed-items-go).
+   Validate each receipt against the locally computed ID. All writes use the [kernel's default stores
    and match index](../decisions/stock-writes.md#default-stores-on-the-merged-candidate).
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
@@ -370,10 +371,16 @@ reference before a valid save can complete. The frontend retains the newest
 exact-verified state per owner, so queued saves during index lag continue the
 same reference chain rather than creating another init.
 
-HTTP delivery supports one RFC 7233 byte range. Range-aware cache/source stores
-receive the requested bounds directly; locally materialized immutable bodies
-are sliced at the HTTP boundary and returned as an unsigned derived `206`
-representation, leaving the exact whole message as the verification surface.
+For [fragmentable native MP4](../decisions/hls-video.md), the upload
+record's data ID identifies a wallet-signed HLS VOD playlist. Its relative
+streaming URL pins the playlist SHA-256 in a fragment. A disposable browser
+key or the hosted wallet signs the pieces. The browser checks the playlist
+and each whole item before playback or assembly into a downloadable fMP4.
+Exact cache reads also work where a name host routes bare IDs to the page.
+For other inputs the data ID identifies the original file.
+
+Stock nodes may return the whole native item for a range request.
+The legacy source device supports single byte ranges.
 For historical LBRY media, an open-ended browser range remains bounded to one
 plaintext source blob by default and ends on the verified descriptor's blob
 boundary when possible. The next request therefore starts at the next source
