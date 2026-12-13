@@ -20,8 +20,8 @@ URI = re.compile(r'(?:[a-z]+://|www\.|\b(?:[a-z0-9-]{1,63}\.)+[a-z]{2,24}/)\S+',
 FIELDS = ('title', 'name', 'channel_name', 'description', 'tags')
 
 
-def tokens(text):
-    for token in RUN.findall(uni.normalize('NFKC', URI.sub(' ', text)).casefold()):
+def tokens(text, address=URI):
+    for token in RUN.findall(uni.normalize('NFKC', address.sub(' ', text)).casefold()):
         if ID.fullmatch(token) and (len(token) == 43 or LONG.search(token)):
             continue
         for word in SEPARATOR.split(token):

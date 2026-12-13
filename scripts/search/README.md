@@ -248,3 +248,30 @@ for this memory-only test.
 export IMAGE=real1
 run_search_benchmark -s search_arlmdb run -s init stop
 ```
+
+## Search bar and five-page requests
+
+Draw once from the original export on Python 3.9.6. Keep the same file
+when restarting the node on the large image. The hash seed fixes the
+order of distinct words from a title. The sampler uses the reference
+probe's address pattern before document caps. Its breadth count belongs
+to the **original** vocabulary. Actual refusals come from HTTP status
+and body. They are never inferred from that count.
+
+```sh
+PYTHONHASHSEED=0 python3 -B scripts/search/suggestions.py draw > "$SEARCH_BENCH/stems.json"
+export HB_PORT=19416
+python3 -B scripts/search/suggestions.py sample "$SEARCH_BENCH/stems.json" > "$SEARCH_BENCH/$IMAGE.stems"
+python3 -B scripts/search/suggestions.py examples > "$SEARCH_BENCH/$IMAGE.examples"
+python3 -B scripts/search/suggestions.py text > "$SEARCH_BENCH/$IMAGE.text"
+```
+
+Use a running loopback node with a fresh writable store and no concurrent
+writes. Each command shuffles all cases in each of three rounds. It
+checks status, reason and ordered ID digest on repeat, rejects duplicate
+IDs across pages and reports elapsed microseconds per POST. The sample
+and examples use four limits and four combinations of type and mature
+content filters. The text run requests up to five pages of 20, stopping
+on exhaustion or refusal. It crosses three modes, three sorts and
+three filters, keeping the newest cutoff at Unix second 1797173915.
+The full samples include slow requests and repeats of the same stem.
