@@ -1,9 +1,11 @@
 // node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh> [--video]
+// For a separate static host, append ?hb-node=<local node origin> to its page URL to use Wander.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { GATEWAY_WALLET_PATH, STORE_ITEM_PATH, STORE_VIDEO_PATH, BYTE_WRITE_PATH } from '../../ui/util/nativeWrite.mjs';
 import { checkBundler } from '../scripts/stock-bundler.mjs';
+import { injectWallet } from '../scripts/injected-wallet.mjs';
 import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -12,17 +14,20 @@ import { chromium } from 'playwright';
 import { expect } from '@playwright/test';
 
 const base = new URL(process.argv[2]);
-const { origin } = base;
-assert(
-  base.protocol === 'http:' &&
-    (base.hostname === '127.0.0.1' || /(^|\.)localhost$/.test(base.hostname)) &&
-    !base.username &&
-    !base.password,
-  'Pass the local candidate URL'
-);
+const node = new URL(base.searchParams.get('hb-node') || base.origin);
+for (const url of [base, node]) {
+  assert(
+    url.protocol === 'http:' &&
+      (url.hostname === '127.0.0.1' || /(^|\.)localhost$/.test(url.hostname)) &&
+      !url.username &&
+      !url.password,
+    'Pass a local candidate URL'
+  );
+}
+const { origin } = node;
 const bundler = await checkBundler(origin);
 const submitted = new Map();
-const home = origin + base.pathname.replace(/\/*$/, '/');
+const home = base.origin + base.pathname.replace(/\/*$/, '/') + base.search;
 const stamp = Date.now().toString(36);
 const handle = 'viewer-' + stamp;
 const title = 'Candidate ' + stamp;
@@ -40,6 +45,7 @@ const browser = await chromium.launch({
 });
 const context = await browser.newContext({ viewport: { width: 1440, height: 990 }, locale: 'en-US' });
 const page = await context.newPage();
+const wallet = base.origin !== origin ? await injectWallet(page, 'wander') : null;
 page.setDefaultTimeout(20000);
 page.setDefaultNavigationTimeout(90000);
 const steps = [];
@@ -129,16 +135,23 @@ async function readBack(write, step) {
   assert(write.verified, 'Named commitment failed verification');
 }
 
-// Keep external image requests observable. All submissions go to the app origin.
-await context.route('**/*', async (route) => {
-  const req = route.request();
-  if (new URL(req.url()).origin === origin) {
-    if (req.url() === bundler.url && req.method() === 'POST') await bundler.credit(req.postDataBuffer());
-    return route.continue();
-  }
-  return req.isNavigationRequest() || !['GET', 'HEAD', 'OPTIONS'].includes(req.method())
-    ? route.abort()
-    : route.continue();
+// Playwright routes answer preflights themselves. Let Chromium send OPTIONS to the node.
+const cdp = await context.newCDPSession(page);
+await cdp.send('Fetch.enable');
+cdp.on('Fetch.requestPaused', async ({ requestId, request, resourceType }) => {
+  const { url, method } = request;
+  const target = new URL(url).origin;
+  if (
+    target !== origin &&
+    (!['GET', 'HEAD', 'OPTIONS'].includes(method) || (resourceType === 'Document' && target !== base.origin))
+  )
+    return cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' });
+  if (url === bundler.url && method === 'POST')
+    await bundler.credit(Buffer.from(request.postDataEntries[0].bytes, 'base64'));
+  return cdp.send('Fetch.continueRequest', { requestId }).catch((error) => {
+    // Navigation cancels outstanding queries while their interception events are in flight.
+    if (url === bundler.url || !error.message.includes('Invalid InterceptionId')) throw error;
+  });
 });
 context.on('request', (req) => {
   const url = req.url();
@@ -170,6 +183,7 @@ context.on('response', (res) => {
   if (!record) return;
   const { step, entry } = record;
   entry.status = res.status();
+  if (req.url() === bundler.url && req.method() === 'POST') entry.receipt = res.headers().id;
   const url = new URL(res.url());
   if (url.origin !== origin) return;
   if (res.headers()['content-range']) entry.contentRange = res.headers()['content-range'];
@@ -234,13 +248,14 @@ page.on('console', (msg) => {
 page.on('websocket', (socket) => current.network.push({ type: 'websocket', url: socket.url() }));
 
 // Chromium counts received bytes even for streams cancelled before EOF.
-const cdp = await context.newCDPSession(page);
 cdp.on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => {
   current.console.push(['exception', d.exception?.description || d.text, d.url, d.lineNumber + 1, d.columnNumber + 1]);
 });
 await cdp.send('Runtime.enable');
 await cdp.send('Network.enable');
 cdp.on('Network.responseReceived', ({ requestId, response, type }) => {
+  if (type === 'Preflight' && response.url === bundler.url)
+    current.network.push({ method: 'OPTIONS', url: response.url, status: response.status });
   if (type !== 'Media') return;
   const chunk = { url: response.url, status: response.status, worker: response.fromServiceWorker, bytes: 0 };
   media.set(requestId, chunk);
@@ -289,6 +304,7 @@ async function step(name, run) {
       current.errors.push('Expected the account signer for ' + write.id);
   }
   for (const post of current.network.filter((r) => r.url === bundler.url && r.method === 'POST')) {
+    if (post.receipt !== post.id) current.errors.push('Missing or different relay receipt ' + post.id);
     if (!current.writes.some((w) => w.id === post.id && w.bundled)) current.errors.push('Missing node copy ' + post.id);
   }
   if (current.errors.length)
@@ -350,7 +366,7 @@ async function play(evidence, expected) {
     )
     .toBeGreaterThan(1);
   const { src, buffered } = evidence.after;
-  assert.equal(new URL(src).origin, origin);
+  assert.equal(new URL(src).origin, base.origin);
   if (native) {
     const reads = current.network.filter((r) => new URL(r.url).searchParams.get('read') === expected);
     assert(
@@ -379,7 +395,7 @@ try {
       .catch(() => {});
     await delay(1500);
     evidence.hosts = hosts(current.network);
-    assert.deepEqual(evidence.hosts, [base.host]);
+    assert.deepEqual(evidence.hosts, [...new Set([base.host, node.host])].sort());
   });
 
   await step('homepage', async (evidence) => {
@@ -410,9 +426,12 @@ try {
 
   await step('signup', async (evidence) => {
     await goto('$/signup');
+    if (wallet) await page.locator('#signing_wallet').selectOption('wander');
     await page.locator('input[name="hyperbeam_name"]').fill(handle);
     const [generated] = await Promise.all([
-      page.waitForResponse(origin + GATEWAY_WALLET_PATH).then((res) => res.json()),
+      wallet
+        ? { 'wallet-address': wallet }
+        : page.waitForResponse(origin + GATEWAY_WALLET_PATH).then((res) => res.json()),
       button('Create account').click(),
     ]);
     account = await stored('channel');
@@ -426,9 +445,9 @@ try {
     await expect(signOut).toContainText(handle);
     // Playwright's URL filter excludes Secure cookies on HTTP loopback IPs.
     evidence.identityCookies = (await context.cookies()).filter(
-      (c) => c.domain === base.hostname && c.name.startsWith('secret-')
+      (c) => c.domain === node.hostname && c.name.startsWith('secret-')
     ).length;
-    assert.equal(evidence.identityCookies, 1);
+    assert.equal(evidence.identityCookies, wallet ? 0 : 1);
     evidence.profile = account.id;
   });
 
@@ -500,7 +519,7 @@ try {
     assert.equal(item.title, title);
     assert(!JSON.stringify(upload.data).includes(origin), 'Node origin in upload metadata');
     assert.equal(item.type, 'video');
-    playlist = item.body;
+    playlist = wallet ? item.data : item.body;
     assert.equal(upload.data['streaming-url'], '/' + video.id + '#sha256=' + digest(playlist));
     pieces = [...playlist.matchAll(/^(?:#EXT-X-MAP:URI=")?\/([\w-]{43})"?$/gm)].map((match) => match[1]);
     assert(pieces.length >= 7, 'Expected initialization and at least six media segments');
@@ -620,7 +639,7 @@ try {
       }));
       const outpoint = data.hyperbeamClaimTxid + ':' + data.hyperbeamClaimNout;
       assert.match(outpoint, /^[0-9a-f]{64}:\d+$/);
-      assert.equal(new URL(data.href).origin, origin);
+      assert.equal(new URL(data.href).origin, base.origin);
       legacy = evidence.legacy = { href: data.href, title: data.hyperbeamClaimTitle, outpoint };
       await screenshot('09-keyword');
     });

@@ -8,6 +8,7 @@ import { createData, ArweaveSigner, DataItem } from 'warp-arbundles';
 import { chromium } from '@playwright/test';
 import { collectUploads, uploadSearchDocuments } from '../../scripts/native-upload-search.mjs';
 import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
+import { injectWallet } from './injected-wallet.mjs';
 import { checkBundler } from './stock-bundler.mjs';
 import { verified } from './stock-writes.mjs';
 import { GATEWAY_WALLET_PATH, STORE_ITEM_PATH, STORE_VIDEO_PATH } from '../../ui/util/nativeWrite.mjs';
@@ -74,34 +75,6 @@ function preferenceFixture(owner) {
   );
 }
 
-async function inject(page, provider) {
-  const key = generateWallet();
-  const address = walletAddress(key);
-  await page.addInitScript(
-    ({ key, address, provider }) => {
-      if (window.top !== window) return;
-      const api = {
-        walletName: provider === 'wander' ? 'ArConnect' : 'PermawebOS',
-        async connect(permissions) {
-          if (permissions.join(',') !== 'ACCESS_ADDRESS,SIGN_TRANSACTION') throw new Error('Unexpected permissions');
-        },
-        getActiveAddress: async () => address,
-        async signDataItem({ data, tags }) {
-          const { ArweaveSigner, createData } = await import('/test-wallet.mjs');
-          const signer = new ArweaveSigner(key);
-          const item = createData(data, signer, { tags });
-          await item.sign(signer);
-          return new Uint8Array(item.getRaw()).buffer;
-        },
-      };
-      window.arweaveWallet = api;
-      if (provider === 'permaweb') window.permawebConnect = api;
-    },
-    { key, address, provider }
-  );
-  return address;
-}
-
 // Local RPC peer for the real connector. Exercise its published input verifier,
 // random anchor and signed-byte result without connecting to a public wallet.
 const walletUrl = `https://${new URL(vite).host}/wallet/`;
@@ -162,7 +135,7 @@ async function run(mode) {
     const submitted = new Map();
     const external = mode !== 'gateway';
     const web = mode === 'web';
-    const address = web ? await webStandIn(page.context()) : external ? await inject(page, mode) : null;
+    const address = web ? await webStandIn(page.context()) : external ? await injectWallet(page, mode) : null;
     await page.route('**/*', async (route) => {
       const req = route.request();
       const url = new URL(req.url());
@@ -170,12 +143,6 @@ async function run(mode) {
       const bundle = url.href === bundler.url;
       assert.notEqual(url.pathname, '/~arweave@2.9/tx');
       if (url.origin !== node) return route.abort();
-      if (url.pathname === '/test-wallet.mjs') {
-        return route.fulfill({
-          path: 'node_modules/warp-arbundles/build/web/esm/bundle.js',
-          contentType: 'application/javascript',
-        });
-      }
       // Load the actual product service entry points into the signed-in page.
       if (url.pathname.startsWith('/public/')) {
         const response = await route.fetch({ url: vite + url.pathname + url.search, maxRedirects: 0 });
