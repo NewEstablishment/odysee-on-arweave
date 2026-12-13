@@ -139,15 +139,18 @@ function outputClaim(transaction: Uint8Array, nout: number) {
   if (output.uint() !== 0x6d || output.uint() !== (op === 0xb5 ? 0x75 : 0x6d)) {
     throw new Error('Invalid LBRY claim script');
   }
-  return claimEnvelope(claim).message;
+  return claim;
 }
 
 export function repostTargetId(record: Record<string, any>): string | undefined {
   if (typeof record.claim !== 'string') return;
   const transaction = base64UrlToBytes(record['raw-transaction']);
   if (!transaction) return;
+  const claim = outputClaim(transaction, record.nout);
+  // Without a claim envelope, field 4 is a certificate.
+  if (claim[0] !== 0 && claim[0] !== 1) return;
   // Claim.repost (4) -> ClaimReference.claim_hash (1), in wire byte order.
-  const repost = protoLengthField(outputClaim(transaction, record.nout), 4);
+  const repost = protoLengthField(claimEnvelope(claim).message, 4);
   if (!repost) return;
   const hash = protoLengthField(repost, 1);
   if (hash?.length !== 20) throw new Error('Invalid repost target');
@@ -168,7 +171,7 @@ export async function verifiedStreamSource(outpoint: string, record: Record<stri
   if ((await transactionId(raw)) !== txid) throw new Error('Wrong LBRY transaction');
 
   // Claim.stream (1) -> Stream.source (1) -> Source.sd_hash (6).
-  const claim = outputClaim(raw, nout);
+  const { message: claim } = claimEnvelope(outputClaim(raw, nout));
   const stream = protoLengthField(claim, 1);
   const source = stream && protoLengthField(stream, 1);
   const sd = source && protoLengthField(source, 6);
