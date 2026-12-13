@@ -761,6 +761,7 @@ catalogue() ->
             <<"dependent">> => [<<"author">>]
         },
         <<"lists">> => [<<"dyes">>],
+        <<"numbers">> => [<<"clock">>],
         <<"values">> => #{<<"class">> => <<"sample">>},
         <<"root-filter">> => <<"item">>,
         <<"versions">> => #{
@@ -1173,5 +1174,161 @@ expansion_test() ->
     ?assertMatch({error, #{<<"status">> := 400}},
         request(Page#{<<"where">> := <<"{\"tag\":[\"green\",\"red\"]}">>,
             <<"cursor">> => Cursor}, Opts)).
+
+%% @doc A timestamp tie across two lanes must be resolved by ascending
+%% locator, even when only the oldest hit is requested.
+frozen_oldest_test() ->
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    V = #{<<"wgarden">> => 1},
+    New = [{-2, hb_util:bin(I), V} || I <- lists:seq(101, 163)],
+    Old = [{-1, K, V} || K <- [<<"aaa">>, <<"bbb">>]],
+    build(Store, New ++ Old),
+    Q = #{<<"q">> => <<"garden">>, <<"sort">> => <<"oldest">>, <<"limit">> => 1},
+    ?assertEqual([ID || {_, ID, _} <- Old ++ New],
+        pages(Q, #{<<"search-index-segments">> => [Store]})).
+
+%% @doc Expanding a prefix after a write must preserve the original
+%% request's cursor. A different prefix still needs its own cursor.
+prefix_cursor_test() ->
+    Opts = catalogue(),
+    Item = catalogue_item(),
+    write(Item#{<<"label">> := <<"garden">>, <<"made">> := 30}, Opts),
+    Next = write(Item#{<<"label">> := <<"garage">>, <<"made">> := 20}, Opts),
+    Q = #{<<"q">> => <<"gar">>, <<"mode">> => <<"prefix">>,
+        <<"sort">> => <<"newest">>, <<"limit">> => 1},
+    {ok, #{<<"cursor">> := C}} = request(Q, Opts),
+    More = Q#{<<"cursor">> => C},
+    ?assertEqual([Next], search(More, Opts)),
+    write(Item#{<<"label">> := <<"garlic">>, <<"made">> := 40}, Opts),
+    ?assertEqual([Next], search(More, Opts)),
+    ?assertMatch({error, #{<<"status">> := 400}}, request(More#{<<"q">> := <<"ga">>}, Opts)).
+
+%% @doc A repeated edit can encode the same number as a decimal tag.
+%% A genuinely different comparison value must still cause a fork.
+equivalent_edit_test() ->
+    Opts = catalogue(),
+    Root = write(catalogue_item(), Opts),
+    Edit = #{<<"kind">> => <<"change">>, <<"serial">> => <<"x">>,
+        <<"origin">> => Root, <<"parent">> => Root, <<"step">> => 1,
+        <<"op">> => <<"rename">>, <<"label">> => <<"Cotton">>,
+        <<"clock">> => 4, <<"token-id">> => <<"one">>},
+    V1 = write(Edit, Opts),
+    Q = where(#{<<"item">> => Root}),
+    ?assertEqual([V1], search(Q, Opts)),
+    V2 = write(Edit#{<<"clock">> := <<"4">>}, Opts),
+    ?assertEqual([min(V1, V2)], search(Q, Opts)),
+    write(Edit#{<<"clock">> := <<"5">>}, Opts),
+    ?assertEqual([Root], search(Q, Opts)).
+
+%% @doc Only the four shorthand fields can be flat. Keep unrelated
+%% transport metadata out of the selection.
+flat_predicate_test() ->
+    Opts = catalogue(),
+    ID = write(catalogue_item(), Opts),
+    Q = #{<<"q">> => <<"linen">>},
+    ?assertEqual([], search(maps:merge(Q, where(#{<<"since">> => 50})), Opts)),
+    ?assertEqual([ID], search(Q#{<<"x-trace">> => <<"ok">>}, Opts)),
+    lists:foreach(
+        fun(Key) ->
+            ?assertMatch({error, #{<<"status">> := 400}}, request(Q#{Key => <<"50">>}, Opts))
+        end,
+        [<<"since">>, <<"until">>, <<"min-duration">>, <<"max-duration">>,
+            <<"colour">>, <<"not-colour">>, <<"all-tag">>, <<"not-channel">>]
+    ).
+
+%% @doc Compare complete walks, including every page size, against a
+%% total sort of the input. Vary impact, timestamp, amount and locator
+%% independently. Equal scores and equal times cross lane boundaries.
+tied_walks_test_() -> {timeout, 600, fun tied_walks/0}.
+
+tied_walks() ->
+    rand:seed(exsss, {7, 8, 9}),
+    Rows = lists:sort([
+        {1 - rand:uniform(5), hb_util:encode(rand:bytes(9)),
+            rand:uniform(4) - 1, rand:uniform(7)}
+    ||
+        _ <- lists:seq(1, 300)
+    ]),
+    {A, Rest} = lists:split(100, Rows),
+    {B, C} = lists:split(100, Rest),
+    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Tail = hb_test_utils:test_store(hb_store_lmdb),
+    Live = Fields#{<<"search-index-store">> => Tail},
+    lists:foreach(
+        fun({T, ID, I, Amount}) ->
+            ok = dev_search_index_live:publish(Tail, -T, ID,
+                #{<<"wleaf">> => I}, {-1, Amount, <<0,"leaf",0>>}, Live)
+        end,
+        C
+    ),
+    All = tied_image(Rows, Fields),
+    Parts = [tied_image(P, Fields) || P <- [A, B]],
+    tied_walks(Rows, Fields#{<<"search-index-segments">> => [All]}),
+    tied_walks(C, Live),
+    tied_walks(Rows, Live#{<<"search-index-segments">> => Parts}).
+
+tied_image(Rows, Fields) ->
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Source = fun(0, _) ->
+        [{T, ID, #{<<"wleaf">> => I}, {-1, A, <<0,"leaf",0>>}} || {T, ID, I, A} <- Rows]
+    end,
+    dev_search_index_build:build(Store, Dir, length(Rows), Source, 1, Fields),
+    Store.
+
+tied_walks(Rows, Opts) ->
+    lists:foreach(
+        fun({Sort, Key}) ->
+            Expected = [ID || {_, _, ID} <- lists:sort([
+                {Key(T, I, A), T, ID} || {T, ID, I, A} <- Rows
+            ])],
+            lists:foreach(
+                fun(Limit) ->
+                    Q = #{<<"sort">> => Sort, <<"q">> => <<"leaf">>, <<"limit">> => Limit},
+                    ?assertEqual(Expected, tied_pages(Q, Opts, Expected))
+                end,
+                lists:seq(1, 100)
+            )
+        end,
+        [
+            {<<"newest">>, fun(T, _, _) -> T end},
+            {<<"oldest">>, fun(T, _, _) -> -T end},
+            {<<"relevance">>, fun(_, I, _) -> -I end},
+            {<<"amount-asc">>, fun(_, _, A) -> A end},
+            {<<"amount-desc">>, fun(_, _, A) -> -A end}
+        ]
+    ).
+
+tied_pages(Req, Opts, Expected) ->
+    {ok, Page = #{<<"ids">> := IDs}} = dev_search_index_query:run(Req, Opts),
+    Limit = maps:get(<<"limit">>, Req),
+    {Want, Rest} = lists:split(min(length(Expected), Limit), Expected),
+    ?assertEqual(Want, IDs),
+    case maps:find(<<"cursor">>, Page) of
+        error -> IDs;
+        {ok, Cursor} ->
+            ?assertEqual(Limit, length(IDs)),
+            IDs ++ tied_pages(Req#{<<"cursor">> => Cursor}, Opts, Rest)
+    end.
+
+%% @doc The candidate declares two comparison fields as numbers even
+%% though neither field supplies a numeric sort column.
+candidate_numbers_test() ->
+    Opts = candidate(),
+    Root = upload(),
+    ID = write(Root, Opts),
+    Edit = (maps:with([<<"schema">>, <<"name">>, <<"timestamp">>, <<"data-id">>], Root))#{
+        <<"type">> => <<"upload">>, <<"operation">> => <<"edit">>, <<"revision">> => 1,
+        <<"revision-of">> => ID, <<"previous-version">> => ID, <<"title">> => <<"Updated">>,
+        <<"revision-timestamp">> => 12, <<"nsfw">> => 0
+    },
+    A = write(Edit, Opts),
+    B = write(Edit#{<<"revision-timestamp">> := <<"12">>}, Opts),
+    C = write(Edit#{<<"nsfw">> := <<"0">>}, Opts),
+    Q = where(#{<<"claim-id">> => ID, <<"nsfw">> => 0}),
+    ?assertEqual([lists:min([A, B, C])], search(Q#{<<"q">> => <<"updated">>}, Opts)),
+    write(Edit#{<<"nsfw">> := 1}, Opts),
+    ?assertEqual([ID], search(Q, Opts)).
 
 -endif.

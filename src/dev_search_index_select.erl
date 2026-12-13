@@ -124,8 +124,8 @@ numbers(_, _, _) -> none.
 
 collect(0, _, _, _, _, _, _, Top) -> Top;
 collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
-    Bit = M band (-M),
-    I = trunc(math:log2(Bit)),
+    I = position(M, maps:get(reverse, P)),
+    Bit = 1 bsl I,
     {Duration, Amount} = case Numbers of
         none -> {-1, 0};
         _ ->
@@ -153,6 +153,13 @@ collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
             {Loaded, dev_search_index_plan:keep(Key, P, Top, Eligible)}
     end,
     collect(M bxor Bit, N, Words, Later, Numbers, Ctx, P, Next).
+
+%% @doc Visit the oldest ordinal first even inside one lane. Splitting
+%% the high-bit lookup keeps a nearly full 64-bit mask from rounding up
+%% to the next power of two during conversion to floating point.
+position(M, false) -> trunc(math:log2(M band (-M)));
+position(M, true) when M bsr 32 > 0 -> 32 + trunc(math:log2(M bsr 32));
+position(M, true) -> trunc(math:log2(M)).
 
 %% @doc A ranked scan visits tied hits in final order. Once the heap
 %% fills, only a better score needs the locator column. Skip a whole

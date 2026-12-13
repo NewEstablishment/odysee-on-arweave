@@ -26,7 +26,7 @@ write(Rule = #{<<"map">> := Map}, Store, ID, Owner, Selected, Opts) ->
         lists:flatten(maps:values(Map)) ++ keys(Versions),
     Lists = maps:get(<<"lists">>, Rule, []),
     Columns = maps:with([<<"timestamp">>, <<"duration">>, <<"amount">>], Map),
-    Numbers = lists:flatten(maps:values(Columns)),
+    Numbers = lists:flatten(maps:values(Columns)) ++ maps:get(<<"numbers">>, Rule, []),
     Msg = maps:map(
         fun(K, V) ->
             Value = load(V, Opts),

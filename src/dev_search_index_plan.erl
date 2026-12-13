@@ -23,7 +23,10 @@ parse(Req, Opts) ->
     Where = decode(scalar(maps:get(<<"where">>, Req, <<"{}">>), 128 * 1024)),
     valid(is_map(Where) andalso map_size(Where) =< 64),
     valid(map_size(maps:with(maps:keys(Flat), Where)) =:= 0),
-    Fields = Basic ++ hb_opts:get(<<"search-index-filters">>, [], Opts),
+    Fields = lists:usort(Basic ++ hb_opts:get(<<"search-index-filters">>, [], Opts)),
+    Nested = [<<"since">>, <<"until">>, <<"min-duration">>, <<"max-duration">>,
+        <<"all-tag">> | Fields -- Basic] ++ [<<"not-", K/binary>> || K <- Fields],
+    valid(map_size(maps:with(Nested, Req)) =:= 0),
     Args = maps:merge(Where, Flat),
     valid(lists:sum([count(K, V) || {K, V} <- maps:to_list(Args)]) =< 2048),
     Plan = maps:fold(

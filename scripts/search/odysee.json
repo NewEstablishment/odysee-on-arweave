@@ -22,6 +22,7 @@
         "duration": ["video-duration", "audio-duration"]
       },
       "lists": ["tags", "languages"],
+      "numbers": ["revision-timestamp", "nsfw"],
       "values": {"type": "stream", "fee": 0},
       "root-filter": "claim-id",
       "reference": {
