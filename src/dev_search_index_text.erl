@@ -1,7 +1,7 @@
 %%% @doc The vocabulary shared by the cache-write hook, offline builder
 %%% and query parser. The leading byte separates words and exact fields.
 -module(dev_search_index_text).
--export([document/2, split/1, filter/2, time/1, signer/2, sequence/1]).
+-export([document/2, project/2, split/1, filter/2, time/1, signer/2, sequence/1]).
 
 -record(doc, {
     keys = [], title = [], text = [], filters = #{},
@@ -19,6 +19,71 @@ document(Msg, Opts) ->
     Scored = maps:map(fun(_, TF) -> impact(TF, Length) end, Words),
     Fields = count(split(iolist_to_binary(Keys)), 0, #{}),
     maps:merge(Filters, maps:merge(Fields, Scored)).
+
+%% @doc Selected fields contribute their values only. Apply one shared
+%% byte and item allowance before normalization or regular expressions.
+project(Msg, Opts) ->
+    Fields = maps:get(<<"search-index-fields">>, Opts),
+    {Words, Parts, _, _} = lists:foldl(
+        fun(Field, Acc) ->
+            Weight = case Field of <<"title">> -> 2; _ -> 1 end,
+            fold_values(Msg, Field, fun(Value, State) -> part(Value, Weight, State) end, Acc)
+        end,
+        {#{}, [], 65536, 1024}, Fields
+    ),
+    Scored = maps:map(fun(_, TF) -> impact(TF, map_size(Words)) end, Words),
+    Terms = lists:foldl(
+        fun(Field, Acc) ->
+            Key = case Field of <<"tag">> -> <<"tags">>; _ -> Field end,
+            fold_values(Msg, Key, fun(V, T) -> exact(Field, V, T) end, Acc)
+        end,
+        #{<<"*">> => 0}, maps:get(<<"search-index-filters">>, Opts, [])
+    ),
+    D = case maps:get(<<"duration">>, Msg, undefined) of
+        undefined -> -1;
+        Value -> min((1 bsl 48) - 2, time(Value))
+    end,
+    A = time(maps:get(<<"effective-amount">>, Msg, 0)),
+    Text = iolist_to_binary(lists:join(<<1>>, Parts)),
+    {maps:merge(Scored, Terms), {D, A, Text}}.
+
+fold_values(Msg, K, Fun, Acc) ->
+    case public(K) andalso not hb_private:is_private(K) of
+        false -> Acc;
+        true ->
+            case maps:get(K, Msg, undefined) of
+                List when is_list(List) -> lists:foldl(Fun, Acc, lists:sublist(List, 1024));
+                V -> Fun(V, Acc)
+            end
+    end.
+
+%% @doc Addresses in prose are not words. Separate each value so a
+%% phrase cannot span e.g. two independent tags.
+part(V, Weight, {Words, Parts, B, N}) when is_binary(V), byte_size(V) =< B, N > 0 ->
+    Tokens = case unicode:characters_to_binary(V) of
+        V ->
+            Plain = re:replace(V, <<"(?:[a-z]+://|www\\.)[^\\s]+">>, <<" ">>,
+                [caseless, global, unicode, {return, binary}]),
+            split(Plain);
+        _ -> []
+    end,
+    {count(Tokens, Weight, Words), [sequence(Tokens) | Parts], B - byte_size(V), N - 1};
+part(_, _, Acc) -> Acc.
+
+exact(K, N, M) when is_integer(N), N >= 0, N < 1 bsl 48 ->
+    exact(K, integer_to_binary(N), M);
+exact(K, V, M) when is_binary(V), byte_size(V) > 0, byte_size(V) =< 128,
+        map_size(M) < 129, K =/= <<"signer">> ->
+    case unicode:characters_to_binary(V) of
+        V ->
+            Key = filter(K, V),
+            case byte_size(Key) =< 129 orelse binary:first(Key) =:= $f of
+                true -> M#{Key => 0};
+                false -> M
+            end;
+        _ -> M
+    end;
+exact(_, _, M) -> M.
 
 %% @doc Four levels of saturating term frequency. A single occurrence
 %% in a title counts twice. Very short messages cannot gain by repetition.

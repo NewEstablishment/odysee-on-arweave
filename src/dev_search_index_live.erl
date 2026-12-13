@@ -2,7 +2,7 @@
 %%% document's vector, written last, is the publication record. Losing
 %%% the writer between the two writes leaves invisible candidates.
 -module(dev_search_index_live).
--export([write/4, search/2, stores/1, publish/6]).
+-export([write/4, search/2, stores/1, index/5, publish/6]).
 
 stores(Opts) ->
     case hb_opts:get(<<"search-index-store">>, [], Opts) of
@@ -11,23 +11,70 @@ stores(Opts) ->
     end.
 
 %% @doc No counters or shared posting blocks on the concurrent write path.
-write([], _, Req, _) -> {ok, Req};
 write(_, [], Req, _) -> {ok, Req};
 write(IDs, [Store], Req, Opts) ->
-    Body = hb_private:reset(hb_maps:get(<<"body">>, Req, #{}, Opts)),
-    Msg = hb_message:convert(Body, <<"structured@1.0">>, tabm, Opts),
-    Terms = dev_search_index_text:document(Msg, hb_store:scope(Opts, local)),
-    T = dev_search_index_text:time(maps:get(<<"timestamp">>, Msg, 0)),
-    Commitments = hb_maps:get(<<"commitments">>, Body, #{}, Opts),
-    lists:foreach(
-        fun(ID) ->
-            Signer = hb_util:deep_get([ID, <<"committer">>], Commitments, Opts),
-            Vector = dev_search_index_text:signer(Signer, Terms),
-            ok = publish(Store, T, ID, Vector, {-1, 0, <<>>}, Opts)
-        end,
-        IDs
-    ),
+    Rules = maps:get(<<"search-index-admit">>, Opts, [#{<<"signed">> => true}]),
+    All = case maps:is_key(<<"search-index-admit">>, Opts) of
+        true -> IDs ++ hb_maps:get(<<"unsigned-ids">>, Req, [], Opts);
+        false -> IDs
+    end,
+    case All of
+        [] -> ok;
+        _ ->
+            Body = hb_private:reset(hb_maps:get(<<"body">>, Req, #{}, Opts)),
+            Msg = hb_message:convert(Body, <<"structured@1.0">>, tabm, Opts),
+            Proofs = case is_map(Msg) of
+                true -> hb_maps:get(<<"commitments">>, Msg, #{}, Opts);
+                false -> #{}
+            end,
+            lists:foreach(
+                fun(ID) ->
+                    Proof = hb_maps:get(ID, Proofs, #{}, Opts),
+                    admit(Store, ID, Msg, Proof, Rules, Opts)
+                end,
+                All
+            )
+    end,
     {ok, Req}.
+
+%% @doc hb_cache verifies the commitments before calling the hook. With
+%% an admission rule, select only fields covered by this particular ID.
+admit(_, _, _, _, [], _) -> ok;
+admit(Store, ID, Msg, Proof, [Rule | Rest], Opts) ->
+    Owner = maps:get(<<"committer">>, Proof, undefined),
+    Signed = maps:get(<<"signed">>, Rule, false),
+    Fields = maps:get(<<"fields">>, Rule, #{}),
+    Match = map_size(Proof) > 0 andalso
+        (not Signed orelse (is_binary(Owner) andalso Owner =/= <<>>)) andalso
+        subset(maps:get(<<"proof">>, Rule, #{}), Proof) andalso subset(Fields, Msg),
+    case Match of
+        false -> admit(Store, ID, Msg, Proof, Rest, Opts);
+        true ->
+            Local = hb_store:scope(Opts, local),
+            {ok, Selected} = case maps:is_key(<<"search-index-admit">>, Opts) of
+                false -> {ok, Msg};
+                true -> hb_message:with_only_committed(Msg, #{<<"ids">> => [ID]}, Local)
+            end,
+            case subset(Fields, Selected) of
+                true ->
+                    case maps:get(<<"project">>, Rule, none) of
+                        none -> index(Store, ID, Owner, Selected, Local);
+                        Projection ->
+                            dev_search_index_odysee:project(Projection, Store, ID, Owner, Selected, Local)
+                    end;
+                false -> admit(Store, ID, Msg, Proof, Rest, Opts)
+            end
+    end.
+
+subset(Expected, Map) -> maps:with(maps:keys(Expected), Map) =:= Expected.
+
+index(Store, ID, Owner, Msg, Opts) ->
+    {Terms, Details} = case maps:is_key(<<"search-index-fields">>, Opts) of
+        false -> {dev_search_index_text:document(Msg, Opts), {-1, 0, <<>>}};
+        true -> dev_search_index_text:project(Msg, Opts)
+    end,
+    T = dev_search_index_text:time(maps:get(<<"timestamp">>, Msg, 0)),
+    ok = publish(Store, T, ID, dev_search_index_text:signer(Owner, Terms), Details, Opts).
 
 %% @doc One key per term and one small, independently readable vector.
 publish(_, _, _, Terms, _, _) when map_size(Terms) =:= 0 -> ok;

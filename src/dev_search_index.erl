@@ -641,10 +641,77 @@ selection_bounds_test() ->
                 request(#{<<"where">> => W}, test_opts()))
         end,
         [<<"[">>, <<"[]">>, <<"{\"tag\":[]}">>, <<"{\"missing\":0}">>,
-            <<"{\"since\":-1}">>, <<"{\"until\":1.5}">>,
+            <<"{\"since\":-1}">>, <<"{\"tag\":\"a\",\"until\":1.5}">>,
             iolist_to_binary(json:encode(#{<<"tag">> => lists:seq(1, 513)})),
             iolist_to_binary(json:encode(#{<<"tag">> => lists:duplicate(300, <<"a">>),
                 <<"not-tag">> => lists:duplicate(213, <<"b">>)}))]
     ).
+
+
+%% @doc The candidate's admission file is exercised through the real
+%% cache hook. Unrelated signatures and field names must not leak.
+candidate() ->
+    {ok, JSON} = file:read_file("scripts/search/odysee.json"),
+    maps:merge(test_opts(hb_test_utils:test_store(hb_store_lmdb)), json:decode(JSON)).
+
+upload() ->
+    #{<<"schema">> => <<"odysee-upload@1.0">>, <<"type">> => <<"video">>,
+        <<"name">> => <<"newfilm">>, <<"data-id">> => hb_util:encode(crypto:strong_rand_bytes(32)),
+        <<"timestamp">> => 111, <<"title">> => <<"Botanical">>,
+        <<"description">> => <<"Gardens https://thumbnails.odycdn.com/unused">>,
+        <<"amount">> => <<"invisible">>, <<"languages">> => [<<"en">>],
+        <<"content-type">> => <<"video/mp4">>, <<"tags">> => [<<"green">>, <<"landscape">>]}.
+
+admission_test_() -> {timeout, 30, fun admission/0}.
+admission() ->
+    Opts = candidate(),
+    Spoof = #{<<"claim-name">> => <<"forged">>, <<"title">> => <<"privateword">>},
+    write(Spoof, Opts),
+    write(Spoof#{<<"schema">> => <<"odysee-comment@1.0">>, <<"type">> => <<"upload">>}, Opts),
+    write(Spoof#{<<"schema">> => <<"odysee-upload@1.0">>, <<"type">> => <<"comment">>}, Opts),
+    {ok, _} = hb_cache:write((upload())#{<<"title">> => <<"unsignedword">>}, Opts),
+    CID = write(#{<<"type">> => <<"channel">>, <<"title">> => <<"privateword">>}, Opts),
+    ID = write((upload())#{<<"channel-id">> => CID}, Opts),
+    ?assertEqual([ID], search(#{<<"q">> => <<"botanical gardens">>}, Opts)),
+    ?assertEqual([ID], search(#{<<"channel">> => CID}, Opts)),
+    ?assertEqual([ID], search(#{<<"where">> =>
+        <<"{\"language\":\"en\",\"media\":\"video\",\"nsfw\":0,\"tag\":\"green\"}">>}, Opts)),
+    Foreign = Opts#{<<"priv-wallet">> := ar_wallet:new()},
+    write((upload())#{<<"channel-id">> => CID, <<"channel-name">> => <<"falseowner">>}, Foreign),
+    ?assertEqual([ID], search(#{<<"channel">> => CID}, Opts)),
+    lists:foreach(
+        fun(Q) -> ?assertEqual({Q, []}, {Q, search(#{<<"q">> => Q}, Opts)}) end,
+        [<<"privateword">>, <<"unsignedword">>, <<"title">>, <<"amount">>,
+            <<"invisible">>, <<"odycdn">>, <<"falseowner">>]
+    ).
+
+
+%% @doc Exercise an actual outpoint proof, including its unsigned hook
+%% path. A signed lookalike may not stand in for that proof.
+claim_admission_test() ->
+    % Output zero from the transaction in lib_lbry_tx:task0_tx_hex/0.
+    Raw = hb_util:decode(<<
+        "AQAAAAEvboQ6jgqmn-4KfMU6Q0N2DcVIoW0Tv-sx-U9XHdroVAEAAABqRzBEAiAu50kdE0JNLQau"
+        "JAfUjTKAIjFA3-GebRTO7dJgnRnpKwIgBppo7WzWgu5ELY45zn9y9edysSYUoKt3lsQtgX3iXOMB"
+        "IQN4_zRMwfilRR57jzSGcLIMRK5EcErAXFn7k2rBpPJnaf____8CoIYBAAAAAAD96AG1MUFmZmFp"
+        "cmUtQnJpZ2l0dGUtXy3Dp2EtZMOpcmFpbGxlLWVuLXBsZWluLWRpcmVjdC1NlwEBqihwVKkY6lo8"
+        "WO1DINkvuMdUXVjivTKUHYJWuBj1pyvFqxa87P-WEmHl6gA2oNfiaqJHOAEO9gLgaDaQ12Ac_j35"
+        "Jo5G37uSWnDNFiFuBG7Rfz2mCsUBCqsBCjDLIV0F8hgjsSCDE-3q-NevSy0tAKzFj6waHPQEJzUb"
+        "O3mmNrcPWET2xpEzCVWlOxgSNUFmZmFpcmUgQnJpZ2l0dGUgXyDDp2EgZMOpcmFpbGxlIGVuIHBs"
+        "ZWluIGRpcmVjdCAubXA0GIvLhh4iCXZpZGVvL21wNDIwPaFrgz8WnCHK62LKZhESJ0E_MPY8nS9S"
+        "8qeHZD4IbDNO5pSeBYdc_pSoFqugLkkuGgROb25lKPqioNEGWgkIgAUQ6AIYighCMUFmZmFpcmUg"
+        "QnJpZ2l0dGUgXyDDp2EgZMOpcmFpbGxlIGVuIHBsZWluIGRpcmVjdCBSQSo_aHR0cHM6Ly90aHVt"
+        "YnMub2R5Y2RuLmNvbS9iNTdlODlmZWExZTMzY2E2YjdhYWU2OGY4Njc1YjI1Yi53ZWJwYgIIAW11"
+        "dqkUtGLfyo8gMyP5xDdeQWDiV_YayniIrNavgxQAAAAAGXapFLRi38qPIDMj-cQ3XkFg4lf2Gsp4"
+        "iKwAAAAA"
+    >>),
+    {ok, Msg} = lib_lbry_commitment:claim_output_message(Raw, 0),
+    Opts = candidate(),
+    Q = #{<<"where">> => iolist_to_binary(json:encode(
+        #{<<"claim-id">> => maps:get(<<"claim-id">>, Msg)}))},
+    write(maps:remove(<<"commitments">>, Msg), Opts),
+    ?assertEqual([], search(Q, Opts)),
+    {ok, _} = hb_cache:write(Msg, Opts),
+    ?assertEqual([<<(maps:get(<<"txid">>, Msg))/binary, ":0">>], search(Q, Opts)).
 
 -endif.

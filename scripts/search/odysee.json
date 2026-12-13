@@ -1,0 +1,19 @@
+{
+  "search-index-admit": [
+    {
+      "signed": true,
+      "fields": {"schema": "odysee-upload@1.0"},
+      "project": "odysee-upload"
+    },
+    {
+      "proof": {"commitment-device": "lbry@1.0", "native-id-type": "outpoint", "evidence": "claim"},
+      "project": "lbry-claim"
+    },
+    {
+      "proof": {"commitment-device": "lbry@1.0", "native-id-type": "outpoint", "evidence": "channel"},
+      "project": "lbry-claim"
+    }
+  ],
+  "search-index-fields": ["title", "name", "channel-name", "description", "tags"],
+  "search-index-filters": ["channel", "type", "tag", "language", "media", "claim-id", "nsfw", "fee"]
+}
