@@ -16,8 +16,6 @@ read(StoreOpts, #{ <<"read">> := Key }, NodeOpts) ->
     case normalize_hash_key(Key) of
         {ok, Hash} ->
             case fixture(StoreOpts, Hash, NodeOpts) of
-                {ok, Msg} ->
-                    {ok, Msg};
                 not_found ->
                     case hb_store_remote_node:read_local_cache(StoreOpts, Hash, NodeOpts) of
                         {ok, Msg} ->
@@ -29,7 +27,8 @@ read(StoreOpts, #{ <<"read">> := Key }, NodeOpts) ->
                             end;
                         _ ->
                             read_live(StoreOpts, Hash, NodeOpts)
-                    end
+                    end;
+                Result -> Result
             end;
         error ->
             {error, not_found}
@@ -190,7 +189,7 @@ read_returns_committed_blob_message_test() ->
         hb_mock_server:stop(Handle)
     end.
 
-cache_read_returns_blob_message_test() ->
+device_read_returns_blob_message_test() ->
     application:ensure_all_started(inets),
     Body = <<"encrypted bytes">>,
     Hash = lib_lbry_stream_descriptor:blob_hash(Body),
@@ -200,7 +199,11 @@ cache_read_returns_blob_message_test() ->
             <<"node">> => Server,
             <<"http-client">> => httpc
         },
-        {ok, Msg} = hb_cache:read(Hash, #{ <<"store">> => [Store] }),
+        {ok, Msg} = hb_ao:resolve(
+            Store,
+            #{ <<"path">> => <<"read">>, <<"read">> => Hash },
+            #{ <<"hashpath">> => ignore }
+        ),
         ?assertEqual(Body, maps:get(<<"data">>, Msg)),
         ?assert(verify_lbry_message(Msg))
     after

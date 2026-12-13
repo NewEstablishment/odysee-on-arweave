@@ -1,15 +1,11 @@
-%%% @doc Read-only Odysee source device behind `hb_store_device'.
+%%% @doc Read-only Odysee source device.
 %%%
-%%% The `source' field selects the facade or a native reader. The facade
+%%% `read' and `list' use the facade by default. `descriptor' and `blob'
+%%% return complete verified bytes by SHA-384 hash. The facade
 %%% serves `odysee/' paths, including uncommitted discovery, display
 %%% metadata and media. Its evidence carries `lbry@1.0' commitments that are
 %%% verified through `hb_message:verify/3' and narrowed to their committed
-%%% keys before they leave the store. The SDK proxy is used purely as a
-%%% locator (URI or claim id to `txid:nout'); every fact in a returned
-%%% message is re-derived from raw transactions, claim protobufs, and
-%%% content-addressed blobs fetched through the kind stores. Callers can
-%%% place this store below a local cache or behind `hb_store_remote_node'
-%%% and re-verify the returned messages through normal `hb_message:verify/3'.
+%%% keys. The SDK locates claims and supplies transaction bytes.
 %%%
 %%% Supported read paths (bare keys are classified onto them):
 %%% <ul>
@@ -40,7 +36,7 @@
     lib_lbry_ancestry, lib_lbry_attestation, lib_lbry_claim_proto,
     lib_lbry_commitment, lib_lbry_stream_descriptor, lib_lbry_tx
 ]).
--export([read/3, list/3]).
+-export([read/3, list/3, descriptor/3, blob/3]).
 
 %% Open-ended browser ranges remain bounded to one standard LBRY plaintext
 %% blob. The bridge aligns the actual end using the verified descriptor's
@@ -48,7 +44,34 @@
 %% response to be fully materialized.
 -define(DEFAULT_RANGE_SIZE, 2_097_151).
 
+%% @doc Return the whole verified source bytes for browser decryption.
+descriptor(Base, Req, Opts) ->
+    bytes(Base, Req, <<"odysee/descriptor/">>, <<"raw">>, Opts).
+
+blob(Base, Req, Opts) ->
+    bytes(Base, Req, <<"odysee/blob/">>, <<"data">>, Opts).
+
+bytes(Base, Req, Prefix, Field, Opts) ->
+    Hash = hb_maps:get(<<"hash">>, Req, undefined, Opts),
+    maybe
+        ok ?= require_hex_size(Hash, 96, invalid_odysee_store_path),
+        Path = <<Prefix/binary, Hash/binary>>,
+        {ok, Msg} ?= read(Base, #{ <<"read">> => Path }, Opts),
+        {ok, #{
+            <<"content-type">> => <<"application/octet-stream">>,
+            <<"body">> => hb_maps:get(Field, Msg, Opts)
+        }}
+    else
+        Error -> with_http_status(Error)
+    end.
+
+%% The node supplies source options for ordinary device requests.
+source(Opts) ->
+    (hb_opts:get(<<"odysee-store">>, #{}, Opts))#{ <<"source">> => <<"odysee">> }.
+
 %% @doc Only the facade lists a channel's claims or outpoints.
+list(Base, Req, Opts) when not is_map_key(<<"source">>, Base) ->
+    list(source(Opts), Req, Opts);
 list(StoreOpts = #{ <<"source">> := <<"odysee">> },
         #{ <<"list">> := Key } = Req, NodeOpts) ->
     Path = canonical_list_path(normalize_key(Key)),
@@ -63,7 +86,9 @@ list(StoreOpts = #{ <<"source">> := <<"odysee">> },
 list(_Store, _Req, _Opts) ->
     {error, not_found}.
 
-%% @doc Each source is a separate base in the node's ordered store stack.
+%% @doc A plain device base uses the facade. Explicit bases select one reader.
+read(Base, Req, Opts) when not is_map_key(<<"source">>, Base) ->
+    read(source(Opts), Req, Opts);
 read(Store = #{ <<"source">> := <<"claim-output">> }, Req, Opts) ->
     dev_odysee_store_claim_output:read(Store, Req, Opts);
 read(Store = #{ <<"source">> := <<"transaction">> }, Req, Opts) ->
@@ -72,6 +97,12 @@ read(Store = #{ <<"source">> := <<"descriptor">> }, Req, Opts) ->
     dev_odysee_store_descriptor:read(Store, Req, Opts);
 read(Store = #{ <<"source">> := <<"blob">> }, Req, Opts) ->
     dev_odysee_store_blob:read(Store, Req, Opts);
+read(Store = #{ <<"source">> := <<"odysee">> },
+        Req = #{ <<"read">> := <<"lbry/blob/", _/binary>> }, Opts) ->
+    dev_odysee_store_blob:read(Store, Req, Opts);
+read(Store = #{ <<"source">> := <<"odysee">> },
+        Req = #{ <<"read">> := <<"lbry/", _/binary>> }, Opts) ->
+    dev_odysee_store_descriptor:read(Store, Req, Opts);
 read(StoreOpts = #{ <<"source">> := <<"odysee">> },
         Req = #{ <<"read">> := Key }, NodeOpts) ->
     BareKey = normalize_key(Key),
@@ -246,6 +277,8 @@ read_live(<<"odysee/blob/", Encoded/binary>>, StoreOpts, NodeOpts) ->
             ),
         evidence_result(Msg, NodeOpts)
     end;
+read_live(<<"odysee/", _/binary>> = Path, StoreOpts, NodeOpts) ->
+    dev_odysee_store_descriptor:read(StoreOpts, #{ <<"read">> => Path }, NodeOpts);
 read_live(_Path, _StoreOpts, _NodeOpts) ->
     {error, not_found}.
 
@@ -736,15 +769,7 @@ integer_or_undefined(Value) when is_binary(Value) ->
 integer_or_undefined(_Value) ->
     undefined.
 
-%% @doc Link a resolved bare outpoint key to its evidence message, so a
-%% later bare read hits the local store before falling through to this
-%% (remote, read-only) store. Only bare outpoints warm -- those keys are
-%% immutable, so the link can never go stale. The message is written to
-%% obtain its canonical cache id (`lbry@1.0' commitments carry no
-%% committer, so the id cannot be recomputed independently of the write),
-%% then the request key is linked to it. A warming failure never breaks
-%% the read.
-%% Link a freshly-read message to its direct addresses: the bare outpoint
+%% @doc Link a freshly-read message to its direct addresses: the bare outpoint
 %% (immutable, so the shortcut cannot go stale) and, when the read used the
 %% `ao:' form, that literal key as well. The message is written first to
 %% obtain its cache id; `lbry@1.0' commitments carry no committer, so the id
@@ -797,8 +822,7 @@ commitment_target(Msg, UncommittedID, Opts) ->
     end.
 
 %% Follow `hb_store_gateway''s `local-store' convention when provided;
-%% otherwise the node's own local-scope stores (this store is `remote',
-%% so it excludes itself).
+%% otherwise use the node's local stores.
 local_stores(StoreOpts, NodeOpts) ->
     case hb_maps:get(<<"local-store">>, StoreOpts, not_found, NodeOpts) of
         not_found -> hb_store:scope(hb_opts:get(store, [], NodeOpts), local);
@@ -1274,6 +1298,27 @@ decoded_store_uri_preserves_claim_id_test() ->
         decode_uri_component(<<"lbry:/@rave#5383026b8b74683313ad6ea5c72f27eedcae026c">>)
     ).
 
+whole_source_bytes_test() ->
+    {Raw, SDHash, BlobHash, Encrypted} = sample_descriptor(),
+    Device = #{ <<"device">> => <<"odysee-store@1.0">> },
+    Opts = #{ <<"odysee-store">> => #{
+        <<"fixtures">> => #{ SDHash => Raw, BlobHash => Encrypted }
+    }},
+    lists:foreach(
+        fun({Key, Hash, Bytes}) ->
+            Req = #{ <<"path">> => Key, <<"hash">> => Hash },
+            {ok, Result} = hb_ao:resolve(Device, Req, Opts),
+            ?assertEqual(<<"application/octet-stream">>, maps:get(<<"content-type">>, Result)),
+            ?assertEqual(Bytes, maps:get(<<"body">>, Result)),
+            Bad = #{ <<"odysee-store">> => #{
+                <<"fixtures">> => #{ Hash => <<"tampered">> }
+            }},
+            ?assertMatch({error, _}, hb_ao:resolve(Device, Req, Bad))
+        end,
+        [{<<"descriptor">>, SDHash, Raw}, {<<"blob">>, BlobHash, Encrypted}]
+    ),
+    ?assertMatch({error, #{ <<"status">> := 400 }}, blob(Device, #{}, Opts)).
+
 bare_sha384_read_returns_native_blob_test() ->
     Bytes = <<"encrypted blob payload">>,
     Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
@@ -1388,7 +1433,11 @@ direct_txid_get_returns_native_transaction_test() ->
             <<"odysee/transaction/", TxID/binary>> => TxMsg
         }
     },
-    {ok, Msg} = hb_cache:read(TxID, #{ <<"store">> => [Store] }),
+    {ok, Msg} = hb_ao:resolve(
+        Store,
+        #{ <<"path">> => <<"read">>, <<"read">> => TxID },
+        #{ <<"hashpath">> => ignore }
+    ),
     ?assertEqual(TxID, maps:get(<<"txid">>, Msg)),
     ?assertEqual(hb_util:encode(Raw), maps:get(<<"raw">>, Msg)).
 
@@ -1444,7 +1493,11 @@ direct_outpoint_get_returns_native_claim_output_test() ->
             <<"odysee/claim-output/", TxID/binary, "/0">> => ClaimOutput
         }
     },
-    {ok, Msg} = hb_cache:read(Outpoint, #{ <<"store">> => [Store] }),
+    {ok, Msg} = hb_ao:resolve(
+        Store,
+        #{ <<"path">> => <<"read">>, <<"read">> => Outpoint },
+        #{ <<"hashpath">> => ignore }
+    ),
     ?assertEqual(TxID, maps:get(<<"txid">>, Msg)),
     ?assertEqual(0, maps:get(<<"nout">>, Msg)),
     ?assertEqual(
@@ -1689,7 +1742,11 @@ bare_channel_id_claims_list_returns_claim_ids_test() ->
         <<"odysee/channel-id/", ChannelID/binary, "/claims">>,
         canonical_list_path(<<ChannelID/binary, "/claims">>)
     ),
-    {ok, ClaimIDs} = hb_store:list(Store, #{ <<"list">> => <<ChannelID/binary, "/claims">> }, #{}),
+    {ok, ClaimIDs} = hb_ao:resolve(
+        Store,
+        #{ <<"path">> => <<"list">>, <<"list">> => <<ChannelID/binary, "/claims">> },
+        #{}
+    ),
     ?assertEqual([ClaimID1, ClaimID2], ClaimIDs).
 
 bare_channel_id_claim_outputs_list_returns_immutable_outpoints_test() ->
@@ -1712,7 +1769,11 @@ bare_channel_id_claim_outputs_list_returns_immutable_outpoints_test() ->
         <<"odysee/channel-id/", ChannelID/binary, "/claim-outputs">>,
         canonical_list_path(<<ChannelID/binary, "/claim-outputs">>)
     ),
-    {ok, Outpoints} = hb_store:list(Store, #{ <<"list">> => <<ChannelID/binary, "/claim-outputs">> }, #{}),
+    {ok, Outpoints} = hb_ao:resolve(
+        Store,
+        #{ <<"path">> => <<"list">>, <<"list">> => <<ChannelID/binary, "/claim-outputs">> },
+        #{}
+    ),
     ?assertEqual([<<TxID1/binary, ":0">>, <<TxID2/binary, ":2">>], Outpoints).
 
 %% Warming mechanics: a live-resolved native claim output must be readable

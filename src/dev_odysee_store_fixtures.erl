@@ -27,16 +27,9 @@
     pkcs7_pad/1
 ]).
 
-%% @doc Send test store calls through the same adapter as the seed node.
+%% @doc A device base for a single source.
 store(Source) ->
-    #{
-        <<"store-module">> => hb_store_device,
-        <<"device">> => <<"odysee-store@1.0">>,
-        <<"source">> => Source,
-        <<"scope">> => remote,
-        <<"access">> => [<<"read">>],
-        <<"trusted">> => true
-    }.
+    #{ <<"device">> => <<"odysee-store@1.0">>, <<"source">> => Source }.
 
 %% @doc Build a complete signed-stream fixture: a channel claim transaction
 %% and a stream claim transaction whose envelope is signed over the real v2

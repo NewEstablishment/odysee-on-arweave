@@ -1,16 +1,7 @@
 %%% @doc Boot helpers for Odysee-serving HyperBEAM nodes.
 %%%
-%%% A `seed' node sources content from legacy Odysee infrastructure: its
-%%% store stack layers the read-only Odysee stores beneath the node's
-%%% local caches, so every object read is verified, committed, and cached
-%%% locally, then servable to peers and browsers over the node's normal
-%%% HTTP surface.
-%%%
-%%% A `serving' node requires none of this repository's store modules: a
-%%% stock HyperBEAM node with a `trusted-devices' entry for `lbry@1.0'
-%%% and an `hb_store_remote_node' entry pointing at one or more seed
-%%% peers serves the same content trustlessly. `serving_store/1' returns
-%%% the store stack for that configuration.
+%%% A seed loads `odysee-store@1.0' and `lbry@1.0' as Forge devices.
+%%% Stock stores handle native messages and Arweave IDs.
 -module(hb_odysee_node).
 -export([start_seed/0, start_seed/1, seed_opts/1, upload_opts/1, serving_store/1]).
 -export([cookie_auth_hooks/1]).
@@ -41,15 +32,12 @@ start_seed() ->
 start_seed(Overrides) ->
     hb_http_server:start_node(seed_opts(Overrides)).
 
-%% @doc The seed-node option set: the stock option defaults, with the
-%% Odysee source stores appended after the node's own caches so local
-%% (already-verified) copies win, and live legacy reads fill misses.
+%% @doc Inherit the kernel's stores unless the operator supplies a stack.
 seed_opts(Overrides) ->
-    Stores =
-        maps:get(<<"store">>, Overrides, hb_opts:get(store, [], #{}))
-            ++ odysee_stores(Overrides),
-    Base = maps:merge(#{ <<"port">> => 0 }, maps:remove(<<"store">>, Overrides)),
-    Base#{ <<"store">> => Stores }.
+    maps:merge(
+        #{ <<"port">> => 0, <<"store">> => hb_opts:get(store, [], #{}) },
+        Overrides
+    ).
 
 %% @doc Seed-node options that also accept committed native writes: uploads,
 %% channel profiles, comments, reactions, playlists, and subscriptions. The
@@ -97,35 +85,6 @@ upload_opts(Overrides) ->
                 <<"sd-hash">>,
                 <<"txid">>
             ]
-    }.
-
-%% @doc The read-only Odysee source stores.
-odysee_stores(Opts) ->
-    [
-        % Signed inbound messages (uploads, comments) land in the node's
-        % `cache-http' store; stacking it makes them readable and
-        % `~query@1.0'-discoverable through the normal store path.
-        #{
-            <<"store-module">> => hb_store_fs,
-            <<"name">> => <<"cache-http">>
-        }
-    ] ++ [
-        source_store(Source)
-     ||
-        Source <- [
-            <<"odysee">>, <<"claim-output">>, <<"transaction">>,
-            <<"descriptor">>, <<"blob">>
-        ]
-    ] ++ hb_opts:get(<<"odysee-extra-stores">>, [], Opts).
-
-source_store(Source) ->
-    #{
-        <<"store-module">> => hb_store_device,
-        <<"device">> => <<"odysee-store@1.0">>,
-        <<"source">> => Source,
-        <<"scope">> => remote,
-        <<"access">> => [<<"read">>],
-        <<"trusted">> => true
     }.
 
 %% @doc The node's default `on' hooks, with the `~auth-hook@1.0' request
@@ -193,32 +152,26 @@ serving_store(Peers) ->
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 
-%% Exercise the JSON codec too. Both scope and store-module must decode
-%% as atoms for the store stack to dispatch these reads.
-configured_source_stores_test() ->
-    {ok, #{ <<"store">> := Stores }} = hb_opts:load("config.json", #{}),
-    Sources = hb_store:scope(Stores, remote),
-    ?assertEqual(5, length(Sources)),
-    ?assertEqual(hb_store:scope(odysee_stores(#{}), remote), Sources).
+configured_stores_test() ->
+    {ok, Config} = hb_opts:load("config.json", #{}),
+    ?assertEqual(hb_opts:get(store), hb_opts:get(store, [], Config)),
+    ?assertEqual(hb_opts:get(match_index), hb_opts:get(match_index, [], Config)).
 
 %%% The vertical slice: a node built by `seed_opts/1' and driven over HTTP
 %%% as a client drives it, asserting what comes back still verifies. Source
 %%% bytes come from the `fixtures' seam, so these prove the layers compose,
 %%% not that the legacy endpoints answer.
 
-%% Seed node with a fixture store ahead of the real ones, so no legacy
-%% endpoint is reached.
+%% Pass test inputs to the device through node options.
 skeleton_node(Fixtures) ->
+    skeleton_source(#{ <<"fixtures">> => Fixtures }).
+
+skeleton_source(Source) ->
     Store = hb_test_utils:test_store(),
     Opts =
         seed_opts(#{
-            <<"store">> => [
-                Store,
-                (source_store(<<"odysee">>))#{
-                    <<"fixtures">> => Fixtures,
-                    <<"local-store">> => [Store]
-                }
-            ],
+            <<"store">> => [Store],
+            <<"odysee-store">> => Source,
             <<"priv-wallet">> => ar_wallet:new(),
             <<"search-backend-url">> => <<"http://127.0.0.1:1">>,
             %% A mutable value at a constant address must not come from the
@@ -231,7 +184,7 @@ skeleton_node(Fixtures) ->
     {hb_http_server:start_node(Opts), Store}.
 
 skeleton_read(Node, Path) ->
-    hb_http:get(Node, <<"/~cache@1.0/read?read=", Path/binary>>, #{}).
+    hb_http:get(Node, <<"/~odysee-store@1.0/read?read=", Path/binary>>, #{}).
 
 %% `ids => all' selects every commitment: content-addressed commitments have
 %% no committer, so a selection by committer never reaches them. Assert the
@@ -305,15 +258,20 @@ skeleton_descriptor_serves_test() ->
 %% The txid is recomputed from raw bytes, so a lying source cannot
 %% substitute a different transaction.
 skeleton_transaction_serves_test() ->
-    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
-    {ok, TxMsg} = lib_lbry_commitment:transaction_message(Raw),
-    TxID = maps:get(<<"txid">>, TxMsg),
-    Path = <<"odysee/transaction/", TxID/binary>>,
-    {Node, Store} = skeleton_node(#{ Path => TxMsg }),
-    Opts = #{ <<"store">> => [Store] },
-    {ok, ViaPath} = skeleton_read(Node, Path),
-    Served = skeleton_assert_verifies(ViaPath, Opts),
-    ?assertEqual(TxID, hb_maps:get(<<"txid">>, Served, not_found, Opts)).
+    Hex = lib_lbry_tx:task0_tx_hex(),
+    TxID = lib_lbry_tx:txid(binary:decode_hex(Hex)),
+    {ok, Server, Handle} = dev_odysee_store_fixtures:proxy_server(Hex),
+    try
+        {Node, Store} = skeleton_source(#{
+            <<"lbry-proxy-node">> => Server, <<"http-client">> => httpc
+        }),
+        Opts = #{ <<"store">> => [Store] },
+        {ok, ViaPath} = skeleton_read(Node, <<"odysee/transaction/", TxID/binary>>),
+        Served = skeleton_assert_verifies(ViaPath, Opts),
+        ?assertEqual(TxID, hb_maps:get(<<"txid">>, Served, not_found, Opts))
+    after
+        hb_mock_server:stop(Handle)
+    end.
 
 %% Tampering fails closed at the HTTP boundary, not just inside the store.
 skeleton_tampered_source_is_not_served_test() ->
@@ -607,13 +565,11 @@ run_live_transaction() ->
     Path = <<"odysee/transaction/", TxID/binary>>,
     Store = hb_test_utils:test_store(),
     Opts = #{ <<"store">> => [Store] },
-    SourceStore =
-        (source_store(<<"odysee">>))#{
-            <<"local-store">> => [Store]
-        },
-    %% The full store read: sources from the live SDK proxy, verifies the
-    %% txid against the raw bytes, and warms the local cache and addresses.
-    {ok, Msg} = hb_store:read(SourceStore, #{ <<"read">> => Path }, Opts),
+    {ok, Msg} = hb_ao:resolve(
+        #{ <<"device">> => <<"odysee-store@1.0">> },
+        #{ <<"path">> => <<"read">>, <<"read">> => Path },
+        Opts#{ <<"hashpath">> => ignore }
+    ),
     ?assertEqual(TxID, hb_maps:get(<<"txid">>, Msg, not_found, Opts)),
     ?assertEqual(
         true,
