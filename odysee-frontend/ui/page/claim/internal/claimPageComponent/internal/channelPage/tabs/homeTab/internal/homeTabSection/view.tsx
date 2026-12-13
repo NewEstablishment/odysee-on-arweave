@@ -7,6 +7,8 @@ import ChannelSection from 'component/channelSections/Section';
 import UpcomingClaims from 'component/upcomingClaims';
 import ClaimPreviewTile from 'component/claimPreviewTile';
 import { fetchSearchIds } from 'util/hyperbeam';
+import { hyperbeamSearchRequest } from 'util/hyperbeamSearch';
+import { searchErrorMessage } from 'util/search';
 import { hyperbeamImmutableUri } from 'util/hyperbeam-route';
 import * as CS from 'constants/claim_search';
 import Icon from 'component/common/icon';
@@ -164,6 +166,7 @@ function HomeTabSection(props: Props) {
   const [searchQuery, setSearchQuery] = React.useState('');
   const [isSearching, setIsSearching] = React.useState(false);
   const [searchResults, setSearchResults] = React.useState(undefined);
+  const [searchError, setSearchError] = React.useState<string>();
 
   function handleInputChange(e) {
     const { value } = e.target;
@@ -171,36 +174,39 @@ function HomeTabSection(props: Props) {
   }
 
   React.useEffect(() => {
-    const timer = setTimeout(() => {
-      if (searchQuery.trim().length < 3 || !channelClaimId) {
-        return setSearchResults(null);
-      }
+    let canceled = false;
+    setSearchError(undefined);
+    setSearchResults(null);
+    setIsSearching(false);
+    if (searchQuery.trim().length < 3 || !channelClaimId) return;
 
+    const timer = setTimeout(() => {
       setIsSearching(true);
-      fetchSearchIds(searchQuery, SEARCH_PAGE_SIZE)
-        .then((ids) => {
+      fetchSearchIds(hyperbeamSearchRequest(searchQuery, { size: SEARCH_PAGE_SIZE, channel_ids: [channelClaimId] }))
+        .then(async ({ ids }) => {
+          if (canceled) return;
           const urls = ids.map((id) => hyperbeamImmutableUri(id)).filter(Boolean);
-          return Promise.resolve(dispatch(doResolveUrisAction(urls, true))).then((resolveResponse) => {
-            const results = urls
-              .map((url) => {
-                const entry = resolveResponse && resolveResponse[url];
-                const stream = entry && !('error' in entry) ? entry.stream : null;
-                if (!stream || stream.signing_channel?.claim_id !== channelClaimId) return null;
-                return { claimId: stream.claim_id, title: stream.value?.title || stream.name };
-              })
-              .filter(Boolean);
-            setSearchResults(results);
-          });
+          const resolved = await dispatch(doResolveUrisAction(urls));
+          if (canceled) return;
+
+          const results = urls
+            .map((url) => resolved?.[url])
+            .filter((stream) => stream?.signing_channel?.claim_id === channelClaimId)
+            .map((stream) => ({ claimId: stream.claim_id, title: stream.value?.title || stream.name }));
+          setSearchResults(results);
         })
-        .catch(() => {
-          setSearchResults(null);
+        .catch((error) => {
+          if (!canceled) setSearchError(searchErrorMessage(error));
         })
         .finally(() => {
-          setIsSearching(false);
+          if (!canceled) setIsSearching(false);
         });
     }, DEBOUNCE_WAIT_DURATION_MS);
-    return () => clearTimeout(timer); // eslint-disable-next-line react-hooks/exhaustive-deps -- @see TODO_NEED_VERIFICATION (definitely needs channelClaimId, no?)
-  }, [searchQuery]);
+    return () => {
+      canceled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery, channelClaimId, dispatch]);
 
   function getTitle() {
     switch (section.type) {
@@ -494,7 +500,7 @@ function HomeTabSection(props: Props) {
                   }
                 >
                   <option value="select">{__('Select...')}</option>
-                  {!isSearching && searchResults ? (
+                  {searchError ? null : !isSearching && searchResults ? (
                     searchResults.map((result, i) => {
                       return (
                         <option key={i} value={result.claimId}>
@@ -506,6 +512,7 @@ function HomeTabSection(props: Props) {
                     <option value="no_results">{__('No Results...')}</option>
                   )}
                 </select>
+                {searchError && <div role="alert">{searchError}</div>}
               </div>
             </>
           )}

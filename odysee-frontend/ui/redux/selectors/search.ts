@@ -5,7 +5,6 @@ import {
   selectClaimForUri,
   makeSelectClaimForUri,
   makeSelectClaimForClaimId,
-  selectClaimIsNsfwForUri,
   makeSelectPendingClaimForUri,
   selectIsUriResolving,
 } from 'redux/selectors/claims';
@@ -14,61 +13,37 @@ import { isClaimNsfw } from 'util/claim';
 import { objSelectorEqualityCheck } from 'util/redux-utils';
 import { createSelector } from 'reselect';
 import { createCachedSelector } from 're-reselect';
-import { createNormalizedSearchKey, getRecommendationSearchKey, getRecommendationSearchOptions } from 'util/search';
-import { selectMutedChannels } from 'redux/selectors/blocked';
+import { getRecommendationSearchKey, getRecommendationSearchOptions } from 'util/search';
+import { selectMutedAndBlockedChannelIds } from 'redux/selectors/blocked';
 import { selectHistory } from 'redux/selectors/content';
 import * as SETTINGS from 'constants/settings';
 export const selectState = (state: State): SearchState => state.search;
-export const selectSearchValue: (state: State) => string = (state) => selectState(state).searchQuery;
 export const selectSearchOptions: (state: State) => SearchOptions = (state) => selectState(state).options;
-export const selectIsSearching: (state: State) => boolean = (state) => selectState(state).searching;
+export const selectIsSearching = (state: State) => Object.keys(selectState(state).loadingByQuery).length > 0;
 export const selectSearchResultByQuery = (state: State) => selectState(state).resultsByQuery;
-export const selectHasReachedMaxResultsLength: (state: State) => { [key: string]: Array<boolean> } = (state) =>
-  selectState(state).hasReachedMaxResultsLength;
 export const selectMentionSearchResults: (state: State) => Array<string> = (state) => selectState(state).results;
 export const selectMentionQuery: (state: State) => string = (state) => selectState(state).mentionQuery;
 export const selectPersonalRecommendations = (state: State) => selectState(state).personalRecommendations;
-export const makeSelectSearchUrisForQuery = (query: string): ((state: State) => Array<string>) =>
-  createSelector(selectSearchResultByQuery, (byQuery) => {
-    if (!query) return;
-    // replace statement below is kind of ugly, and repeated in doSearch action
-    query = query.replace(/^lbry:\/\//i, '').replace(/\//, ' ');
-    const normalizedQuery = createNormalizedSearchKey(query);
-    return byQuery[normalizedQuery] && byQuery[normalizedQuery]['uris'];
-  });
-export const makeSelectHasReachedMaxResultsLength = (query: string) =>
-  createSelector(selectHasReachedMaxResultsLength, (hasReachedMaxResultsLength) => {
-    if (query) {
-      query = query.replace(/^lbry:\/\//i, '').replace(/\//, ' ');
-      const normalizedQuery = createNormalizedSearchKey(query);
-      return hasReachedMaxResultsLength[normalizedQuery];
-    }
-
-    return hasReachedMaxResultsLength[query];
-  });
-
-/**
- * Raw search recommendation results for the given uri.
- */
-export const selectRecommendedContentRawForUri = createCachedSelector(
+export const selectRecommendationQueryForUri = createCachedSelector(
   selectClaimForUri,
   selectShowMatureContent,
-  selectClaimIsNsfwForUri, // (state, uri)
-  selectSearchResultByQuery,
+  selectMutedAndBlockedChannelIds,
   selectLanguage,
   (state) => selectClientSetting(state, SETTINGS.SEARCH_IN_LANGUAGE),
-  (claim, matureEnabled, isMature, searchUrisByQuery, languageSetting, searchInLanguage) => {
+  (claim, matureEnabled, blockedChannels, languageSetting, searchInLanguage) => {
     const language = searchInLanguage ? languageSetting : null;
 
-    if (claim?.value?.title) {
-      const options = getRecommendationSearchOptions(matureEnabled, isMature, claim.claim_id, language);
-      const normalizedSearchQuery = getRecommendationSearchKey(claim.value.title, options, claim.value.tags);
-      return searchUrisByQuery[normalizedSearchQuery];
+    if (claim?.value?.title || claim?.value?.tags?.length) {
+      const options = getRecommendationSearchOptions(matureEnabled, blockedChannels, claim.claim_id, language);
+      return getRecommendationSearchKey(claim.value.title, options, claim.value.tags);
     }
 
     return undefined;
   }
 )((state, uri) => String(uri));
+
+export const selectRecommendedContentRawForUri = (state: State, uri: string) =>
+  selectSearchResultByQuery(state)[selectRecommendationQueryForUri(state, uri)];
 
 /**
  * Intermediate selector to provide a stable subset of selectClaimsByUri.
@@ -84,7 +59,7 @@ const selectRecClaimsByIdForUri = (createSelector as any)(
   (claimsByUri: any, recommendationsRaw: any) => {
     const recClaimsById: Record<string, any> = {};
 
-    if (recommendationsRaw) {
+    if (recommendationsRaw?.uris) {
       recommendationsRaw.uris.forEach((uri: string) => {
         if (claimsByUri[uri]) {
           recClaimsById[uri] = claimsByUri[uri];
@@ -102,40 +77,14 @@ const selectRecClaimsByIdForUri = (createSelector as any)(
   }
 );
 
-/**
- * Removes blocked content and itself from the recommendations.
- */
 const selectRecommendedContentFilteredForUri = createCachedSelector(
-  selectClaimForUri,
   selectRecommendedContentRawForUri,
   selectRecClaimsByIdForUri,
-  selectMutedChannels,
-  (claim, recommendationsRaw, recClaimsByUri, blockedChannels) => {
-    if (!claim || !recommendationsRaw) {
-      return;
-    }
-
-    const currentClaimId = claim.claim_id;
-    return recommendationsRaw.uris.filter((recUri) => {
-      const recClaim = recClaimsByUri[recUri];
-
-      if (!recClaim) {
-        return true; // Don't filter out unresolved claims (let the placeholders show)
-      }
-
-      const recChannelUri = recClaim?.signing_channel?.canonical_url;
-      const isRecChannelBlocked = blockedChannels.some((blockedUri) => blockedUri.includes(recChannelUri));
-      let isEqualUri;
-
-      try {
-        const { claimId: recClaimId } = parseURI(recUri);
-        isEqualUri = recClaimId === currentClaimId;
-      } catch (e) {}
-
-      const isPending = recClaim?.claim_id?.startsWith('pending-') || recClaim?.confirmations === 0;
-      return !isEqualUri && !isRecChannelBlocked && !isPending;
-    });
-  }
+  (recommendationsRaw, recClaimsByUri) =>
+    recommendationsRaw?.uris?.filter((uri) => {
+      const claim = recClaimsByUri[uri];
+      return !claim?.claim_id?.startsWith('pending-') && claim?.confirmations !== 0;
+    })
 )((state, uri) => String(uri));
 
 /**
@@ -194,15 +143,15 @@ export const selectNextRecommendedContentForUri = (state: State, uri: string) =>
 export const selectRecommendedMetaForClaimId = createCachedSelector(
   selectClaimForClaimId,
   selectShowMatureContent,
+  selectMutedAndBlockedChannelIds,
   selectSearchResultByQuery,
   selectLanguage,
   (state) => selectClientSetting(state, SETTINGS.SEARCH_IN_LANGUAGE),
-  (claim, matureEnabled, searchUrisByQuery, languageSetting, searchInLanguage) => {
+  (claim, matureEnabled, blockedChannels, searchUrisByQuery, languageSetting, searchInLanguage) => {
     if (claim && claim?.value?.title && claim.claim_id) {
-      const isMature = isClaimNsfw(claim);
       const title = claim.value.title;
       const language = searchInLanguage ? languageSetting : null;
-      const options = getRecommendationSearchOptions(matureEnabled, isMature, claim.claim_id, language);
+      const options = getRecommendationSearchOptions(matureEnabled, blockedChannels, claim.claim_id, language);
       const normalizedSearchQuery = getRecommendationSearchKey(title, options, claim.value.tags);
       const searchResult = searchUrisByQuery[normalizedSearchQuery];
 

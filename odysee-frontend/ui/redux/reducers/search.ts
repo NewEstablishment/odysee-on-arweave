@@ -1,7 +1,6 @@
 import * as ACTIONS from 'constants/action_types';
 import { handleActions } from 'util/redux-utils';
 import { SEARCH_OPTIONS, SEARCH_PAGE_SIZE } from 'constants/search';
-import { createNormalizedSearchKey } from 'util/search';
 import { SEARCH_DEFAULT_TYPES } from 'config';
 import { LocalStorage, LS } from 'util/storage';
 
@@ -35,9 +34,7 @@ function getStoredSearchOptions() {
 const defaultState = {
   options: { ...baseSearchOptions, ...getStoredSearchOptions() },
   resultsByQuery: {},
-  hasReachedMaxResultsLength: {},
-  searching: false,
-  activeRequestIdsByQuery: {},
+  loadingByQuery: {},
   results: [],
   mentionQuery: '',
   personalRecommendations: {
@@ -49,57 +46,29 @@ const defaultState = {
 export default handleActions(
   {
     [ACTIONS.SEARCH_START]: (state: SearchState, action: any): SearchState => {
-      const normalizedQuery = createNormalizedSearchKey(action.data?.query || '');
+      const { query, previous } = action.data;
       return {
         ...state,
-        searching: true,
-        activeRequestIdsByQuery: {
-          ...state.activeRequestIdsByQuery,
-          [normalizedQuery]: action.data?.requestId || null,
-        },
+        loadingByQuery: { ...state.loadingByQuery, [query]: true },
+        resultsByQuery: { ...state.resultsByQuery, [query]: previous },
       };
     },
     [ACTIONS.SEARCH_SUCCESS]: (state: SearchState, action: SearchSuccess): SearchState => {
-      const { query, uris, from, size, poweredBy: recsys, uuid, requestId, sourceResultCount } = action.data;
-      const normalizedQuery = createNormalizedSearchKey(query);
-      const activeRequestIdsByQuery = state.activeRequestIdsByQuery || {};
-      if (requestId && activeRequestIdsByQuery[normalizedQuery] !== requestId) return state;
-      const { [normalizedQuery]: _completedRequest, ...remainingRequests } = activeRequestIdsByQuery;
-      const urisForQuery = state.resultsByQuery[normalizedQuery] && state.resultsByQuery[normalizedQuery]['uris'];
-      let newUris = uris;
-
-      if (Number(from || 0) > 0 && urisForQuery) {
-        newUris = Array.from(new Set(urisForQuery.concat(uris)));
-      }
-
-      // The returned number of urls is less than the page size, so we're on the last page
-      const noMoreResults = size && Number(sourceResultCount ?? uris.length) < size;
-      const results = {
-        uris: newUris,
-        recsys,
-        uuid,
-      };
+      const { query, uris, page, now, cursor, loading, poweredBy: recsys, uuid } = action.data;
+      const { [query]: _completed, ...remaining } = state.loadingByQuery;
       return {
         ...state,
-        searching: Object.keys(remainingRequests).length > 0,
-        activeRequestIdsByQuery: remainingRequests,
-        resultsByQuery: Object.assign({}, state.resultsByQuery, {
-          [normalizedQuery]: results,
-        }),
-        hasReachedMaxResultsLength: Object.assign({}, state.hasReachedMaxResultsLength, {
-          [normalizedQuery]: noMoreResults,
-        }),
+        loadingByQuery: loading ? state.loadingByQuery : remaining,
+        resultsByQuery: { ...state.resultsByQuery, [query]: { uris, page, now, cursor, recsys, uuid } },
       };
     },
     [ACTIONS.SEARCH_FAIL]: (state: SearchState, action: any): SearchState => {
-      const normalizedQuery = createNormalizedSearchKey(action.data?.query || '');
-      const activeRequestIdsByQuery = state.activeRequestIdsByQuery || {};
-      if (action.data?.requestId && activeRequestIdsByQuery[normalizedQuery] !== action.data.requestId) return state;
-      const { [normalizedQuery]: _failedRequest, ...remainingRequests } = activeRequestIdsByQuery;
+      const { query, previous, message } = action.data;
+      const { [query]: _failed, ...remaining } = state.loadingByQuery;
       return {
         ...state,
-        searching: Object.keys(remainingRequests).length > 0,
-        activeRequestIdsByQuery: remainingRequests,
+        loadingByQuery: remaining,
+        resultsByQuery: { ...state.resultsByQuery, [query]: { ...previous, error: message } },
       };
     },
     [ACTIONS.UPDATE_SEARCH_OPTIONS]: (state: SearchState, action: UpdateSearchOptions): SearchState => {

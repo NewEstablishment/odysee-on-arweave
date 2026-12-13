@@ -50,7 +50,9 @@ import {
   doClearPlayingUri as doClearPlayingUriAction,
 } from 'redux/actions/content';
 import { selectIsSearching } from 'redux/selectors/search';
-import { selectClientSetting } from 'redux/selectors/settings';
+import { selectClientSetting, selectLanguage, selectShowMatureContent } from 'redux/selectors/settings';
+import { selectMutedAndBlockedChannelIds } from 'redux/selectors/blocked';
+import { getRecommendationSearchKey, getShortsRecommendationSearchOptions } from 'util/search';
 import { selectShortsSidePanelOpen, selectShortsPlaylist, selectShortsViewMode } from 'redux/selectors/shorts';
 import {
   doSetShortsSidePanel as doSetShortsSidePanelAction,
@@ -69,19 +71,16 @@ const selectShortsRelatedUris = (state: any, uri: string) => {
   if (!uri) return EMPTY_ARRAY;
   const claim = selectClaimForUri(state, uri);
   if (!claim?.value?.title) return EMPTY_ARRAY;
-  const searchResults = state.search.resultsByQuery;
-  const titleEncoded = encodeURIComponent(claim.value.title);
-
-  for (const queryKey in searchResults) {
-    if (
-      queryKey.includes(`s=${titleEncoded}`) &&
-      queryKey.includes(`max_aspect_ratio=${SETTINGS_CONST.SHORTS_ASPECT_RATIO_LTE}`)
-    ) {
-      return searchResults[queryKey]?.uris || EMPTY_ARRAY;
-    }
-  }
-
-  return EMPTY_ARRAY;
+  const language = selectClientSetting(state, SETTINGS_CONST.SEARCH_IN_LANGUAGE) ? selectLanguage(state) : null;
+  const options = getShortsRecommendationSearchOptions(
+    selectShowMatureContent(state),
+    selectMutedAndBlockedChannelIds(state),
+    claim.claim_id,
+    language,
+    false
+  );
+  const key = getRecommendationSearchKey(claim.value.title, options);
+  return state.search.resultsByQuery[key]?.uris || EMPTY_ARRAY;
 };
 
 const selectShortsChannelUris = createSelector(

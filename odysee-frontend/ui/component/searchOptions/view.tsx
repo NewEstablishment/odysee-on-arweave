@@ -50,8 +50,6 @@ const SEARCH_FILTER_OPTION_LABELS = {
 };
 type Props = {
   simple: boolean;
-  additionalOptions?: {};
-  onSearchOptionsChanged: (arg0: string) => void;
 };
 
 function addRow(label: string, value: any) {
@@ -76,13 +74,13 @@ const OBJ_TO_OPTION_ELEM = (obj: Record<string, string>) => {
 };
 
 const SearchOptions = (props: Props) => {
-  const { simple, additionalOptions = {}, onSearchOptionsChanged } = props;
+  const { simple } = props;
   const dispatch = useAppDispatch();
   const options = useAppSelector(selectSearchOptions);
   const expanded = useAppSelector(selectSearchOptionsExpanded);
   const searchInLanguage = useAppSelector((state) => selectClientSetting(state, SETTINGS.SEARCH_IN_LANGUAGE));
   const setSearchOption = (option: string, value: boolean | string | number) =>
-    dispatch(doUpdateSearchOptions({ [option]: value }, additionalOptions));
+    dispatch(doUpdateSearchOptions({ [option]: value }));
   const toggleSearchExpanded = () => dispatch(doToggleSearchExpanded());
   const location = useLocation();
   const stringifiedOptions = JSON.stringify(options);
@@ -94,11 +92,11 @@ const SearchOptions = (props: Props) => {
   const [minDurationMinutes, setMinDurationMinutes] = usePersistedState(`minDurUserMinutes-${location.pathname}`, null);
   const [maxDurationMinutes, setMaxDurationMinutes] = usePersistedState(`maxDurUserMinutes-${location.pathname}`, null);
   const setMinDurationMinutesDebounced = React.useCallback(
-    debounce((m) => updateSearchOptions(SEARCH_OPTIONS.MIN_DURATION, m), 750),
+    debounce((m: string) => setSearchOption(SEARCH_OPTIONS.MIN_DURATION, m), 750),
     []
   );
   const setMaxDurationMinutesDebounced = React.useCallback(
-    debounce((m) => updateSearchOptions(SEARCH_OPTIONS.MAX_DURATION, m), 750),
+    debounce((m: string) => setSearchOption(SEARCH_OPTIONS.MAX_DURATION, m), 750),
     []
   );
   const typeOptions = useMemo(() => {
@@ -160,14 +158,6 @@ const SearchOptions = (props: Props) => {
     }
   }, []);
 
-  function updateSearchOptions(option, value) {
-    setSearchOption(option, value);
-
-    if (onSearchOptionsChanged) {
-      onSearchOptionsChanged(option);
-    }
-  }
-
   const typeElem = (
     <>
       <div className="filter-values">
@@ -198,7 +188,7 @@ const SearchOptions = (props: Props) => {
             'close-button--visible': options[SEARCH_OPTIONS.CLAIM_TYPE] !== SEARCH_OPTIONS.INCLUDE_FILES_AND_CHANNELS,
           })}
           icon={ICONS.REMOVE}
-          onClick={() => updateSearchOptions(SEARCH_OPTIONS.CLAIM_TYPE, SEARCH_OPTIONS.INCLUDE_FILES_AND_CHANNELS)}
+          onClick={() => setSearchOption(SEARCH_OPTIONS.CLAIM_TYPE, SEARCH_OPTIONS.INCLUDE_FILES_AND_CHANNELS)}
         />
       </div>
       {options[SEARCH_OPTIONS.CLAIM_TYPE] === SEARCH_OPTIONS.INCLUDE_FILES && (
@@ -214,7 +204,7 @@ const SearchOptions = (props: Props) => {
                 disabled={options[SEARCH_OPTIONS.CLAIM_TYPE] !== SEARCH_OPTIONS.INCLUDE_FILES}
                 label={__(t[1])}
                 checked={!isFilteringByChannel && options[option]}
-                onChange={() => updateSearchOptions(option, !options[option])}
+                onChange={() => setSearchOption(option, !options[option])}
               />
             );
           })}
@@ -229,7 +219,7 @@ const SearchOptions = (props: Props) => {
           type="checkbox"
           name="exact-match"
           checked={options[SEARCH_OPTIONS.EXACT]}
-          onChange={() => updateSearchOptions(SEARCH_OPTIONS.EXACT, !options[SEARCH_OPTIONS.EXACT])}
+          onChange={() => setSearchOption(SEARCH_OPTIONS.EXACT, !options[SEARCH_OPTIONS.EXACT])}
           label={__('Exact match')}
         />
         <Icon
@@ -250,7 +240,7 @@ const SearchOptions = (props: Props) => {
         type="select"
         name="upload-date"
         value={options[SEARCH_OPTIONS.TIME_FILTER]}
-        onChange={(e) => updateSearchOptions(SEARCH_OPTIONS.TIME_FILTER, e.target.value)}
+        onChange={(e) => setSearchOption(SEARCH_OPTIONS.TIME_FILTER, e.target.value)}
         blockWrap={false}
       >
         {OBJ_TO_OPTION_ELEM(TIME_FILTER)}
@@ -261,7 +251,7 @@ const SearchOptions = (props: Props) => {
           'close-button--visible': options[SEARCH_OPTIONS.TIME_FILTER],
         })}
         icon={ICONS.REMOVE}
-        onClick={() => updateSearchOptions(SEARCH_OPTIONS.TIME_FILTER, '')}
+        onClick={() => setSearchOption(SEARCH_OPTIONS.TIME_FILTER, '')}
       />
     </div>
   );
@@ -272,7 +262,7 @@ const SearchOptions = (props: Props) => {
         name="sort-by"
         blockWrap={false}
         value={options[SEARCH_OPTIONS.SORT]}
-        onChange={(e) => updateSearchOptions(SEARCH_OPTIONS.SORT, e.target.value)}
+        onChange={(e) => setSearchOption(SEARCH_OPTIONS.SORT, e.target.value)}
       >
         {OBJ_TO_OPTION_ELEM(SORT_BY)}
       </FormField>
@@ -312,8 +302,8 @@ const SearchOptions = (props: Props) => {
           onClick={() => {
             setMinDurationMinutes('');
             setMaxDurationMinutes('');
-            updateSearchOptions(SEARCH_OPTIONS.MIN_DURATION, '');
-            updateSearchOptions(SEARCH_OPTIONS.MAX_DURATION, '');
+            setSearchOption(SEARCH_OPTIONS.MIN_DURATION, '');
+            setSearchOption(SEARCH_OPTIONS.MAX_DURATION, '');
           }}
         />
       </div>

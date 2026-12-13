@@ -48,8 +48,10 @@ type SearchSuccess = {
   data: {
     uris: Array<string>;
     query: string;
-    from: number;
-    size: number;
+    page: number;
+    now: number;
+    cursor?: string;
+    loading: boolean;
     [key: string]: any;
   };
 };

@@ -74,7 +74,13 @@ export default function WunderBarSuggestions(props: Props) {
   const [debouncedTerm, setDebouncedTerm] = React.useState('');
   const searchSize = isMobile ? 20 : 5;
   const additionalOptions = getAdditionalOptions(channelsOnly, searchInLanguage ? languageSetting : null);
-  const { results, loading } = useSearch(debouncedTerm, showMature, searchSize, additionalOptions, 0);
+  const { results, loading, error } = useSearch(
+    isFocused ? debouncedTerm : '',
+    showMature,
+    searchSize,
+    additionalOptions,
+    0
+  );
   const noResults = debouncedTerm && !loading && results && results.length === 0;
   const nameFromQuery = debouncedTerm && debouncedTerm.trim().replace(/\s+/g, '').replace(/:/g, '#');
   const uriFromQuery = `lbry://${nameFromQuery}`;
@@ -371,6 +377,7 @@ export default function WunderBarSuggestions(props: Props) {
 
                 {showPlaceholder && term.length > SEARCH_MIN_CHARACTERS ? <Spinner type="small" /> : null}
 
+                {!showPlaceholder && error && <div role="alert">{error}</div>}
                 {!showPlaceholder && results
                   ? results
                       .slice(0, isMobile ? 20 - subscriptionResults.length : 10 - subscriptionResults.length)
