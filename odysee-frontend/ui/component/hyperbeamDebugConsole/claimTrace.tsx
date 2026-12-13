@@ -21,7 +21,7 @@ type TraceStep = {
 };
 
 const AUTH_TRACE_TARGET = 'auth:~odysee-account@1.0/preference-get:enable-sync';
-const SEARCH_TRACE_TARGET = 'search:~odysee-search@1.0/query';
+const SEARCH_TRACE_TARGET = 'search:~search-index@1.0/query';
 
 export type TraceFocus = {
   kind: 'auth' | 'claim' | 'search';
@@ -436,9 +436,9 @@ function authTraceFocus(status: TraceStatus): TraceFocus {
 function searchTraceFocus(status: TraceStatus): TraceFocus {
   return {
     kind: 'search',
-    label: `search ~odysee-search@1.0/query · ${status}`,
+    label: `search ~search-index@1.0/query · ${status}`,
     target: SEARCH_TRACE_TARGET,
-    devicePath: '/~odysee-search@1.0/query',
+    devicePath: '/~search-index@1.0/query',
     requestKey: 'search:',
   };
 }
@@ -558,7 +558,7 @@ function SearchTraceRow({
         query
       </span>
       <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        local search / Meilisearch
+        local store index
         {search.detail ? ` · ${search.detail}` : ''}
       </span>
       <span
@@ -1633,7 +1633,7 @@ function searchTraceProfile(events: Array<HyperbeamDebugEvent>): {
     const ok = data.ok !== false && (!data.status || (data.status >= 200 && data.status < 300));
     return {
       status: ok ? 'ok' : 'failed',
-      detail: `${data.status || 'unknown status'} · ${searchResultCount(data)} results`,
+      detail: searchResponseDetail(data),
       response: sanitizeHyperbeamDebugValue(data.response || data.body || data),
     };
   }
@@ -1668,10 +1668,10 @@ function searchTraceSteps(
       label: 'Select HyperBEAM search request',
       kind: 'input',
       status: 'ok',
-      detail: '~odysee-search@1.0/query',
+      detail: '~search-index@1.0/query',
       response: sanitizeHyperbeamDebugValue({
         target: SEARCH_TRACE_TARGET,
-        devicePath: '/~odysee-search@1.0/query',
+        devicePath: '/~search-index@1.0/query',
       }),
     },
     {
@@ -1694,9 +1694,7 @@ function searchTraceSteps(
         : profile.status === 'failed'
           ? 'failed'
           : 'pending',
-      detail: responseEvent
-        ? `${responseData.status || 'unknown status'} · ${searchResultCount(responseData)} results`
-        : profile.detail,
+      detail: responseEvent ? searchResponseDetail(responseData) : profile.detail,
       url: responseData.url,
       statusCode: responseData.status,
       sourceAlg: responseData.sourceAlg,
@@ -1714,9 +1712,9 @@ function isSearchDeviceEventData(data: Record<string, any>) {
   const responseDevice = normalizeDeviceName(data.responseDevice);
   const path = String(data.devicePath || data.nativePath || data.urlParts?.path || data.url || '');
   return (
-    device === '~odysee-search@1.0' ||
-    responseDevice === '~odysee-search@1.0' ||
-    path.includes('/~odysee-search@1.0/query')
+    device === '~search-index@1.0' ||
+    responseDevice === '~search-index@1.0' ||
+    path.includes('/~search-index@1.0/query')
   );
 }
 
@@ -1726,15 +1724,11 @@ function normalizeDeviceName(device: any) {
   return value.startsWith('~') ? value : `~${value}`;
 }
 
-function searchResultCount(data: any) {
-  const body = parseMaybeJson(data?.body);
-  const response = parseMaybeJson(data?.response);
-  const result = response?.result || body?.result || data?.result || response || body;
-  const total = result?.total_items ?? result?.['total-items'] ?? result?.estimatedTotalHits ?? result?.totalHits;
-  if (total !== undefined && total !== null) return total;
-  if (Array.isArray(result?.items)) return result.items.length;
-  if (Array.isArray(result?.hits)) return result.hits.length;
-  return 0;
+function searchResponseDetail(data: any) {
+  const status = String(data.status || 'unknown status');
+  const response = parseMaybeJson(data.response || data.body);
+  const ids = response?.ids || response?.body?.ids;
+  return Array.isArray(ids) ? `${status} · ${ids.length} results` : status;
 }
 
 function parseMaybeJson(value: any) {

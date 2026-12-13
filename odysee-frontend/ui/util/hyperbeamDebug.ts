@@ -434,6 +434,7 @@ function requestBodyKey(url: string, init?: RequestInit) {
   try {
     const body = JSON.parse(init.body);
     const device = hyperbeamDevice(url);
+    if (device === '~search-index@1.0') return `search:${limitDebugString(stableDebugString(body), 180)}`;
     if (device === '~odysee-claim@1.0') {
       if (body.uri) return `uri:${limitDebugString(body.uri, 120)}`;
       if (body.urls) return `urls:${limitDebugString(String(body.urls), 120)}`;

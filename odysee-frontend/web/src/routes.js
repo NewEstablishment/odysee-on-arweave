@@ -95,7 +95,7 @@ const HYPERBEAM_AUTH_DEVICE_PATHS = new Set([
   '/~odysee-file-reaction@1.0/list',
   '/~odysee-account@1.0/sub-count',
 ]);
-const HYPERBEAM_PUBLIC_DEVICE_PATHS = new Set(['/~search@1.0/query', '/~cache@1.0/read', '/~odysee-claim@1.0/search']);
+const HYPERBEAM_PUBLIC_DEVICE_PATHS = new Set(['/~search-index@1.0/query', '/~cache@1.0/read']);
 
 function getCookieValue(cookieHeader, name) {
   if (!cookieHeader) return null;
@@ -184,7 +184,9 @@ async function postHyperbeamPublicDevice(ctx) {
 
   const response = await postJson(`${nodeUrl}${devicePath}`, await readJsonBody(ctx), {
     accept: 'application/json',
-    'accept-bundle': 'false',
+    ...(devicePath === '/~search-index@1.0/query'
+      ? { 'accept-bundle': 'true', 'cache-control': 'no-cache, no-store' }
+      : { 'accept-bundle': 'false' }),
   });
 
   ctx.status = response.statusCode;
