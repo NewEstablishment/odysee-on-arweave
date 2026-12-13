@@ -1,7 +1,3 @@
-export const GATEWAY_WALLET_PATH = '/~secret@1.0/generate?persist=client';
-export const NATIVE_WRITE_PATH =
-  '/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store';
-
 // The node may also sign the response hashpath. Only the wallet signs
 // the subject. Its single commitment key is the signed message ID.
 export function nativeWriteId(message: NativeMessagePayload): string {

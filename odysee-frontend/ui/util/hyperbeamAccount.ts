@@ -9,7 +9,7 @@
 //               it owns; no session shows an error and keeps the hint.
 //   boot     -> same check on a signed-in account; a final 401/403 forgets it.
 
-import { GATEWAY_WALLET_PATH } from 'util/nativeMessageVerification';
+import { GATEWAY_WALLET_PATH } from 'util/nativeWrite.mjs';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 
 const ACCOUNT_KEY = 'hyperbeam-account';

@@ -36,9 +36,9 @@ import {
   isNextNativeCommentRevision,
   nativeCommentBody,
 } from 'util/nativeCommentRevisions';
+import { NATIVE_WRITE_PATH, BYTE_WRITE_PATH, bytePayload } from 'util/nativeWrite.mjs';
 import {
   isNativeMessageId,
-  NATIVE_WRITE_PATH,
   nativeWriteId,
   nativeMessageVersionRef,
   verifiedNativeOwnerMatches,
@@ -480,7 +480,7 @@ export async function fetchHyperbeamCommentCreate(params: CommentCreateParams): 
   if (params.dry_run) {
     return commentFromHyperbeam({
       ...message,
-      'message-id': 'dry-run',
+      message_id: 'dry-run',
       'commitment-verification': 'not-written',
     });
   }
@@ -499,9 +499,8 @@ export async function writeNativeMessage(message: Record<string, any> | Blob, la
   if (!baseUrl) throw new Error('HyperBEAM node is not configured');
 
   const bytes = message instanceof Blob;
-  const body = bytes ? new FormData() : JSON.stringify({ payload: message });
-  if (body instanceof FormData) body.append('payload', message as Blob, 'data');
-  const response = await fetch(`${baseUrl}${NATIVE_WRITE_PATH}${bytes ? '/id&committers=all' : ''}`, {
+  const body = bytes ? bytePayload(message) : JSON.stringify({ payload: message });
+  const response = await fetch(`${baseUrl}${bytes ? BYTE_WRITE_PATH : NATIVE_WRITE_PATH}`, {
     method: 'POST',
     credentials: hyperbeamFetchCredentials(baseUrl),
     headers: {
@@ -679,7 +678,7 @@ async function fetchNativePreferenceReferenceMessageById(id: string): Promise<Na
   if (!verified) return null;
   return normalizeNativePreferenceReference({
     ...verified.payload,
-    'message-id': verified.messageId,
+    message_id: verified.messageId,
     'hyperbeam-owner': verified.owner,
   });
 }
@@ -692,7 +691,7 @@ async function fetchNativePreferenceSnapshotById(id: string): Promise<NativePref
   if (!verified) return null;
   return normalizeNativePreferenceSnapshot({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     'hyperbeam-owner': verified.owner,
   });
 }
@@ -722,7 +721,7 @@ async function writeNativePreferenceMessage(message: Record<string, any>, label:
     method: 'POST',
     credentials: 'include',
     headers: { accept: 'application/json', 'content-type': 'application/json' },
-    body: JSON.stringify({ payload: message }),
+    body: JSON.stringify(message),
     signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`HyperBEAM native ${label} write failed with ${response.status}`);
@@ -1196,7 +1195,7 @@ async function fetchNativePlaylistReferenceMessageById(id: string): Promise<Nati
   if (!verified) return null;
   return normalizeNativePlaylistReference({
     ...verified.payload,
-    'message-id': verified.messageId,
+    message_id: verified.messageId,
     'hyperbeam-owner': verified.owner,
   });
 }
@@ -1294,7 +1293,7 @@ async function fetchNativePlaylistById(id: string): Promise<NativePlaylist | nul
   if (!verified) return null;
   const playlist = normalizeNativePlaylist({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     'hyperbeam-owner': verified.owner,
   });
   if (!playlist) return null;
@@ -1316,7 +1315,7 @@ async function fetchNativePrivatePlaylistById(id: string): Promise<NativePlaylis
   if (!verified) return null;
   const snapshot = normalizeNativePrivatePlaylistSnapshot({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     'hyperbeam-owner': verified.owner,
   });
   if (!snapshot || snapshot.owner !== verified.owner) return null;
@@ -1402,7 +1401,7 @@ async function nativePrivatePlaylistMessage(
 function validateNativePlaylistWrite(message: Record<string, any>, owner: string) {
   const candidate = normalizeNativePlaylist({
     ...message,
-    'message-id': 'v'.repeat(43),
+    message_id: 'v'.repeat(43),
     'hyperbeam-owner': owner,
   });
   if (!candidate) throw new Error('Native playlist fields are invalid or exceed their limits');
@@ -1603,7 +1602,7 @@ async function fetchNativeSubscriptionById(id: string): Promise<NativeSubscripti
   if (!verified) return null;
   const subscription = normalizeNativeSubscription({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     'hyperbeam-owner': verified.owner,
   });
   if (!subscription) return null;
@@ -1692,7 +1691,7 @@ function nativeSubscriptionMessage(params: {
 function validateNativeSubscriptionWrite(message: Record<string, any>, owner: string) {
   const candidate = normalizeNativeSubscription({
     ...message,
-    'message-id': 's'.repeat(43),
+    message_id: 's'.repeat(43),
     'hyperbeam-owner': owner,
   });
   if (!candidate) throw new Error('Native subscription fields are invalid or exceed their limits');
@@ -1797,7 +1796,7 @@ async function writeNativeReaction(params: {
 
   return {
     success: true,
-    'message-id': messageId,
+    message_id: messageId,
     ...reactionListResponse([params.target], projected.my_reactions, projected.others_reactions),
   };
 }
@@ -1874,7 +1873,7 @@ async function fetchNativeReactionById(id: string): Promise<NativeReaction | nul
   if (!verified) return null;
   return normalizeNativeReaction({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     'hyperbeam-owner': verified.owner,
   });
 }
@@ -2186,7 +2185,7 @@ async function fetchNativeCommentVersionById(id: string): Promise<any | null> {
   const profile = await verifiedNativeCommentProfile(payload, verified.owner);
   const message = {
     ...payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     'comment-id': value(payload, 'comment-id', 'comment_id') || normalizedId,
     'verified-profile-id': profile?.id,
     'verified-profile-name': profile?.name,
@@ -2372,7 +2371,7 @@ async function fetchNativeCommentControlById(id: string): Promise<NativeCommentC
   if (!verified) return null;
   const control = normalizeNativeCommentControl({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     hyperbeam_owner: verified.owner,
     hyperbeam_committers: verified.committers,
     hyperbeam_commitment_verification: 'verified',
@@ -4049,7 +4048,7 @@ function commentFromHyperbeam(comment: any): any {
     type: value(comment, 'type'),
     comment_id: revisionOf || commentRef || value(comment, 'comment-id', 'comment_id', 'id'),
     comment_ref: commentRef,
-    hyperbeam_message_id: value(comment, 'message-id', 'message_id', 'comment-id', 'comment_id', 'id'),
+    hyperbeam_message_id: value(comment, 'message_id', 'comment-id', 'comment_id', 'id'),
     revision_of: revisionOf,
     previous_version: value(comment, 'previous-version', 'previous_version'),
     version_ref: value(comment, 'version-ref', 'version_ref'),

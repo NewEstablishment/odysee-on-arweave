@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   isNativeMessageId,
   nativeMessageVersionRef,
+  nativeWriteId,
   verifiedNativeOwnerMatches,
   verifyNativeMessage,
 } from '../../ui/util/nativeMessageVerification.ts';
@@ -13,6 +14,13 @@ import {
 } from '../../ui/util/lbryCommitment.ts';
 
 const messageId = 'a'.repeat(43);
+const subject = { committer: 'user', committed: ['name', 'type'] };
+const transport = { committer: 'node', committed: ['hashpath'] };
+const otherId = 'B'.repeat(43);
+assert.equal(nativeWriteId({ commitments: { [otherId]: transport, [messageId]: subject } }), messageId);
+assert.throws(() => nativeWriteId({ commitments: { [otherId]: transport } }));
+assert.throws(() => nativeWriteId({ commitments: { [otherId]: subject, [messageId]: subject } }));
+assert.throws(() => nativeWriteId({ commitments: { invalid: subject } }));
 const payload = { schema: 'example@1.0', type: 'example' };
 const dependencies = {
   loadPayload: async () => payload,

@@ -73,7 +73,7 @@ export function nativeCommentControlSignatureData(control: NativeCommentControl)
 export function normalizeNativeCommentControl(source: NativeCommentControl): NativeCommentControl {
   return compact({
     ...source,
-    hyperbeam_message_id: field(source, 'message-id', 'message_id', 'hyperbeam_message_id', 'id'),
+    hyperbeam_message_id: field(source, 'message_id', 'hyperbeam_message_id', 'id'),
     hyperbeam_owner: field(source, 'hyperbeam-owner', 'hyperbeam_owner'),
     hyperbeam_committers: field(source, 'hyperbeam-committers', 'hyperbeam_committers'),
     hyperbeam_commitment_verification: field(

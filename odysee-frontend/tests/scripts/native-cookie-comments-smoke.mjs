@@ -1,14 +1,18 @@
+import * as stock from './stock-writes.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
 import { collapseNativeCommentRevisions, nativeCommentBody } from '../../ui/util/nativeCommentRevisions.ts';
 
 const nodeBase = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18802').replace(/\/+$/, '');
+const write = stock.writeMessage.bind(null, nodeBase);
+const verified = stock.verified.bind(null, nodeBase);
+const committer = stock.committer.bind(null, nodeBase);
 const schema = 'odysee-comment@1.0';
 const profileName = `comment-smoke-${Date.now()}`;
 
 const profile = await write({ type: 'channel', name: profileName });
-assert.ok(profile.cookie, 'the first committed write must mint an identity cookie');
+assert.ok(profile.cookie, 'the profile must use a cookie wallet');
 assert.equal(await verified(profile.id), true);
 const owner = await committer(profile.id);
 assert.ok(owner);
@@ -186,25 +190,8 @@ console.log(
   })
 );
 
-async function write(message, cookie) {
-  const response = await fetch(`${nodeBase}//id?committers=all&%21`, {
-    method: 'POST',
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-      ...(cookie ? { cookie } : {}),
-    },
-    body: JSON.stringify(message),
-  });
-  const body = await response.text();
-  assert.equal(response.ok, true, `write failed: ${response.status} ${body.slice(0, 500)}`);
-  const id = response.headers.get('message-id') || scalar(body);
-  assert.match(id, /^[0-9A-Za-z_-]{41,128}$/);
-  return { id, cookie: cookie || cookiePair(response.headers.get('set-cookie')) };
-}
-
 async function read(id) {
-  const response = await fetch(`${nodeBase}/${encodeURIComponent(id)}?accept-bundle=true`, {
+  const response = await fetch(`${nodeBase}/~cache@1.0/read?read=${encodeURIComponent(id)}&accept-bundle=true`, {
     headers: { accept: 'application/json' },
   });
   const text = await response.text();
@@ -212,23 +199,6 @@ async function read(id) {
   const headers = Object.fromEntries(response.headers.entries());
   const parsed = parse(text);
   return parsed && typeof parsed === 'object' ? { ...headers, ...parsed } : { ...headers, body: parsed };
-}
-
-async function verified(id) {
-  const response = await fetch(`${nodeBase}/${id}/verify?commitment-ids=${id}`, {
-    headers: { accept: 'application/json' },
-  });
-  return response.ok && String(scalar(await response.text())).toLowerCase() === 'true';
-}
-
-async function committer(id) {
-  const response = await fetch(`${nodeBase}/${id}/commitments/${id}/committer`, {
-    headers: { accept: 'application/json' },
-  });
-  assert.equal(response.ok, true, `committer lookup failed for ${id}`);
-  return String(scalar(await response.text()))
-    .replace(/^"|"$/g, '')
-    .trim();
 }
 
 async function query(selectors) {
@@ -269,10 +239,6 @@ function record(payload, id, messageOwner, rootId) {
   };
 }
 
-function cookiePair(setCookie) {
-  return String(setCookie || '').split(';', 1)[0];
-}
-
 function parse(text) {
   try {
     return JSON.parse(text);
@@ -287,10 +253,4 @@ function unwrap(value) {
     return unwrap(value.body);
   }
   return typeof value === 'string' ? parse(value) : value;
-}
-
-function scalar(text) {
-  const value = unwrap(parse(text));
-  if (value && typeof value === 'object') return value['message-id'] ?? value.body ?? value.result ?? value.value ?? '';
-  return value;
 }
