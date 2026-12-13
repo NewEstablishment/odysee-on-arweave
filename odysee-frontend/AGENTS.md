@@ -32,7 +32,7 @@ Full-text search calls generic `search@1.0` through `ui/util/hyperbeam.ts`.
 `ui/util/hyperbeamSearch.ts` maps product options to bounded generic filters,
 sort, limit, and offset. Hydrate the ordered immutable locators afterward;
 never implement ranking-affecting filters or pagination in a page component.
-Empty-query homepage/category discovery uses this same path. Native channel
+The homepage uses the pinned computation described below. Native channel
 uploads in public discovery use the verified operator projection's
 `channel_claim_id` search selector. Exact query enumeration remains for owner
 library/account summaries; do not merge separately ranked native/legacy pages.
@@ -42,25 +42,23 @@ Following resets list state when followed channel IDs change. See
 `../docs/following-feed-acceptance.md` for controlled versus live acceptance.
 
 Keep `/$/discover` mounted without tag or moderator prerequisites. Existing
-links use its query parameters for generic search filters; materialized named
+links use its query parameters for generic search filters; named
 categories use `/$/<category-name>` alongside it.
 
 ## Static manifest
 
 `pnpm run build:manifest` is the production build contract:
 
-- materialize ranked homepage/category `immutableIds` from the configured
-  node's generic `search@1.0` result and exact-read every locator before build;
-- require a populated search backend and fail rather than emit a homepage that
-  depends on the absent SSR `/$/api/content/v2/get` route;
-- enable `CUSTOM_HOMEPAGE=true` inside the script and verify that a materialized
-  locator reached the emitted JavaScript;
+- publish the two ANS-104 inputs and export `HOMEPAGE_SCRIPT_ID` and
+  `HOMEPAGE_PLAN_ID` from the same publication as described in `DEPLOY.md`
+- resolve both hours through the serving node, verify the signed hashpath
+  and response bytes and hydrate the immutable selections in order
 - hash routing;
 - relative asset paths;
 - filenames and paths accepted by the node manifest handler;
 - JSON-like assets stored opaquely so `/id` does not parse them as message
   fields;
-- no node address in the emitted JavaScript: the node is the serving origin.
+- use the serving origin without embedding a node address.
 
 The built SPA is published with `pnpm run publish:manifest` and served through
 the node's generic `manifest@1.0` request hook. Production does not require the
@@ -68,16 +66,8 @@ repository's SSR server or same-origin API bridge. SSR files may remain for
 development or inherited application tooling, but they are not a second
 product-data architecture.
 
-`custom/homepages/v2/index.ts` is ignored generated build input. Regenerate it
-with `pnpm run materialize:manifest-homepage`; never hand-maintain search IDs in
-that file. Use `HYPERBEAM_BASE_URL` to override the materializer's node.
-
-The manifest and node should be same-origin so the `secret-*` identity cookie
-is sent on native writes.
-
-`DEPLOY.md` covers publishing the bundle to a node or to Arweave
-(`build/arweave-manifest.mjs`), the `hyperbeam-node` meta in `index.html` for
-a bundle served away from its node, and what a manifest build leaves out.
+Keep the manifest and node on the same origin for the `secret-*` cookie.
+`DEPLOY.md` covers publishing the inputs and frontend locally or on Arweave.
 
 ## Identity and account UI
 

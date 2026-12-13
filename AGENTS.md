@@ -284,7 +284,9 @@ same generic message/event pattern and authority checks.
   Odysee livestream API/signaling/WHIP, and short-URL calls in HyperBEAM mode
   until native contracts exist.
 - Manifest builds use hash routing, relative assets, and node-safe content
-  types.
+  types. Pin the signed plan and Lua IDs at build time. Resolve only the
+  current and previous hours through stock Lua on the serving origin.
+  Verify the signed hashpath and response bytes before showing rows.
 - Bare native `lbry://<name>` resolution uses the upload index and immutable
   hydration.
 - Cookie-sensitive writes must use the same site/origin as the manifest.
@@ -464,6 +466,8 @@ pnpm run test:native-playlists
 pnpm run test:native-subscriptions
 pnpm run test:native-preferences
 pnpm run test:static-manifest
+pnpm run test:manifest-homepage
+# Export HOMEPAGE_SCRIPT_ID and HOMEPAGE_PLAN_ID from DEPLOY.md first.
 pnpm run build:manifest
 ```
 

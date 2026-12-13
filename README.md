@@ -50,7 +50,7 @@ code, this store-first architecture wins.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `analytics@1.0`, `reply-id@1.0`, `odysee-auth@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`, `homepage-materializer@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
+| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `analytics@1.0`, `reply-id@1.0`, `odysee-auth@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
 | `src/hb_store_*.erl`, `src/hb_odysee_*.erl` | Node-side modules that are not devices: the source stores, stream reassembly and the seed-node helpers. They run only on a node started from this repository. |
 | `odysee-frontend/` | The static React application and its HyperBEAM integration layer. It builds and deploys on its own. |
 | `docs/` | Architecture, data sourcing, evidence model, search, and node-operation documentation. |
@@ -413,36 +413,16 @@ the node's generic `manifest@1.0` hook. Manifest builds use hash routing,
 relative assets, and node-safe content types. No production SSR or proxy tier
 is part of the product data path.
 
-The bundle contains the language-specific presentation templates, but not a
-node's claim selection. At node startup the `homepage-materializer@1.0`
-device, a handler of the node's `start` hook, publishes the immutable homepage
-plan and Lua materializer into the local HyperBEAM cache. The Lua computation discovers locators through the configured stores,
-exact-hydrates the selected claims and channels, and publishes one node-signed
-`odysee-homepage@1.0` snapshot per language. It first publishes the configured
-startup language, then stock `cron@1.0` runs the complete all-language refresh
-every hour. A failed refresh leaves the previous committed snapshots
-available.
+A manifest pins two signed ANS-104 IDs, the Lua homepage program and its
+editorial plan. The browser asks the serving node for this hour and the
+previous one. Stock Lua runs on demand against the configured source stores.
+A complete result requests storage. Concurrent callers share the execution.
+Rows and category routes use the same ordered immutable selections.
 
-The browser discovers snapshots with generic `query@1.0`, exact-reads each
-candidate, verifies its commitment and node committer, and uses the newest
-valid snapshot. Homepage rows and their matching category routes share each
-category's ordered immutable pool. The optional `homepage-local-content`
-configuration adds a locally indexed category without changing the generic
-search device or the frontend templates. Both signed category snapshots and
-the separately materialized Local content row reject exact-hydrated media that
-lack a usable thumbnail. Signed language snapshots also reject future-dated
-media, while Local content intentionally retains scheduled streams. Homepage
-media discovery is stream-only; repost wrappers are not published.
-
-```sh
-cd odysee-frontend
-pnpm run build:manifest
-pnpm run publish:manifest
-```
-
-`ODYSEE_HYPERBEAM_NODE_API` is baked into the manifest build and should use the
-same origin as the served frontend for cookie writes. Homepage generation does
-not require SSR, a browser timer, a local JSON file, or a separate scheduler.
+Follow the [deployment steps](odysee-frontend/DEPLOY.md) to publish the two
+inputs locally or on Arweave before building. See the
+[homepage decision](decisions/homepage-compute.md) for request identity,
+verification and failure handling.
 
 ## Local validation
 
@@ -493,6 +473,8 @@ pnpm run test:native-subscriptions
 pnpm run test:native-preferences
 pnpm run test:native-notifications
 pnpm run test:static-manifest
+pnpm run test:manifest-homepage
+# Export HOMEPAGE_SCRIPT_ID and HOMEPAGE_PLAN_ID from DEPLOY.md first.
 pnpm run build:manifest
 ```
 

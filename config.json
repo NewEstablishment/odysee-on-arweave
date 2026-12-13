@@ -6,11 +6,6 @@
   "rate-limit-period": 60,
   "rate-limit-max": 10000,
   "rate-limit-min": 0,
-  "homepage-refresh-interval": "1-hour",
-  "homepage-category-pool-size": 36,
-  "homepage-initial-category-pool-size": 12,
-  "homepage-initial-language": "en",
-  "homepage-source-timeout": 10000,
   "lbry-proxy-timeout": 5000,
   "lbry-proxy-retries": 0,
   "analytics-sites": [
@@ -90,17 +85,10 @@
   ],
   "http-extra-opts": {
     "force-message": true,
-    "cache-control": [
-      "no-store"
-    ]
+    "cache-control": []
   },
+  "await-inprogress": true,
   "on": {
-    "start": [
-      {
-        "device": "homepage-materializer@1.0",
-        "path": "start"
-      }
-    ],
     "cache-write": [
       {
         "device": "match@1.0",

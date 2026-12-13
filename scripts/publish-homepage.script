@@ -1,0 +1,65 @@
+%%% Write the homepage script and its editorial plan into the node's store as
+%%% two signed ANS-104 messages, the form in which a node reads an Arweave
+%%% item: the plan's JSON and the script's Lua are their data, and every other
+%%% key is a tag. Nothing is uploaded, and nothing is installed: the node
+%%% learns of the script only when a request names its ID.
+%%%
+%%% Evaluate in the shell of a running node (`rebar3 device local'):
+%%%
+%%%     file:script("scripts/publish-homepage.script").
+%%%
+%%% It returns `{ok, #{ script, plan, signer }}'. The signer is a wallet made
+%%% here and kept nowhere; it stands in for the wallet that would upload the
+%%% two items. The page is then:
+%%%
+%%%     GET /(<script>~lua@5.3a/homepage&language=en&hour+integer=<epoch hour>)
+%%%
+%%% The hashpath of its reply names the script as it is executed, with the
+%%% device set and so without the signature:
+%%%
+%%%     GET /<script>~lua@5.3a/id?committers=none
+Dir = "odysee-frontend/homepage",
+Env = hb_opts:default_message_with_env(),
+{ok, Config} =
+    hb_opts:load(hb_opts:get(hb_config_location, <<"config.flat">>, Env), Env),
+NodeWallet =
+    hb:wallet(hb_opts:get(priv_key_location, <<"hyperbeam-key.json">>, Config)),
+Opts =
+    hb_http_server:get_opts(
+        #{ <<"http-server">> => hb_util:human_id(ar_wallet:to_address(NodeWallet)) }
+    ),
+Signer = ar_wallet:new(),
+Publish =
+    fun(Msg) ->
+        Signed =
+            hb_message:commit(
+                Msg,
+                Opts#{ <<"priv-wallet">> => Signer },
+                <<"ans104@1.0">>
+            ),
+        {ok, _} = hb_cache:write(Signed, Opts),
+        hb_message:id(Signed, all, Opts)
+    end,
+{ok, PlanGz} =
+    file:read_file(filename:join(Dir, "homepage-plan.json.gz")),
+PlanID =
+    Publish(
+        #{
+            <<"content-type">> => <<"application/json">>,
+            <<"schema">> => <<"odysee-homepage-plan@1.0">>,
+            <<"type">> => <<"homepage-plan">>,
+            <<"data">> => zlib:gunzip(PlanGz)
+        }
+    ),
+{ok, Lua} = file:read_file(filename:join(Dir, "homepage.lua")),
+ScriptID =
+    Publish(
+        #{
+            <<"content-type">> => <<"application/lua">>,
+            <<"plan">> => PlanID,
+            <<"category-pool-size">> => <<"12">>,
+            <<"data">> => Lua
+        }
+    ),
+io:format("HOMEPAGE_SCRIPT_ID=~s~nHOMEPAGE_PLAN_ID=~s~n", [ScriptID, PlanID]),
+#{script => ScriptID, plan => PlanID, signer => hb_util:human_id(ar_wallet:to_address(Signer))}.

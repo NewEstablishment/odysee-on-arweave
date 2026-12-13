@@ -115,6 +115,7 @@ esac
 [[ -z $(listener) ]] || die "Port $port is in use"
 if owned node || owned worker; then die "Candidate processes already running"; fi
 index=$(jq -er --arg meili "$meili" 'select(.["search-backend-url"] == $meili) | .["search-index"]' config.json)
+meili=${CANDIDATE_MEILI_URL:-$meili}
 curl -fsS "$meili/indexes/$index" >/dev/null
 mkdir -p "$dir"
 rm -f "$dir/url"
@@ -122,8 +123,9 @@ export HB_CONFIG="$dir/config.json" HB_PORT="$port" HB_KEY="$dir/hyperbeam-key.j
 # Hold the stock bundler: an item a browser wallet posts is stored and queued,
 # and no bundle is sent to Arweave. Remove the four limits once the node has a
 # funded wallet and a budget.
-jq --arg dir "$dir" --argjson port "$port" '
+jq --arg dir "$dir" --arg meili "$meili" --argjson port "$port" '
     .port = $port
+    | .["search-backend-url"] = $meili
     | .["bundler-max-items"] = 100000000
     | .["bundler-max-size"] = 1000000000000000
     | .["bundler-max-idle-time"] = 4000000000
@@ -135,7 +137,6 @@ jq --arg dir "$dir" --argjson port "$port" '
 ' config.json > "$HB_CONFIG"
 
 rebar3 compile
-scripts/kernel-patches.sh apply
 # Hold the shell input open without a helper process (as in deploy/beta.sh).
 [[ -p $dir/stdin ]] || mkfifo "$dir/stdin"
 detach rebar3 device local --output-dir "$dir/devices" <>"$dir/stdin" >"$dir/node.log" 2>&1 &
@@ -149,6 +150,9 @@ for ((i=0; i<600; i++)); do
 done
 [[ $i -lt 600 ]] || die "Node failed to start, see $dir/node.log"
 (
+    ids=$(scripts/load-homepage.sh "$dir/stdin")
+    read -r HOMEPAGE_SCRIPT_ID HOMEPAGE_PLAN_ID <<< "$ids"
+    export HOMEPAGE_SCRIPT_ID HOMEPAGE_PLAN_ID
     cd odysee-frontend
     unset ODYSEE_AUTH_TOKEN LBRY_AUTH_TOKEN
     export HYPERBEAM_BASE_URL="$url" ODYSEE_HYPERBEAM_NODE_API="$url" HYPERBEAM_MANIFEST_NODE=''

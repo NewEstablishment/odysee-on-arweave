@@ -38,6 +38,7 @@ import {
 } from 'redux/selectors/settings';
 import { selectCountForCollectionId, selectUrlsForCollectionIdNonDeleted } from 'redux/selectors/collections';
 import { selectPrefsReady } from 'redux/selectors/sync';
+import { isServedFromManifest } from 'util/manifest-prefix';
 import { getModalUrlParam } from 'util/url';
 
 const FeaturedBanner: React.LazyExoticComponent<React.ComponentType<any>> = lazyImport(
@@ -112,6 +113,7 @@ function HomePage() {
   const homepageData = selectedHomepageData || {};
   const homepageMeme = useAppSelector(selectHomepageMeme);
   const homepageFetched = useAppSelector(selectHomepageFetched);
+  const homepageFailed = useAppSelector((state) => state.user.homepageFetchFailed);
   const homepageOrder: HomepageOrder = useAppSelector((state) => selectClientSetting(state, SETTINGS.HOMEPAGE_ORDER));
   const homepageCustomBanners: Array<CustomBanners> = useAppSelector(selectHomepageCustomBanners);
   const prefsReady = useAppSelector(selectPrefsReady);
@@ -366,17 +368,18 @@ function HomePage() {
     }
   }, [authenticated, dispatch, hasWatchLaterSection]);
 
-  const hasMaterializedHomepage = Object.values(selectedHomepageData?.categories || {}).some((category: any) =>
-    Array.isArray(category?.immutableIds)
-  );
-  const waitForMaterializedHomepage =
-    process.env.NODE_ENV === 'production' && process.env.CUSTOM_HOMEPAGE === 'true' && !hasMaterializedHomepage;
-
-  if (waitForMaterializedHomepage) {
+  if (isServedFromManifest() && !homepageFetched) {
     return (
       <Page className="homePage-wrapper" fullWidthPage>
-        <div className="main--empty">
-          <Spinner text={__('Loading homepage...')} />
+        <div className="main--empty" role="status">
+          {homepageFailed ? (
+            <>
+              <p>{__('The homepage is temporarily unavailable.')}</p>
+              <Button button="primary" label={__('Retry')} onClick={() => window.location.reload()} />
+            </>
+          ) : (
+            <Spinner text={__('Loading homepage... The first visit this hour may take a few minutes.')} />
+          )}
         </div>
       </Page>
     );

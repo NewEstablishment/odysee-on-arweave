@@ -414,9 +414,12 @@ reducers[ACTIONS.USER_DELETION_COMPLETED] = (state) =>
     userDeletionPending: false,
   });
 
+reducers[ACTIONS.FETCH_HOMEPAGES_FAILED] = (state) => ({ ...state, homepageFetchFailed: true });
+
 reducers[ACTIONS.FETCH_HOMEPAGES_DONE] = (state) =>
   Object.assign({}, state, {
     homepageFetched: true,
+    homepageFetchFailed: false,
   });
 
 export default function userReducer(state: UserState = defaultState, action: any) {

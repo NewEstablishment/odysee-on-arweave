@@ -1,3 +1,11 @@
+-- Select one language for one hour from the plan named by this message.
+--
+--     GET /(<ScriptID>~lua@5.3a/homepage&language=en&hour+integer=<epoch hour>)
+--
+-- The parentheses keep the request to the keys written inside them. Outside
+-- them the node adds the HTTP headers to the request, and every browser's
+-- headers would then be another request, executed and stored on its own.
+--
 local SNAPSHOT_SCHEMA = "odysee-homepage@1.0"
 local SNAPSHOT_TYPE = "homepage-snapshot"
 local DEFAULT_PAGE_SIZE = 12
@@ -375,11 +383,15 @@ local function outpoint_id(txid, nout)
     return base64url(sha256(bytes))
 end
 
-local function exact_outpoint(item, expected_type)
+-- A channel or video can appear in several rows. Share its verified outpoint
+-- only within this selection. Never reuse a failed read or a different kind.
+local function exact_outpoint(item, expected_type, verified)
     local locator = outpoint(item)
     if locator == nil then return nil end
     if expected_type == "media" and not is_materializable_media(item) then return nil end
     if expected_type == "channel" and not is_channel(item) then return nil end
+    local known = verified[expected_type][locator]
+    if known ~= nil then return known end
     local response = store_read(
         "odysee/claim-output/" .. tostring(item.txid) .. "/" .. string.match(locator, ":(%d+)$")
     )
@@ -389,7 +401,9 @@ local function exact_outpoint(item, expected_type)
         if type(sd_hash) ~= "string" or sd_hash == "" then return nil end
     end
     if expected_type == "channel" and not is_channel(response) then return nil end
-    return outpoint_id(tostring(item.txid), math.floor(tonumber(string.match(locator, ":(%d+)$"))))
+    local id = outpoint_id(tostring(item.txid), math.floor(tonumber(string.match(locator, ":(%d+)$"))))
+    verified[expected_type][locator] = id
+    return id
 end
 
 local function exact_id(id)
@@ -406,7 +420,7 @@ local function exact_homepage_id(id, now)
     return id
 end
 
-local function local_search(category, pool_size)
+local function local_search(category, pool_size, now)
     local status, result = ao.resolve({
         path = "/~search@1.0/query",
         q = "",
@@ -423,7 +437,7 @@ local function local_search(category, pool_size)
         local candidate_id = tostring(raw_id)
         local candidate = store_read(candidate_id)
         local id = candidate ~= nil and candidate_id or nil
-        if id ~= nil and is_homepage_eligible(candidate, os.time()) and not seen[id] then
+        if id ~= nil and is_homepage_eligible(candidate, now) and not seen[id] then
             seen[id] = true
             table.insert(ids, id)
         end
@@ -519,17 +533,13 @@ local function append_candidate(state, item, replace_channel, explicitly_configu
         state.seen_channels[signing_source_locator] or nil
     if existing_channel_media ~= nil and replace_channel ~= true then return nil end
 
-    local exact_media = exact_outpoint(item, "media")
+    local exact_media = exact_outpoint(item, "media", state.verified)
     if exact_media == nil then return nil end
     if exact_homepage_id(exact_media, state.now) == nil then return nil end
     if signing ~= nil then
-        signing_id = state.warmed_channels[signing_source_locator]
-        if signing_id == nil then
-            signing_id = exact_outpoint(signing, "channel")
-            if signing_id == nil then return nil end
-            if exact_id(signing_id) == nil then return nil end
-            state.warmed_channels[signing_source_locator] = signing_id
-        end
+        signing_id = exact_outpoint(signing, "channel", state.verified)
+        if signing_id == nil then return nil end
+        if exact_id(signing_id) == nil then return nil end
     end
 
     if existing_channel_media ~= nil and existing_channel_media ~= exact_media then
@@ -587,8 +597,8 @@ local function insert_pinned(state, pinned_claim_ids, pinned_items)
     end
 end
 
-local function collect_category(category, now, pool_size)
-    if category.source == "search" then return local_search(category, pool_size) end
+local function collect_category(category, now, pool_size, verified)
+    if category.source == "search" then return local_search(category, pool_size, now) end
     local page_size = positive(category.pageSize, DEFAULT_PAGE_SIZE)
     local target = math.max(page_size, pool_size)
     local allowed_channels = nil
@@ -607,7 +617,7 @@ local function collect_category(category, now, pool_size)
         seen_channels = {},
         source_by_media = {},
         media_metadata = {},
-        warmed_channels = {}
+        verified = verified
     }
     local pages = math.min(MAX_SEARCH_PAGES, math.max(1, math.ceil((target * 3) / SEARCH_PAGE_SIZE)))
 
@@ -701,13 +711,13 @@ local function source_resolve(uri)
     return store_read("odysee/claim/" .. percent_encode(uri))
 end
 
-local function materialize_featured(items, now)
+local function materialize_featured(items, now, verified)
     local result = {}
     local failures = {}
     for _, featured in ipairs(array(items)) do
         local uri = claim_uri(featured.url)
         local banner = uri ~= nil and source_resolve(uri) or nil
-        local banner_id = exact_outpoint(banner, "channel")
+        local banner_id = exact_outpoint(banner, "channel", verified)
         if banner_id ~= nil and exact_id(banner_id) == nil then banner_id = nil end
         local banner_locator = outpoint(banner)
         local channel_id = type(banner) == "table" and (banner["claim-id"] or banner.claim_id) or nil
@@ -722,10 +732,10 @@ local function materialize_featured(items, now)
             local candidate_failures = { media = 0, channel = 0, mismatch = 0, first = nil }
             for _, item in ipairs(candidates) do
                 local signing = channel(item)
-                local signing_id = signing and exact_outpoint(signing, "channel") or nil
+                local signing_id = signing and exact_outpoint(signing, "channel", verified) or nil
                 if signing_id ~= nil and exact_id(signing_id) == nil then signing_id = nil end
                 local signing_locator = outpoint(signing)
-                local id = is_homepage_eligible(item, now) and exact_outpoint(item, "media") or nil
+                local id = is_homepage_eligible(item, now) and exact_outpoint(item, "media", verified) or nil
                 if id ~= nil and exact_homepage_id(id, now) == nil then id = nil end
                 if id ~= nil and signing_id ~= nil and same_text(signing_locator, banner_locator) then
                     table.insert(media, id)
@@ -776,148 +786,249 @@ local function as_message(message)
     return { "as", "message@1.0", message }
 end
 
-local function persist_snapshot(language, homepage, now)
-    local homepage_json = encode_json(homepage)
-    if type(homepage_json) ~= "string" then return nil, "homepage encoding failed" end
-    local hash_input = copy(homepage)
-    local hash_status, content_hash = ao.resolve(
-        as_message(hash_input),
-        { path = "id", committers = "none" }
-    )
-    if hash_status ~= "ok" then return nil, "content hash failed" end
-    local snapshot = {
-        schema = SNAPSHOT_SCHEMA,
-        type = SNAPSHOT_TYPE,
-        language = language,
-        ["epoch-hour"] = math.floor(now / 3600),
-        ["created-at"] = now,
-        ["content-hash"] = content_hash,
-        ["category-count"] = #ordered_categories(homepage.categories),
-        complete = true,
-        ["homepage-json"] = homepage_json
-    }
-    local commit_status, committed = ao.resolve(
-        as_message(snapshot),
-        {
-            path = "commit",
-            committers = "all",
-            bundle = true,
-            ["commitment-device"] = "httpsig@1.0",
-            type = "rsa-pss-sha512"
-        }
-    )
-    if commit_status ~= "ok" or type(committed) ~= "table" then
-        return nil, "snapshot commitment failed"
-    end
-    committed.priv = nil
+-- The keys of a `homepage' request. Any other key would give the same page
+-- another request ID, and so a second execution and a second stored result.
+-- The resolver adds `commitments': the request's ID, which no one signed.
+local REQUEST_KEYS = { path = true, language = true, hour = true, commitments = true }
 
-    local id_status, published_id = ao.resolve(
-        as_message(committed),
-        { path = "id", committers = "all" }
-    )
-    if id_status ~= "ok" or type(published_id) ~= "string" or #published_id ~= 43 then
-        return nil, "snapshot immutable ID failed"
-    end
-    local write_request = {
-        path = "register",
-        key = "odysee-homepage-" .. language,
-        value = {
-            schema = "odysee-homepage-pointer@1.0",
-            ["snapshot-id"] = published_id,
-            snapshot = committed
-        }
-    }
-    local request_status, signed_request = ao.resolve(
-        write_request,
-        {
-            "as",
-            "message@1.0",
-            {
-                path = "commit",
-                committers = "all",
-                bundle = true,
-                ["commitment-device"] = "httpsig@1.0",
-                type = "rsa-pss-sha512"
-            }
-        }
-    )
-    if request_status ~= "ok" or type(signed_request) ~= "table" then
-        return nil, {
-            stage = "snapshot cache-write commitment",
-            status = request_status,
-            result = signed_request
-        }
-    end
-    signed_request.priv = nil
-    local write_status, write_result = ao.resolve(
-        { device = "local-name@1.0" },
-        signed_request
-    )
-    if write_status ~= "ok" then return nil, "snapshot registration failed: " .. tostring(write_result) end
-    -- Returning the full snapshot here would make the enclosing Lua result a
-    -- second discoverable snapshot with the Lua resolver's own commitment.
-    -- Keep refresh output as an operational summary; the published ID above is
-    -- the sole snapshot identity.
-    return { id = published_id, language = language }, nil
+local function refuse(status, reason)
+    return "error", { status = status, body = reason }
 end
 
-function refresh(base, req, opts)
-    local plan = req.homepages
-    if type(plan) ~= "table" then
-        local plan_id = req["plan-id"]
-        if type(plan_id) ~= "string" then return "error", "homepage plan is required" end
-        local loaded = store_read(plan_id)
-        plan = resolve_field(loaded, "homepages")
+-- Read JSON with the case of its keys kept. `json@1.0' reads JSON as a
+-- message, whose keys are lowercase; the plan's keys (`channelIds',
+-- `PRIMARY_CONTENT') are not, and the selection reads them as written.
+local function read_json(text)
+    local pos = 1
+    local read_value
+
+    local function fail(what)
+        error("plan JSON: " .. what .. " at byte " .. tostring(pos))
     end
-    if type(plan) ~= "table" then return "error", "homepage plan could not be loaded" end
 
-    local now = os.time()
-    local pool_size = positive(req["category-pool-size"], DEFAULT_POOL_SIZE)
-    local selected_languages = {}
-    for _, language in ipairs(array(req.languages)) do selected_languages[tostring(language)] = true end
-    local filter_languages = next(selected_languages) ~= nil
-    local snapshots = {}
-    local failures = {}
-    for language, source in pairs(plan) do
-        if not filter_languages or selected_languages[language] then
-            local homepage = { categories = {} }
-            local language_failures = {}
-            for _, entry in ipairs(ordered_categories(source.categories)) do
-                local category_id = entry.id
-                local category = entry.category
-                local selection = collect_category(category, now, pool_size)
-                if selection ~= nil then
-                    homepage.categories[category_id] = category_delta(category, selection)
-                elseif category.optional ~= true then
-                    table.insert(language_failures, "category " .. tostring(category_id) .. " is incomplete")
-                end
-            end
-            local featured_source = array(source.featured and source.featured.items)
-            local featured, featured_failures = materialize_featured(featured_source, now)
-            if #featured_source > 0 and #featured ~= #featured_source then
-                for _, failure in ipairs(featured_failures) do
-                    table.insert(language_failures, "featured " .. failure)
-                end
-            elseif #featured > 0 then
-                homepage.featured = copy(source.featured)
-                homepage.featured.items = featured
-            end
+    local function skip()
+        pos = string.find(text, "[^ \t\r\n]", pos) or (#text + 1)
+    end
 
-            if #language_failures == 0 then
-                local committed, persist_error = persist_snapshot(language, homepage, os.time())
-                if committed ~= nil then
-                    snapshots[language] = committed
-                else
-                    table.insert(language_failures, persist_error or "snapshot persistence failed")
-                end
+    local ESCAPES = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
+
+    local function codepoint(code)
+        if code < 0x80 then return string.char(code) end
+        if code < 0x800 then
+            return string.char(0xc0 | (code >> 6), 0x80 | (code & 0x3f))
+        end
+        if code < 0x10000 then
+            return string.char(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f))
+        end
+        return string.char(
+            0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f),
+            0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f)
+        )
+    end
+
+    local function read_string()
+        local start = pos + 1
+        local parts = nil
+        while true do
+            local stop = string.find(text, '["\\]', start)
+            if stop == nil then fail("unterminated string") end
+            if string.byte(text, stop) == 34 then
+                pos = stop + 1
+                if parts == nil then return string.sub(text, start, stop - 1) end
+                table.insert(parts, string.sub(text, start, stop - 1))
+                return table.concat(parts)
             end
-            if #language_failures > 0 then
-                failures[language] = language_failures
+            parts = parts or {}
+            table.insert(parts, string.sub(text, start, stop - 1))
+            local escape = string.sub(text, stop + 1, stop + 1)
+            if escape == "u" then
+                local code = tonumber(string.sub(text, stop + 2, stop + 5), 16)
+                if code == nil then fail("bad \\u escape") end
+                start = stop + 6
+                if code >= 0xd800 and code < 0xdc00 and string.sub(text, start, start + 1) == "\\u" then
+                    local low = tonumber(string.sub(text, start + 2, start + 5), 16)
+                    if low ~= nil and low >= 0xdc00 and low < 0xe000 then
+                        code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00)
+                        start = start + 6
+                    end
+                end
+                table.insert(parts, codepoint(code))
+            elseif ESCAPES[escape] ~= nil then
+                table.insert(parts, ESCAPES[escape])
+                start = stop + 2
+            else
+                fail("bad escape")
             end
         end
     end
-    if next(snapshots) == nil then return "error", failures end
-    return "ok", snapshots
+
+    local function read_array()
+        local result = {}
+        pos = pos + 1
+        skip()
+        if string.byte(text, pos) == 93 then pos = pos + 1 return result end
+        while true do
+            result[#result + 1] = read_value()
+            skip()
+            local byte = string.byte(text, pos)
+            pos = pos + 1
+            if byte == 93 then return result end
+            if byte ~= 44 then fail("expected , or ]") end
+        end
+    end
+
+    local function read_object()
+        local result = {}
+        pos = pos + 1
+        skip()
+        if string.byte(text, pos) == 125 then pos = pos + 1 return result end
+        while true do
+            skip()
+            if string.byte(text, pos) ~= 34 then fail("expected a key") end
+            local key = read_string()
+            skip()
+            if string.byte(text, pos) ~= 58 then fail("expected :") end
+            pos = pos + 1
+            result[key] = read_value()
+            skip()
+            local byte = string.byte(text, pos)
+            pos = pos + 1
+            if byte == 125 then return result end
+            if byte ~= 44 then fail("expected , or }") end
+        end
+    end
+
+    read_value = function()
+        skip()
+        local byte = string.byte(text, pos)
+        if byte == 123 then return read_object() end
+        if byte == 91 then return read_array() end
+        if byte == 34 then return read_string() end
+        local literal = string.match(text, "^[%-%+%.%w]+", pos)
+        if literal == nil then fail("unexpected character") end
+        pos = pos + #literal
+        if literal == "true" then return true end
+        if literal == "false" then return false end
+        if literal == "null" then return nil end
+        local number = tonumber(literal)
+        if number == nil then fail("bad literal") end
+        if string.find(literal, "^%-?%d+$") then return math.floor(number) end
+        return number
+    end
+
+    local value = read_value()
+    skip()
+    if pos <= #text then fail("trailing bytes") end
+    return value
 end
 
-_G["refresh"] = refresh
+local function load_plan(plan_id)
+    if type(plan_id) ~= "string" then return nil end
+    local body = resolve_field(store_read(plan_id), "data")
+    if type(body) ~= "string" then return nil end
+    local read, plan = pcall(read_json, body)
+    if not read or type(plan) ~= "table" then return nil end
+    return plan
+end
+
+local function snapshot(plan, language, hour, now, homepage, complete)
+    local homepage_json = encode_json(homepage)
+    if type(homepage_json) ~= "string" then return nil, "homepage encoding failed" end
+    local hash_status, content_hash = ao.resolve(
+        as_message(copy(homepage)),
+        { path = "id", committers = "none" }
+    )
+    if hash_status ~= "ok" then return nil, "content hash failed" end
+    return {
+        schema = SNAPSHOT_SCHEMA,
+        type = SNAPSHOT_TYPE,
+        language = language,
+        ["epoch-hour"] = hour,
+        ["created-at"] = now,
+        ["content-hash"] = content_hash,
+        ["category-count"] = #ordered_categories(homepage.categories),
+        plan = plan,
+        complete = complete,
+        ["content-type"] = "application/json",
+        body = homepage_json,
+        -- The result grants its own storage: the node keeps it under the IDs
+        -- of this script's message and the request, unless its options forbid.
+        -- `max-age' is for the HTTP caches between the node and the page.
+        ["cache-control"] = complete and "store, max-age=3600" or "no-store"
+    }, nil
+end
+
+-- The homepage of `req.language' as of the start of the epoch hour `req.hour',
+-- selected from the plan that this script's message names in `plan'. The
+-- result is an ordinary computation result: its hashpath names this message
+-- and the request, and nothing is signed or registered here.
+--
+-- The node's clock is read once, to refuse every hour but the current and the
+-- previous one before any work is done. A call for another hour is an error,
+-- which the node does not store, so the stored results are those of the hours
+-- the node lived through. The selection itself reads no clock: `now' is the
+-- start of the requested hour.
+function homepage(base, req)
+    for key, _ in pairs(req) do
+        if not REQUEST_KEYS[key] then
+            return refuse(400, "unexpected request key: " .. tostring(key))
+        end
+    end
+    -- The node does not store the result of a signed request.
+    if #ao.signers(req) > 0 then return refuse(400, "request must not be signed") end
+    local hour = req.hour
+    local language = req.language
+    if type(hour) ~= "number" or hour ~= math.floor(hour) then
+        return refuse(400, "hour must be an integer: hour+integer=<epoch hour>")
+    end
+    if type(language) ~= "string" then return refuse(400, "language is required") end
+    hour = math.floor(hour)
+    local node_hour = math.floor(os.time() / 3600)
+    if hour ~= node_hour and hour ~= node_hour - 1 then
+        return refuse(400, "hour is not the node's current or previous hour")
+    end
+
+    local plan = load_plan(base.plan)
+    if plan == nil then return refuse(500, "homepage plan could not be loaded") end
+    local source = plan[language]
+    if type(source) ~= "table" then return refuse(404, "no homepage for this language") end
+
+    ao.event({ "homepage", "compute", language, hour })
+    local now = hour * 3600
+    local pool_size = positive(base["category-pool-size"], DEFAULT_POOL_SIZE)
+    local homepage = { categories = {} }
+    local verified = { media = {}, channel = {} }
+    local failures = {}
+    for _, entry in ipairs(ordered_categories(source.categories)) do
+        local category_id = entry.id
+        local category = entry.category
+        local selection = collect_category(category, now, pool_size, verified)
+        if selection ~= nil then
+            homepage.categories[category_id] = category_delta(category, selection)
+        elseif category.optional ~= true then
+            table.insert(failures, "category " .. tostring(category_id) .. " is incomplete")
+        end
+    end
+    local featured_source = array(source.featured and source.featured.items)
+    local featured, featured_failures = materialize_featured(featured_source, now, verified)
+    if #featured_source > 0 and #featured ~= #featured_source then
+        for _, failure in ipairs(featured_failures) do
+            table.insert(failures, "featured " .. failure)
+        end
+    end
+    if #featured > 0 then
+        homepage.featured = copy(source.featured)
+        homepage.featured.items = featured
+    end
+    if #failures > 0 then
+        ao.event({ "homepage", "incomplete", language, hour, failures })
+        if next(homepage.categories) == nil then return refuse(502, table.concat(failures, "; ")) end
+    end
+
+    local result, snapshot_error = snapshot(base.plan, language, hour, now, homepage, #failures == 0)
+    if result == nil then return refuse(500, snapshot_error) end
+    ao.event({ "homepage", "computed", language, hour })
+    return "ok", result
+end
+
+_G["homepage"] = homepage
