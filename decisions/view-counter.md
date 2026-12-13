@@ -36,3 +36,13 @@ even a published day, and keep repeated reads cheap on a busy current day.
 Never derive a new value from a previous total. A slow reader may publish
 an obsolete result, but a later reader will reject its old stamp. A fresh
 stamp even for repeats prevents an A, B, A sequence reviving an old count.
+
+## Wire checks
+
+The initial JSON play POST merged two HTTP clients with different user
+agents. In the stock HTTP server a JSON body is the message. The raw user
+agent does not survive decoding. Moving the ID to the query string and
+using an empty POST restored the transport field. With the same peer and
+agents A, B, B the successive totals were 1, 2, 2. A JSON batch is still
+appropriate for reads. The HTTP key `view-count` maps to the Erlang export
+`view_count/3`. Exercise that mapping via `hb_device` in the tests.

@@ -11,11 +11,11 @@ export async function recordView(claimId: string) {
   const base = hyperbeamDeviceBase(HYPERBEAM_DEVICE.file);
   if (!base) return;
 
-  const response = await fetch(`${base}/view`, {
+  // A bodyless POST keeps the browser user-agent in the node request.
+  const response = await fetch(`${base}/view?claim-id=${encodeURIComponent(claimId)}`, {
     method: 'POST',
     credentials: 'omit',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ 'claim-id': claimId }),
+    headers: { accept: 'application/json' },
     keepalive: true,
   });
   if (!response.ok) throw new Error(`View request returned ${response.status}`);
