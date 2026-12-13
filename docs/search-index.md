@@ -10,17 +10,16 @@ local ARLMDB rehearsal.
 
 ## Wiring a node
 
-The candidate launcher now uses this device for discovery. The
-[page](search-requests.md) still targets the previous route. An unchanged
-browser cannot search against this launcher. Keep the browser migration
-separate. The [wiring decision](../decisions/search-wiring.md) and
-[parity report](search-parity.md) cover the new contract.
+The launcher serves `search-index@1.0` for discovery. Use the
+[page contract](#page-request-contract) for new callers. The original
+[inventory](search-requests.md) and [parity report](search-parity.md)
+describe the migration. The [wiring decision](../decisions/search-wiring.md)
+explains the policy boundary.
 
 Build the image and start the candidate as in the
 [measurement guide](../scripts/search/README.md). Supply an absolute
 `CANDIDATE_SEARCH_IMAGE` directory. The launcher checks a read before
-building the manifest, keeps the exact match hook, replaces the search
-hook and disables the previous search device. It starts no upload worker.
+building the manifest and installs the exact match and search index hooks.
 A fresh `search-tail` belongs to the node's own runtime directory.
 A test can set `CANDIDATE_LOCAL_STORES=1` to use local source and match
 stores too. This excludes remote hydration. The normal configuration
@@ -126,7 +125,9 @@ An initial record has no root, number or previous key and must match
 the next number and point to a published predecessor under the same
 signer and rule. `fixed` fields must be identical, including absence.
 Only `replace` fields may update the effective document. `compare`
-adds fields to the comparison of otherwise equivalent changes. The
+adds fields to the comparison of otherwise equivalent changes. In the
+candidate these include the thumbnail and licence fields. Their changes
+distinguish competing edits but do not populate search columns. The
 `root-filter` value stays fixed when the result locator advances.
 See [publication and replay](#replacements-withdrawals-and-maintenance).
 
@@ -406,14 +407,12 @@ That would require hierarchical routing and pruning, coordinated document
 frequencies, generation-aware cursors and a way to bound remote page reads
 across shards. This candidate has no distributed coordinator.
 
-## Next browser integration
+## Browser integration
 
-The [caller inventory](search-requests.md) replaces the pre-merge line
-numbers. Change both transports, retain immutable hydration and explicit
-ID resolution, and keep current/previous Lua selection separate. Reset
-per-query cursors on option changes. Map the controls above before
-pagination. Keep the subject ID out of related hits at the server. The
-channel section picker can now ask for its channel directly.
+Keep immutable hydration and explicit ID resolution separate from discovery.
+Reset cursors when a request changes. Apply filters before paging and use
+server-side exclusions for related items. Keep the current and previous
+hour Lua selection independent of search.
 
 ## Upstream requests against v0.11.1
 

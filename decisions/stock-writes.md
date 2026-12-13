@@ -465,7 +465,7 @@ the same LMDB plus `hb_store_arlmdb` at `published-match-index`.
 `store-all-signed` was false. No HTTP directory was created. The launcher
 runs rebar from `_build/candidate/<port>`, sharing source and compiled
 dependencies via links. This isolates the kernel's relative paths including
-private and attested stores. The upload worker still runs from the checkout.
+private and attested stores. This historical run predates the [store-backed search cutover](search-scale.md).
 
 `scripts/candidate.sh start . 19540` held dispatch with 100000000 items,
 1000000000000000 bytes and 4000000000 ms for both timers. Only for these tests

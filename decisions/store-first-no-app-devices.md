@@ -60,7 +60,7 @@ inversion that makes the store unusable without the whole device fleet.
 ## Consequence
 
 Legacy-only interactive features that have no verifiable representation
-(fuzzy search via Meilisearch/lighthouse, view counts, subscription
+(external fuzzy search, view counts, subscription
 counts, legacy Commentron writes) are out of the trustless serving path.
 The UI treats them as progressive enhancements; the video page must
 render fully from store reads alone.

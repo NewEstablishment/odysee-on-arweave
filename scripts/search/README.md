@@ -54,29 +54,25 @@ python3 -B scripts/search/lists.py > "$SEARCH_BENCH/lists.ndjson"
 python3 -B scripts/search/parity.py check
 ```
 
-The Python 3.9 tools need only the standard library. Sample values are
-pinned in `parity.py` so that a changed shared index does not silently
-change the test. Check the sampler output against those constants when
-changing the export. The replay compares GET searches with the live
-Meilisearch, and the list audit also uses filtered GET document pages.
-The independent scan reads the export directly. The final check verifies
-all four node runs against the scan and the complete filtered walks
-against the legacy subset in Meilisearch. A changing legacy population
-can invalidate the comparison.
+The Python 3.9 tools use the standard library. Sample values are
+pinned in `parity.py`. Check the sampler output against those constants
+when changing the export. The independent scorer reads the same files
+as the offline builder and writes an ordered locator file per complete
+walk. The replay talks only to the node. Its four passes and all
+cursor walks must match the independent scan. Use a fresh tail.
 
 For live checks, generate fresh signed items and send them to the
 candidate running against the held local bundler above. The original
 word should appear, be replaced and disappear on withdrawal. Check
-that an unrelated signed item never appears. Read the PID from `$CANDIDATE_ROOT/$HB_PORT/node.pid` and check
-with `lsof -nP -a -p "$pid" -iTCP:7700` during the replay.
+that an unrelated signed item never appears.
 
 ```sh
 run_search_benchmark -s search_receipts run -s init stop
 url="http://127.0.0.1:$HB_PORT"
 for item in other root edit delete; do
-    curl -fsS -H 'content-type: application/ans104' -H 'accept: application/json' \
+    curl -fsS -H 'content-type: application/octet-stream' -H 'accept: application/json' -H 'accept-bundle: true' \
         --data-binary "@$SEARCH_BENCH/receipts/$item" \
-        "$url/~arweave@2.9/tx?cache-control=no-cache,store" | jq .id
+        "$url/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all" | jq .id
     for word in ignoredtitleword winteririsoriginal winteririsedited; do
         curl -fsSG -H 'accept: application/json' -H 'accept-bundle: true' \
             -H 'cache-control: no-cache, no-store' --data-urlencode "q=$word" \
@@ -147,7 +143,7 @@ run_search_benchmark -s search_tail run -s init stop
 ```
 
 See the [results and guard tests](../../docs/search-parity.md).
-The rest of this guide describes the original generic benchmarks.
+The remaining commands use the current configured image format.
 
 ## Data and construction
 
@@ -155,7 +151,8 @@ The rest of this guide describes the original generic benchmarks.
 `odysee_claims` and `hyperbeam_messages`. It checks page lengths and
 unchanged index metadata. The retained JSON, vectors, dictionaries and
 stores contain actual source data. Keep them out of git. `prepare`
-analyzes every real row. `run` in `search_sample` measures the shuffled
+analyzes every eligible legacy row. The importer rejects conflicting
+spellings of the same normalized field. `run` in `search_sample` measures the shuffled
 vocabulary curve, tags singleton terms, and finds disjoint terms by
 testing co-occurrence independently of the index.
 
@@ -163,6 +160,8 @@ testing co-occurrence independently of the index.
 run_search_benchmark -s search_corpus fetch -s init stop
 run_search_benchmark -s search_corpus prepare -s init stop
 run_search_benchmark -s search_sample run -s init stop
+run_search_benchmark -s search_bench prepare -s init stop
+python3 -B scripts/search/selections.py
 ```
 
 Use `CORPUS=real` for the first 100k, `all` for every real row, or a
@@ -200,7 +199,9 @@ run_search_benchmark -s search_reference run -s init stop > "$SEARCH_BENCH/ref.l
 run_search_benchmark -s search_bench run -s init stop > "$SEARCH_BENCH/query.log"
 run_search_benchmark -s search_report run -s init stop -extra \
     "$SEARCH_BENCH/ref.log" "$SEARCH_BENCH/query.log"
-run_search_benchmark -eval 'search_bench:samples(string:tokens(os:getenv("NAMES")," ")),init:stop().'
+run_search_benchmark -s search_reference check -s init stop
+ROUNDS=3 CASES=requests.json run_search_benchmark -s search_bench run -s init stop
+NAMES="$RUN_NAME $RUN_NAME $RUN_NAME" run_search_benchmark -eval 'search_bench:samples(string:tokens(os:getenv("NAMES")," ")),init:stop().'
 run_search_benchmark -s search_http run -s init stop
 ```
 
@@ -211,9 +212,25 @@ scores the same input vectors by exhaustive scan and retains the first
 forty members of each distinct evidence group. Every member of a group
 has the same score, so later members cannot affect the first two pages.
 Comparison uses SHA-256 of the ordered IDs and scores. Timed rounds each
-run all nine cases through AO-Core, with call counters on LMDB read and
+run all twelve core cases through AO-Core, with call counters on LMDB read and
 list. A fixed case set is specific to the recorded sample. Recheck it
 when the source changes.
+
+Run `search_reference:ties/0` once in a new directory for two 16,500-row
+images and a live store. Check 300 matched rows per walk across five
+sorts and five limits. The ordinary `check` run covers six complete
+walks per measured image. Require a timed page one for every image
+and case, plus the actual continuation of each full first page.
+The offline guard tests are separate from the device suite.
+
+```sh
+run_search_benchmark -s search_reference ties -s init stop
+mkdir "$SEARCH_BENCH/tests"
+erlc -DTEST -Werror -o "$SEARCH_BENCH/tests" scripts/search/*.erl
+erl -noshell -pa _build/default/lib/*/ebin "$SEARCH_BENCH/tests" \
+    -eval 'ok = eunit:test([search_report, search_corpus], [verbose]), halt().'
+(cd scripts/search && python3 -B -m unittest test_scan)
+```
 
 The write measurement alternates the same 500 newly signed messages
 between fresh source stores with and without the hook. Avoid reusing a

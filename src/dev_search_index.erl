@@ -46,6 +46,11 @@ query(_Base, Req, Opts) ->
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 
+%% @doc The full suite runs both source and packaged tests in one VM.
+%% Avoid reserving the stock 2 TiB address range for each small fixture.
+test_lmdb() ->
+    (hb_test_utils:test_store(hb_store_lmdb))#{<<"capacity">> => 512 * 1024 * 1024}.
+
 %% @doc Node options with the index in a fresh store and the hook switched on.
 test_opts() ->
     test_opts(hb_test_utils:test_store()).
@@ -98,7 +103,7 @@ single_word_test() ->
 all_words_test() ->
     all_words(test_opts()).
 all_words_lmdb_test() ->
-    all_words(test_opts(hb_test_utils:test_store(hb_store_lmdb))).
+    all_words(test_opts(test_lmdb())).
 all_words(Opts) ->
     Both =
         write(
@@ -116,7 +121,7 @@ all_words(Opts) ->
 nested_word_test() ->
     nested_word(test_opts()).
 nested_word_lmdb_test() ->
-    nested_word(test_opts(hb_test_utils:test_store(hb_store_lmdb))).
+    nested_word(test_opts(test_lmdb())).
 nested_word(Opts) ->
     ID =
         write(
@@ -182,7 +187,7 @@ ranking_test() ->
 paging_test() ->
     paging(test_opts()).
 paging_lmdb_test() ->
-    paging(test_opts(hb_test_utils:test_store(hb_store_lmdb))).
+    paging(test_opts(test_lmdb())).
 paging(Opts) ->
     IDs =
         [
@@ -258,7 +263,7 @@ unreadable_link_test() ->
 %% also -- and changes nothing in the index.
 http_test() ->
     Opts = #{ <<"search-index-store">> := Store } = test_opts(),
-    Static = hb_test_utils:test_store(hb_store_lmdb),
+    Static = test_lmdb(),
     Frozen = hb_util:human_id(crypto:strong_rand_bytes(32)),
     build(Static, [{-1, Frozen, #{ <<"wofficial">> => 0 }}]),
     Node =
@@ -395,7 +400,7 @@ publication_test() ->
 %% next window. The store remains unreadable and cannot be built over.
 incomplete_build_test_() -> {timeout, 30, fun incomplete_build/0}.
 incomplete_build() ->
-    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Store = test_lmdb(),
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
     ok = filelib:ensure_dir(Dir),
     Source =
@@ -486,7 +491,7 @@ scalar_query_test() ->
 %% @doc Each simultaneous signed writer contributes exactly one result.
 concurrent_test_() -> {timeout, 60, fun concurrent/0}.
 concurrent() ->
-    Opts = test_opts(hb_test_utils:test_store(hb_store_lmdb)),
+    Opts = test_opts(test_lmdb()),
     Parent = self(),
     Pids = [
         spawn_monitor(
@@ -535,7 +540,7 @@ merged_test() ->
 %% window. A late high score must displace every early low score.
 blocks_test_() -> {timeout, 90, fun blocks/0}.
 blocks() ->
-    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Store = test_lmdb(),
     ID = fun(N) -> integer_to_binary(100000 + N) end,
     Rows = [
         begin
@@ -567,8 +572,8 @@ selection_test_() -> {timeout, 30, fun selection/0}.
 selection() ->
     Fields = #{<<"search-index-fields">> => [<<"title">>],
         <<"search-index-filters">> => [<<"language">>, <<"nsfw">>]},
-    Store = hb_test_utils:test_store(hb_store_lmdb),
-    Tail = hb_test_utils:test_store(hb_store_lmdb),
+    Store = test_lmdb(),
+    Tail = test_lmdb(),
     Opts = Fields#{<<"search-index-store">> => Tail, <<"search-index-segments">> => [Store]},
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
     ok = filelib:ensure_dir(Dir),
@@ -638,7 +643,7 @@ pages(Req, Opts) ->
 %% both outcomes against a real segment. Include a second phrase block,
 %% a value boundary and explicit refusal of the previous format.
 columns_test() ->
-    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Store = test_lmdb(),
     A = <<"50902">>,
     B = <<"60903">>,
     ?assertEqual(erlang:phash2(A, 1 bsl 32), erlang:phash2(B, 1 bsl 32)),
@@ -684,7 +689,7 @@ exact_keys_test() ->
 %% Every neighbouring pair must match in order even when the initial
 %% placement has collisions or the encoder stores literal text.
 phrase_positions_test() ->
-    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Store = test_lmdb(),
     Fields = #{<<"search-index-fields">> => [<<"title">>]},
     Opts = Fields#{<<"search-index-segments">> => [Store]},
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
@@ -774,7 +779,7 @@ catalogue() ->
             <<"compare">> => [<<"clock">>]
         }
     },
-    (test_opts(hb_test_utils:test_store(hb_store_lmdb)))#{
+    (test_opts(test_lmdb()))#{
         <<"search-index-admit">> => [Rule],
         <<"search-index-fields">> => [<<"text">>, <<"by">>],
         <<"search-index-filters">> => [<<"maker">>, <<"colour">>, <<"item">>, <<"class">>]
@@ -858,7 +863,7 @@ mapped_reference_test() ->
 %% store. An ordinary read finds it. Hook attribution must miss it.
 local_reference_test() ->
     Local = catalogue(),
-    Extra = hb_test_utils:test_store(hb_store_lmdb),
+    Extra = test_lmdb(),
     Key = write(#{<<"kind">> => <<"guild">>}, Local#{<<"store">> := [Extra]}),
     [Store] = maps:get(<<"store">>, Local),
     Opts = Local#{<<"store">> := [Store, Extra#{<<"scope">> => remote}]},
@@ -902,7 +907,7 @@ simple_map_test() ->
 %% cache hook. Unrelated signatures and field names must not leak.
 candidate() ->
     {ok, JSON} = file:read_file("scripts/search/odysee.json"),
-    maps:merge(test_opts(hb_test_utils:test_store(hb_store_lmdb)), json:decode(JSON)).
+    maps:merge(test_opts(test_lmdb()), json:decode(JSON)).
 
 upload() ->
     #{<<"schema">> => <<"odysee-upload@1.0">>, <<"type">> => <<"video">>,
@@ -1000,7 +1005,7 @@ claim_admission_test() ->
     {ok, _} = hb_cache:write(Msg, Opts#{<<"search-index-admit">> := [Wrong]}),
     ?assertEqual([], search(Q, Opts)),
     ID = <<(maps:get(<<"txid">>, Msg))/binary, ":0">>,
-    Frozen = hb_test_utils:test_store(hb_store_lmdb),
+    Frozen = test_lmdb(),
     Remote = Frozen#{<<"scope">> => remote},
     {ok, _} = hb_cache:write(Msg, Opts#{<<"search-index-segments">> => [Remote]}),
     ?assertEqual([], search(Q, Opts)),
@@ -1059,8 +1064,8 @@ revisions() ->
 
 %% @doc Do not use the page itself as the pool for withdrawal filtering.
 withdraw_test() ->
-    Store = hb_test_utils:test_store(hb_store_lmdb),
-    Tail = hb_test_utils:test_store(hb_store_lmdb),
+    Store = test_lmdb(),
+    Tail = test_lmdb(),
     Terms = #{<<"wknown">> => 2, <<"gfirst">> => 0},
     build(Store, [{-4, <<"a">>, Terms}, {-3, <<"b">>, Terms}, {-2, <<"c">>, Terms}]),
     Opts = #{<<"search-index-store">> => Tail, <<"search-index-segments">> => [Store],
@@ -1079,7 +1084,7 @@ withdraw_test() ->
 %% @doc At most one page read and K vector reads for this ranked
 %% word. The earlier time scan cannot reach the planted late high scores.
 impact_test() ->
-    Tail = hb_test_utils:test_store(hb_store_lmdb),
+    Tail = test_lmdb(),
     Opts = #{<<"search-index-store">> => Tail, <<"search-index-max-calls">> => 21},
     Rows = [
         begin
@@ -1116,7 +1121,7 @@ field_list_test() ->
 %% @doc Three duration lanes, only one eligible locator. An eager read
 %% of every locator block exceeds this budget.
 duration_budget_test() ->
-    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Store = test_lmdb(),
     Fields = #{<<"search-index-fields">> => [<<"title">>]},
     Opts = Fields#{<<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 6},
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
@@ -1178,7 +1183,7 @@ expansion_test() ->
 %% @doc A timestamp tie across two lanes must be resolved by ascending
 %% locator, even when only the oldest hit is requested.
 frozen_oldest_test() ->
-    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Store = test_lmdb(),
     V = #{<<"wgarden">> => 1},
     New = [{-2, hb_util:bin(I), V} || I <- lists:seq(101, 163)],
     Old = [{-1, K, V} || K <- [<<"aaa">>, <<"bbb">>]],
@@ -1252,7 +1257,7 @@ tied_walks() ->
     {A, Rest} = lists:split(100, Rows),
     {B, C} = lists:split(100, Rest),
     Fields = #{<<"search-index-fields">> => [<<"title">>]},
-    Tail = hb_test_utils:test_store(hb_store_lmdb),
+    Tail = test_lmdb(),
     Live = Fields#{<<"search-index-store">> => Tail},
     lists:foreach(
         fun({T, ID, I, Amount}) ->
@@ -1268,7 +1273,7 @@ tied_walks() ->
     tied_walks(Rows, Live#{<<"search-index-segments">> => Parts}).
 
 tied_image(Rows, Fields) ->
-    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Store = test_lmdb(),
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
     ok = filelib:ensure_dir(Dir),
     Source = fun(0, _) ->
@@ -1338,7 +1343,7 @@ device_info_test() ->
 %% @doc A bare state key belongs to another application. It can neither
 %% block publication nor supply the generation for a query.
 namespace_test() ->
-    S = hb_test_utils:test_store(hb_store_lmdb),
+    S = test_lmdb(),
     ok = hb_store:write(S, #{<<"s1/state">> => <<"busy">>}, #{}),
     build(S, [{-1, <<"a">>, #{<<"wleaf">> => 1}}]),
     ?assertEqual({ok, <<"busy">>}, hb_store:read(S, <<"s1/state">>, #{})),
@@ -1377,7 +1382,7 @@ numbered_values_test() ->
 %% @doc Missing ancestry is replayable. A published entry missing its
 %% metadata is a store failure, not an unrecognized predecessor.
 predecessor_test() ->
-    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Store = test_lmdb(),
     ID = hb_util:encode(crypto:strong_rand_bytes(32)),
     Lookup = fun() -> dev_search_index_versions:parent(Store, ID, 1, ID, #{}) end,
     ?assertEqual(missing, Lookup()),

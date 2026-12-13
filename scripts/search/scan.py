@@ -8,7 +8,7 @@ import re
 import sys
 import unicodedata as uni
 
-from parity import cases, COLUMNS, RANGES
+from parity import cases, COLUMNS, RANGES, walk
 
 # Compute character classes from the standard Unicode database.
 MARKS = ''.join(chr(i) for i in range(sys.maxunicode+1) if uni.category(chr(i))[0] == 'M')
@@ -125,6 +125,9 @@ def scan():
                     'relevance': -sum(weights[w]*impact for w, impact in scored)}
             return main[spec['sort']], -t, identifier
         found = sorted(results.pop(key, []), key=order)
+        if walk(key):
+            with open(os.path.join(os.environ['SEARCH_BENCH'], key + '.ids'), 'w') as out:
+                out.writelines(row[1] + '\n' for row in found)
         print(json.dumps(dict(key=key, total=len(found), ids=[r[1] for r in found[:spec['limit']*spec['pages']]])))
 
 

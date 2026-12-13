@@ -49,38 +49,7 @@ upload_opts(Overrides) ->
     Opts#{
         <<"on">> => cookie_auth_hooks(Opts),
         <<"match-index">> => [hd(Stores)],
-        <<"hook-auth-ignored-keys">> => ?UNSIGNED_REQUEST_KEYS,
-        <<"search-index-markers">> =>
-            [
-                #{
-                    <<"field">> => <<"schema">>,
-                    <<"values">> =>
-                        [
-                            <<"odysee-upload@1.0">>,
-                            <<"odysee-channel@1.0">>,
-                            <<"odysee-playlist@1.0">>,
-                            <<"odysee-comment@1.0">>
-                        ]
-                },
-                <<"claim-name">>
-            ],
-        <<"search-skip-fields">> =>
-            [
-                <<"claim">>,
-                <<"claim-ancestry">>,
-                <<"claim-envelope">>,
-                <<"claim-id">>,
-                <<"claim-op">>,
-                <<"claim-proof-strength">>,
-                <<"channel-id">>,
-                <<"evidence">>,
-                <<"native-id">>,
-                <<"native-id-type">>,
-                <<"nout">>,
-                <<"raw-transaction">>,
-                <<"sd-hash">>,
-                <<"txid">>
-            ]
+        <<"hook-auth-ignored-keys">> => ?UNSIGNED_REQUEST_KEYS
     }.
 
 %% @doc The node's default `on' hooks, with the `~auth-hook@1.0' request
@@ -88,12 +57,13 @@ upload_opts(Overrides) ->
 cookie_auth_hooks(Opts) ->
     Hooks = hb_opts:get(on, #{}, Opts),
     Pipeline = hb_maps:get(<<"request">>, Hooks, [], Opts),
+    Index = fun(Device) -> #{ <<"device">> => Device, <<"path">> => <<"index">> } end,
+    Search = case maps:is_key(<<"search-index-store">>, Opts) of
+        true -> [Index(<<"search-index@1.0">>)];
+        false -> []
+    end,
     Hooks#{
-        <<"cache-write">> =>
-            [
-                #{ <<"device">> => <<"match@1.0">>, <<"path">> => <<"index">> },
-                #{ <<"device">> => <<"search@1.0">>, <<"path">> => <<"write">> }
-            ],
+        <<"cache-write">> => [Index(<<"match@1.0">>) | Search],
         <<"request">> =>
             lists:map(
                 fun
@@ -134,6 +104,17 @@ serving_store(Peers) ->
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 
+configured_indexes_test() ->
+    Devices = fun(Opts) ->
+        Hooks = cookie_auth_hooks(Opts),
+        [D || #{ <<"device">> := D } <- maps:get(<<"cache-write">>, Hooks)]
+    end,
+    ?assertEqual([<<"match@1.0">>], Devices(#{})),
+    ?assertEqual(
+        [<<"match@1.0">>, <<"search-index@1.0">>],
+        Devices(#{ <<"search-index-store">> => hb_test_utils:test_store() })
+    ).
+
 configured_stores_test() ->
     {ok, Config} = hb_opts:load("config.json", #{}),
     ?assertEqual(hb_opts:get(store), hb_opts:get(store, [], Config)),
@@ -155,7 +136,6 @@ skeleton_source(Source) ->
             <<"store">> => [Store],
             <<"odysee-store">> => Source,
             <<"priv-wallet">> => ar_wallet:new(),
-            <<"search-backend-url">> => <<"http://127.0.0.1:1">>,
             %% A mutable value at a constant address must not come from the
             %% resolution cache, or an alias never refreshes.
             <<"http-extra-opts">> => #{
@@ -314,7 +294,6 @@ upload_node() ->
     Node =
         hb_http_server:start_node(upload_opts(#{
             <<"store">> => [Store],
-            <<"search-backend-url">> => <<"http://127.0.0.1:1">>,
             <<"priv-wallet">> => ar_wallet:new()
         })),
     {Node, #{ <<"store">> => [Store] }}.

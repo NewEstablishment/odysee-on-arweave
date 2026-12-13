@@ -3,7 +3,6 @@ import json
 import os
 import sys
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -27,12 +26,9 @@ COLUMNS = dict(channel='channel_claim_id', tag='tags', type='claim_type',
 COLUMNS['claim-id'] = 'claim_id'
 RANGES = {'since': ('release_time', '>='), 'until': ('release_time', '<='),
           'min-duration': ('duration', '>='), 'max-duration': ('duration', '<=')}
-ORDERS = {'newest': 'release_time:desc', 'oldest': 'release_time:asc',
-          'amount-desc': 'effective_amount:desc', 'amount-asc': 'effective_amount:asc'}
 PORT = int(os.environ.get('HB_PORT', '19415'))
 assert 19400 <= PORT <= 19419
 NODE = f'http://127.0.0.1:{PORT}/~search-index@1.0/query'
-MEILI = 'http://127.0.0.1:7700/indexes/odysee_claims/search'
 
 
 def cases():
@@ -102,22 +98,8 @@ def cases():
     return result
 
 
-def predicate(where):
-    clauses = []
-    for key, v in where.items():
-        if key in RANGES:
-            name, op = RANGES[key]
-            clauses.append(f'{name} {op} {v}')
-        elif key == 'all-tag':
-            clauses.extend(f'tags = {json.dumps(t)}' for t in v)
-        else:
-            name = COLUMNS[key.removeprefix('not-')]
-            op = 'NOT ' if key.startswith('not-') else ''
-            if isinstance(v, list):
-                clauses.append(f'{name} {op}IN {json.dumps(v)}')
-            else:
-                clauses.append(f'{name} {"!" if op else ""}= {json.dumps(v)}')
-    return ' AND '.join(clauses)
+def walk(key):
+    return key.startswith('L') or key in ('group', 'exclusion', 'all-tags', 'oldest')
 
 
 def get(url, params):
@@ -126,21 +108,6 @@ def get(url, params):
                                           'cache-control': 'no-cache, no-store'})
     with urllib.request.urlopen(req, timeout=40) as res:
         return json.load(res)
-
-
-def meili(spec):
-    s = dict(q=spec['q'], limit=spec['limit'], attributesToRetrieve='id,immutable_id,release_time')
-    if spec['mode'] == 'phrase':
-        s['q'] = '"' + s['q'] + '"'
-    if spec['where']:
-        s['filter'] = predicate(spec['where'])
-    if spec['sort'] != 'relevance':
-        s['sort'] = ORDERS[spec['sort']]
-    result = []
-    for page in range(spec['pages']):
-        data = get(MEILI, dict(s, offset=page * s['limit']))
-        result.extend(x['id'] for x in data['hits'])
-    return result
 
 
 def node(spec):
@@ -161,16 +128,10 @@ def run():
     print(json.dumps({'load': os.getloadavg()}))
     for i in range(4):
         for key, spec in cases().items():
-            record = dict(key=key, run=i)
-            for name, fn in [('node', node), ('meili', meili)]:
-                if i and name == 'meili':
-                    continue
-                start = time.perf_counter_ns()
-                try:
-                    record[name] = fn(spec)
-                except urllib.error.HTTPError as e:
-                    record[name] = e.code
-                record[name+'-us'] = (time.perf_counter_ns() - start)//1000
+            start = time.perf_counter_ns()
+            ids = node(spec)
+            record = {'key': key, 'run': i, 'node': ids,
+                      'node-us': (time.perf_counter_ns() - start)//1000}
             print(json.dumps(record), flush=True)
         print(json.dumps({'load': os.getloadavg()}), flush=True)
 
@@ -203,14 +164,10 @@ def check():
         k = result['key']
         assert result['node'] == truth[k], (k, result['run'])
         seen.add((k, result['run']))
-        if result['run'] == 0:
-            a, b = result['node'], result['meili']
-            print(k, len(a), len(b), len(set(a[:20]) & set(b[:20])), a == b)
-    assert seen == {(k, i) for k in truth for i in range(4)}
     walks = read('lists')
-    assert {r['key'] for r in walks} == {
-        k for k, spec in cases().items() if not spec['q'] and
-        (k.startswith('L') or k in ['group', 'exclusion', 'all-tags', 'oldest'])}
+    assert seen == {(k, i) for k in truth for i in range(4)}
+    assert {r['key'] for r in walks} == {k for k in cases() if walk(k)}
+    assert len(walks) == sum(walk(k) for k in cases())
     for r in walks:
         assert not r['missing'] and not r['extra'] and r['ordered'], r
     print(len(truth), 'ordered cases,', sum(r['actual'] for r in walks), 'locators')
