@@ -73,7 +73,6 @@ const DEV_HYPERBEAM_AUTH_DEVICE_PATHS = new Set([
   '/~odysee-comment@1.0/moderation-remove-delegate',
   '/~odysee-comment@1.0/moderation-list-delegates',
   '/~odysee-comment@1.0/moderation-am-i',
-  '/~odysee-file@1.0/view-count',
   '/~odysee-file-reaction@1.0/list',
   '/~odysee-account@1.0/sub-count',
 ]);

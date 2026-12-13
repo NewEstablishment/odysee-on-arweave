@@ -405,14 +405,12 @@ release time no later than the requested hour. Pinned claims take precedence
 and media rows contain at most one stream from a signing channel. Local
 content uses live discovery and can include scheduled releases.
 
-Observational analytics are recorded by the reusable `analytics@1.0` device.
-Odysee maps playback to generic subject engagement in the frontend, while the
-device exposes only aggregate counts and wallet-authenticated reports. The
-Odysee file adapter lazily imports a missing historical view baseline with the
-node signer when a legacy claim is first hydrated for view display. Operators
-can also perform a one-time owner-authenticated bulk import before retiring the
-legacy source. Native qualified engagement is added after cutover. These analytics remain
-non-authoritative signals and do not affect content verification.
+The player sends one qualified playback to `odysee-file@1.0/view`.
+The device stores a distinct marker per file, UTC day and viewer.
+Its batch `view-count` key adds the [historical snapshot](views.md#cutover)
+for legacy claims. Native IDs skip the historical read. These totals are
+observational and do not affect verification. See the [store layout and
+roll-up decision](../decisions/view-counter.md).
 
 Other legacy-only interactive surfaces with no verifiable representation —
 aggregate subscription counts and paid membership state — are excluded from

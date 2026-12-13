@@ -172,8 +172,8 @@ The same selector requires exactly one candidate without collapsing equivalent c
 | Personalized FYP/recommendations/related videos | Legacy recommendation transport blocked | Optional privacy-aware materialization from native signals; explicit cold-start behavior. |
 | Watch history/resume | Local/inherited surfaces | Define encrypted cross-device snapshot/event model, retention and clear-history semantics. |
 | Posts/articles and reposts | Screens retained; native publishing contract missing | Generic committed post/repost messages, immutable targets, revisions, indexing and rendering. |
-| Public view counts | Generic qualified analytics implemented | Abuse/aggregation/migration baseline validation; not “unimplemented.” |
-| Creator analytics/dashboard | Public counts do not provide legacy dashboard parity | Authenticated product adapter over generic analytics if selected; gate old dashboard. |
+| Public view counts | Distinct daily viewers plus static snapshot | Abuse/aggregation/migration baseline validation; not “unimplemented.” |
+| Creator analytics/dashboard | Public counts do not provide legacy dashboard parity | Gate old dashboard. |
 | Livestream ingest/view/chat/replay | Legacy signing/signaling/WHIP/status paths disabled | Separate media infrastructure project plus signed metadata/chat/control events. |
 | YouTube sync/bulk transfer | Native sidebar now hidden; no native importer | Optional operator import workers, creator authorization, resumability and provenance. |
 | Wallet/tips/support/purchases/rentals | Legacy economy not natively ported | Choose payment/entitlement/settlement contract before implementation; do not restore SDK proxy. |
@@ -183,7 +183,7 @@ The same selector requires exactly one candidate without collapsing equivalent c
 | Static UI assets/creator artwork/localization | Manifest templates/assets exist; historical remote images allowed | Own asset availability, mobile/keyboard/screen-reader/RTL acceptance; document external thumbnail availability/privacy. |
 | Operational/admin tools | Local demo, patches, importer and analytics tools exist | F10; deployment/backup/reindex/runbook evidence, administration authority and report triage. |
 
-Legacy evidence anchors: [frontend route inventory](../../odysee/odysee-frontend/ui/page), [legacy web routes](../../odysee/odysee-frontend/web/src/routes.js), [legacy notification events](../../odysee/internal-apis/app/notifications), [legacy reports](../../odysee/internal-apis/app/reports/content.go). Current anchors: [SDK boundary](../odysee-frontend/ui/lbry.ts), [legacy guard](../odysee-frontend/ui/util/hyperbeamLegacyBoundary.ts), [channel actions](../odysee-frontend/ui/redux/actions/claims.ts), [notification actions](../odysee-frontend/ui/redux/actions/notifications.ts), [Following page](../odysee-frontend/ui/page/channelsFollowing/view.tsx), [analytics contract](odysee-analytics.md).
+Legacy evidence anchors: [frontend route inventory](../../odysee/odysee-frontend/ui/page), [legacy web routes](../../odysee/odysee-frontend/web/src/routes.js), [legacy notification events](../../odysee/internal-apis/app/notifications), [legacy reports](../../odysee/internal-apis/app/reports/content.go). Current anchors: [SDK boundary](../odysee-frontend/ui/lbry.ts), [legacy guard](../odysee-frontend/ui/util/hyperbeamLegacyBoundary.ts), [channel actions](../odysee-frontend/ui/redux/actions/claims.ts), [notification actions](../odysee-frontend/ui/redux/actions/notifications.ts), [Following page](../odysee-frontend/ui/page/channelsFollowing/view.tsx), [playback views](views.md).
 
 ## Work packages you can present today
 

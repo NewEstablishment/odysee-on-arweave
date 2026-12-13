@@ -302,18 +302,14 @@ logical comment links. Exact historical message reads remain unchanged.
   `test:native-cookie-notifications`; its Vite/node setup is documented in
   `../aidocs/native-notifications.md`.
 
-## Analytics
+## Playback views
 
-- `analytics@1.0` is a generic observational device. Odysee playback maps to
-  its engagement lifecycle through `ui/analytics/hyperbeam.ts` and
-  `ui/analytics/watchman.ts`.
-- Browser playback and view-count code must not call the legacy Watchman or
-  view-count APIs. Public counts are aggregates. A narrow node-side Odysee file
-  adapter may obtain a missing historical count and submit a node-signed
-  immutable baseline when the configured analytics site explicitly enables
-  its node signer; reports remain wallet-authenticated.
-- Analytics are non-authoritative signals and must never affect content
-  identity, verification, discovery order, or access.
+- Use `ui/util/views.ts` for one bodyless POST after 30 seconds of active
+  playback. The stock node resolves the peer and supplies the user agent.
+- Read batches of up to 100 totals from `odysee-file@1.0/view-count`.
+  The device adds the frozen historical count. Keep all view requests
+  on the node and preserve native ID case.
+- Views must never affect identity, verification, ordering or access.
 
 ## Publish and route guards
 
@@ -365,10 +361,7 @@ normal-flow request reaches a legacy host.
 
 ## Current limitations
 
-- View totals combine a node- or owner-imported historical baseline with
-  qualified generic `analytics@1.0` engagement. The device does not serve a dashboard;
-  the upstream dashboard is an independently hosted frontend. An Odysee-owned
-  dashboard is not yet implemented.
+- Historical views require the operator to mount the snapshot.
 - Native subscriber counts, moderation delegates, and blocked-word settings
   are not implemented.
 - Upload conflicts stop at the last unambiguous version; automatic merging of

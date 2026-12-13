@@ -139,15 +139,6 @@ context.on('response', (res) => {
   const url = new URL(res.url());
   if (url.origin !== origin) return;
   if (res.headers()['content-range']) entry.contentRange = res.headers()['content-range'];
-  if (url.pathname === '/~analytics@1.0/script') {
-    entry.contentType = res.headers()['content-type'];
-    capture(
-      res.text().then((text) => {
-        entry.prefix = text.slice(0, 140);
-      }),
-      entry
-    );
-  }
   if (req.method() === 'POST' && /^\/+(id|commitments)$/.test(url.pathname)) {
     const write = { type: req.headers()['content-type'] || req.headers().type };
     step.writes.push(write);
@@ -551,15 +542,17 @@ try {
       .first()
       .evaluate((v) => v.currentTime);
     await screenshot('11-watched');
-    const url = origin + '/~analytics@1.0/count?key=odysee&subject-id=' + upload.id;
+    const url = origin + '/~odysee-file@1.0/view-count';
     await attempt('aggregate', async () => {
       const aggregate = await fetch(url, {
-        headers: { accept: 'application/json' },
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify({ 'claim-ids': [upload.id] }),
         redirect: 'error',
         signal: AbortSignal.timeout(10000),
       });
       current.network.push({
-        method: 'GET',
+        method: 'POST',
         url,
         status: aggregate.status,
         source: 'readback',

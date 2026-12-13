@@ -154,6 +154,11 @@ Use this ownership table before implementing a fix:
 Do not fix a store or identity defect in a page component. Search for existing
 helpers before creating another transport or normalization path.
 
+The player reports one view at 30 seconds through `odysee-file@1.0/view`.
+Keep distinct viewer markers in the standard store. Batch totals through
+`odysee-file@1.0/view-count` and add the [read-only snapshot](docs/views.md#cutover).
+Never import counts on demand or contact the legacy view service.
+
 ## Native identity and writes
 
 Profile display-name, bio and avatar/banner edits use owner-signed generic
