@@ -1374,4 +1374,16 @@ numbered_values_test() ->
     ?assertEqual([ID], search(where(#{<<"colour">> => <<"blue">>}), Opts)),
     ?assertEqual([], search(where(#{<<"colour">> => <<"green">>}), Opts)).
 
+%% @doc Missing ancestry is replayable. A published entry missing its
+%% metadata is a store failure, not an unrecognized predecessor.
+predecessor_test() ->
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    ID = hb_util:encode(crypto:strong_rand_bytes(32)),
+    Lookup = fun() -> dev_search_index_versions:parent(Store, ID, 1, ID, #{}) end,
+    ?assertEqual(missing, Lookup()),
+    Entry = hb_util:encode(<<0, 0:256, 0, ID/binary, 0:256>>),
+    Key = <<"~search-index@1.0/s2/v/", ID/binary, "/", Entry/binary>>,
+    ok = hb_store:write(Store, #{Key => <<>>}, #{}),
+    ?assertEqual({error, not_found}, Lookup()).
+
 -endif.

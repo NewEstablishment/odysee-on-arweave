@@ -13,7 +13,7 @@ pack(Rows, N, Acc) ->
     {Rest, Bin} = group(Rows, 16, <<>>),
     pack(Rest, N + 16, Acc#{key(N) => Bin}).
 
-key(N) -> dev_search_index_block:path(<<"s3/x/", (integer_to_binary(N div 16))/binary>>).
+key(N) -> dev_search_index_block:path(<<"s3/x/", (hb_util:bin(N div 16))/binary>>).
 
 group([], _, Bin) -> {[], Bin};
 group(Rows, 0, Bin) -> {Rows, Bin};
@@ -123,7 +123,7 @@ directory([{_, ID, _} | Rest], N, Groups) ->
 
 code_id(ID) -> erlang:phash2(ID, 1 bsl 32).
 
-bucket(K) -> dev_search_index_block:path(<<"s3/id/", (integer_to_binary(K))/binary>>).
+bucket(K) -> dev_search_index_block:path(<<"s3/id/", (hb_util:bin(K))/binary>>).
 
 buckets(Bin) ->
     Rows = lists:foldl(

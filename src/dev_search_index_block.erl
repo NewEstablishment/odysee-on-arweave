@@ -25,8 +25,8 @@ term(true, <<$f, N, Name:N/binary, V/binary>> = Key)
     catch error:badarg -> term(false, Key) end;
 term(_, Key) -> path(<<"s1/t/", (hb_util:encode(Key))/binary>>).
 leaf(<<?ROOT, Key/binary>>, First) ->
-    path(<<"s1/p/", (integer_to_binary(First))/binary, "/", Key/binary>>).
-rows(N) -> path(<<"s1/d/", (integer_to_binary(N div 64))/binary>>).
+    path(<<"s1/p/", (hb_util:bin(First))/binary, "/", Key/binary>>).
+rows(N) -> path(<<"s1/d/", (hb_util:bin(N div 64))/binary>>).
 
 %% @doc Store 64 variable-length locators together. A timestamp has six
 %% bytes and the length of the locator one. A group fits in 6,592 bytes.

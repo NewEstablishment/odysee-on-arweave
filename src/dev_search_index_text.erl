@@ -69,7 +69,7 @@ part(V, Weight, {Words, Parts, B, N}) when is_binary(V), byte_size(V) =< B, N > 
 part(_, _, Acc) -> Acc.
 
 exact(K, N, M) when is_integer(N), N >= 0, N < 1 bsl 48 ->
-    exact(K, integer_to_binary(N), M);
+    exact(K, hb_util:bin(N), M);
 exact(K, V, M) when is_binary(V), byte_size(V) > 0, byte_size(V) =< 128,
         map_size(M) < 129, K =/= <<"signer">> ->
     case unicode:characters_to_binary(V) of
@@ -211,7 +211,10 @@ duration(_) -> -1.
 %% @doc UTC Unix seconds, zero for undated messages.
 time(N) when is_integer(N), N >= 0, N < 1 bsl 48 -> N;
 time(B) when is_binary(B), byte_size(B) =< 15 ->
-    try time(hb_util:int(B)) catch _:_ -> 0 end;
+    case hb_util:safe_int(B) of
+        {ok, N} -> time(N);
+        {error, invalid} -> 0
+    end;
 time(_) -> 0.
 
 %% @doc Match identifiers before splitting hyphens and underscores. Keep

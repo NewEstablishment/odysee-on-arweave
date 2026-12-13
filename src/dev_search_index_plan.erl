@@ -5,6 +5,8 @@
 
 -define(MAX, 281474976710655).
 
+%% @doc Validate the whole request before looking up a word. Only the
+%% four shorthand fields may be flat. All fields share one value limit.
 parse(Req, Opts) ->
     Q = scalar(maps:get(<<"q">>, Req, <<>>), 2048),
     Words = dev_search_index_text:split(Q),
@@ -92,7 +94,7 @@ values(K, V, Fields) ->
     lists:usort([exact(K, Item) || Item <- List]).
 
 exact(K, N) when is_integer(N), N >= 0, N =< ?MAX ->
-    exact(K, integer_to_binary(N));
+    exact(K, hb_util:bin(N));
 exact(K, V) ->
     valid(scalar(V, 128) =/= <<>>),
     Key = dev_search_index_text:filter(K, V),
@@ -108,7 +110,10 @@ scalar(B, Max) ->
 
 limit(N) when is_integer(N), N >= 1, N =< 100 -> N;
 limit(B) when is_binary(B), byte_size(B) =< 3 ->
-    try limit(hb_util:int(B)) catch error:_ -> throw('invalid-query') end;
+    case hb_util:safe_int(B) of
+        {ok, N} -> limit(N);
+        {error, invalid} -> throw('invalid-query')
+    end;
 limit(_) -> throw('invalid-query').
 
 valid(true) -> ok;

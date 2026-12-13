@@ -4,6 +4,8 @@
 -module(dev_search_index_select).
 -export([search/4, duration/2, time/2, phrase/2]).
 
+%% @doc Clip the ordinal range first. An oldest scan reverses windows,
+%% posting streams, lanes and bits together, including the two endpoints.
 search(Ctx, Count, Roots, P = #{sort := Sort, weights := Weights}) ->
     {Start, Stop} = range(Ctx, Count, P),
     Last = (Stop - 1) div 16384,
@@ -122,6 +124,8 @@ numbers(Ctx, N, P = #{sort := Sort}) when
     dev_search_index_query:required(Ctx, dev_search_index_build:details(N));
 numbers(_, _, _) -> none.
 
+%% @doc Visit one lane in traversal order. Check eligibility before
+%% displacing a winner, and retain the locator block for the next bit.
 collect(0, _, _, _, _, _, _, Top) -> Top;
 collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
     I = position(M, maps:get(reverse, P)),

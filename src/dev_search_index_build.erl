@@ -114,7 +114,7 @@ insert([{K, Score} | Rest], Ord, Acc)
     end.
 
 %% @doc Keep the numeric columns aligned with the 64-locator groups.
-details(N) -> dev_search_index_block:path(<<"s2/n/", (integer_to_binary(N div 64))/binary>>).
+details(N) -> dev_search_index_block:path(<<"s2/n/", (hb_util:bin(N div 64))/binary>>).
 word(W) -> dev_search_index_block:path(<<"s2/words/", (binary:encode_hex(W))/binary>>).
 
 extra([], _, Acc) -> Acc;
