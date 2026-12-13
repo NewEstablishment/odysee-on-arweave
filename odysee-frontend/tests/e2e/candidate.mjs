@@ -1,6 +1,7 @@
 // node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh>
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -49,6 +50,15 @@ function capture(promise, record) {
       record.error = error.message;
     })
     .finally(() => pending.delete(promise));
+}
+
+// A Gateway Wallet write replies with the signed message's commitments. The
+// ID is the hash of its one signature, as the page derives it.
+function messageId(reply) {
+  if (reply['message-id']) return reply['message-id'];
+  const signed = Object.values(reply).filter((commitment) => commitment?.committer && commitment.signature);
+  assert.equal(signed.length, 1, 'Expected one signature in the write reply');
+  return createHash('sha256').update(Buffer.from(signed[0].signature, 'base64')).digest('base64url');
 }
 
 // Fetch exact committed evidence without a browser cookie. Keep the binary
@@ -138,7 +148,7 @@ context.on('response', (res) => {
       entry
     );
   }
-  if (req.method() === 'POST' && /^\/+id$/.test(url.pathname)) {
+  if (req.method() === 'POST' && /^\/+(id|commitments)$/.test(url.pathname)) {
     const write = { type: req.headers()['content-type'] || req.headers().type };
     step.writes.push(write);
     capture(
@@ -149,7 +159,7 @@ context.on('response', (res) => {
         // verified upload record also commits the full ID of the video.
         if (!write.id) {
           try {
-            write.id = (await res.json())['message-id'];
+            write.id = messageId(await res.json());
           } catch (error) {
             if (!write.type?.startsWith('video/')) throw error;
             await expect.poll(() => step.evidence.media, { timeout: 30000 }).toBeTruthy();
