@@ -1,17 +1,11 @@
 import { useEffect } from 'react';
 import Player from '../player';
-import analytics from 'analytics';
 import { platform } from 'util/platform';
 
 const IS_MOBILE = platform.isMobile();
 
 export default function useAnalytics() {
   const media = Player.useMedia();
-  const paused = Player.usePlayer((s) => s.paused);
-
-  useEffect(() => {
-    analytics.video.videoIsPlaying(!paused, undefined);
-  }, [paused]);
 
   // FPS detection
   useEffect(() => {

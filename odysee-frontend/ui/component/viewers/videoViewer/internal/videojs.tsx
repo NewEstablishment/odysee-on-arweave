@@ -148,8 +148,6 @@ type Props = {
   playPrevious: () => void;
   toggleVideoTheaterMode: () => void;
   claimValues?: any;
-  doAnalyticsViewForUri?: (...args: any[]) => void;
-  doAnalyticsBuffer?: (...args: any[]) => void;
   claimRewards?: (...args: any[]) => void;
   uri: string;
   userClaimId?: string;
@@ -208,8 +206,6 @@ function VideoJsInner(props: Props) {
     playPrevious,
     toggleVideoTheaterMode,
     claimValues,
-    doAnalyticsViewForUri,
-    doAnalyticsBuffer,
     claimRewards,
     uri,
     userClaimId,
@@ -399,18 +395,7 @@ function VideoJsInner(props: Props) {
     embedded || embeddedInternal,
     shareTelemetry
   );
-  useEventTracking(
-    claimId,
-    userId,
-    claimValues,
-    channelTitle,
-    embedded,
-    uri,
-    isLivestreamClaim,
-    doAnalyticsViewForUri,
-    doAnalyticsBuffer,
-    claimRewards
-  );
+  useEventTracking(claimId, embedded, isLivestreamClaim, claimRewards);
   useWatchdog(
     Boolean(isLivestream),
     useCallback(() => setReload(Date.now()), []),
