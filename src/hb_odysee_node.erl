@@ -108,28 +108,25 @@ odysee_stores(Opts) ->
         #{
             <<"store-module">> => hb_store_fs,
             <<"name">> => <<"cache-http">>
-        },
-        #{
-            <<"store-module">> => hb_store_odysee,
-            <<"name">> => <<"cache-odysee">>
-        },
-        #{
-            <<"store-module">> => hb_store_lbry_claim_output,
-            <<"name">> => <<"cache-lbry-claim-output">>
-        },
-        #{
-            <<"store-module">> => hb_store_lbry_transaction,
-            <<"name">> => <<"cache-lbry-transaction">>
-        },
-        #{
-            <<"store-module">> => hb_store_lbry_stream_descriptor,
-            <<"name">> => <<"cache-lbry-stream-descriptor">>
-        },
-        #{
-            <<"store-module">> => hb_store_lbry_blob,
-            <<"name">> => <<"cache-lbry-blob">>
         }
+    ] ++ [
+        source_store(Source)
+     ||
+        Source <- [
+            <<"odysee">>, <<"claim-output">>, <<"transaction">>,
+            <<"descriptor">>, <<"blob">>
+        ]
     ] ++ hb_opts:get(<<"odysee-extra-stores">>, [], Opts).
+
+source_store(Source) ->
+    #{
+        <<"store-module">> => hb_store_device,
+        <<"device">> => <<"odysee-store@1.0">>,
+        <<"source">> => Source,
+        <<"scope">> => remote,
+        <<"access">> => [<<"read">>],
+        <<"trusted">> => true
+    }.
 
 %% @doc The node's default `on' hooks, with the `~auth-hook@1.0' request
 %% handler's secret provider swapped to `~cookie@1.0', followed by a
@@ -209,8 +206,7 @@ skeleton_node(Fixtures) ->
         seed_opts(#{
             <<"store">> => [
                 Store,
-                #{
-                    <<"store-module">> => hb_store_odysee,
+                (source_store(<<"odysee">>))#{
                     <<"fixtures">> => Fixtures,
                     <<"local-store">> => [Store]
                 }
@@ -604,13 +600,12 @@ run_live_transaction() ->
     Store = hb_test_utils:test_store(),
     Opts = #{ <<"store">> => [Store] },
     SourceStore =
-        #{
-            <<"store-module">> => hb_store_odysee,
+        (source_store(<<"odysee">>))#{
             <<"local-store">> => [Store]
         },
     %% The full store read: sources from the live SDK proxy, verifies the
     %% txid against the raw bytes, and warms the local cache and addresses.
-    {ok, Msg} = hb_store_odysee:read(SourceStore, #{ <<"read">> => Path }, Opts),
+    {ok, Msg} = hb_store:read(SourceStore, #{ <<"read">> => Path }, Opts),
     ?assertEqual(TxID, hb_maps:get(<<"txid">>, Msg, not_found, Opts)),
     ?assertEqual(
         true,

@@ -3,10 +3,11 @@
 %%% the SDK-proxy/blob mock server that serves them. Test-only; every
 %%% function is compiled under TEST and used from other modules' EUnit
 %%% blocks.
--module(hb_lbry_test_fixtures).
+-module(dev_odysee_store_fixtures).
 
 -ifdef(TEST).
 -export([
+    store/1,
     signed_stream_fixture/2,
     unsigned_stream_fixture/0,
     ancestor_channel_stream_fixture/0,
@@ -25,6 +26,17 @@
     sample_descriptor/1,
     pkcs7_pad/1
 ]).
+
+%% @doc Send test store calls through the same adapter as the seed node.
+store(Source) ->
+    #{
+        <<"store-module">> => hb_store_device,
+        <<"device">> => <<"odysee-store@1.0">>,
+        <<"source">> => Source,
+        <<"scope">> => remote,
+        <<"access">> => [<<"read">>],
+        <<"trusted">> => true
+    }.
 
 %% @doc Build a complete signed-stream fixture: a channel claim transaction
 %% and a stream claim transaction whose envelope is signed over the real v2

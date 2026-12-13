@@ -142,7 +142,7 @@ sample_channel() ->
 
 sample_descriptor() ->
     {Raw, SDHash, _BlobHash, _Ciphertext} =
-        hb_lbry_test_fixtures:sample_descriptor(<<"hello verified legacy stream">>),
+        dev_odysee_store_fixtures:sample_descriptor(<<"hello verified legacy stream">>),
     {Raw, SDHash}.
 
 other_descriptor() ->

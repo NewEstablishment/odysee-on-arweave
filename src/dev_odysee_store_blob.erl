@@ -2,39 +2,10 @@
 %%% hash from a blob cache node. The returned bytes are re-hashed locally
 %%% and only surface as a message carrying a native `lbry@1.0' commitment
 %%% with `blob' evidence when they match the requested hash.
--module(hb_store_lbry_blob).
--export([scope/1, type/3, read/3, resolve/3]).
+-module(dev_odysee_store_blob).
+-export([read/3]).
 
 -define(DEFAULT_NODE, <<"http://blobcache-eu.odycdn.com:5569">>).
-
-scope(_) -> remote.
-
-resolve(_StoreOpts, #{ <<"resolve">> := Key }, _NodeOpts) ->
-    case normalize_hash_key(Key) of
-        {ok, Hash} -> {ok, Hash};
-        error -> {error, not_found}
-    end.
-
-type(StoreOpts, #{ <<"type">> := Key }, NodeOpts) ->
-    case normalize_hash_key(Key) of
-        {ok, Hash} ->
-            case request(<<"HEAD">>, StoreOpts, Hash, NodeOpts) of
-                {ok, Status, _Headers, _Body} when Status == 200; Status == 204 ->
-                    {ok, simple};
-                {ok, 403, _Headers, _Body} ->
-                    {error, protected};
-                {ok, 404, _Headers, _Body} ->
-                    {error, not_found};
-                {ok, Status, _Headers, _Body} when Status >= 500 ->
-                    {failure, {http_status, Status}};
-                {ok, Status, _Headers, _Body} ->
-                    {error, {http_status, Status}};
-                {error, Reason} ->
-                    {failure, Reason}
-            end;
-        error ->
-            {error, not_found}
-    end.
 
 %% @doc Read a blob by SHA-384 hash and return it as a HyperBEAM message
 %% carrying the encrypted bytes under `data' and a native `lbry@1.0'
@@ -65,7 +36,7 @@ read(StoreOpts, #{ <<"read">> := Key }, NodeOpts) ->
     end.
 
 read_live(StoreOpts, NormalizedHash, NodeOpts) ->
-    case request(<<"GET">>, StoreOpts, NormalizedHash, NodeOpts) of
+    case request(StoreOpts, NormalizedHash, NodeOpts) of
       {ok, 200, _Headers, Body} ->
           case lib_lbry_stream_descriptor:verify_blob_hash(NormalizedHash, Body) of
               ok ->
@@ -149,7 +120,7 @@ blob_bytes(Bytes, _Opts) when is_binary(Bytes) ->
 blob_bytes(_Msg, _Opts) ->
     not_found.
 
-request(Method, StoreOpts, Hash, NodeOpts) ->
+request(StoreOpts, Hash, NodeOpts) ->
     Node = hb_maps:get(<<"node">>, StoreOpts, ?DEFAULT_NODE, NodeOpts),
     Path = blob_path(Hash, StoreOpts, NodeOpts),
     HTTPOpts =
@@ -161,7 +132,7 @@ request(Method, StoreOpts, Hash, NodeOpts) ->
         #{
             peer => Node,
             path => Path,
-            method => Method,
+            method => <<"GET">>,
             headers => #{},
             body => <<>>
         },
@@ -206,7 +177,7 @@ read_returns_committed_blob_message_test() ->
     Hash = lib_lbry_stream_descriptor:blob_hash(Body),
     {ok, Server, Handle} = hb_mock_server:start([{"/blob", blob, {200, Body}}]),
     try
-        Store = #{ <<"store-module">> => ?MODULE, <<"node">> => Server },
+        Store = #{ <<"node">> => Server },
         {ok, Msg} =
             read(Store, #{ <<"read">> => Hash }, #{ <<"http-client">> => httpc }),
         ?assertEqual(Body, maps:get(<<"data">>, Msg)),
@@ -225,8 +196,7 @@ cache_read_returns_blob_message_test() ->
     Hash = lib_lbry_stream_descriptor:blob_hash(Body),
     {ok, Server, Handle} = hb_mock_server:start([{"/blob", blob, {200, Body}}]),
     try
-        Store = #{
-            <<"store-module">> => ?MODULE,
+        Store = (dev_odysee_store_fixtures:store(<<"blob">>))#{
             <<"node">> => Server,
             <<"http-client">> => httpc
         },
@@ -238,9 +208,9 @@ cache_read_returns_blob_message_test() ->
     end.
 
 read_serves_cached_blob_without_server_test_() ->
-    {timeout, 60, fun() -> with_test_devices(fun read_serves_cached_blob_without_server/1) end}.
+    {timeout, 60, fun read_serves_cached_blob_without_server/0}.
 
-read_serves_cached_blob_without_server(DeviceOpts) ->
+read_serves_cached_blob_without_server() ->
     application:ensure_all_started(inets),
     Body = <<"encrypted bytes">>,
     Hash = lib_lbry_stream_descriptor:blob_hash(Body),
@@ -250,13 +220,12 @@ read_serves_cached_blob_without_server(DeviceOpts) ->
     },
     ok = hb_store:start(Cache),
     {ok, Server, Handle} = hb_mock_server:start([{"/blob", blob, {200, Body}}]),
-    Store = #{
-        <<"store-module">> => ?MODULE,
+    Store = (dev_odysee_store_fixtures:store(<<"blob">>))#{
         <<"node">> => Server,
         <<"http-client">> => httpc,
         <<"local-store">> => Cache
     },
-    NodeOpts = DeviceOpts#{ <<"http-client">> => httpc, <<"store">> => [Cache] },
+    NodeOpts = #{ <<"http-client">> => httpc, <<"store">> => [Cache] },
     try
         {ok, First} = read(Store, #{ <<"read">> => Hash }, NodeOpts),
         {ok, Cached0} = hb_cache:read(Hash, #{ <<"store">> => [Cache] }),
@@ -271,9 +240,9 @@ read_serves_cached_blob_without_server(DeviceOpts) ->
     end.
 
 read_refetches_on_corrupted_blob_cache_entry_test_() ->
-    {timeout, 60, fun() -> with_test_devices(fun read_refetches_on_corrupted_blob_cache_entry/1) end}.
+    {timeout, 60, fun read_refetches_on_corrupted_blob_cache_entry/0}.
 
-read_refetches_on_corrupted_blob_cache_entry(DeviceOpts) ->
+read_refetches_on_corrupted_blob_cache_entry() ->
     application:ensure_all_started(inets),
     Body = <<"encrypted bytes">>,
     Hash = lib_lbry_stream_descriptor:blob_hash(Body),
@@ -283,13 +252,12 @@ read_refetches_on_corrupted_blob_cache_entry(DeviceOpts) ->
     },
     ok = hb_store:start(Cache),
     {ok, Server, Handle} = hb_mock_server:start([{"/blob", blob, {200, Body}}]),
-    Store = #{
-        <<"store-module">> => ?MODULE,
+    Store = (dev_odysee_store_fixtures:store(<<"blob">>))#{
         <<"node">> => Server,
         <<"http-client">> => httpc,
         <<"local-store">> => Cache
     },
-    NodeOpts = DeviceOpts#{ <<"http-client">> => httpc, <<"store">> => [Cache] },
+    NodeOpts = #{ <<"http-client">> => httpc, <<"store">> => [Cache] },
     try
         ok = hb_store:write([Cache], #{ Hash => <<"garbage">> }, NodeOpts),
         {ok, Msg} = read(Store, #{ <<"read">> => Hash }, NodeOpts),
@@ -308,7 +276,7 @@ read_rejects_hash_mismatch_test() ->
     Hash = lib_lbry_stream_descriptor:blob_hash(<<"expected bytes">>),
     {ok, Server, Handle} = hb_mock_server:start([{"/blob", blob, {200, Body}}]),
     try
-        Store = #{ <<"store-module">> => ?MODULE, <<"node">> => Server },
+        Store = #{ <<"node">> => Server },
         ?assertMatch(
             {error, {hash_mismatch, Hash, _}},
             read(Store, #{ <<"read">> => Hash }, #{ <<"http-client">> => httpc })
@@ -324,8 +292,7 @@ edge_token_is_query_encoded_test() ->
         {"/blob", blob, {200, Body}}
     ]),
     try
-        Store = #{
-            <<"store-module">> => ?MODULE,
+        Store = (dev_odysee_store_fixtures:store(<<"blob">>))#{
             <<"node">> => Server,
             <<"edge-token">> => <<"a+b&c">>
         },
@@ -337,33 +304,19 @@ edge_token_is_query_encoded_test() ->
         hb_mock_server:stop(Handle)
     end.
 
-resolve_rejects_non_hash_test() ->
+read_rejects_non_hash_test() ->
     ?assertEqual(
         {error, not_found},
-        resolve(#{}, #{ <<"resolve">> => <<"not-a-hash">> }, #{})
+        read(#{}, #{ <<"read">> => <<"not-a-hash">> }, #{})
     ).
 
 verify_lbry_message(Msg) ->
     lists:all(
-        fun(Commitment) -> dev_lbry:verify(Msg, Commitment, #{}) =:= {ok, true} end,
+        fun(Commitment) ->
+            hb_ao:raw(<<"lbry@1.0">>, <<"verify">>, Msg, Commitment, #{})
+                =:= {ok, true}
+        end,
         maps:values(maps:get(<<"commitments">>, Msg))
-    ).
-
-with_test_devices(Fun) ->
-    HBPreloaded = filename:join(code:lib_dir(hb), "src/preloaded"),
-    BootstrapOpts = #{
-        <<"bootstrap-device-src">> => [HBPreloaded, "src"],
-        <<"commitment-device">> => <<"lbry@1.0">>
-    },
-    hb_forge_seed:with_forge_bootstrap(
-        BootstrapOpts,
-        fun(Opts) ->
-            maps:foreach(
-                fun(Ref, Mod) -> erlang:put({hb_device_load, Ref}, Mod) end,
-                maps:get(<<"forge-bootstrap">>, Opts)
-            ),
-            Fun(Opts)
-        end
     ).
 
 -endif.

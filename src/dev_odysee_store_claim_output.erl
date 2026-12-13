@@ -1,6 +1,6 @@
 %%% @doc A read-only store sourcing immutable LBRY claim-output evidence by
 %%% display-order outpoint (`txid:nout'). The raw transaction is fetched and
-%%% txid-verified through `hb_store_lbry_transaction', then the requested
+%%% txid-verified through `dev_odysee_store_transaction', then the requested
 %%% output is parsed into a claim-output message carrying a native
 %%% `lbry@1.0' commitment with `claim' evidence. With the `kind' store
 %%% option set to `channel', the output must be a channel claim and the
@@ -14,30 +14,14 @@
 %%% provably current without a ClaimTrie proof.
 %%%
 %%% With the `walk-ancestry' store option, update outputs additionally get
-%%% their create ancestry walked through `hb_store_lbry_transaction': a
+%%% their create ancestry walked through `dev_odysee_store_transaction': a
 %%% complete signature-authorized chain back to the create upgrades the
 %%% evidence to an `ancestor-hash160-outpoint' commitment with the ancestry
 %%% embedded under `claim-ancestry'. When no complete supported proof can be
 %%% built, the output keeps its honest `asserted-claim-id' label. The
 %%% `ancestry-depth-limit' option bounds the walk.
--module(hb_store_lbry_claim_output).
--export([scope/1, type/3, read/3, resolve/3]).
-
-scope(_) -> remote.
-
-resolve(_StoreOpts, #{ <<"resolve">> := Key }, _NodeOpts) ->
-    case parse_outpoint(Key) of
-        {ok, TxID, Nout} ->
-            {ok, <<TxID/binary, ":", (integer_to_binary(Nout))/binary>>};
-        _ ->
-            {error, not_found}
-    end.
-
-type(StoreOpts, #{ <<"type">> := Key }, NodeOpts) ->
-    case read(StoreOpts, #{ <<"read">> => Key }, NodeOpts) of
-        {ok, _} -> {ok, simple};
-        Error -> Error
-    end.
+-module(dev_odysee_store_claim_output).
+-export([read/3]).
 
 read(StoreOpts, #{ <<"read">> := Key }, NodeOpts) ->
     case parse_outpoint(Key) of
@@ -50,7 +34,7 @@ read(StoreOpts, #{ <<"read">> := Key }, NodeOpts) ->
 fetch_output(StoreOpts, TxID, Nout, NodeOpts) ->
     maybe
         {ok, TxMsg} ?=
-            hb_store_lbry_transaction:read(
+            dev_odysee_store_transaction:read(
                 StoreOpts,
                 #{ <<"read">> => TxID },
                 NodeOpts
@@ -124,7 +108,7 @@ transaction_fetcher(StoreOpts, NodeOpts) ->
 %% gets one retry before it degrades the proof to `asserted'.
 fetch_parent_transaction(TxID, StoreOpts, NodeOpts, Attempts) ->
     case
-        hb_store_lbry_transaction:read(
+        dev_odysee_store_transaction:read(
             StoreOpts,
             #{ <<"read">> => TxID },
             NodeOpts
@@ -171,7 +155,7 @@ valid_txid(TxID) ->
 read_returns_committed_claim_output_test() ->
     application:ensure_all_started(inets),
     TxID = <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
-    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
+    {ok, Server, Handle} = dev_odysee_store_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
     try
         Store = store(Server),
         {ok, Msg} =
@@ -201,7 +185,7 @@ read_returns_committed_claim_output_test() ->
 read_rejects_non_claim_output_test() ->
     application:ensure_all_started(inets),
     TxID = <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
-    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
+    {ok, Server, Handle} = dev_odysee_store_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
     try
         Store = store(Server),
         ?assertEqual(
@@ -219,7 +203,7 @@ read_rejects_non_claim_output_test() ->
 read_rejects_channel_kind_for_stream_claim_test() ->
     application:ensure_all_started(inets),
     TxID = <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
-    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
+    {ok, Server, Handle} = dev_odysee_store_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
     try
         Store = (store(Server))#{ <<"kind">> => <<"channel">> },
         %% The label matters more than the underlying protobuf reason: callers
@@ -339,7 +323,6 @@ chain_proxy_server(Raws) ->
 
 store(Server) ->
     #{
-        <<"store-module">> => ?MODULE,
         <<"lbry-proxy-node">> => Server,
         <<"http-client">> => httpc
     }.
