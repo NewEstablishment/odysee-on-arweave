@@ -1,49 +1,37 @@
 import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
 
-import {
-  hyperbeamNodeOverride,
-  hyperbeamStoreReadPath,
-  resolveHyperbeamMediaUrl,
-  resolveHyperbeamNodeBase,
-  resolveHyperbeamNodeOverride,
-} from '../../ui/util/hyperbeamNode.ts';
+import { hyperbeamNodeOrigin, hyperbeamStoreReadPath, resolveHyperbeamMediaUrl } from '../../ui/util/hyperbeamNode.ts';
 
-assert.equal(
-  resolveHyperbeamNodeBase({
-    manifestOrigin: 'http://127.0.0.1:18801/',
-    baseUrl: '',
-    nodeApi: 'http://127.0.0.1:10000',
-  }),
-  'http://127.0.0.1:18801',
-  'a manifest must use its serving node instead of a build-time development default'
-);
-assert.equal(
-  resolveHyperbeamNodeBase({ baseUrl: 'http://127.0.0.1:18802/', nodeApi: 'http://127.0.0.1:10000' }),
-  'http://127.0.0.1:18802'
-);
-assert.equal(resolveHyperbeamNodeBase({ nodeApi: 'http://127.0.0.1:10000/' }), 'http://127.0.0.1:10000');
-assert.equal(
-  resolveHyperbeamNodeBase({
-    override: 'https://node.example/',
-    manifestOrigin: 'https://arweave.net',
-    baseUrl: 'http://127.0.0.1:18802',
-    nodeApi: 'http://127.0.0.1:10000',
-  }),
-  'https://node.example',
-  'the node named in index.html must win over the serving origin and every build-time value'
-);
+// A page has one node, the origin that served it.
+assert.equal(hyperbeamNodeOrigin(), '', 'there is no node outside a page');
+globalThis.window = { location: { origin: 'https://odysee.node.example' } };
+assert.equal(hyperbeamNodeOrigin(), 'https://odysee.node.example');
+delete globalThis.window;
 
-assert.equal(resolveHyperbeamNodeOverride(''), '', 'an empty meta means same origin');
-assert.equal(resolveHyperbeamNodeOverride(null), '');
-assert.equal(
-  resolveHyperbeamNodeOverride('https://node.example/ignored/path'),
-  'https://node.example',
-  'index.html names the node by origin'
-);
-for (const unsafe of ['javascript:alert(1)', 'node.example', '//node.example', 'ftp://node.example']) {
-  assert.equal(resolveHyperbeamNodeOverride(unsafe), '', `${unsafe} is not a node origin`);
+// Nothing a page is built from names another: no build variable reaches the
+// client sources or the client config, and index.html carries no node tag.
+const frontend = new URL('../../', import.meta.url);
+const namesNode =
+  /ODYSEE_HYPERBEAM_NODE_API|HYPERBEAM_BASE_URL|HYPERBEAM_PLAYBACK_URL|HYPERBEAM_MANIFEST_NODE|["']hyperbeam-node["']/;
+const clientSources = ['config.ts', 'index.html'];
+for (const directory of ['ui', 'extras', 'web/component', 'web/effects', 'web/page', 'web/setup']) {
+  for (const entry of await readdir(new URL(directory, frontend), { recursive: true, withFileTypes: true })) {
+    if (entry.isFile() && /\.(?:tsx?|jsx?|html)$/.test(entry.name)) {
+      clientSources.push(`${entry.parentPath}/${entry.name}`);
+    }
+  }
 }
-assert.equal(hyperbeamNodeOverride(), '', 'there is no override outside a browser');
+for (const source of clientSources) {
+  assert.doesNotMatch(await readFile(new URL(source, frontend), 'utf8'), namesNode, `${source} names a node`);
+}
+const buildConfig = await readFile(new URL('vite.config.ts', frontend), 'utf8');
+assert.match(
+  buildConfig,
+  /for \(const key of NODE_ADDRESS_ENV_KEYS\) envKeys\.delete\(key\);/,
+  'the build must not compile a node address into a bundle'
+);
+assert.doesNotMatch(buildConfig, /hyperbeam-node["']|HYPERBEAM_MANIFEST_NODE/, 'the build must not emit a node tag');
 
 // Under a name a node resolves the first part of a path inside the page's
 // manifest, so no read starts with an ID.

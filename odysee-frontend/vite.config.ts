@@ -118,6 +118,11 @@ function readEnvKeys(filePath) {
     .map((line) => line.split('=')[0]);
 }
 
+// Where the development servers and the build scripts find a node. A page's
+// node is the origin that served it, so none of these is ever compiled into
+// a bundle. `build/check-static-manifest.mjs` holds the same list.
+const NODE_ADDRESS_ENV_KEYS = ['ODYSEE_HYPERBEAM_NODE_API', 'HYPERBEAM_BASE_URL', 'HYPERBEAM_PLAYBACK_URL'];
+
 // Build all process.env.* replacements for the define option.
 // Root `.env` keys should be injectable even if they are not mirrored in `.env.defaults`.
 function buildEnvDefines() {
@@ -126,6 +131,7 @@ function buildEnvDefines() {
     ...readEnvKeys(path.resolve(__dirname, '.env.defaults')),
     ...readEnvKeys(path.resolve(__dirname, '.env')),
   ]);
+  for (const key of NODE_ADDRESS_ENV_KEYS) envKeys.delete(key);
 
   for (const key of envKeys) {
     defines[`process.env.${key}`] = JSON.stringify(process.env[key] ?? '');
@@ -139,10 +145,6 @@ function buildEnvDefines() {
     for (const key of envKeys) {
       if (key.startsWith('FIREBASE_')) defines[`process.env.${key}`] = JSON.stringify('');
     }
-    // It runs on whichever node serves it, so it carries no node address
-    // either: its node is the origin the page came from.
-    defines['process.env.ODYSEE_HYPERBEAM_NODE_API'] = 'location.origin';
-    defines['process.env.HYPERBEAM_BASE_URL'] = JSON.stringify('');
   }
 
   defines['process.env.NODE_ENV'] = JSON.stringify(process.env.NODE_ENV || 'development');
@@ -419,6 +421,22 @@ function devHomepageRoutePlugin() {
           res.statusCode = err?.statusCode || err?.status || 500;
           res.end(JSON.stringify({ message: err?.message || 'homepage route failed' }));
         }
+      });
+    },
+  };
+}
+
+// The page talks to its own origin; the dev server passes that on to the
+// node. Same forwarder as the web server (`web/index.js`).
+function devHyperbeamNodeForwardPlugin() {
+  const { forwardToNode } = require('./web/src/hyperbeamNodeForward.js');
+  return {
+    name: 'dev-hyperbeam-node-forward',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const nodeUrl = process.env.HYPERBEAM_BASE_URL || process.env.ODYSEE_HYPERBEAM_NODE_API;
+        if (!forwardToNode(nodeUrl, req, res)) next();
       });
     },
   };
@@ -904,10 +922,7 @@ function staticManifestBootstrapPlugin() {
         const bootstrap = `<script>
 (function(){var m=location.pathname.match(/^[/][A-Za-z0-9_-]{43}(?=[/]|$)/);var p=m?m[0]:'';window.__ODYSEE_MANIFEST_PREFIX__=p;if(p){var b=document.createElement('base');b.href=p+'/';document.head.appendChild(b)}var r=location.pathname.slice(p.length);if(r&&r!=='/'&&!location.hash)history.replaceState(null,'',(p||'/')+'#'+r+location.search)})();
 </script>`;
-        // The node a bundle served away from its node talks to; empty means
-        // the serving origin. Read by ui/util/hyperbeamNode.ts.
-        const node = `<meta name="hyperbeam-node" content="${process.env.HYPERBEAM_MANIFEST_NODE || ''}" />`;
-        return html.replace('<head>', `<head>\n    ${bootstrap}\n    ${node}`);
+        return html.replace('<head>', `<head>\n    ${bootstrap}`);
       },
     },
   };
@@ -1241,6 +1256,7 @@ export default defineConfig({
     preprocessPlugin(),
     devRssRoutesPlugin(),
     devHomepageRoutePlugin(),
+    devHyperbeamNodeForwardPlugin(),
     devHyperbeamAuthRoutesPlugin(),
     providePlugin(),
     mediabunnyPausePatchPlugin(),

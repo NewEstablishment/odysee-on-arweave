@@ -449,8 +449,8 @@ pnpm run build:manifest
 pnpm run publish:manifest
 ```
 
-`ODYSEE_HYPERBEAM_NODE_API` is baked into the manifest build and should use the
-same origin as the served frontend for cookie writes. Homepage generation does
+No node address is built into the manifest: the page talks to the origin that
+served it, which also keeps cookie writes same-origin. Homepage generation does
 not require SSR, a browser timer, a local JSON file, or a separate scheduler.
 
 ## Local validation

@@ -22,21 +22,19 @@ NODE_ENV=production CUSTOM_HOMEPAGE=true HOMEPAGE_LOCAL_CONTENT=true \
 
 ## Which node the bundle talks to
 
-Resolved once at page load, first match wins:
+The origin that served the page, whatever its path: under `/<ManifestID>/`,
+or at the origin root, where a node serves the bundle under a name
+(`https://odysee.<node>/`). There is nothing else: no tag in `index.html`, no
+build variable and no setting points a page at a node, so one bundle runs on
+any node that serves it and depends on no other.
 
-1. `<meta name="hyperbeam-node" content="…">` in `index.html`, empty by
-   default. Set it at build time with
-   `HYPERBEAM_MANIFEST_NODE=https://node.example`, or edit the built
-   `web/dist/public/index.html` before publishing. No rebuild is needed.
-2. The origin that served the page, whatever its path: under
-   `/<ManifestID>/`, or at the origin root, where a node serves the bundle
-   under a name (`https://odysee.<node>/`). This is the default, so one
-   bundle runs on any node that serves it.
-
-No node address is built into the bundle. `HYPERBEAM_BASE_URL` and
-`ODYSEE_HYPERBEAM_NODE_API` name the node the homepage is materialized from,
-and the node of the dev server and of an ordinary build. `build:manifest`
-fails if either value reaches an emitted script.
+`HYPERBEAM_BASE_URL` and `ODYSEE_HYPERBEAM_NODE_API` name the node the
+homepage is materialized from and the node that `pnpm run dev` and
+`pnpm run dev:web-server` forward to: in development the page also talks to
+its own origin, and the server passes device paths and writes on to that
+node. Neither value is compiled into any build. `build:manifest` fails if
+one of them is in an emitted file or if `index.html` has a `hyperbeam-node`
+meta.
 
 Nothing a visitor or a link supplies changes the node.
 
@@ -123,8 +121,8 @@ other files are uploaded, under a new manifest. This also picks up the items
 an interrupted run left behind.
 
 Open the result at `<node>/<ManifestID>/` on a node that serves Arweave data.
-Through a gateway (`https://arweave.net/<ManifestID>/`) the bundle needs the
-`hyperbeam-node` meta set before publishing.
+The page talks to that node. Served by something that is not a node, it has
+no node.
 
 ## Tests
 

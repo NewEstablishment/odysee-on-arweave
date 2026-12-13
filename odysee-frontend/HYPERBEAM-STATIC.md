@@ -92,15 +92,14 @@ server) is optional enhancement (see below).
   otherwise** (`AppRouter = isServedFromManifest() ? HashRouter :
 BrowserRouter`). See "Routing decision" below.
 
-- **`ui/util/hyperbeam.ts` — `hyperbeamBaseUrl()` same-origin default.**
-  When served from a manifest the node serving the app is the node to talk
-  to, so the HyperBEAM base URL defaults to `window.location.origin`.
-  Precedence: the `hyperbeam-node` meta in `index.html` (see `DEPLOY.md`) →
-  same-origin (manifest serving) → `HYPERBEAM_BASE_URL` →
-  `ODYSEE_HYPERBEAM_NODE_API`. A static-manifest build has no node address
-  to fall back to: `vite.config.ts` compiles `ODYSEE_HYPERBEAM_NODE_API` to
-  `location.origin` and `HYPERBEAM_BASE_URL` to nothing. The
-  `odysee-hyperbeam-mode` localStorage switch continues to work unchanged.
+- **`ui/util/hyperbeamNode.ts` — `hyperbeamNodeOrigin()`.** The node
+  serving the app is the node to talk to, so the HyperBEAM base URL is
+  `window.location.origin` in every build, with no override.
+  `vite.config.ts` never compiles `ODYSEE_HYPERBEAM_NODE_API`,
+  `HYPERBEAM_BASE_URL` or `HYPERBEAM_PLAYBACK_URL` into a bundle; the dev
+  server and the web server read them and forward the page's node requests
+  (see `DEPLOY.md`). The `odysee-hyperbeam-mode` localStorage switch
+  continues to work unchanged.
 
 - **`web/src/push-notifications/push-supported.ts` — push disabled under
   manifest serving.** There is no origin-root `/sw.js` to register on a

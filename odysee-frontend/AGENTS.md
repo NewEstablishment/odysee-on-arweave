@@ -5,10 +5,15 @@ is the store-first HyperBEAM node; the manifest build is the production shape.
 
 ## Routing contract
 
-- A manifest build has no node address built in. Its node is the origin that
-  served it, or the one named by the `hyperbeam-node` meta in `index.html`.
-  `ODYSEE_HYPERBEAM_NODE_API` names the node of the dev server and of an
-  ordinary build.
+- A page has one node: the origin that served it (`hyperbeamNodeOrigin()` in
+  `ui/util/hyperbeamNode.ts`). No build variable, tag in `index.html` or
+  setting names another, and none may be added: a page that names a node
+  stops working when that node goes away.
+- `ODYSEE_HYPERBEAM_NODE_API` and `HYPERBEAM_BASE_URL` are read by the dev
+  server, the web server and the build scripts only. Those servers forward
+  what the page sends to a node (`web/src/hyperbeamNodeForward.js`); the
+  build never compiles either value into a bundle and
+  `build/check-static-manifest.mjs` fails if one is in an emitted file.
 - There is no browser-selectable Legacy/HyperBEAM mode.
 - `ui/lbry.ts` remains the SDK-shaped facade used by Redux and components.
 - `ui/util/hyperbeam.ts` owns node requests, response parsing, immutable
@@ -76,8 +81,7 @@ The manifest and node should be same-origin so the `secret-*` identity cookie
 is sent on native writes.
 
 `DEPLOY.md` covers publishing the bundle to a node or to Arweave
-(`build/arweave-manifest.mjs`), the `hyperbeam-node` meta in `index.html` for
-a bundle served away from its node, and what a manifest build leaves out.
+(`build/arweave-manifest.mjs`) and what a manifest build leaves out.
 
 ## Identity and account UI
 

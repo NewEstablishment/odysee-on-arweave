@@ -42,18 +42,16 @@ async function actor(name) {
     return route.continue();
   });
   await page.addInitScript(
-    ({ nodeBase, frontend }) => {
+    ({ frontend }) => {
       window.__ = (s) => s;
       window.process = {
         env: {
           NODE_ENV: 'development',
-          ODYSEE_HYPERBEAM_NODE_API: nodeBase,
-          HYPERBEAM_BASE_URL: nodeBase,
           URL: frontend,
         },
       };
     },
-    { nodeBase, frontend }
+    { frontend }
   );
   await page.goto(harness);
   const profile = await page.evaluate(

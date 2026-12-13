@@ -34,11 +34,17 @@ if (assetFiles.some((file) => !/^[A-Za-z0-9_.-]+$/.test(path.basename(file.path)
   fail('an emitted asset name contains a HyperBEAM-reserved character');
 }
 
-// The bundle runs on whichever node serves it: no node address is built in.
-const nodeAddresses = [process.env.ODYSEE_HYPERBEAM_NODE_API, process.env.HYPERBEAM_BASE_URL].filter(Boolean);
-for (const file of assetFiles.filter((file) => file.path.endsWith('.js'))) {
-  const script = await fs.readFile(file.absolutePath, 'utf8');
-  if (nodeAddresses.some((address) => script.includes(address))) fail(`${file.path} embeds a node address`);
+// The bundle runs on whichever node serves it. Its node is the origin the
+// page came from: no emitted file holds the address of the node this build
+// read, and index.html has no tag that points the page at one.
+if (/<meta[^>]*hyperbeam-node/i.test(index)) fail('index.html names a node in a hyperbeam-node meta');
+const nodeAddresses = ['ODYSEE_HYPERBEAM_NODE_API', 'HYPERBEAM_BASE_URL', 'HYPERBEAM_PLAYBACK_URL']
+  .map((key) => String(process.env[key] || '').replace(/\/+$/, ''))
+  .filter(Boolean)
+  .flatMap((address) => [address, URL.canParse(address) ? new URL(address).host : address]);
+for (const file of files) {
+  const contents = await fs.readFile(file.absolutePath, 'latin1');
+  if (nodeAddresses.some((address) => contents.includes(address))) fail(`${file.path} embeds a node address`);
 }
 
 const localContentLocator = homepageModule.match(/["']([A-Za-z0-9_-]{43}|[0-9a-f]{64}:[0-9]+)["']/i)?.[1];

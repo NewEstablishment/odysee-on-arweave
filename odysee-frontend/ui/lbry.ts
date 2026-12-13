@@ -11,7 +11,7 @@ import {
   fetchHyperbeamSearch,
   hyperbeamPreferencesEnabled,
 } from 'util/hyperbeam';
-import { ODYSEE_HYPERBEAM_NODE_API, PROXY_URL_NO_CF } from 'config';
+import { PROXY_URL_NO_CF } from 'config';
 import { hyperbeamNodeEnabled } from 'util/hyperbeamDevices';
 import { hyperbeamSdkMethodBlocked, legacyOnlySdkMethod } from 'util/hyperbeamLegacyBoundary';
 
@@ -357,7 +357,7 @@ export function apiCall(
 }
 
 function hyperbeamNodeSdkCall(method: string, params: any): Promise<any> | null {
-  if (ODYSEE_HYPERBEAM_NODE_API) {
+  if (hyperbeamNodeEnabled()) {
     const startupResult = hyperbeamStartupSdkResult(method, params);
     if (startupResult) return startupResult;
   }

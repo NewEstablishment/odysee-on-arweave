@@ -2,7 +2,7 @@ import * as ACTIONS from 'constants/action_types';
 import Lbry from 'lbry';
 // Use browser-native URLSearchParams instead of Node's querystring module
 import analytics from 'analytics';
-import { ODYSEE_HYPERBEAM_NODE_API } from 'config';
+import { hyperbeamNodeEnabled } from 'util/hyperbeamDevices';
 const Lbryio: {
   enabled: boolean;
   authenticationPromise: Promise<any> | null;
@@ -39,7 +39,7 @@ Lbryio.call = (resource, action, params = {}, method = 'post') => {
   // endpoints available so users can still authenticate with email/password;
   // every unrelated legacy Web2 call remains neutralized here.
   const isAccountRequest = resource === 'user' || resource === 'user_email';
-  if (ODYSEE_HYPERBEAM_NODE_API && !isAccountRequest) {
+  if (hyperbeamNodeEnabled() && !isAccountRequest) {
     return Promise.resolve([]);
   }
 
@@ -274,7 +274,7 @@ Lbryio.getStripeToken = () =>
       : 'pk_live_e8M4dRNnCCbmpZzduEUZBgJO';
 
 Lbryio.getExchangeRates = () => {
-  if (ODYSEE_HYPERBEAM_NODE_API) {
+  if (hyperbeamNodeEnabled()) {
     return Promise.resolve({ LBC_USD: 1, LBC_BTC: 1, BTC_USD: 1 });
   }
   if (!Lbryio.exchangeLastFetched || Date.now() - Lbryio.exchangeLastFetched > EXCHANGE_RATE_TIMEOUT) {

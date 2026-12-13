@@ -40,8 +40,8 @@ assert.match(
 );
 assert.match(
   fetchGuardSource,
-  /HYPERBEAM_BASE_URL \|\| ODYSEE_HYPERBEAM_NODE_API/,
-  'the guard must install for either supported manifest node configuration'
+  /^if \(typeof window !== 'undefined' && typeof window\.fetch === 'function'\) \{$/m,
+  'the guard must install on every page: a page always has a node'
 );
 
 const routerSource = await readFile(new URL('../../ui/component/router/view.tsx', import.meta.url), 'utf8');

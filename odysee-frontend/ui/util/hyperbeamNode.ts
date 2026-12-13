@@ -1,34 +1,8 @@
-export const HYPERBEAM_NODE_META_NAME = 'hyperbeam-node';
-
-export function resolveHyperbeamNodeBase(params: {
-  override?: string;
-  manifestOrigin?: string;
-  baseUrl?: string;
-  nodeApi?: string;
-}): string {
-  const override = normalizeBase(params.override);
-  if (override) return override;
-  const manifestOrigin = normalizeBase(params.manifestOrigin);
-  if (manifestOrigin) return manifestOrigin;
-  return normalizeBase(params.baseUrl) || normalizeBase(params.nodeApi);
-}
-
-// A bundle served from somewhere that is not its node (an Arweave gateway)
-// is pointed at one by the <meta name="hyperbeam-node"> in index.html, which
-// the build fills in and a deployer can edit without rebuilding.
-export function resolveHyperbeamNodeOverride(meta?: string | null): string {
-  return nodeOrigin(meta);
-}
-
-const detectedOverride =
-  typeof document === 'undefined'
-    ? ''
-    : resolveHyperbeamNodeOverride(
-        document.querySelector(`meta[name="${HYPERBEAM_NODE_META_NAME}"]`)?.getAttribute('content')
-      );
-
-export function hyperbeamNodeOverride(): string {
-  return detectedOverride;
+// A page has one node: the origin that served it. No build variable, tag in
+// index.html or setting names another, so a bundle runs on whichever node
+// serves it and does not stop working when some other node goes away.
+export function hyperbeamNodeOrigin(): string {
+  return typeof window === 'undefined' ? '' : window.location.origin;
 }
 
 // Stock HyperBEAM does not resolve bare store paths; arbitrary store paths
@@ -50,17 +24,4 @@ export function resolveHyperbeamMediaUrl(baseUrl: string, url: any): string {
   if (/^https?:\/\//.test(url)) return url;
   if (!baseUrl || !url.startsWith('/')) return url;
   return url.startsWith('/~') ? `${baseUrl}${url}` : `${baseUrl}/${hyperbeamStoreReadPath(url.slice(1), 'body')}`;
-}
-
-function nodeOrigin(value: any): string {
-  try {
-    const url = new URL(String(value || ''));
-    return ['http:', 'https:'].includes(url.protocol) ? url.origin : '';
-  } catch {
-    return '';
-  }
-}
-
-function normalizeBase(value: any): string {
-  return typeof value === 'string' ? value.replace(/\/+$/, '') : '';
 }

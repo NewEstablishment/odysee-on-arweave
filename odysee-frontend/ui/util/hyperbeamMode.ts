@@ -1,4 +1,4 @@
-import { HYPERBEAM_ALLOW_COMPATIBILITY_READS, ODYSEE_HYPERBEAM_NODE_API } from 'config';
+import { HYPERBEAM_ALLOW_COMPATIBILITY_READS } from 'config';
 
 export const HYPERBEAM_MODE_STORAGE_KEY = 'odysee-hyperbeam-mode';
 
@@ -26,7 +26,6 @@ const CANONICAL_NATIVE_DEVICES = new Set([
 const CANONICAL_WRITE_DEVICES = new Set(['~cache@1.0', '~odysee-upload@1.0']);
 
 export function getHyperbeamMode(): HyperbeamMode {
-  if (!ODYSEE_HYPERBEAM_NODE_API) return HYPERBEAM_MODES.original;
   if (typeof window === 'undefined') return HYPERBEAM_MODES.hyperbeam;
 
   const value = window.localStorage.getItem(HYPERBEAM_MODE_STORAGE_KEY);
@@ -45,11 +44,11 @@ export function setHyperbeamMode(mode: HyperbeamMode) {
 }
 
 export function isHyperbeamEnabled() {
-  return Boolean(ODYSEE_HYPERBEAM_NODE_API) && getHyperbeamMode() !== HYPERBEAM_MODES.original;
+  return getHyperbeamMode() !== HYPERBEAM_MODES.original;
 }
 
 export function isHyperbeamFullMode() {
-  return Boolean(ODYSEE_HYPERBEAM_NODE_API) && getHyperbeamMode() === HYPERBEAM_MODES.hyperbeam;
+  return getHyperbeamMode() === HYPERBEAM_MODES.hyperbeam;
 }
 
 export function allowHyperbeamCompatibilityReads() {

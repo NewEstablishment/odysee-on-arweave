@@ -1,13 +1,7 @@
-import { HYPERBEAM_BASE_URL, ODYSEE_HYPERBEAM_NODE_API } from 'config';
 import { SORT_BY } from 'constants/comment';
 import { pushHyperbeamDebug } from 'util/hyperbeamDebug';
 import { allowHyperbeamCompatibilityReads } from 'util/hyperbeamMode';
-import {
-  hyperbeamNodeOverride,
-  hyperbeamStoreReadPath,
-  resolveHyperbeamMediaUrl,
-  resolveHyperbeamNodeBase,
-} from 'util/hyperbeamNode';
+import { hyperbeamNodeOrigin, hyperbeamStoreReadPath, resolveHyperbeamMediaUrl } from 'util/hyperbeamNode';
 import { resolveHyperbeamPayloadOutpoint } from 'util/hyperbeamOutpoint';
 import { isServedFromManifest } from 'util/manifest-prefix';
 import { hyperbeamClaimSearchRequest, type HyperbeamSearchRequest } from 'util/hyperbeamSearch';
@@ -4027,12 +4021,7 @@ function isFetchTimeoutOrNetworkError(error: any) {
 }
 
 function hyperbeamBaseUrl(): string {
-  return resolveHyperbeamNodeBase({
-    override: hyperbeamNodeOverride(),
-    manifestOrigin: typeof window !== 'undefined' && isServedFromManifest() ? window.location.origin : '',
-    baseUrl: HYPERBEAM_BASE_URL,
-    nodeApi: ODYSEE_HYPERBEAM_NODE_API,
-  });
+  return hyperbeamNodeOrigin();
 }
 
 function buildDeviceUrl(baseUrl: string, path: string): string {

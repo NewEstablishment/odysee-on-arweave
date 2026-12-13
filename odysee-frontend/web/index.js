@@ -19,6 +19,8 @@ const cacheControlMiddleware = require('./middleware/cache-control');
 
 const iframeDestroyerMiddleware = require('./middleware/iframe-destroyer');
 
+const { forwardToNode } = require('./src/hyperbeamNodeForward');
+
 const app = new Koa();
 const DIST_ROOT = path.resolve(__dirname, 'dist');
 app.proxy = true;
@@ -33,6 +35,12 @@ app.use(async (ctx, next) => {
   }
 });
 app.use(logger());
+// The page talks to its own origin; pass what it sends to a node on to the
+// node this server is configured with.
+app.use(async (ctx, next) => {
+  if (!forwardToNode(config.HYPERBEAM_BASE_URL || config.ODYSEE_HYPERBEAM_NODE_API, ctx.req, ctx.res)) return next();
+  ctx.respond = false;
+});
 app.use(cacheControlMiddleware);
 app.use(redirectMiddleware);
 app.use(iframeDestroyerMiddleware);

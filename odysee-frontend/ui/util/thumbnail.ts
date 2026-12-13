@@ -1,12 +1,5 @@
-import {
-  HYPERBEAM_BASE_URL,
-  IMAGE_PROXY_URL,
-  ODYSEE_HYPERBEAM_NODE_API,
-  THUMBNAIL_CDN_URL,
-  THUMBNAIL_HEIGHT,
-  THUMBNAIL_WIDTH,
-  THUMBNAIL_QUALITY,
-} from 'config';
+import { IMAGE_PROXY_URL, THUMBNAIL_CDN_URL, THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH, THUMBNAIL_QUALITY } from 'config';
+import { hyperbeamNodeOrigin } from 'util/hyperbeamNode';
 import { directImageUrl } from 'util/thumbnailProxy';
 type Props = {
   thumbnail: string | null | undefined;
@@ -66,13 +59,9 @@ export function getImageProxyUrl(thumbnail: string | null | undefined) {
 }
 
 function hyperbeamImagesDirect() {
-  return Boolean(HYPERBEAM_BASE_URL || ODYSEE_HYPERBEAM_NODE_API);
+  return Boolean(hyperbeamNodeOrigin());
 }
 
 function trustedImageBases(): Array<string> {
-  return [
-    HYPERBEAM_BASE_URL,
-    ODYSEE_HYPERBEAM_NODE_API,
-    typeof window !== 'undefined' ? window.location.origin : '',
-  ].filter(Boolean);
+  return [hyperbeamNodeOrigin()].filter(Boolean);
 }
