@@ -166,4 +166,36 @@ describe('native record display', () => {
     expect(claims[urls[0]].value.title).toBe('Candidate mxlreqty');
     expect(claims[urls[1]]).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
+
+  it.each([false, true])(
+    'ignores a relabelled upload without a transaction (signed bytes available %s)',
+    async (signed) => {
+      const proof = {
+        'commitment-device': 'lbry@1.0',
+        'native-id-type': 'outpoint',
+        'native-id': '0'.repeat(72),
+        evidence: 'claim',
+        committed: ['name', 'title'],
+      };
+      const output = { name: 'clip-mxlreqty', title: 'Forged title' };
+      const requests: string[] = [];
+      vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+        if (url.includes('/outpoint?')) return Response.json({ output, proof });
+        if (new URL(url).searchParams.get('read') !== upload) return new Response(null, { status: 404 });
+        const accept = new Headers(options.headers).get('accept');
+        requests.push(accept);
+        if (accept === 'application/ans104')
+          return signed ? new Response(fixture(upload)) : new Response(null, { status: 404 });
+        return Response.json({ ...output, commitments: { [upload]: proof } });
+      });
+      const { fetchHyperbeamResolve } = await import('./hyperbeam');
+      const uri = 'lbry://immutable_' + upload;
+      const result = await fetchHyperbeamResolve({ urls: [uri] });
+      expect(requests[0]).toBe('application/ans104');
+      if (signed) {
+        expect(result[uri].value.title).toBe('Candidate mxlreqty');
+        expect(requests).toEqual(['application/ans104']);
+      } else expect(result[uri]).toMatchObject({ error: { code: 'NOT_FOUND' } });
+    }
+  );
 });

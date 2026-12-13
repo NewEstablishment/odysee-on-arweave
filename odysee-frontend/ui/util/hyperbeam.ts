@@ -4139,21 +4139,18 @@ async function resolveImmutableClaimById(
   name?: string,
   immutableSigningChannelId?: string
 ): Promise<any | null> {
-  let result = await fetchCachedImmutableJsonOrNull(immutableId);
-  if (isContentRestriction(result)) {
+  const nativeRecord = isAoId(immutableId) ? await fetchVerifiedNativeMessage(immutableId) : null;
+  let result = nativeRecord?.payload || (await fetchCachedImmutableJsonOrNull(immutableId));
+  if (!nativeRecord && isContentRestriction(result)) {
     return contentRestrictionClaim(immutableUri(immutableId) || `lbry://immutable_${immutableId}`, result, immutableId);
   }
-  const isNativeRecord = isNativeMessageId(immutableId) && !hasLbryOutpointCommitment(result, immutableId);
-  const nativeRecord = isNativeRecord ? await fetchVerifiedNativeMessage(immutableId) : null;
-  if (isNativeRecord && !nativeRecord) return null;
-  if (nativeRecord) result = nativeRecord.payload;
   const payload = nativeRecord?.payload || storePayload(result);
   if (!payload) return null;
   const outpoint = claimOutpoint(payload?.txid, payload?.nout);
   if (isOutpointId(immutableId) && outpoint !== immutableId) return null;
-  if (isNativeMessageId(immutableId) && isOutpointId(outpoint)) {
-    const expected = await lbryOutpointCommitmentId(payload.txid, Number(payload.nout));
-    if (expected !== immutableId) return null;
+  if (!nativeRecord && isNativeMessageId(immutableId)) {
+    if (!hasLbryOutpointCommitment(result, immutableId)) return null;
+    if ((await lbryOutpointCommitmentId(payload.txid, payload.nout)) !== immutableId) return null;
   }
   const canonicalImmutableId = isOutpointId(immutableId) ? lbryClaimCommitmentId(payload) || immutableId : immutableId;
   if (value(payload, 'schema') === NATIVE_PROFILE_SCHEMA) return exactProfileRevision(canonicalImmutableId);
@@ -4210,7 +4207,7 @@ async function resolveImmutableClaimById(
   // An attested output already proves its signing channel. Only follow
   // a separate channel locator when the caller selected a specific version
   // or the output did not carry the channel.
-  let signingChannel = !isNativeRecord && !immutableSigningChannelId ? payload['channel-evidence'] : null;
+  let signingChannel = !nativeRecord && !immutableSigningChannelId ? payload['channel-evidence'] : null;
   if (nativeRecord && nativeSigningChannelId) {
     const profile = await fetchVerifiedNativeMessage(String(nativeSigningChannelId));
     if (profile?.owner === nativeRecord.owner && profile.payload.type === 'channel') signingChannel = profile.payload;
