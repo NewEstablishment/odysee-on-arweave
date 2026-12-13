@@ -5,7 +5,7 @@
 -export([run/2, read/2, required/2, page/3, list/4, charge/2]).
 
 %% @doc Reject malformed inputs before touching a store. Return no hits
-%% when the query cannot prove a full page.
+%% when the query cannot prove the order of its next page.
 run(Req, Opts) ->
     try
         {Plan, Cursor} = dev_search_index_plan:parse(Req, Opts),
@@ -43,13 +43,31 @@ search(Plan, Cursor, Opts) ->
     Sort = maps:get(sort, Query),
     Weights = blend(Query, [{K, weight(K, Sort, Frozen)} || K <- Keys]),
     P = Query#{cut => cursor(Cursor, Digest), weights => Weights},
-    StaticHits = [segment(F, P) || F <- Frozen],
-    LiveHits = case lists:member([], maps:get(groups, P)) of
-        true -> [];
-        false -> [dev_search_index_live:search(C, P) || C <- Live]
+    {Limit, Groups} = case P of
+        #{phrase := _, sort := Date} when Date =:= <<"newest">>; Date =:= <<"oldest">> ->
+            dated(Frozen, P, live(Live, P));
+        _ ->
+            StaticHits = [segment(F, P) || F <- Frozen],
+            {maps:get(limit, P), StaticHits ++ live(Live, P)}
     end,
-    Hits = lists:usort(lists:append(StaticHits ++ LiveHits)),
-    response(lists:sublist(Hits, maps:get(limit, P)), P, Digest).
+    Hits = lists:usort(lists:append(Groups)),
+    response(lists:sublist(Hits, Limit), P#{limit := Limit}, Digest).
+
+live(Stores, P) ->
+    case lists:member([], maps:get(groups, P)) of
+        true -> [];
+        false -> [dev_search_index_live:search(C, P) || C <- Stores]
+    end.
+
+%% @doc Only the final segment can stop early. Its first N hits and
+%% the full pages from every other store prove the merged first N.
+dated([], P, Acc) -> {maps:get(limit, P), Acc};
+dated([F | Rest], P, Acc) ->
+    case segment(F, P) of
+        {short, Hits} when Rest =:= [] -> {length(Hits), [Hits | Acc]};
+        {short, _} -> throw('budget-exceeded');
+        Hits -> dated(Rest, P, [Hits | Acc])
+    end.
 
 open(Ctx, Keys) ->
     case required(Ctx, dev_search_index_block:path(<<"s1/state">>)) of

@@ -1234,6 +1234,89 @@ ranked_columns() ->
     ?assertEqual([<<"40000">>, <<"0">>], search(Amount, Columns)),
     ?assertEqual([<<"0">>, <<"1">>], search(Amount#{<<"sort">> := <<"amount-asc">>}, Columns)).
 
+%% @doc On a date walk the last complete window is a safe checkpoint.
+%% Put a date tie across each boundary, with both an earlier segment and
+%% a tail hit in the merge. A ranked walk has no such guarantee.
+phrase_checkpoint_test_() -> {timeout, 60, fun phrase_checkpoint/0}.
+
+phrase_checkpoint() ->
+    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Terms = #{<<"wsea">> => 1, <<"wblue">> => 1},
+    Phrase = <<0,"blue",0,"sea",0>>,
+    Date = fun(I) -> I div 7 - 10000 end,
+    ID = fun(I) -> hb_util:bin(100000 + I) end,
+    Hit = fun(I) -> I rem 4096 =:= 0 orelse I rem 16384 =:= 16383 end,
+    Source = fun(Start, Count) -> [
+        case Hit(I) of
+            true -> {Date(I), ID(I), Terms, {-1, 0, Phrase}};
+            false when I rem 256 =:= 0 ->
+                {Date(I), ID(I), Terms, {-1, 0, <<0,"sea",0,"blue",0>>}};
+            false -> {Date(I), ID(I), #{}, {-1, 0, <<>>}}
+        end
+    ||
+        I <- lists:seq(Start, Start + Count - 1)
+    ] end,
+    Image = fun(N, Read) ->
+        Store = test_lmdb(),
+        Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+        ok = filelib:ensure_dir(Dir),
+        dev_search_index_build:build(Store, Dir, N, Read, 2, Fields),
+        Store
+    end,
+    Tiny = Image(1, fun(0, 1) -> [{-9000, <<"tiny">>, Terms, {-1, 0, Phrase}}] end),
+    Large = Image(49152, Source),
+    Tail = test_lmdb(),
+    Opts = Fields#{<<"search-index-store">> => Tail, <<"search-index-segments">> => [Tiny, Large],
+        <<"search-index-max-calls">> => 155},
+    ok = dev_search_index_live:publish(Tail, 4000, <<"tail">>, Terms, {-1, 0, Phrase}, Opts),
+    Expected = [{-9000, <<"tiny">>}, {-4000, <<"tail">>} |
+        [{Date(I), ID(I)} || I <- lists:seq(0, 49151), Hit(I)]],
+    Q = #{<<"q">> => <<"blue sea">>, <<"mode">> => <<"phrase">>, <<"limit">> => 100},
+    ?assertMatch({error, #{<<"status">> := 422}}, request(Q, Opts)),
+    lists:foreach(fun({Sort, Sign}) ->
+        Req = Q#{<<"sort">> => Sort},
+        Order = lists:sort([{Sign * T, Key} || {T, Key} <- Expected]),
+        {ok, #{<<"ids">> := Short, <<"cursor">> := _}} = request(Req, Opts),
+        ?assert(length(Short) > 0 andalso length(Short) < length(Order)),
+        ?assertEqual([Key || {_, Key} <- Order], pages(Req, Opts)),
+        Alone = Fields#{<<"search-index-segments">> => [Large], <<"search-index-max-calls">> => 155},
+        ?assertEqual([Key || {_, <<"1", _/binary>> = Key} <- Order], pages(Req, Alone)),
+        Unread = Opts#{<<"search-index-segments">> := [Large, Tiny]},
+        ?assertMatch({error, #{<<"status">> := 422}}, request(Req, Unread))
+    end, [{<<"newest">>, 1}, {<<"oldest">>, -1}]).
+
+%% @doc Both required words occur in every lane. Once the page is
+%% competitive the second window needs only the high-impact groups.
+%% The highest possible score belongs to a non-adjacent occurrence.
+phrase_score_test_() -> {timeout, 60, fun phrase_score/0}.
+
+phrase_score() ->
+    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Row = fun(I) ->
+        {A, B} = case I of
+            0 -> {2, 2};
+            16400 -> {3, 1};
+            17000 -> {3, 2};
+            32000 -> {3, 3};
+            _ -> {0, 0}
+        end,
+        Text = case I of
+            32000 -> <<0,"sea",0,"blue",0>>;
+            _ -> <<0,"blue",0,"sea",0>>
+        end,
+        {I - 33000, hb_util:bin(I), #{<<"wblue">> => A, <<"wsea">> => B}, {1, 0, Text}}
+    end,
+    Source = fun(Start, Count) -> [Row(I) || I <- lists:seq(Start, Start + Count - 1)] end,
+    Store = test_lmdb(),
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    dev_search_index_build:build(Store, Dir, 33000, Source, 2, Fields),
+    Opts = Fields#{<<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 290},
+    Q = (where(#{<<"max-duration">> => 2}))#{<<"q">> => <<"blue sea">>,
+        <<"mode">> => <<"phrase">>, <<"limit">> => 1},
+    {ok, #{<<"ids">> := [<<"17000">>], <<"cursor">> := Cursor}} = request(Q, Opts),
+    ?assertEqual([<<"0">>], search(Q#{<<"cursor">> => Cursor}, Opts)).
+
 %% @doc A phrase scan needs one position read per group, and no
 %% locator read at all for a lane with no actual phrase matches.
 phrase_group_test() ->

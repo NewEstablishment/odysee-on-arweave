@@ -322,8 +322,14 @@ an existing cursor. Continuations are positions, not snapshots.
   and rejecting empty lanes is bounded by the byte and call caps.
   Each posting list requests 128 rows. Prefix expansion and version
   selection read one extra key to detect overflow. The node can lower
-  `search-index-max-calls`. Exhaustion returns 422
-  `query-budget-exceeded` without a partial page. An incomplete configured
+  `search-index-max-calls`. A date-ordered phrase can yield a short
+  page with a cursor when the final frozen store runs out of work.
+  The reader keeps only hits from fully visited windows. In reverse
+  order it drops the boundary date unless the entire tie is known.
+  The proven count caps the merged page. Follow the cursor even when
+  the page is shorter than the requested limit. If no such page can
+  be proved, exhaustion returns 422 `query-budget-exceeded` without
+  any IDs. An incomplete configured
   segment or missing required leaf or locator returns 503
   `index-unavailable`. A missing term root means no matches. The format
   assumes trusted, intact stores. The bounds do not include work inside a

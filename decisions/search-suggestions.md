@@ -69,3 +69,23 @@ displace a full page because its time and locator follow the earlier
 row. Keep every attempt and candidate charge under the same caps.
 Compare every successful ordered digest before and after. Do not
 change the format or request contract to supplement missing columns.
+
+## Quoted pages near the limit
+
+At 44 million, unfiltered `in go` at 100 per page reached the call cap
+in both date directions. Twenty per page worked. Use completed posting
+windows as checkpoints for date-ordered phrases. Read the live lists
+first. Only the last frozen store can yield a shorter page, because an
+unread store might precede every known hit. Discard the interrupted
+window. In a reverse scan also discard the newest date among retained
+hits because that tie may straddle the window. The smallest proven count
+bounds the merged page. Send the ordinary cursor for its final hit. This
+does not prove rank or numeric order. Keep the refusal for those orders
+and when a date walk has no safe checkpoint.
+
+On the extra sixth relevance page, the same phrase with `nsfw=0`
+spent all 16 million candidate slots. For a full heap, bound the loss
+from each mandatory word by the sum of the window maxima minus the
+weakest winning score minus one. Use those minimum impacts to mask
+out rows before charging or visiting a nonempty lane. All remaining
+candidates still need actual adjacency, visibility and the full score.

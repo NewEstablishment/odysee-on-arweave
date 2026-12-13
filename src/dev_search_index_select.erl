@@ -15,7 +15,10 @@ search(Ctx, Count, Roots, P = #{weights := Weights}) ->
     ]),
     Plan = P#{screen => screen(P), maximum => Max, start => Start, stop => Stop},
     try traverse(Ctx, Streams, Plan)
-    catch throw:{complete, Hits} -> Hits end.
+    catch
+        throw:{complete, Hits} -> Hits;
+        throw:{short, Hits} -> {short, Hits}
+    end.
 
 %% @doc A long leading tie (often missing dates) is already in ID
 %% order. Seek past the previous ID, then scan that date forwards.
@@ -77,6 +80,30 @@ bounds([{W, _, Value}, {Next, _, _} | _] = Pages, Count) ->
 
 scan([], _, _, _, Top) -> gb_sets:to_list(Top);
 scan([W | Rest], Streams, Ctx, P, Top) ->
+    {Next, After} =
+        try step(W, Streams, Ctx, P, Top)
+        catch throw:'budget-exceeded' -> checkpoint(P, Top) end,
+    scan(Rest, Next, Ctx, P, After).
+
+%% @doc Only a date-ordered phrase can resume from the last complete
+%% window. Reverse traversal may have seen just the higher IDs of its
+%% last date. Drop that entire tie before issuing any continuation.
+checkpoint(#{phrase := _, sort := Sort, reverse := Reverse}, Top)
+        when Sort =:= <<"newest">>; Sort =:= <<"oldest">> ->
+    Hits = gb_sets:to_list(Top),
+    Prefix = case Reverse andalso Hits =/= [] of
+        true ->
+            {_, Last, _} = lists:last(Hits),
+            [Hit || Hit = {_, T, _} <- Hits, T > Last];
+        false -> Hits
+    end,
+    case Prefix of
+        [] -> throw('budget-exceeded');
+        _ -> throw({short, Prefix})
+    end;
+checkpoint(_, _) -> throw('budget-exceeded').
+
+step(W, Streams, Ctx, P, Top) ->
     Screen = case gb_sets:size(Top) =:= maps:get(limit, P) of
         true -> maps:get(screen, P);
         false -> none
@@ -94,10 +121,11 @@ scan([W | Rest], Streams, Ctx, P, Top) ->
             end,
             lanes(Lanes, <<Bits:16384/little>>, W, Words, Ctx, P, Top)
     end,
-    scan(Rest, Next, Ctx, P, After).
+    {Next, After}.
 
-%% @doc Only a single alternative word group can be screened this way.
-%% A required word may also complete a prefix and must keep all its hits.
+%% @doc Screen a single alternative group or a phrase with mandatory
+%% words. An earlier required word may also complete a prefix, so a
+%% multi-word prefix must keep all its hits until final scoring.
 screen(#{sort := <<"relevance">>, groups := [[<<$w, _/binary>>, _ | _] = Keys | Rest],
         weights := Weights} = P) ->
     case lists:any(fun([<<$w, _/binary>> | _]) -> true; (_) -> false end, Rest) of
@@ -109,19 +137,19 @@ screen(#{sort := <<"relevance">>, groups := [[<<$w, _/binary>>, _ | _] = Keys | 
                 false -> {Keys, Rest, {any, K, Q}}
             end
     end;
+screen(#{sort := <<"relevance">>, phrase := _}) -> phrase;
 screen(_) -> none.
 
 %% @doc With a full page, ties lose in forward ordinal order. First
 %% examine the word streams. Do not open filter leaves for a window
 %% with no possible improvement, even if it contains many low hits.
 candidates(Ctx, W, Streams, P, Top, {Keys, Rest, Test}) ->
-    {Cut, _, _} = gb_sets:largest(Top),
-    -Cut < maps:get(maximum, P) orelse throw({complete, gb_sets:to_list(Top)}),
+    Floor = floor_score(Top, P),
     Terms = maps:with(Keys, Streams),
     Filters = maps:without(Keys, Streams),
     {Later, Blocks} = read_window(Ctx, W, Terms, false),
     Words = words(P, Blocks),
-    Eligible = eligible(Ctx, Test, -Cut, Blocks, Words),
+    Eligible = eligible(Ctx, Test, Floor, Blocks, Words),
     case Eligible of
         0 -> {maps:merge(Later, Filters), Words, 0};
         _ ->
@@ -129,9 +157,30 @@ candidates(Ctx, W, Streams, P, Top, {Keys, Rest, Test}) ->
             Mask = membership(P#{groups := Rest}, Data),
             {maps:merge(Later, Next), Words, Eligible band Mask}
     end;
+candidates(Ctx, W, Streams, P, Top, phrase) ->
+    Floor = floor_score(Top, P),
+    {Next, Data} = read_window(Ctx, W, Streams, false),
+    Words = words(P, Data),
+    % Each mandatory word may lose at most Slack points, even if
+    % every other word achieves its window maximum on the same row.
+    Max = lists:sum([Q * (M + 1) || {_, Q, {_, _, _, M}} <- Words]),
+    Slack = Max - Floor - 1,
+    case Slack < 0 of
+        true -> {Next, Words, 0};
+        false ->
+            Threshold = maps:from_list([
+                {K, max(0, M - Slack div Q)} || {K, Q, {_, _, _, M}} <- Words
+            ]),
+            {Next, Words, membership(P, Data, Threshold)}
+    end;
 candidates(Ctx, W, Streams, P, _, none) ->
     {Next, Data} = read_window(Ctx, W, Streams, maps:get(reverse, P)),
     {Next, words(P, Data), membership(P, Data)}.
+
+floor_score(Top, P) ->
+    {Cut, _, _} = gb_sets:largest(Top),
+    -Cut < maps:get(maximum, P) orelse throw({complete, gb_sets:to_list(Top)}),
+    -Cut.
 
 read_window(Ctx, W, Streams, Reverse) ->
     maps:fold(
@@ -220,8 +269,10 @@ sparse(<<N:14, _:2, B/binary>>, Min, Base, Bits, Out) ->
     sparse(B, Min, Next, 1 bsl (N - Next),
         <<Out/binary, Bits:64/little, 0:(Next - Base - 64)>>).
 
-membership(#{groups := Groups, exclude := Exclude}, Data) ->
-    Masks = maps:map(fun(_, Block) -> mask(Block, 0) end, Data),
+membership(P, Data) -> membership(P, Data, #{}).
+
+membership(#{groups := Groups, exclude := Exclude}, Data, Threshold) ->
+    Masks = maps:map(fun(K, Block) -> mask(Block, maps:get(K, Threshold, 0)) end, Data),
     Union = fun(Keys) ->
         lists:foldl(fun(K, A) -> A bor maps:get(K, Masks) end, 0, Keys)
     end,
@@ -296,13 +347,10 @@ position(M, true) -> trunc(math:log2(M)).
 competitive(_, _, Top, #{sort := Sort, limit := K, reverse := false})
         when Sort =:= <<"newest">>; Sort =:= <<"oldest">> ->
     gb_sets:size(Top) < K orelse throw({complete, gb_sets:to_list(Top)});
-competitive(S, _, Top, #{sort := <<"relevance">>, limit := K, maximum := Max}) ->
+competitive(S, _, Top, #{sort := <<"relevance">>, limit := K} = P) ->
     case gb_sets:size(Top) =:= K of
         false -> true;
-        true ->
-            {Floor, _, _} = gb_sets:largest(Top),
-            -Floor < Max orelse throw({complete, gb_sets:to_list(Top)}),
-            S > -Floor
+        true -> S > floor_score(Top, P)
     end;
 competitive(_, _, _, #{sort := <<"oldest">>}) -> true;
 competitive(_, Amount, Top, #{sort := Sort, limit := K}) ->
