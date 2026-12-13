@@ -8,6 +8,7 @@ import { verifyNativeMessage } from './nativeMessageVerification';
 // Original ANS-104 responses from the local test nodes.
 const comment = '0cSdwT1mSQTNNE1DgWBC8Fib76tG5-R9XTxGThQzU_g';
 const upload = 'C3g0uJdC0uduyhaD9PnWj-daeBlOM0403dUSBP-jChI';
+const piece = 'VPj0W7xQBDFe_mgjOFZxY4XYhHFFFhdtlK8kj0kS7y0';
 const signer = new ArweaveSigner(generateWallet());
 
 async function sign(fields: Record<string, string>, data: Uint8Array | string = '') {
@@ -84,6 +85,32 @@ describe('native message verification', () => {
       meta: '{"a":1}',
       items: '["a","b"]',
     });
+  });
+
+  it('returns signed image bytes', async () => {
+    const data = readFileSync(new URL('../component/channelThumbnail/gerbil.png', import.meta.url));
+    const { id, bytes } = await sign({ 'Content-Type': 'image/png' }, data);
+    expect(data.equals((await verify(bytes, id)).payload.data)).toBe(true);
+  });
+
+  it('returns signed video bytes', async () => {
+    const bytes = fixture(piece);
+    expect(new DataItem(bytes).rawData.equals((await verify(bytes, piece)).payload.data)).toBe(true);
+  });
+
+  it('uses the media type even when binary data happens to be valid UTF-8', async () => {
+    const { id, bytes } = await sign({ 'Content-Type': 'video/mp4' }, 'abc');
+    expect((await verify(bytes, id)).payload.data).toEqual(Buffer.from('abc'));
+  });
+
+  it('decodes text independently of unrelated tags', async () => {
+    const { id, bytes } = await sign({ 'hls-key': 'ignored', 'Content-Type': 'text/plain' }, 'café');
+    expect((await verify(bytes, id)).payload.data).toBe('café');
+  });
+
+  it('preserves undecodable bytes even when labelled as text', async () => {
+    const { id, bytes } = await sign({ 'Content-Type': 'text/plain' }, Uint8Array.of(255));
+    expect((await verify(bytes, id)).payload.data).toEqual(Buffer.from([255]));
   });
 
   it('requires the original bytes', async () => {

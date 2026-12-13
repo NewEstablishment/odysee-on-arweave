@@ -74,6 +74,21 @@ function signedFields(item: DataItem, Item: typeof DataItem): NativeMessagePaylo
   const dataKey = fields['ao-data-key'] || 'data';
   delete fields['ao-data-key'];
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  function decode(key: string, bytes: Uint8Array) {
+    const type = fields['content-type']?.split(';')[0].toLowerCase();
+    if (
+      (key === 'data' || key === 'body') &&
+      type &&
+      !type.startsWith('text/') &&
+      !/(?:[+/](?:json|xml|javascript)|mpegurl)$/.test(type)
+    )
+      return bytes;
+    try {
+      return text.decode(bytes);
+    } catch {
+      return bytes;
+    }
+  }
   if (fields['bundle-map']) {
     // HyperBEAM packs oversized fields (e.g. ciphertext) into a signed
     // bundle. The first child maps field names to the binary children.
@@ -99,13 +114,13 @@ function signedFields(item: DataItem, Item: typeof DataItem): NativeMessagePaylo
     for (const [key, id] of Object.entries<string>(keys)) {
       const child = children.get(id);
       if (child.tags[0]?.name !== 'ao-type' || child.tags[0].value !== 'binary') throw new Error('Invalid field');
-      add(key, text.decode(child.rawData));
+      add(key, decode(key, child.rawData));
     }
     delete fields['bundle-format'];
     delete fields['bundle-version'];
     delete fields['bundle-map'];
   } else if (data.length) {
-    add(dataKey, fields['hls-key'] ? data : text.decode(data));
+    add(dataKey, decode(dataKey, data));
   }
 
   // JSON represents atom values as strings and retains their type hint.
