@@ -23,7 +23,7 @@ async function digest(bytes: Uint8Array): Promise<string> {
   return Buffer.from(hash).toString('base64').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 
-async function post(url: string, body: BodyInit | null, contentType: string, hosted: boolean) {
+async function post(url: string, body: BodyInit, contentType: string, hosted: boolean) {
   return fetch(url, {
     method: 'POST',
     credentials: hosted ? 'include' : 'omit',
@@ -83,9 +83,14 @@ async function providerFor(choice: WalletChoice, connect: boolean): Promise<Prov
     if (!wallet.connected) await wallet.connect();
     return {
       getActiveAddress: () => wallet.address,
-      // The connector's declaration narrows data to string. Both its RPC
-      // and the web wallet accept byte arrays, including binary media.
-      signDataItem: (item) => (wallet as unknown as Provider).signDataItem(item),
+      // arweave.app runs the 1.0.2 verifier, which only accepts strings.
+      signDataItem: async ({ data, tags }) =>
+        new Uint8Array(
+          await wallet.signDataItem({
+            data: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data),
+            tags,
+          })
+        ),
     };
   }
 
@@ -133,26 +138,64 @@ function uploadTags(message: Message): Message {
   return { ...message, type, title };
 }
 
-export async function walletItem(message: Message | Blob): Promise<Item> {
+async function walletItem(message: Message | Blob): Promise<Item> {
   if (message instanceof Blob) {
     return {
       data: new Uint8Array(await message.arrayBuffer()),
-      tags: [
-        { name: 'Content-Type', value: message.type || 'application/octet-stream' },
-        { name: 'ao-data-key', value: 'body' },
-      ],
+      tags: [{ name: 'Content-Type', value: message.type || 'application/octet-stream' }],
     };
   }
   const fields = message.schema === 'odysee-upload@1.0' && !message['revision-of'] ? uploadTags(message) : message;
-  const names: Record<string, string> = { title: 'Title', type: 'Type', 'content-type': 'Content-Type' };
+  const names: Record<string, string> = {
+    title: 'Title',
+    type: 'Type',
+    'content-type': 'Content-Type',
+    description: 'Description',
+  };
+  // Long descriptions and profile bios can exceed the ANS-104 tag budget.
+  const dataKey = !fields.body && fields.description?.length > 300 ? 'description' : 'body';
   const tags = Object.entries(fields)
-    .filter(([key, value]) => key !== 'body' && value != null)
+    .filter(([key, value]) => key !== dataKey && value != null)
     .map(([key, value]) => ({
       name: names[key] || key,
       value: typeof value === 'object' ? JSON.stringify(value) : String(value),
     }));
-  if (fields.body) tags.push({ name: 'ao-data-key', value: 'body' });
-  return { tags, data: new TextEncoder().encode(fields.body || '') };
+  const data = new TextEncoder().encode(fields[dataKey] || '');
+  // Stock verification re-encodes a renamed data field above 3072 bytes
+  // as a bundle. Profile revisions can carry a longer bio in the raw body.
+  if (data.length && fields.schema !== 'odysee-profile-revision@1.0') {
+    if (data.length > 3072) throw new Error(`Wallet-signed ${dataKey} exceeds 3072 UTF-8 bytes.`);
+    tags.push({ name: 'ao-data-key', value: dataKey });
+  }
+  return { tags, data };
+}
+
+// The web wallet only signs text. A disposable key can commit local bytes
+// to the signed-only store. The user's descriptor commits to their exact ID.
+async function localVideoItem({ data, tags }: Item) {
+  const { createData, SignatureConfig } = await import('warp-arbundles');
+  const keys = await crypto.subtle.generateKey(
+    { name: 'RSA-PSS', modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    false,
+    ['sign', 'verify']
+  );
+  const { n } = await crypto.subtle.exportKey('jwk', keys.publicKey);
+  if (!n) throw new Error('Could not prepare local video signature.');
+  const publicKey = Buffer.from(n, 'base64');
+  const signer = {
+    publicKey,
+    signatureType: SignatureConfig.ARWEAVE,
+    signatureLength: publicKey.length,
+    ownerLength: publicKey.length,
+    async sign(bytes: Uint8Array) {
+      return new Uint8Array(
+        await crypto.subtle.sign({ name: 'RSA-PSS', saltLength: 32 }, keys.privateKey, new Uint8Array(bytes))
+      );
+    },
+  };
+  const item = createData(data, signer, { tags });
+  await item.sign(signer);
+  return item;
 }
 
 export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner {
@@ -173,24 +216,35 @@ export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner
     async write(message, label) {
       const { DataItem, ArweaveSigner, SignatureConfig } = await import('warp-arbundles');
       const provider = await activeProvider();
+      const video = message instanceof Blob && message.type.startsWith('video/');
+      const localVideo = wallet.provider === 'web' && video;
+      if (wallet.provider === 'web' && message instanceof Blob && !video)
+        throw new Error('This web wallet cannot sign binary attachments.');
       const input = await walletItem(message);
-      const signed = await provider.signDataItem(input);
-      const raw = Buffer.from(new Uint8Array(signed));
-      const item = new DataItem(raw);
+      const expectedTags = JSON.stringify(input.tags);
+      const item = localVideo
+        ? await localVideoItem(input)
+        : new DataItem(Buffer.from(new Uint8Array(await provider.signDataItem(input))));
       if (
         item.signatureType !== SignatureConfig.ARWEAVE ||
-        (await digest(item.rawOwner)) !== wallet.address ||
+        (!localVideo && (await digest(item.rawOwner)) !== wallet.address) ||
         item.target ||
-        JSON.stringify(item.tags) !== JSON.stringify(input.tags) ||
+        JSON.stringify(item.tags) !== expectedTags ||
         !item.rawData.equals(Buffer.from(input.data.buffer, input.data.byteOffset, input.data.byteLength)) ||
         !(await ArweaveSigner.verify(item.owner, await item.getSignatureData(), item.rawSignature))
       )
         throw new Error('The wallet returned a different or invalid data item.');
       const id = await item.id;
       await activeProvider();
-      const video = message instanceof Blob && message.type.startsWith('video/');
       const path = video ? '//id?committers=all' : '/~bundler@1.0/item';
-      const response = await post(base + path, raw, 'application/ans104', false);
+      const raw = item.getRaw();
+      if (!(raw.buffer instanceof ArrayBuffer)) throw new Error('Expected an unshared data item.');
+      const response = await post(
+        base + path,
+        new Uint8Array(raw.buffer, raw.byteOffset, raw.length),
+        'application/ans104',
+        false
+      );
       if (!response.ok) throw new Error(`Signed ${label} failed (${response.status}).`);
       const receipt = await response.json();
       if ((video ? receipt.body : receipt.id) !== id) throw new Error('The node returned a different data item ID.');

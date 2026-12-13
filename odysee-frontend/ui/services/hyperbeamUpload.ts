@@ -140,6 +140,7 @@ export async function publishThroughHyperbeam(
     );
   }
 
+  if (claim.hyperbeam?.owner !== (await signer.owner())) throw new Error('The upload signer changed.');
   return normalizePublishResponse(
     { 'record-id': recordId, 'read-path': `/${dataId}`, outputs: [claim] },
     publishPayload,

@@ -40,7 +40,9 @@ function clearNodeCookies(): void {
 export function activeWalletSigner() {
   const base = hyperbeamNodeBase();
   if (!base) throw new Error('No HyperBEAM node configured.');
-  return walletSigner(base, getHyperbeamAccount()?.wallet);
+  const account = getHyperbeamAccount();
+  if (!account) throw new Error('Sign in before writing.');
+  return walletSigner(base, account.wallet);
 }
 
 export async function signUpHyperbeam(

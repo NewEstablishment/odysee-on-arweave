@@ -16,8 +16,8 @@ without credentials, to the serving node's `/~bundler@1.0/item`. The exception
 is video bytes, sent signed to `//id?committers=all` for local storage.
 The browser derives the item ID from SHA-256 of its signature and the address
 from SHA-256 of the RSA modulus. Require a matching receipt and an exact
-verified commitment. Use `ao-data-key=body` for comment text and file bytes,
-and tags for indexed fields. ANS-110 [requires an asset type and title](https://github.com/ArweaveTeam/arweave-standards/blob/master/ans/ANS-110.md).
+verified commitment. Use `ao-data-key=body` for comments, the default ANS-104 data field for
+file bytes, and tags for indexed fields. ANS-110 [requires an asset type and title](https://github.com/ArweaveTeam/arweave-standards/blob/master/ans/ANS-110.md).
 Use the media category on upload roots and retain the identifying schema.
 A duplicate lower-case `type=upload` would turn the two tags into a single
 multi-valued field and break equality. Keep historical and revision records
@@ -84,3 +84,36 @@ the active address and returned item's owner on every browser write because
 profile hints survive reloads and the wallet can change mid-prompt. Treat
 PermawebOS as a distinct injection and check signing capability before
 connection. A missing method must never trigger a payment or Gateway write.
+
+## Implementation review of arweave.app
+
+The [published wallet](https://github.com/jfbeats/ArweaveWebWallet/blob/master/package-lock.json)
+pins connector 1.0.2 and its [RPC validation](https://github.com/jfbeats/ArweaveWebWallet/blob/master/src/functions/JsonRpc.ts)
+calls the package verifier. Running that verifier gives true for a string and
+false for a byte array, even though the current connector source has wider
+types. Use exact UTF-8 strings for messages. The wallet may add an anchor.
+Reject changed tags, payload, recipient, signature or owner.
+
+For this connector only, sign local video bytes with a fresh, nonextractable
+WebCrypto key in the tab. This preserves the stock node's signed-only storage
+and the exact bytes without requiring the web wallet to sign a transaction.
+The user authorizes the upload by signing the descriptor that binds the
+immutable video ID. The video committer is distinct and has no profile
+authority. Restrict this exception to local video bytes. Reject binary
+attachments that would need a permanent signature from this web wallet.
+Never use an existing cookie to cover a missing signing capability.
+
+## Payload size review
+
+A 959-byte clip passed with `ao-data-key=body`. A 102,400-byte probe returned
+HTTP 400 with invalid commitments. The stock codec promotes a renamed field
+above 3,072 bytes to a nested message on reconstruction. Using default data
+returned HTTP 200 and the original bytes on both routes. Verified in Chromium
+with an 80,782-byte clip. Profile revisions use the raw payload for long bios.
+Store short upload descriptions as ANS-110 Description and longer ones under
+`ao-data-key=description`. An upload with 4,420 bytes of plain data passed
+signature verification but lost its metadata in the base JSON reader, which
+unwraps a top-level `data` as a response envelope. Leave that reader to the
+parallel read-path work. Reject oversized renamed fields before signing
+instead of accepting an unreadable write. Browser comments and upload
+descriptions have a 3,072 UTF-8 byte ceiling on this branch.
