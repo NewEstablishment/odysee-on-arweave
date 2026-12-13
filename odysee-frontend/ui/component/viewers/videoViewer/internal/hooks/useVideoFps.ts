@@ -4,7 +4,7 @@ import { platform } from 'util/platform';
 
 const IS_MOBILE = platform.isMobile();
 
-export default function useAnalytics() {
+export default function useVideoFps() {
   const media = Player.useMedia();
 
   // FPS detection

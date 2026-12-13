@@ -5,7 +5,7 @@ import { recordView } from 'util/views';
 
 const VIEW_MS = 30_000;
 
-export default function useEventTracking(claimId, embedded, isLivestreamClaim, claimRewards) {
+export default function usePlaybackView(claimId, isLivestreamClaim, claimRewards) {
   const media = Player.useMedia();
 
   useEffect(() => {
@@ -19,7 +19,6 @@ export default function useEventTracking(claimId, embedded, isLivestreamClaim, c
     function playing() {
       if (!started) {
         started = true;
-        analytics.event.playerVideoStarted(embedded);
         claimRewards?.();
       }
       since ??= performance.now();

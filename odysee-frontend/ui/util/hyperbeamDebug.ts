@@ -26,8 +26,6 @@ const AUTH_REQUIRED_DEVICE_PATHS = new Set([
   '/~odysee-account@1.0/user-signin',
   '/~odysee-account@1.0/user-me',
   '/~odysee-account@1.0/user-email-resend-token',
-  '/~odysee-file@1.0/view-count',
-  '/~odysee-file@1.0/view',
   '/~odysee-file-reaction@1.0/list',
   '/~odysee-account@1.0/sub-count',
   '/~odysee-account@1.0/sub_count',
