@@ -1,0 +1,69 @@
+# Serve legacy reads from Forge archives
+
+## Task
+
+Run the seed read path on HyperBEAM v0.11.1 with only the proposed generic
+adapter added to the kernel. Keep the HTTP contract, the order of reads,
+the evidence and its verification, the caches and the node's choice of
+sources. Ship the legacy source and the LBRY commitment device through Forge.
+
+## Survey at 38daba5
+
+| Source in stack order | Accepted keys and result | Local data |
+| --- | --- | --- |
+| Odysee | `read` classifies bare claim IDs, outpoints, transactions and hashes, including immutable `ao:` forms. The `odysee/` namespace serves claim and channel lookups, streams, outpoints, transactions, descriptors, blobs, ranged media, display metadata and discovery. `list` returns claim IDs or outpoints for a channel. | The facade verifies and narrows evidence and writes to local scope. It warms live maps in the configured local store or local scope, linking only bare outpoints and their requested `ao:` form. |
+| Claim output | `read` of `txid:nout` constructs claim, stream or channel evidence, optionally walking parent transactions. | Uses the transaction reader. |
+| Transaction | `read` of a 64-digit hex txid returns transaction evidence. | Checks the optional local store first and links fetched evidence by txid. |
+| Descriptor | `read` accepts bare SHA-384 and explicit descriptor paths under `lbry/` or `odysee/`. Only the bare form falls through on a parse miss. | Uses the blob reader. |
+| Blob | `read` of a bare SHA-384 or a blob path under either prefix returns encrypted bytes with a commitment. | Rechecks local bytes, refetches if corrupt and links by hash in the optional local store. |
+
+None implements match. The old type and resolve functions have no callers
+in the pinned store API. The facade's lifecycle functions do nothing and
+its mutation functions refuse writes. The adapter owns start, stop and
+scope. The read access group includes list and match.
+
+## Options and decision
+
+Five devices would require five trusted implementations and repeat the
+shared dependencies. Putting reads on the verifier would make peers load
+the legacy HTTP client just to check evidence. Use one `odysee-store@1.0`
+device with `read` and `list`, and keep `lbry@1.0` as the single verifier.
+Move the shared LBRY helpers to Forge libraries. Each archive then has
+private, renamed copies built from the same sources. The cost is a larger
+store archive. Direct calls to another archive's helper module would work
+only with application beams on the node's code path.
+
+## Separate design review
+
+The first proposal used one store entry. Reviewing `hb_store:do_call_function/5`
+changed that choice. The facade already recognizes bare hashes as blobs,
+but a miss or error can reach another source. Explicit descriptor aliases
+also reach the lower entries. Keep five bases of the same device, selected
+by `source`, so the kernel still handles fallthrough, retries and error
+precedence, and each source can still have its own options. Only the
+facade lists. The adapter removes all bases of its device from the options
+during a call. Internal reads use private helpers, as the old stores did.
+
+Carry just the upstream store sources and tests from 2ef834121 and
+25f61ee78 in one patch through the existing script. Remove it once the
+dependency contains the adapter. A stock v0.11.1 kernel lacks it.
+
+## Trust
+
+Trust in executable archives comes from the operator's preload index or
+device trust configuration. Separately, `trusted: true` lets path reads and
+lists through. The adapter returns what the device says without requiring
+a matching AO ID or filtering the answer. Only enable this for a source
+implementation the operator trusts.
+
+The transaction reader recomputes the reversed double SHA-256. The codec
+parses the output and derives create IDs, channel keys and descriptor hashes.
+Updates without complete verified ancestry retain an asserted claim ID.
+The stream route verifies a signed envelope against embedded channel evidence
+and binds its channel ID before attaching an attestation. A generic outpoint
+read alone does not promise that attestation. Unsigned streams can be served.
+Descriptors and encrypted blobs are checked by SHA-384, and descriptors are
+parsed before reassembly. Media bytes are derived from these inputs.
+Discovery, display metadata and name currentness remain source assertions.
+A canonical header chain, inclusion and ClaimTrie proofs would be needed to
+establish currentness independently. This change adds no verification.
