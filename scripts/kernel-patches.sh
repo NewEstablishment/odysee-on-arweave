@@ -7,7 +7,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 D=_build/default/lib/hb
-PATCHES="hb-http-single-range dev-cache-forward-range secret-default-persist reference-message-operations"
+PATCHES="hb-http-single-range dev-cache-forward-range secret-default-persist reference-message-operations hb-store-device"
 
 [ -d "$D/src/core" ] || {
     echo "no HyperBEAM dependency at $D: run 'rebar3 compile' first" >&2

@@ -1,7 +1,7 @@
 # Proposed upstream HyperBEAM changes
 
 The build uses HyperBEAM as published and applies none of these.
-`scripts/kernel-patches.sh apply` puts the four that are rebased to v0.11.1 on
+`scripts/kernel-patches.sh apply` puts the five that are rebased to v0.11.1 on
 the fetched dependency, `revert` takes them off, `status` lists them. Each
 should become its own pull request against HyperBEAM; when one lands, bump the
 ref in `rebar.config` and delete the file. Any
@@ -12,10 +12,10 @@ An explicitly accepted generic upstream feature may be larger when it preserves
 backward compatibility and includes its complete dependency and test surface.
 Sections state when a staged patch is not yet activated by this application.
 
-On HyperBEAM v0.11.1 the script applies four of these, each rebased:
-`hb-http-single-range`, `dev-cache-forward-range`, `secret-default-persist`
-and `reference-message-operations` (now against the core
-`src/preloaded/name/dev_reference.erl`). The other four files
+On HyperBEAM v0.11.1 the script applies five of these, each rebased:
+`hb-http-single-range`, `dev-cache-forward-range`, `secret-default-persist`,
+`reference-message-operations` (now against the core
+`src/preloaded/name/dev_reference.erl`) and `hb-store-device`. The other four files
 (`hyperbeam-is-id-lbry-claim-ids`, `dev-query-match-error-tuple`,
 `hyperbeam-hb-beamr-otp29`, `blacklist-content-restrictions`) are not rebased
 to v0.11.1 and are not applied; their sections below describe the pre-v0.11.1
@@ -138,3 +138,11 @@ locations, country-source selection, global short-circuiting, trusted-proxy
 handling, generation replacement, and one-million-rule parsing. The feature is
 not activated in `config.json` until upstream merges it and this repository
 pins the merged revision.
+
+## 9. `hb-store-device.patch` (upstream proposal)
+
+The generic adapter lets a store name a device. The patch carries the
+unchanged `src/core/store` diffs of 2ef834121 and 25f61ee78, including the
+test vectors and remote store exports, in order. Apply it before starting
+a seed node on v0.11.1. Remove it when a pinned release provides the
+adapter. See [the store decision](../decisions/store-devices.md).
