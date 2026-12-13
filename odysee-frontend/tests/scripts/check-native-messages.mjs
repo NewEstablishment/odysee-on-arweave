@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { DataItem } from 'warp-arbundles';
 import { queryPaths } from '../../scripts/native-upload-search.mjs';
 import { committerAddress, verifyNativeMessage } from '../../ui/util/nativeMessageVerification.ts';
+import { isMessageLink } from '../../ui/util/nativeWrite.mjs';
 
 const node = process.env.HYPERBEAM_BASE_URL?.replace(/\/+$/, '');
 if (!node) throw new Error('Set HYPERBEAM_BASE_URL to the node to check');
@@ -85,19 +86,17 @@ for (const [kind, selectors] of Object.entries(queries)) {
       const bytes = await read(id, 'application/ans104');
       const item = new DataItem(Buffer.from(bytes));
       if ((await item.id) !== id || !(await item.isValid())) throw new Error('Wrong ID or invalid signature');
-      let link;
-      const verified = await verifyNativeMessage(id, {
-        loadItem: async () => bytes,
-        onLink: (field) => {
-          link = field;
-        },
-      });
-      if (!verified && link !== undefined) {
-        console.log(id, 'refused for link in', link);
+      const verified = await verifyNativeMessage(id, { loadItem: async () => bytes });
+      if (!verified) {
+        const tags = item.tags;
+        const links = tags.filter(({ value }) => isMessageLink(value)).map(({ name }) => name);
+        if (isMessageLink(item.rawData.toString()))
+          links.push(tags.find(({ name }) => name.toLowerCase() === 'ao-data-key')?.value || 'data');
+        if (!links.length) throw new Error('Page rejected item');
+        console.log(id, 'refused for link in', links.join(', '));
         row.refusedForLink++;
         continue;
       }
-      if (!verified) throw new Error('Page rejected item');
       row.signed++;
       const { commitments, hashpath, ...expected } = json;
       for (const field of ['commitments', 'hashpath']) {
