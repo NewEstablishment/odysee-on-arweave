@@ -172,11 +172,23 @@ message_id(Req, Opts) ->
 %% that shape when hit maps can be embedded or index keys are canonical
 %% message ids.
 query(_Base, Req, Opts) ->
-    dev_search_engine:ensure_started(Opts),
-    QueryString = hb_maps:get(<<"q">>, Req, <<>>, Opts),
-    SearchParams = search_params(Req, Opts),
-    Hits = dev_search_engine:node_query(QueryString, SearchParams, Opts),
-    {ok, [Id || {Id, _Rank} <- Hits]}.
+    Filter = hb_maps:get(<<"filter">>, Req, undefined, Opts),
+    % Answering without a filter would return what the caller excluded.
+    case Filter =:= undefined orelse safe_filter(Filter) =/= undefined of
+        false ->
+            {error,
+                #{
+                    <<"status">> => 400,
+                    <<"body">> => <<"Invalid filter.">>
+                }
+            };
+        true ->
+            dev_search_engine:ensure_started(Opts),
+            QueryString = hb_maps:get(<<"q">>, Req, <<>>, Opts),
+            SearchParams = search_params(Req, Opts),
+            Hits = dev_search_engine:node_query(QueryString, SearchParams, Opts),
+            {ok, [Id || {Id, _Rank} <- Hits]}
+    end.
 
 search_params(Req, Opts) ->
     Base = #{
@@ -196,7 +208,7 @@ bounded_int(Value, Default, Min, Max) ->
 
 safe_filter(Value) when is_binary(Value), byte_size(Value) =< 4096 -> Value;
 safe_filter(Value) when is_list(Value), length(Value) =< 20 ->
-    case lists:all(fun(Item) -> is_binary(Item) andalso byte_size(Item) =< 512 end, Value) of
+    case lists:all(fun(Item) -> is_binary(Item) andalso byte_size(Item) =< 32768 end, Value) of
         true -> Value;
         false -> undefined
     end;
@@ -320,6 +332,31 @@ query_options_are_bounded_and_validated_test() ->
     ?assertEqual([<<"claim_type = stream">>], maps:get(<<"filter">>, Params)),
     ?assertEqual([<<"release_time:desc">>], maps:get(<<"sort">>, Params)),
     ?assertNot(maps:is_key(<<"sort">>, search_params(#{ <<"sort">> => [<<"bad field:desc">>] }, #{}))).
+
+followed_channels_filter_is_kept_test() ->
+    Channels = [
+        <<"\"", (binary:copy(hb_util:bin(N rem 10), 40))/binary, "\"">>
+    ||
+        N <- lists:seq(1, 12)
+    ],
+    In = iolist_to_binary(lists:join(<<", ">>, Channels)),
+    Filter = [<<"channel_claim_id IN [", In/binary, "]">>, <<"nsfw = 0">>],
+    Params = search_params(#{ <<"filter">> => Filter }, #{}),
+    ?assertEqual(Filter, maps:get(<<"filter">>, Params)).
+
+unusable_filter_is_refused_test() ->
+    Refused = fun(Filter) ->
+        query(#{}, #{ <<"q">> => <<"x">>, <<"filter">> => Filter }, #{})
+    end,
+    ?assertMatch(
+        {error, #{ <<"status">> := 400 }},
+        Refused([binary:copy(<<"a">>, 32769)])
+    ),
+    ?assertMatch(
+        {error, #{ <<"status">> := 400 }},
+        Refused(lists:duplicate(21, <<"nsfw = 0">>))
+    ),
+    ?assertMatch({error, #{ <<"status">> := 400 }}, Refused([1])).
 
 live_write_then_query_test_() ->
     {timeout, 30, fun() ->
