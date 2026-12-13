@@ -34,7 +34,33 @@
     lib_lbry_ancestry, lib_lbry_attestation, lib_lbry_claim_proto,
     lib_lbry_commitment, lib_lbry_stream_descriptor, lib_lbry_tx
 ]).
--export([read/3, list/3, descriptor/3, blob/3]).
+-export([read/3, list/3, outpoint/3, descriptor/3, blob/3]).
+
+%% @doc Return only the fields selected by this local outpoint commitment.
+%% Carry the proof as data for lbry@1.0/verify-outpoint because AO-Core
+%% removes unsigned commitments from device replies.
+outpoint(_Base, Req, Opts) ->
+    ID = hb_maps:get(<<"outpoint-id">>, Req, undefined, Opts),
+    Local = local_opts(Opts),
+    maybe
+        true ?= hb_util:is_human_id(ID),
+        {ok, Msg} ?= hb_cache:read(ID, Local),
+        true ?= is_map(Msg),
+        Commitments = hb_maps:get(<<"commitments">>, Msg, #{}, Local),
+        #{
+            <<"commitment-device">> := <<"lbry@1.0">>,
+            <<"native-id-type">> := <<"outpoint">>,
+            <<"evidence">> := Kind,
+            <<"committed">> := Keys
+        } = Proof ?= hb_maps:get(ID, Commitments, undefined, Local),
+        % An attestation also names an outpoint, but its ID hashes the signature.
+        true ?= Kind == <<"claim">> orelse Kind == <<"channel">>,
+        Output = hb_cache:ensure_all_loaded(hb_maps:with(Keys, Msg, Local), Local),
+        {ok, #{ <<"output">> => Output, <<"proof">> => Proof }}
+    else
+        {error, _} = Error -> Error;
+        _ -> {error, not_found}
+    end.
 
 %% @doc Return the whole verified source bytes for browser decryption.
 descriptor(Base, Req, Opts) ->
@@ -456,16 +482,15 @@ evidence_result(Msg, Opts) ->
         true ->
             case hb_message:with_only_committed(Msg, Opts) of
                 {ok, Narrowed} ->
-                    hb_cache:write(Narrowed, local_write_opts(Opts)),
+                    hb_cache:write(Narrowed, local_opts(Opts)),
                     {ok, Narrowed};
                 Other -> Other
             end;
         false -> {error, invalid_evidence}
     end.
 
-%% @doc The node options, with the store stack narrowed to local scope for
-%% evidence write-back. An empty local stack disables the write cleanly.
-local_write_opts(Opts) ->
+%% Keep evidence reads and write-back local. A miss must not query a gateway.
+local_opts(Opts) ->
     Opts#{
         <<"store">> =>
             hb_store:scope(hb_opts:get(store, [], Opts), local)
@@ -1006,6 +1031,42 @@ decoded_store_uri_preserves_claim_id_test() ->
         {ok, URI},
         decode_uri_component(<<"lbry:/@rave#5383026b8b74683313ad6ea5c72f27eedcae026c">>)
     ).
+
+local_outpoint_test() ->
+    Opts = #{ <<"store">> => [hb_test_utils:test_store()] },
+    #{ stream_tx_hex := Stream, channel_tx_hex := Channel } =
+        dev_odysee_store_fixtures:signed_stream_fixture(<<1:256>>, <<1:256>>),
+    {ok, Claim} = lib_lbry_commitment:stream_claim_message(binary:decode_hex(Stream), 0),
+    {ok, Signer} = lib_lbry_commitment:channel_output_message(binary:decode_hex(Channel), 0),
+    {ok, Msg} = lib_lbry_commitment:with_attestation_commitment(Claim, Signer),
+    IDs = #{
+        Kind => Key
+     || Key := #{ <<"evidence">> := Kind } <- maps:get(<<"commitments">>, Msg)
+    },
+    #{ <<"claim">> := ID, <<"attestation">> := Attestation } = IDs,
+    {ok, _} = hb_cache:write(Msg#{ <<"extra">> => <<"uncommitted">> }, Opts),
+    Req = #{ <<"path">> => <<"outpoint">>, <<"outpoint-id">> => ID },
+    {ok, Result} = hb_ao:resolve(#{ <<"device">> => <<"odysee-store@1.0">> }, Req, Opts),
+    ?assertNot(maps:is_key(<<"extra">>, maps:get(<<"output">>, Result))),
+    ?assertEqual({error, not_found}, outpoint(#{}, Req#{ <<"outpoint-id">> => Attestation }, Opts)),
+    ?assertEqual(
+        {ok, true},
+        hb_ao:resolve(
+            #{ <<"device">> => <<"lbry@1.0">> },
+            Result#{ <<"path">> => <<"verify-outpoint">>, <<"outpoint-id">> => ID },
+            Opts
+        )
+    ).
+
+missing_outpoint_test() ->
+    Opts = #{ <<"store">> => [hb_test_utils:test_store()] },
+    Req = #{ <<"outpoint-id">> => hb_util:human_id(crypto:strong_rand_bytes(32)) },
+    ?assertEqual({error, not_found}, outpoint(#{}, Req, Opts)).
+
+non_legacy_outpoint_test() ->
+    Opts = #{ <<"store">> => [hb_test_utils:test_store()] },
+    {ok, ID} = hb_cache:write(#{ <<"body">> => <<"ordinary message">> }, Opts),
+    ?assertEqual({error, not_found}, outpoint(#{}, #{ <<"outpoint-id">> => ID }, Opts)).
 
 whole_source_bytes_test() ->
     {Raw, SDHash, BlobHash, Encrypted} = sample_descriptor(),
