@@ -1,5 +1,5 @@
 import React from 'react';
-import WalletField from 'component/hyperbeamSignUp/walletChoice';
+import WalletField, { defaultWallet } from 'component/hyperbeamSignUp/walletChoice';
 import type { WalletChoice } from 'util/walletSigner';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Button from 'component/button';
@@ -7,7 +7,7 @@ import Card from 'component/common/card';
 import { recoverHyperbeamAccount } from 'util/hyperbeamAccount';
 
 export default function UserSignIn() {
-  const [wallet, setWallet] = React.useState<WalletChoice>({ provider: 'gateway' });
+  const [wallet, setWallet] = React.useState<WalletChoice>(defaultWallet);
   const location = useLocation();
   const navigate = useNavigate();
   const redirect = new URLSearchParams(location.search).get('redirect') || '/';
