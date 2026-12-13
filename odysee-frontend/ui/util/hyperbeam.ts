@@ -4902,6 +4902,9 @@ function parseMultipartBytes(body: Uint8Array, contentType: string): Record<stri
     if (Object.keys(fields).length > 0) {
       // Scalar fields live in the part headers; reconstruct the nested object.
       Object.assign(ensureNestedObject(result, path), fields);
+    } else if (separator === -1 && parseAoTypes(rawHeaders)['.'] === 'list') {
+      // A header-only empty list clears the previous revision's tags.
+      setNestedValue(result, path, []);
     } else if (separator !== -1) {
       // Known evidence parts stay hex. Other named bodies may simply be text
       // that could not fit in a header, such as a multiline description.

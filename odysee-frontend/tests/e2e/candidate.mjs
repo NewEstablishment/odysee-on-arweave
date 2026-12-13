@@ -1,4 +1,4 @@
-// node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh> [--video]
+// node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh> [--video | --upload-search]
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -37,12 +37,14 @@ const out = path.resolve(
 mkdirSync(out, { recursive: true });
 console.log(out);
 const save = (file, data) => writeFileSync(path.join(out, file), JSON.stringify(data, null, 2) + '\n');
-const browser = await chromium.launch({
+const launchOptions = {
   headless: true,
   // Sandboxed macOS denies Mach port registration for Chromium child processes.
   args: process.platform === 'darwin' ? ['--single-process', '--no-zygote', '--disable-gpu'] : [],
-});
-const context = await browser.newContext({ viewport: { width: 1440, height: 990 }, locale: 'en-US' });
+};
+const browser = await chromium.launch(launchOptions);
+const contextOptions = { viewport: { width: 1440, height: 990 }, locale: 'en-US' };
+const context = await browser.newContext(contextOptions);
 const page = await context.newPage();
 page.setDefaultTimeout(20000);
 page.setDefaultNavigationTimeout(90000);
@@ -52,6 +54,7 @@ const pending = new Set();
 const media = new Map();
 const clip = path.join(out, 'clip-' + stamp + '.mp4');
 const videoOnly = process.argv.includes('--video');
+const uploadSearch = process.argv.includes('--upload-search');
 const received = new Map();
 let playlist, pieces;
 const digest = (bytes) => createHash('sha256').update(bytes).digest('base64url');
@@ -249,7 +252,7 @@ const searchInput = page.locator('.wunderbar__input');
 const videoTile = '.claim-preview__wrapper[data-hyperbeam-claim-type="stream"]:has(.icon--Video)';
 const tiles = page.locator(videoTile);
 const visible = (locator) => locator.first().waitFor({ state: 'visible' });
-const screenshot = (name) => page.screenshot({ path: path.join(out, name + '.png'), timeout: 10000 });
+const screenshot = (name, source = page) => source.screenshot({ path: path.join(out, name + '.png'), timeout: 10000 });
 
 async function attempt(label, run) {
   try {
@@ -263,6 +266,7 @@ let stepNumber = 0;
 async function step(name, run) {
   stepNumber++;
   if (videoOnly && !['signup', 'upload', 'native-play'].includes(name)) return;
+  if (uploadSearch && name !== 'signup' && !name.startsWith('upload')) return;
   const file = String(stepNumber).padStart(2, '0') + '-' + name;
   current = { name, file, errors: [], network: [], console: [], media: [], writes: [], evidence: {} };
   steps.push(current);
@@ -711,6 +715,18 @@ try {
     evidence.activeAccountGone = await page.evaluate(() => localStorage.getItem('hyperbeam-account') === null);
     assert(evidence.activeAccountGone);
   });
+
+  if (uploadSearch) {
+    const { checkUploadSearch } = await import('./upload-search.mjs');
+    // Chromium in single-process mode cannot open a second isolated context.
+    const reader = await chromium.launch(launchOptions);
+    try {
+      const viewer = await reader.newPage(contextOptions);
+      await checkUploadSearch({ step, attempt, page, viewer, home, origin, goto, stored, screenshot, account, upload });
+    } finally {
+      await reader.close();
+    }
+  }
 } finally {
   await context.close();
   await browser.close();
@@ -726,7 +742,7 @@ try {
     steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),
   };
   save('report.json', report);
-  const expected = videoOnly ? 3 : 12;
+  const expected = videoOnly ? 3 : uploadSearch ? 6 : 12;
   console.log(report.passed + '/' + expected + ' passed', report.hosts);
   if (report.passed !== expected) process.exitCode = 1;
 }
