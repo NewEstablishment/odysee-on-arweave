@@ -315,9 +315,10 @@ async function resolveStoreClaimForUri(uri: string, immutableSigningChannelId?: 
   try {
     parsed = parseURI(uri);
   } catch {}
-  const nativeChannelLink = parsed?.streamName && isNativeMessageId(parsed.channelClaimId);
+  const nativeChannelLink = parsed?.streamName && isAoId(parsed.channelClaimId);
   const immutableId = immutableRouteIdFromUri(uri);
   const immutableClaim = await fetchHyperbeamImmutableResolve(uri, immutableSigningChannelId).catch(() => null);
+  if (immutableClaim?.hyperbeam?.content_restriction) return immutableClaim;
   if (immutableClaim && (nativeChannelLink || immutableClaim.hyperbeam?.commitment_verification === 'verified'))
     return matchesUploadChannel(immutableClaim, parsed) ? immutableClaim : null;
   if (immutableClaim) return immutableClaim;
@@ -367,6 +368,7 @@ function matchesUploadChannel(claim: any, parsed?: LbryUrlObj) {
 // (`odysee-upload@1.0`) is the name -> record-id link, and the record-id
 // resolves through the immutable-id route.
 async function fetchUploadClaimByName(parsed?: LbryUrlObj): Promise<any | null> {
+  if (parsed?.channelName && parsed.streamClaimId) return null;
   const name = parsed?.streamName || parsed?.claimName;
   if (!name) return null;
 
@@ -3793,7 +3795,7 @@ function commentFromHyperbeam(comment: any, profile?: { id: string; name: string
 function nativeChannelIdentityFromUri(uri: string): { id: string; name: string } | null {
   try {
     const parsed = parseURI(String(uri));
-    return parsed.channelName && !parsed.streamName && isNativeMessageId(parsed.channelClaimId)
+    return parsed.channelName && !parsed.streamName && isAoId(parsed.channelClaimId)
       ? { id: String(parsed.channelClaimId), name: String(parsed.channelName) }
       : null;
   } catch {
