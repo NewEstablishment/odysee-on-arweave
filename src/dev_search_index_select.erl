@@ -111,9 +111,8 @@ lanes([I | Rest], Bits, W, Words, Ctx, P, Top) ->
         _ ->
             N = W * 16384 + I * 64,
             dev_search_index_query:charge(element(2, Ctx), 64),
-            Rows = dev_search_index_query:required(Ctx, dev_search_index_block:rows(N)),
             Numbers = numbers(Ctx, N, P),
-            collect(M, I * 64, Words, Rows, Numbers, Ctx, P, Top)
+            collect(M, I * 64, Words, N, Numbers, Ctx, P, Top)
     end,
     lanes(Rest, Bits, W, Words, Ctx, P, Next).
 
@@ -127,8 +126,6 @@ collect(0, _, _, _, _, _, _, Top) -> Top;
 collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
     Bit = M band (-M),
     I = trunc(math:log2(Bit)),
-    {T, ID} = dev_search_index_block:row(Rows, I),
-    complete(T, Top, P),
     {Duration, Amount} = case Numbers of
         none -> {-1, 0};
         _ ->
@@ -142,24 +139,48 @@ collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
         IScore <- [dev_search_index_rank:match(N + I, [B], 0)],
         IScore =/= miss
     ]),
-    Key = {dev_search_index_plan:order(Sort, S, -T, Amount), T, ID},
-    Next = dev_search_index_plan:keep(Key, P, Top, fun() ->
-        duration(Duration, P) andalso exact(Ctx, ID, P) andalso
-            dev_search_index_versions:visible(dev_search_index_versions:overlay(Ctx), ID)
-    end),
-    collect(M bxor Bit, N, Words, Rows, Numbers, Ctx, P, Next).
+    {Later, Next} = case duration(Duration, P) andalso competitive(S, Top, P) of
+        false -> {Rows, Top};
+        true ->
+            Loaded = locators(Ctx, Rows),
+            {T, ID} = dev_search_index_block:row(Loaded, I),
+            complete(T, Top, P),
+            Key = {dev_search_index_plan:order(Sort, S, -T, Amount), T, ID},
+            Eligible = fun() ->
+                exact(Ctx, ID, P) andalso
+                    dev_search_index_versions:visible(dev_search_index_versions:overlay(Ctx), ID)
+            end,
+            {Loaded, dev_search_index_plan:keep(Key, P, Top, Eligible)}
+    end,
+    collect(M bxor Bit, N, Words, Later, Numbers, Ctx, P, Next).
+
+%% @doc A ranked scan visits tied hits in final order. Once the heap
+%% fills, only a better score needs the locator column. Skip a whole
+%% lane read when no candidate passes the duration and score tests.
+competitive(S, Top, #{sort := <<"relevance">>, limit := K, maximum := Max}) ->
+    case gb_sets:size(Top) =:= K of
+        false -> true;
+        true ->
+            {Floor, _, _} = gb_sets:largest(Top),
+            -Floor < Max orelse throw({complete, gb_sets:to_list(Top)}),
+            S > -Floor
+    end;
+competitive(_, _, _) -> true.
+
+locators(Ctx, N) when is_integer(N) ->
+    dev_search_index_query:required(Ctx, dev_search_index_block:rows(N));
+locators(_, Loaded) -> Loaded.
 
 %% @doc Reverse windows can split a group of equal timestamps. Finish
 %% that entire tie before claiming the earliest page is complete.
-complete(T, Top, #{limit := Limit, sort := Sort, maximum := Max}) ->
+complete(T, Top, #{limit := Limit, sort := Sort}) ->
     case gb_sets:size(Top) =:= Limit of
         false -> ok;
         true ->
-            {Floor, Last, _} = gb_sets:largest(Top),
+            {_, Last, _} = gb_sets:largest(Top),
             case Sort of
                 <<"newest">> -> throw({complete, gb_sets:to_list(Top)});
                 <<"oldest">> when T < Last -> throw({complete, gb_sets:to_list(Top)});
-                <<"relevance">> when -Floor >= Max -> throw({complete, gb_sets:to_list(Top)});
                 _ -> ok
             end
     end.

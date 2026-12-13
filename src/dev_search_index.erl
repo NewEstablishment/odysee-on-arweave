@@ -814,4 +814,18 @@ field_list_test() ->
     ?assertEqual([], search(#{<<"q">> => <<"caption">>}, Opts)),
     ?assertEqual([], search(#{<<"q">> => <<"untold">>}, Opts)).
 
+
+%% @doc Three duration lanes, only one eligible locator. An eager read
+%% of every locator block exceeds this budget.
+duration_budget_test() ->
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Opts = Fields#{<<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 6},
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    Rows = [{I - 200, integer_to_binary(I), #{<<"wclip">> => 1},
+        {200 - I, 0, <<>>}} || I <- lists:seq(1, 192)],
+    dev_search_index_build:build(Store, Dir, 192, fun(0, 192) -> Rows end, 1, Fields),
+    Q = #{<<"q">> => <<"clip">>, <<"where">> => <<"{\"max-duration\":8}">>},
+    ?assertEqual([<<"192">>], search(Q, Opts)).
+
 -endif.
