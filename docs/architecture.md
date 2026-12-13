@@ -260,27 +260,18 @@ exact historical reads do not advance. See
 [profile revisions](../decisions/native-profile-revisions.md). This does not
 change authentication or Google-account linking.
 
-There is no custom write device. Uploads, comments, reactions, playlists,
-subscriptions, encrypted preference snapshots, and moderation events are
-ordinary committed messages, using stock HyperBEAM machinery end to end:
+The [wallet signer](../decisions/wallet-signers.md) owns write transport.
 
-1. The client sends `POST //id?committers=all&%21`. On HyperBEAM v0.11.1 the
-   leading `//` makes the request message the base, and unscoped keys apply to
-   every stage, so the node sets `auth-hook-commit-key` to a key no request
-   uses: the hook then signs the request once and re-signs no stage, which
-   keeps one locator per semantic write. The stock `~auth-hook@1.0`
-   request hook (in the default `on/request` pipeline) matches the `!` commit
-   flag, derives a per-user secret via its secret provider (HTTP Basic by
-   default; a cookie provider for anonymous-but-stable identity), obtains the
-   user's node-hosted wallet from `~secret@1.0`, and signs the `!`-marked
-   application message with a real RSA-PSS commitment. Transport, credential,
-   browser fetch, and commit-control fields are removed before that commitment.
-   The user never handles key material.
-2. The node persists verified signed inbound messages to a dedicated
-   `cache-http` filesystem store (`store-all-signed`, default on); every
-   cache write also populates the `~match@1.0` reverse index in its target
-   store, so query-serving nodes include `cache-http` in their `store` and
-   `match-index` stacks.
+1. Gateway Wallet uses the stock auth hook on `POST //commitments?%21`.
+   Configure the cookie provider and a distinct `auth-hook-commit-key` so
+   that only the application message is committed. Strip request credentials
+   and transport fields before signing. Derive the exact ID from the single
+   returned signature. The frontend has no dependency on a reply-ID hook.
+2. Browser wallets sign ANS-104 data items. Check the active address, owner,
+   signature, target, payload and tags before sending the original bytes
+   without cookies to `/~bundler@1.0/item`, including video. Validate the
+   receipt against the locally computed ID. The bundler writes the verified
+   item to the stock cache, where `match@1.0/index` indexes it for discovery.
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
    author) returns matching message paths — and hydrate them with exact
@@ -289,7 +280,7 @@ ordinary committed messages, using stock HyperBEAM machinery end to end:
    deduplication preserves discovery order but prefers a locator whose exact
    named commitment verifies.
 4. Native account ownership is the verified committer established by the
-   cookie-derived node wallet. Claimed profile/channel fields are display
+   selected wallet. Claimed profile/channel fields are display
    metadata only. Product projections such as comment revisions, reactions,
    and subscriptions accept only contiguous same-committer chains. Public
    playlist content is an independently addressable immutable full snapshot;
@@ -299,9 +290,9 @@ ordinary committed messages, using stock HyperBEAM machinery end to end:
    source evidence.
 
    The browser keeps only an active/saved profile hint. At authentication it
-   asks the node for the cookie owner, exact-hydrates candidate channel
+   asks the signer for the owner, exact-hydrates candidate channel
    profiles, and creates a native Redux user only for a same-committer match.
-   Preference hydration follows that verification during startup.
+   Hosted preference hydration follows that verification for Gateway users.
 
 Free channel subscriptions use `odysee-subscription@1.0`. A deterministic
 `subscription-ref` combines the verified subscriber committer with a stable
@@ -375,11 +366,13 @@ reference before a valid save can complete. The frontend retains the newest
 exact-verified state per owner, so queued saves during index lag continue the
 same reference chain rather than creating another init.
 
-For [native video](../decisions/hls-video.md), the upload record's data ID
-identifies a signed HLS VOD playlist. Its relative streaming URL pins the
-playlist SHA-256 in a fragment. The browser checks that digest and the
-playlist's whole-item digests before handing bytes to the player. Exact
-cache reads also work where a name host routes bare IDs to the page.
+For [fragmentable native MP4](../decisions/hls-video.md), the upload
+record's data ID identifies a wallet-signed HLS VOD playlist. Its relative
+streaming URL pins the playlist SHA-256 in a fragment. A disposable browser
+key or the hosted wallet signs the pieces. The browser checks the playlist
+and each whole item before playback or assembly into a downloadable fMP4.
+Exact cache reads also work where a name host routes bare IDs to the page.
+For other inputs the data ID identifies the original file.
 
 With the range patches, HTTP delivery supports one RFC 7233 byte range.
 Range-aware cache/source stores receive the requested bounds directly.
@@ -408,27 +401,21 @@ Watch-page related content is also a generic full-text search: a bounded
 tag-and-title query plus a server-side current-claim exclusion replaces the
 legacy recommendation endpoint, while exact hydration remains unchanged.
 
-Static manifests embed homepage presentation templates, not node-specific
-claim selections. The node stores its immutable Lua materializer and homepage
-plan, runs the computation against its own configured stores, and publishes
-node-signed `odysee-homepage@1.0` snapshots. Stock `cron@1.0` refreshes all
-languages every hour. The browser uses `query@1.0` only for locator discovery,
-then exact-hydrates and verifies the node committer before using a snapshot.
-There is no SSR timer or filesystem snapshot authority. Homepage selection
-accepts only exact-hydrated audio, video, image, and Markdown blog-post streams
-with a usable thumbnail, and rejects media whose effective release time is in
-the future; the separate manifest-local content selection applies the same
-media and thumbnail eligibility before emitting immutable IDs while retaining
-scheduled content.
+The [homepage computation](../decisions/homepage-compute.md) uses the
+serving node's stock Lua device. Each build pins the program and editorial
+plan. An unsigned request for a language and epoch hour yields a signed
+hashpath. Only complete responses allow storage. The script selects exact
+audio, video, image and Markdown streams with usable thumbnails and a
+release time no later than the requested hour. Pinned claims take precedence
+and media rows contain at most one stream from a signing channel. Local
+content uses live discovery and can include scheduled releases.
 
-Observational analytics are recorded by the reusable `analytics@1.0` device.
-Odysee maps playback to generic subject engagement in the frontend, while the
-device exposes only aggregate counts and wallet-authenticated reports. The
-Odysee file adapter lazily imports a missing historical view baseline with the
-node signer when a legacy claim is first hydrated for view display. Operators
-can also perform a one-time owner-authenticated bulk import before retiring the
-legacy source. Native qualified engagement is added after cutover. These analytics remain
-non-authoritative signals and do not affect content verification.
+The player sends one qualified playback to `odysee-file@1.0/view`.
+The device stores a distinct marker per file, UTC day and viewer.
+Its batch `view-count` key adds the [historical snapshot](views.md#cutover)
+for legacy claims. Native IDs skip the historical read. These totals are
+observational and do not affect verification. See the [store layout and
+roll-up decision](../decisions/view-counter.md).
 
 Other legacy-only interactive surfaces with no verifiable representation —
 aggregate subscription counts and paid membership state — are excluded from

@@ -14,7 +14,7 @@ function playlistItems(text: string) {
   return entries;
 }
 
-async function readItem(id: string, digest: string, signal: AbortSignal) {
+async function readItem(id: string, digest: string, signal?: AbortSignal) {
   const url = `${hyperbeamNodeBase()}/${hyperbeamStoreReadPath(id)}`;
   const response = await fetch(url, { signal, redirect: 'error' });
   if (response.status !== 200) throw new Error('Missing video item');
@@ -71,7 +71,7 @@ export function verifiedHlsLoader(HlsClass: typeof Hls, source: string, digest: 
 
 // Without MediaSource, native HLS owns its requests and cannot check hashes.
 // Give the native element a local fMP4 only after checking every piece.
-export async function verifiedVideoBlob(source: string, digest: string, signal: AbortSignal) {
+export async function verifiedVideoBlob(source: string, digest: string, signal?: AbortSignal) {
   const playlist = await readItem(new URL(source).pathname.slice(1), digest, signal);
   const parts: ArrayBuffer[] = [];
   for (const [id, hash] of playlistItems(new TextDecoder().decode(playlist))) {

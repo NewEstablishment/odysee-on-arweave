@@ -1,7 +1,7 @@
-import { getHyperbeamAccount } from 'util/hyperbeamAccount';
+import { activeWalletSigner, getHyperbeamAccount } from 'util/hyperbeamAccount';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import { sha256 } from 'util/nativeHls';
-import { genericStoreWrite, storeVideoItem } from './hyperbeamUpload';
+import { storeVideoItem } from './hyperbeamUpload';
 
 export default async function uploadThumbnail(data: FormData, forVideo = false): Promise<any> {
   const file = data.get('file-input');
@@ -11,10 +11,11 @@ export default async function uploadThumbnail(data: FormData, forVideo = false):
   if (!base) throw new Error('No HyperBEAM node configured for thumbnail upload.');
 
   // The picker can generate the same frame again after an interrupted upload.
+  const signer = activeWalletSigner();
   const profile = forVideo && getHyperbeamAccount()?.id;
   const image = file.type ? file : file.slice(0, file.size, 'image/jpeg');
   const id = profile
-    ? await storeVideoItem(image, await sha256(await image.arrayBuffer()), profile)
-    : await genericStoreWrite(image);
+    ? await storeVideoItem(image, await sha256(await image.arrayBuffer()), profile, signer)
+    : await signer.write(image, 'thumbnail');
   return { type: 'success', message: `${base}/${id}` };
 }

@@ -1,7 +1,7 @@
 // node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh> [--video]
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -55,6 +55,15 @@ function capture(promise, record) {
       record.error = error.message;
     })
     .finally(() => pending.delete(promise));
+}
+
+// A Gateway Wallet write replies with the signed message's commitments. The
+// ID is the hash of its one signature, as the page derives it.
+function messageId(reply) {
+  if (reply['message-id']) return reply['message-id'];
+  const signed = Object.values(reply).filter((commitment) => commitment?.committer && commitment.signature);
+  assert.equal(signed.length, 1, 'Expected one signature in the write reply');
+  return createHash('sha256').update(Buffer.from(signed[0].signature, 'base64')).digest('base64url');
 }
 
 // Fetch exact committed evidence without a browser cookie. Keep the binary
@@ -145,23 +154,14 @@ context.on('response', (res) => {
       entry
     );
   }
-  if (url.pathname === '/~analytics@1.0/script') {
-    entry.contentType = res.headers()['content-type'];
-    capture(
-      res.text().then((text) => {
-        entry.prefix = text.slice(0, 140);
-      }),
-      entry
-    );
-  }
-  if (req.method() === 'POST' && /^\/+id$/.test(url.pathname)) {
+  if (req.method() === 'POST' && /^\/+(id|commitments)$/.test(url.pathname)) {
     const write = { type: req.headers()['content-type'] || req.headers().type };
     step.writes.push(write);
     capture(
       (async () => {
         assert(res.ok(), 'Write returned HTTP ' + res.status());
         write.id = res.headers()['message-id'];
-        if (!write.id) write.id = (await res.json())['message-id'];
+        if (!write.id) write.id = messageId(await res.json());
         entry.id = write.id;
         await readBack(write, step);
       })(),
@@ -608,15 +608,17 @@ try {
       .first()
       .evaluate((v) => v.currentTime);
     await screenshot('11-watched');
-    const url = origin + '/~analytics@1.0/count?key=odysee&subject-id=' + upload.id;
+    const url = origin + '/~odysee-file@1.0/view-count';
     await attempt('aggregate', async () => {
       const aggregate = await fetch(url, {
-        headers: { accept: 'application/json' },
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify({ 'claim-ids': [upload.id] }),
         redirect: 'error',
         signal: AbortSignal.timeout(10000),
       });
       current.network.push({
-        method: 'GET',
+        method: 'POST',
         url,
         status: aggregate.status,
         source: 'readback',

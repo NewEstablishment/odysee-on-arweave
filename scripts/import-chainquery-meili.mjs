@@ -833,7 +833,6 @@ function refreshSearchRank(doc) {
 
 async function enrichEngagement(documents, apiUrl, authToken) {
   if (!documents.length) return documents;
-  const viewDocuments = documents.filter((doc) => /^[0-9a-f]{40}$/i.test(String(doc.claim_id || '')));
   const channelIds = [
     ...new Set(
       documents
@@ -842,39 +841,21 @@ async function enrichEngagement(documents, apiUrl, authToken) {
         .map(String)
     ),
   ];
-  const [viewCounts, subscriptionCounts] = await Promise.all([
-    viewDocuments.length
-      ? odyseeApiPost(apiUrl, '/file/view_count', authToken, {
-          claim_id: viewDocuments.map((doc) => doc.claim_id).join(','),
-        })
-      : [],
-    channelIds.length
-      ? odyseeApiPost(apiUrl, '/subscription/sub_count', authToken, {
-          claim_id: channelIds.join(','),
-          is_map: 'true',
-        })
-      : {},
-  ]);
-  if (!Array.isArray(viewCounts) || viewCounts.length !== viewDocuments.length) {
-    throw new Error(
-      `Odysee view-count response length ${Array.isArray(viewCounts) ? viewCounts.length : 'invalid'} did not match ${viewDocuments.length}`
-    );
-  }
+  const subscriptionCounts = channelIds.length
+    ? await odyseeApiPost(apiUrl, '/subscription/sub_count', authToken, {
+        claim_id: channelIds.join(','),
+        is_map: 'true',
+      })
+    : {};
   if (!subscriptionCounts || typeof subscriptionCounts !== 'object' || Array.isArray(subscriptionCounts)) {
     throw new Error('Odysee subscription-count response was not a map');
   }
 
-  const viewsByClaimId = new Map(
-    viewDocuments.map((doc, index) => [String(doc.claim_id), numberValue(viewCounts[index])])
-  );
   return documents.map((doc) => {
     const channelId = String(doc.claim_type === 'channel' ? doc.claim_id || '' : doc.channel_claim_id || '');
-    const viewCount = viewsByClaimId.get(String(doc.claim_id || '')) || 0;
     const subCount = numberValue(subscriptionCounts[channelId]);
     return refreshSearchRank({
       ...doc,
-      view_cnt: viewCount,
-      view_count: viewCount,
       sub_cnt: subCount,
       engagement_rank_version: 1,
     });

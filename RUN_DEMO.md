@@ -12,8 +12,8 @@ The shortest useful description is:
 > Odysee now runs as a static manifest on HyperBEAM. Historical LBRY content
 > enters through verifying source stores, while new accounts, uploads,
 > comments, reactions, playlists, follows, moderation, and encrypted settings
-> are signed append-only messages. Playback analytics use the generic native
-> analytics device. Discovery returns immutable locators and the UI hydrates
+> are signed append-only messages. Playback views use the node store.
+> Discovery returns immutable locators and the UI hydrates
 > exact objects separately.
 
 The architectural points worth emphasizing are:
@@ -30,9 +30,7 @@ The architectural points worth emphasizing are:
   `reference@1.0` provide append-only history and stable identity.
 - Historical transactions, claim outputs, descriptors, and blobs are checked
   against their native hashes before they are cached or served.
-- Page activity, playback engagement, and public view totals use
-  `analytics@1.0`; the browser does not call legacy Watchman or view-count
-  services.
+- The player reports a qualified play once, to `odysee-file@1.0`.
 
 ## Presentation preflight
 
@@ -40,12 +38,15 @@ Do this before the audience arrives. The checked-in demo configuration allows
 10,000 requests/minute per IP so the roughly 1,000-asset cold manifest load does
 not exhaust the stock bucket. Avoid unnecessary refresh loops all the same.
 
-Package the runtime once after a pull or any device change. Playlists use the
-external reference device; private-playlist cryptography stays in the browser:
+Package the runtime after a pull or device change. The preload includes the
+legacy store and LBRY verifier. Use stock v0.11.1. Verify every entry reports
+`stock`. Range playback and wallet recovery after restart are unproven.
 
 ```sh
+rebar3 compile
+scripts/kernel-patches.sh status
 HB_PORT=18734 rebar3 device preload \
-  --device-src src,_build/default/lib/reference_1_0/src \
+  --device-src src \
   --output-dir _build/device-local-store \
   --verbose
 ```
@@ -56,8 +57,8 @@ HB_PORT=18734 rebar3 device preload \
   --http-addr 127.0.0.1:7700 \
   --db-path /tmp/odysee-meili-data
 
-# Terminal 2: HyperBEAM. Keep the persistent store so the demo identity,
-# uploads, comments, preferences, and published manifest survive restarts.
+# Terminal 2: HyperBEAM. Keep the persistent store so the demo
+# uploads, comments, preferences and local manifest survive restarts.
 HB_CONFIG=config.json \
 HB_PRELOADED_STORE=_build/device-local-store \
 rebar3 shell
@@ -65,8 +66,11 @@ rebar3 shell
 # Terminal 3: keep native upload search projection current.
 node --experimental-strip-types scripts/reindex-node-uploads-to-search.mjs --watch
 
-# Terminal 4: only when a fresh manifest is required.
+# In the live node's Erlang shell, run file:script("scripts/publish-homepage.script").
+# In Terminal 4, export the two printed assignments before publishing.
 cd odysee-frontend
+export HOMEPAGE_SCRIPT_ID='<script-id>'
+export HOMEPAGE_PLAN_ID='<plan-id>'
 HYPERBEAM_BASE_URL=http://127.0.0.1:18801 \
 pnpm run publish:manifest
 ```
@@ -93,26 +97,20 @@ tab open. Have one short MP4 ready if you want to perform a fresh upload.
 
 ### 1. Start with the manifest homepage
 
-Open the manifest root. Show the materialized **Local content** section and
-open its sidebar category. Change sort or grid/list display, then click a tile.
-
-What to say: the homepage was built from ranked `search@1.0` locators and each
-locator was exact-read before it entered the bundle. Meilisearch discovers;
-it does not supply authoritative objects.
+Open the manifest root and show the two hourly Lua requests. The page
+uses the newest complete selection with a verified receipt. The **Local
+content** row uses live search. Open its sidebar category, change the sort
+or grid display and click a tile. Each locator is hydrated by exact read.
 
 ### 2. Show playback as a normal browser experience
 
 Play the selected video, seek forward and backward, and enter/exit fullscreen.
 Point out the displayed view total. If you want to demonstrate a new qualified
-view, use media longer than 30 seconds and keep it actively playing beyond the
-configured threshold before refreshing the count.
+view, play for 30 seconds and refresh. A repeat today leaves the total unchanged.
 
-What to say: immutable native media and verified historical media support
-single HTTP byte ranges, so browser seeking receives `206 Partial Content`.
-The partial response is a delivery representation; the whole immutable object
-remains the commitment-verification surface. The view total combines an
-owner-imported historical baseline with qualified, deduplicated native
-`analytics@1.0` engagement.
+Use full-object reads to demonstrate descriptor and blob integrity.
+Do not promise a `206` response or working seeks on stock v0.11.1.
+The view total adds the static snapshot to distinct daily viewers.
 
 ### 3. Show the cookie-native account and channel
 
@@ -203,8 +201,7 @@ and ranges should target `127.0.0.1:18801`.
 ```sh
 rebar3 compile
 rebar3 eunit-all
-node --test scripts/export-legacy-analytics-baseline.test.mjs \
-  scripts/import-analytics-baseline.test.mjs
+HB_PORT=18951 rebar3 device test -m dev_odysee_file
 
 cd odysee-frontend
 pnpm run fmt:check
@@ -235,24 +232,21 @@ HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:hyperbeam-upload-smoke
 
 ## Honest limitations
 
-- View totals are implemented, but the Odysee application does not include an
-  analytics dashboard. Historical totals require a one-time owner-signed
-  baseline import.
+- Historical totals require the [static snapshot](docs/views.md#cutover).
 - Native aggregate subscriber counts, moderation delegates, and blocked-word
   settings are not implemented.
 - Browser identity is local to this node/browser and is not yet portable or
   recoverable on another deployment.
 - Private-playlist recovery follows the account: the recipient key is the
   owner's hosted wallet, so it is exactly as portable as the identity itself.
-- Single HTTP ranges work; multipart byte ranges are not implemented.
+- The legacy range bridge is unverified on stock HyperBEAM.
 - Production deployments must tune the per-IP rate-limit bucket together with
   their static asset delivery and abuse controls; the demo uses 10,000
   requests/minute specifically to accommodate cold manifest loads.
-- Homepage/category selections are node-signed HyperBEAM messages. The Odysee
-  OTP application publishes an initial snapshot at node startup and installs
-  the all-language hourly refresh through stock `cron@1.0`. Keep Meilisearch
-  and the configured source stores available when a refresh runs; the previous
-  valid snapshot remains readable if a refresh fails.
+- The first visitor may wait several minutes while both hours compute.
+  Keep source stores available. The previous hour can cover a failed
+  current selection. A change to the Lua or editorial plan requires
+  republishing the inputs and rebuilding the page.
 
 For the detailed trust and data model, read `README.md`,
 `docs/architecture.md`, and `docs/native-messages.md`.

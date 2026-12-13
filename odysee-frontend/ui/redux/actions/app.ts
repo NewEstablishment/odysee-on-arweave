@@ -9,7 +9,6 @@ import { doFetchChannelListMine, doCheckPendingClaims } from 'redux/actions/clai
 import { doFetchCollectionListMine } from 'redux/actions/collections';
 import { doFetchPersonalRecommendations } from 'redux/actions/search';
 import { doFetchViewHistory } from 'redux/actions/content';
-import { selectClaimForUri, selectClaimIsMineForUri } from 'redux/selectors/claims';
 import { doClearSupport, doBalanceSubscribe } from 'redux/actions/wallet';
 import { doClearPublish } from 'redux/actions/publish';
 import { Lbryio } from 'lbryinc';
@@ -47,8 +46,6 @@ import analytics from 'analytics';
 import { doSignOutCleanup } from 'util/saved-passwords';
 import { LocalStorage, LS } from 'util/storage';
 import { doNotificationSocketConnect } from 'redux/actions/websocket';
-import { getClaimOutpoint, getClaimScheduledState, isClaimPrivate, isClaimUnlisted } from 'util/claim';
-import { selectContentPositionForUri } from 'redux/selectors/content';
 import { doTipAccountStatus } from './payments';
 import { doFetchSubscriptions } from 'redux/actions/subscriptions';
 import { signOutHyperbeam } from 'util/hyperbeamAccount';
@@ -368,76 +365,6 @@ export function doClickCommentButton() {
 export function doToggleSearchExpanded() {
   return {
     type: ACTIONS.TOGGLE_SEARCH_EXPANDED,
-  };
-}
-export function doAnalyticsViewForUri(uri: string, preview?: boolean) {
-  return (dispatch: Dispatch, getState: GetState) => {
-    const state = getState();
-    const claim = selectClaimForUri(state, uri);
-    const { claim_id: claimId } = claim;
-    const claimIsMine = selectClaimIsMineForUri(state, uri);
-    const isUnlistedOrScheduled =
-      (getClaimScheduledState(claim) as any) === 'scheduled' || isClaimUnlisted(claim) || isClaimPrivate(claim);
-    const isGlobalMod = Boolean(selectUser(state)?.global_mod);
-    const outpoint = getClaimOutpoint(claim);
-
-    if (claimIsMine || (isGlobalMod && isUnlistedOrScheduled)) {
-      return Promise.resolve();
-    }
-
-    const position = selectContentPositionForUri(state, uri);
-
-    return analytics.apiLog.view(uri, outpoint, claimId, position, undefined, preview);
-  };
-}
-
-export function doSyncLastPosition(uri: string, position: number) {
-  return (dispatch: Dispatch, getState: GetState) => {
-    const state = getState();
-    const claim = selectClaimForUri(state, uri);
-    if (!claim) return;
-
-    const { claim_id: claimId } = claim;
-    const claimIsMine = selectClaimIsMineForUri(state, uri);
-    if (claimIsMine) return;
-
-    const outpoint = getClaimOutpoint(claim);
-    analytics.apiLog.view(uri, outpoint, claimId, position, undefined);
-  };
-}
-export function doAnalyticsBuffer(uri: string, bufferData: any) {
-  return (dispatch: Dispatch, getState: GetState) => {
-    const isLivestream = bufferData.isLivestream;
-    const state = getState();
-    const claim = selectClaimForUri(state, uri);
-    const user = selectUser(state);
-    const {
-      value: { video, audio, source },
-    } = claim;
-    const timeAtBuffer = isLivestream ? 0 : parseInt(String(bufferData.currentTime * 1000));
-    const bufferDuration = parseInt(String(bufferData.secondsToLoad * 1000));
-    const fileDurationInSeconds = isLivestream ? 0 : (video && video.duration) || (audio && audio.duration);
-    const fileSize = isLivestream ? 0 : source.size; // size in bytes
-
-    const fileSizeInBits: number = isLivestream ? 0 : (fileSize as number) * 8;
-    const bitRate = isLivestream
-      ? bufferData.bitrateAsBitsPerSecond
-      : parseInt(String(fileSizeInBits / fileDurationInSeconds));
-    const userId = user && user.id.toString();
-
-    // if there's a logged in user, send buffer event data to watchman
-    if (userId) {
-      analytics.video.videoBufferEvent(claim, {
-        isLivestream,
-        timeAtBuffer,
-        bufferDuration,
-        bitRate,
-        userId,
-        duration: fileDurationInSeconds,
-        playerPoweredBy: bufferData.playerPoweredBy,
-        readyState: bufferData.readyState,
-      });
-    }
   };
 }
 export function doAnaltyicsPurchaseEvent(fileInfo: any) {

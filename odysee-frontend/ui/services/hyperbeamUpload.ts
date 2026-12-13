@@ -8,7 +8,8 @@ import {
   VISIBILITY_TAGS,
 } from 'constants/tags';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
-import { getHyperbeamAccount } from 'util/hyperbeamAccount';
+import type { WalletSigner } from 'util/walletSigner';
+import { activeWalletSigner, getHyperbeamAccount } from 'util/hyperbeamAccount';
 import {
   fetchHyperbeamQueryPaths,
   fetchHyperbeamResolve,
@@ -129,30 +130,17 @@ export async function publishThroughHyperbeam(
       channel,
     },
   };
-  let dataId: string;
-  let readPath: string;
-  if (
-    uploadPayload.content_type.startsWith('video/') ||
-    /\.(mp4|m4v|mov|webm|mkv|avi|ogv|m3u8|ts)$/i.test(uploadPayload.filename)
-  ) {
-    const { uploadHls, UNSUPPORTED } = await import('./hlsUpload');
-    if (uploadPayload.content_type !== 'video/mp4') throw new Error(UNSUPPORTED);
-    const { id, digest } = await uploadHls(file, uploadPayload.metadata, (blob, key, tags) =>
-      storeVideoItem(blob, key, account.id, tags)
+  const signer = activeWalletSigner();
+  let playlist;
+  if (file.type === 'video/mp4') {
+    const { uploadHls } = await import('./hlsUpload');
+    playlist = await uploadHls(file, uploadPayload.metadata, (blob, hash) =>
+      storeVideoItem(blob, hash, account.id, signer)
     );
-    dataId = id;
-    readPath = `/${id}#sha256=${digest}`;
-  } else {
-    dataId = await genericStoreWrite(file);
-    readPath = `/${dataId}`;
   }
-  const indexResponse = await indexUploadResponse(dataId, readPath, uploadPayload);
-  if (!indexResponse) throw new Error('HyperBEAM node is not configured.');
-  const indexJson = await responseJsonWithHeaders(indexResponse);
-  if (!indexResponse.ok) throw new Error(errorMessage(indexJson, indexResponse.status));
-
-  const recordId = storeWriteId(indexJson);
-  if (!recordId) throw new Error('HyperBEAM upload index did not return an ID.');
+  const dataId = playlist ? await storePlaylist(playlist.message, signer) : await signer.write(file, 'media');
+  const readPath = playlist ? `/${dataId}#sha256=${playlist.digest}` : `/${dataId}`;
+  const recordId = await signer.write(uploadRecord(dataId, readPath, uploadPayload), 'upload');
 
   // Read the record back through the verified resolver so the claim carries
   // the node-checked committer and channel attribution, not a client claim.
@@ -170,6 +158,7 @@ export async function publishThroughHyperbeam(
     );
   }
 
+  if (claim.hyperbeam?.owner !== (await signer.owner())) throw new Error('The upload signer changed.');
   return normalizePublishResponse(
     { 'record-id': recordId, 'read-path': readPath, outputs: [claim] },
     publishPayload,
@@ -178,60 +167,51 @@ export async function publishThroughHyperbeam(
   );
 }
 
-// Discover even a write whose acknowledgement was lost. A matching index
-// entry alone says nothing about who signed the bytes or what they contain.
-export async function storeVideoItem(blob: Blob, key: string, profile: string, tags?: Record<string, string>) {
-  const fields = { 'channel-id': profile, 'hls-key': key };
-  const paths = await fetchHyperbeamQueryPaths(fields);
+// A retry can discover a piece even when the first POST lost its reply.
+// The disposable key is gone after a reload. Verify the named commitment
+// and the bytes, then bind that exact ID and digest in the signed playlist.
+export async function storeVideoItem(blob: Blob, hash: string, profile: string, signer: WalletSigner) {
+  const fields = { 'channel-id': profile, 'hls-key': hash };
+  for (const id of await fetchHyperbeamQueryPaths(fields)) {
+    const response = await fetch(`${hyperbeamNodeBase()}/${hyperbeamStoreReadPath(id)}`, { redirect: 'error' });
+    if (response.status !== 200) throw new Error('Could not read the previous upload. Retry publishing.');
+    const item = await fetchVerifiedNativeMessage(id, Object.fromEntries(response.headers));
+    if (!item) throw new Error('Could not verify the previous upload. Retry publishing.');
+    if (item.payload['hls-key'] !== hash || item.payload['content-type'] !== blob.type) continue;
+    if ((await sha256(await response.arrayBuffer())) === hash) return id;
+  }
+  return signer.write(blob, 'video piece', fields);
+}
+
+async function storePlaylist(message: Record<string, string>, signer: WalletSigner) {
+  // Keep the playlist's public tags limited to ANS-110 and Content-Type.
+  const paths = await fetchHyperbeamQueryPaths({ title: message.title, type: message.type });
   if (paths.length) {
-    const account = await fetchVerifiedNativeMessage(profile);
-    if (!account) throw new Error('Could not verify the upload profile.');
+    const owner = await signer.owner();
     for (const id of paths) {
-      const response = await fetch(`${hyperbeamNodeBase()}/${hyperbeamStoreReadPath(id)}`);
-      if (!response.ok) throw new Error('Could not read the previous upload. Retry publishing.');
-      const item = await fetchVerifiedNativeMessage(id, Object.fromEntries(response.headers));
-      if (!item) throw new Error('Could not verify the previous upload. Retry publishing.');
-      if (item.owner !== account.owner || item.payload['hls-key'] !== key) continue;
-      const bytes = await response.arrayBuffer();
-      if ((await sha256(bytes)) === (await sha256(await blob.arrayBuffer()))) return id;
+      const response = await fetch(`${hyperbeamNodeBase()}/${hyperbeamStoreReadPath(id)}`, {
+        headers: { accept: 'application/json', 'accept-bundle': 'true' },
+        redirect: 'error',
+      });
+      if (!response.ok) throw new Error('Could not read the previous playlist.');
+      const payload = await response.json();
+      const item = await fetchVerifiedNativeMessage(id, payload);
+      if (!item || item.owner !== owner) continue;
+      // ANS-104 uses data. Gateway HTTP signatures cover body.
+      if ((payload.data ?? payload.body) !== message.body) continue;
+      if (
+        Object.keys(payload).filter((key) => key.startsWith('topic:')).length !==
+        Object.keys(message).filter((key) => key.startsWith('Topic:')).length
+      )
+        continue;
+      if (Object.entries(message).every(([k, v]) => k === 'body' || payload[k.toLowerCase()] === v)) return id;
     }
   }
-  // JSON carries Unicode and Topic:<name> keys that cannot be HTTP headers.
-  if (tags) {
-    const message = { ...fields, ...tags, 'content-type': blob.type, body: await blob.text() };
-    return genericStoreWrite(new Blob([JSON.stringify(message)], { type: 'application/json' }));
-  }
-  return genericStoreWrite(blob, fields);
+  return signer.write(message, 'playlist');
 }
 
-export async function genericStoreWrite(file: Blob, fields: Record<string, string> = {}) {
+function uploadRecord(dataId: string, readPath: string, uploadPayload: Record<string, any>) {
   const base = hyperbeamNodeBase();
-  if (!base) throw new Error('HyperBEAM node is not configured.');
-
-  const response = await fetch(`${base}//id?committers=all&%21`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      ...fields,
-      accept: 'application/json',
-      'content-type': file.type || 'application/octet-stream',
-    },
-    body: file,
-  });
-  const json = await responseJsonWithHeaders(response);
-  if (!response.ok) throw new Error(errorMessage(json, response.status));
-  const id = storeWriteId(json);
-  if (!/^[\w-]{43}$/.test(id)) throw new Error('HyperBEAM store write response did not include an ID.');
-  return id;
-}
-
-// The index record is a plain native message. Stage 0 is committed with the
-// caller's auth-hook identity and persisted exactly like a comment; the
-// trailing `id` stage only resolves that immutable identity.
-async function indexUploadResponse(dataId: string, readPath: string, uploadPayload: Record<string, any>) {
-  const base = hyperbeamNodeBase();
-  if (!base) return null;
-
   const metadata = uploadPayload.metadata || {};
   const thumbnail = metadata.thumbnail_url;
   const localId = thumbnail?.startsWith(base + '/') && thumbnail.slice(base.length + 1);
@@ -267,19 +247,9 @@ async function indexUploadResponse(dataId: string, readPath: string, uploadPaylo
     'channel-name': channel.name,
     timestamp: Math.floor(Date.now() / 1000),
   };
-  const body = Object.fromEntries(
+  return Object.fromEntries(
     Object.entries(message).filter(([, value]) => value !== undefined && value !== null && value !== '')
   );
-
-  return fetch(`${base}//id?committers=all&%21`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  });
 }
 
 function publishMetadata(publishPayload: PublishParams): NativeUploadMetadata {
@@ -420,36 +390,6 @@ function uploadRecordId(json: any, claim: any) {
     claim?.claim_id ||
     claim?.['claim-id']
   );
-}
-
-function storeWriteId(json: any) {
-  const path =
-    json?.['message-id'] || json?.path || json?.id || json?.['read-path'] || json?.read_path || json?.url || json?.body;
-  return typeof path === 'string' ? path.replace(/^\//, '') : '';
-}
-
-async function responseJsonWithHeaders(response: Response) {
-  const json = await responseJson(response);
-  const headers = ['message-id', 'id', 'path', 'read-path', 'url'].reduce<Record<string, string>>((acc, name) => {
-    const value = response.headers.get(name);
-    if (value) acc[name] = value;
-    return acc;
-  }, {});
-  return { ...json, ...headers };
-}
-
-function responseJson(response: Response) {
-  return response.text().then((text) => {
-    try {
-      return text ? JSON.parse(text) : {};
-    } catch {
-      return { error: text };
-    }
-  });
-}
-
-function errorMessage(json: any, status: number) {
-  return json?.body || json?.details || json?.error || `HyperBEAM upload failed with ${status}`;
 }
 
 function hasValue(value: any) {

@@ -695,7 +695,7 @@ export const doUploadThumbnail =
 
     const doUpload = (data) => {
       const source = selectPublishFormValue(getState(), 'filePath');
-      return uploadThumbnail(data, source instanceof Blob && source.type === 'video/mp4')
+      return uploadThumbnail(data, source instanceof Blob && source.type.startsWith('video/'))
         .then((json) => {
           if (json.type !== 'success') {
             return uploadError(

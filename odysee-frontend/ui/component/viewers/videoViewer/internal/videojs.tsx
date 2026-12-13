@@ -12,14 +12,14 @@ import {
   exitFullscreen,
   onFullscreenChange,
 } from 'util/full-screen';
-import useEventTracking from './hooks/useEventTracking';
+import usePlaybackView from './hooks/usePlaybackView';
 import useWatchdog from './hooks/useWatchdog';
 import useErrorRecovery from './hooks/useErrorRecovery';
 import useLivestreamEdge from './hooks/useLivestreamEdge';
 import useMediaSession from './hooks/useMediaSession';
 import useKeyboardShortcuts from './hooks/useKeyboardShortcuts';
 import useVttSprite from 'effects/use-vtt-sprite';
-import useAnalytics from './hooks/useAnalytics';
+import useVideoFps from './hooks/useVideoFps';
 import useChromecast, { isCastSessionActive } from './hooks/useChromecast';
 import MobileTouchOverlay from './components/MobileTouchOverlay';
 import { useIsMobile } from 'effects/use-screensize';
@@ -150,8 +150,6 @@ type Props = {
   playPrevious: () => void;
   toggleVideoTheaterMode: () => void;
   claimValues?: any;
-  doAnalyticsViewForUri?: (...args: any[]) => void;
-  doAnalyticsBuffer?: (...args: any[]) => void;
   claimRewards?: (...args: any[]) => void;
   uri: string;
   userClaimId?: string;
@@ -210,8 +208,6 @@ function VideoJsInner(props: Props) {
     playPrevious,
     toggleVideoTheaterMode,
     claimValues,
-    doAnalyticsViewForUri,
-    doAnalyticsBuffer,
     claimRewards,
     uri,
     userClaimId,
@@ -403,18 +399,7 @@ function VideoJsInner(props: Props) {
     embedded || embeddedInternal,
     shareTelemetry
   );
-  useEventTracking(
-    claimId,
-    userId,
-    claimValues,
-    channelTitle,
-    embedded,
-    uri,
-    isLivestreamClaim,
-    doAnalyticsViewForUri,
-    doAnalyticsBuffer,
-    claimRewards
-  );
+  usePlaybackView(claimId, isLivestreamClaim, claimRewards);
   useWatchdog(
     Boolean(isLivestream),
     useCallback(() => setReload(Date.now()), []),
@@ -431,7 +416,7 @@ function VideoJsInner(props: Props) {
     playNext,
     playPrevious,
   });
-  useAnalytics();
+  useVideoFps();
   const { castAvailable, isCasting, castState, castActions } = useChromecast();
   const [airPlayAvailable, setAirPlayAvailable] = useState(false);
   const castStateRef = useRef(castState);

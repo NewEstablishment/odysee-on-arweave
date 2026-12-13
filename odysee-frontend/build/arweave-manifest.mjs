@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { ArweaveSigner, createData } from 'warp-arbundles';
 
 import {
@@ -67,11 +68,36 @@ export function generateWallet() {
   return privateKey.export({ format: 'jwk' });
 }
 
-export async function signDataItem(jwk, data, contentType) {
+export async function signDataItem(jwk, data, contentType, tags = []) {
   const signer = new ArweaveSigner(jwk);
-  const item = createData(data, signer, { tags: [{ name: 'Content-Type', value: contentType }] });
+  const item = createData(data, signer, { tags: [{ name: 'Content-Type', value: contentType }, ...tags] });
   await item.sign(signer);
   return { id: await item.id, raw: item.getRaw() };
+}
+
+async function signOrReuse(jwk, reuse, path, data, contentType, tags) {
+  const reusedId = await reuse({ data, contentType, tags });
+  return {
+    path,
+    contentType,
+    dataBytes: data.length,
+    ...(reusedId ? { id: reusedId, reused: true } : await signDataItem(jwk, data, contentType, tags)),
+  };
+}
+
+// Resolve the plan first. Its immutable ID is a tag on the Lua item.
+export async function signHomepage(jwk, reuse = () => undefined) {
+  const plan = gunzipSync(await fs.readFile(new URL('../homepage/homepage-plan.json.gz', import.meta.url)));
+  const { script, poolSize } = await import('./homepage.mjs');
+  const planItem = await signOrReuse(jwk, reuse, 'homepage-plan.json', plan, 'application/json', [
+    { name: 'schema', value: 'odysee-homepage-plan@1.0' },
+    { name: 'type', value: 'homepage-plan' },
+  ]);
+  const scriptItem = await signOrReuse(jwk, reuse, 'homepage.lua', script, 'application/lua', [
+    { name: 'plan', value: planItem.id },
+    { name: 'category-pool-size', value: poolSize },
+  ]);
+  return [planItem, scriptItem];
 }
 
 // The signer's items as the bundler's index lists them, in an Arweave block
@@ -95,6 +121,7 @@ export async function signerItems({ bundler = resolveBundler(), address, fetchIm
       items.push({
         id: node.id,
         size: Number(node.data.size),
+        tags: node.tags,
         contentType: node.tags.find((tag) => tag.name === 'Content-Type')?.value,
       });
     }
@@ -194,9 +221,17 @@ async function readItem(bundler, id, client) {
 // keeps an earlier item only when that item can be downloaded and is exactly
 // this file.
 function reuseKnownItems(bundler, known, client) {
-  return async ({ data, contentType }) => {
+  return async ({ data, contentType, tags }) => {
     for (const item of known) {
       if (item.size !== data.length || item.contentType !== contentType) continue;
+      // Identical Lua bytes with another plan or pool size compute a different page.
+      if (
+        tags &&
+        (item.tags.length !== tags.length + 1 ||
+          !tags.every(({ name, value }) => item.tags.some((tag) => tag.name === name && tag.value === value)))
+      ) {
+        continue;
+      }
       if ((await readItem(bundler, item.id, client))?.equals(data)) return item.id;
     }
     return undefined;
@@ -212,13 +247,7 @@ export async function signStaticManifest({ directory, jwk, excludes = DEFAULT_EX
   for (const file of included) {
     const data = await fs.readFile(file.absolutePath);
     const contentType = arweaveContentTypeForPath(file.path);
-    const reusedId = await reuse({ data, contentType });
-    items.push({
-      path: file.path,
-      contentType,
-      dataBytes: data.length,
-      ...(reusedId ? { id: reusedId, reused: true } : await signDataItem(jwk, data, contentType)),
-    });
+    items.push(await signOrReuse(jwk, reuse, file.path, data, contentType));
   }
 
   const manifest = createPathManifest(new Map(items.map((item) => [item.path, item.id])));
@@ -272,6 +301,7 @@ async function uploadDataItem(bundler, item, client) {
 
 export async function publishArweaveManifest({
   directory,
+  homepage = false,
   jwk,
   bundler = resolveBundler(),
   excludes = DEFAULT_EXCLUDES,
@@ -296,13 +326,11 @@ export async function publishArweaveManifest({
   const known = ephemeral
     ? []
     : await signerItems({ bundler, address: walletAddress(wallet), fetchImpl: client.request });
-  const signed = await signStaticManifest({
-    directory,
-    jwk: wallet,
-    excludes,
-    reuse: reuseKnownItems(bundler, known, client),
-  });
-  const all = [...signed.items, signed.manifestItem];
+  const reuse = reuseKnownItems(bundler, known, client);
+  const signed = homepage
+    ? { items: await signHomepage(wallet, reuse), excludedCount: 0 }
+    : await signStaticManifest({ directory, jwk: wallet, excludes, reuse });
+  const all = homepage ? signed.items : [...signed.items, signed.manifestItem];
   const uploads = all.filter((item) => !item.reused);
   const sum = (items, key) => items.reduce((total, item) => total + (key ? item[key] : item.raw.length), 0);
 
@@ -322,17 +350,19 @@ export async function publishArweaveManifest({
       .sort((left, right) => right.raw.length - left.raw.length)
       .slice(0, 15)
       .map((item) => ({ path: item.path, contentType: item.contentType, itemBytes: item.raw.length })),
-    id: signed.manifestItem.id,
-    manifest: signed.manifest,
+    ...(homepage
+      ? { homepage: { plan: signed.items[0].id, script: signed.items[1].id } }
+      : { id: signed.manifestItem.id, manifest: signed.manifest }),
   };
 
   if (dryRun) return report;
   onPlan(report);
 
-  // Largest first: a bundler that refuses an item for its size then refuses
-  // before the bulk of the files is permanent.
-  const queue = signed.items.filter((item) => !item.reused).sort((left, right) => right.raw.length - left.raw.length);
-  const workerCount = Math.max(1, Math.min(Number(concurrency) || 1, queue.length));
+  // Largest asset first so a size refusal comes early. For the homepage,
+  // finish the plan before uploading the program that names it.
+  const queue = signed.items.filter((item) => !item.reused);
+  if (!homepage) queue.sort((left, right) => right.raw.length - left.raw.length);
+  const workerCount = homepage ? 1 : Math.max(1, Math.min(Number(concurrency) || 1, queue.length));
   const uploaded = [];
   let nextIndex = 0;
 
@@ -347,13 +377,14 @@ export async function publishArweaveManifest({
 
   try {
     await Promise.all(Array.from({ length: workerCount }, () => uploadNext()));
-    await uploadDataItem(bundler, signed.manifestItem, client);
+    if (!homepage) await uploadDataItem(bundler, signed.manifestItem, client);
   } catch (error) {
     // The other workers stop after the item each is on.
     nextIndex = queue.length;
     throw new Error(
       `${error.message}\n` +
-        `Stopped before the path manifest, with these ${uploaded.length} of ${queue.length} files uploaded. They ` +
+        (homepage ? 'Stopped publishing the homepage' : 'Stopped before the path manifest') +
+        `, with these ${uploaded.length} of ${queue.length} files uploaded. They ` +
         'stay at the bundler: the next run keeps every item it can read back and uploads only the rest.\n' +
         uploaded.map((item) => `  ${item.id}  ${item.path}`).join('\n'),
       { cause: error }
@@ -367,9 +398,11 @@ export function formatPlan(report) {
   const lines = [
     `Bundler: ${report.bundler} (${report.uploadUrl})`,
     `Signer: ${report.signer}${report.ephemeralSigner ? ' (throwaway key, generated for this dry run)' : ''}`,
-    `Items: ${report.itemCount} (${report.fileCount} files + the path manifest; ${report.excludedCount} files excluded)`,
+    report.homepage
+      ? 'Items: 2 (editorial plan and Lua program)'
+      : `Items: ${report.itemCount} (${report.fileCount} files + the path manifest; ${report.excludedCount} files excluded)`,
     `Unchanged: ${report.reusedCount} files keep an item of the signer's that reads back identical`,
-    `To upload: ${report.fileCount - report.reusedCount} files and the path manifest`,
+    `To upload: ${report.fileCount - report.reusedCount} files${report.homepage ? '' : ' and the path manifest'}`,
     `Bytes: ${report.dataBytes} of file data, ${report.itemBytes} to upload as signed ANS-104 items`,
     'Largest items to upload:',
     ...report.largest.map((item) => `  ${String(item.itemBytes).padStart(9)}  ${item.path}  [${item.contentType}]`),
@@ -378,6 +411,9 @@ export function formatPlan(report) {
 }
 
 export function formatReport(report) {
+  if (report.homepage) {
+    return `HOMEPAGE_SCRIPT_ID=${report.homepage.script}\nHOMEPAGE_PLAN_ID=${report.homepage.plan}\n`;
+  }
   if (report.dryRun) {
     return (
       `DRY RUN: nothing was uploaded.\n${formatPlan(report)}` +
@@ -406,7 +442,8 @@ async function main() {
     process.stdout.write(
       'Usage: node build/arweave-manifest.mjs (--dry-run | --confirm-upload | --balance) [--wallet <jwk file>]\n' +
         `         [--dir web/dist/public] [--bundler ${DEFAULT_BUNDLER}] [--exclude <regex>]...\n` +
-        '         [--include-source-maps] [--concurrency 1]\n' +
+        '         [--include-source-maps] [--concurrency 1] [--homepage]\n' +
+        '--homepage publishes only the plan and Lua and prints the two build inputs.\n' +
         '--dry-run signs what would be uploaded and prints sizes; it uploads nothing.\n' +
         '--confirm-upload uploads, permanently, and needs --wallet. There is no default wallet.\n' +
         'The bundler is a HyperBEAM node: items go to its ~bundler@1.0/tx.\n' +
@@ -437,7 +474,10 @@ async function main() {
     return;
   }
 
+  const homepage = args.includes('--homepage');
+  const planOutput = homepage ? process.stderr : process.stdout;
   const report = await publishArweaveManifest({
+    homepage,
     directory: path.resolve(argumentValue(args, '--dir', 'web/dist/public')),
     jwk,
     bundler,
@@ -450,7 +490,7 @@ async function main() {
     dryRun: args.includes('--dry-run'),
     confirmUpload: args.includes('--confirm-upload'),
     concurrency: Number(argumentValue(args, '--concurrency', '1')),
-    onPlan: (plan) => process.stdout.write(formatPlan(plan)),
+    onPlan: (plan) => planOutput.write(formatPlan(plan)),
     onProgress({ completed, total }) {
       if (completed === total || completed - lastReported >= 25) {
         lastReported = completed;
@@ -460,6 +500,9 @@ async function main() {
     onWait: ({ ms, reason }) => process.stderr.write(`Waiting ${ms / 1000} s: ${reason}\n`),
   });
 
+  if (homepage && report.dryRun) {
+    process.stderr.write(`DRY RUN: nothing was uploaded. IDs apply only to this signing.\n${formatPlan(report)}`);
+  }
   process.stdout.write(formatReport(report));
 }
 

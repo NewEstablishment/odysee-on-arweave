@@ -1,6 +1,6 @@
 import * as ACTIONS from 'constants/action_types';
 import { Lbryio } from 'lbryinc';
-import { fetchAnalyticsCounts } from 'analytics/hyperbeam';
+import { fetchViewCounts } from 'util/views';
 const FETCH_SUB_COUNT_MIN_INTERVAL_MS = 5 * 60 * 1000;
 const FETCH_SUB_COUNT_IDLE_FIRE_MS = 100;
 export const doFetchViewCount = (claimIdCsv: string) => (dispatch: Dispatch) => {
@@ -11,7 +11,7 @@ export const doFetchViewCount = (claimIdCsv: string) => (dispatch: Dispatch) => 
   dispatch({
     type: ACTIONS.FETCH_VIEW_COUNT_STARTED,
   });
-  return fetchAnalyticsCounts(claimIds)
+  return fetchViewCounts(claimIds)
     .then((viewCounts) => {
       dispatch({
         type: ACTIONS.FETCH_VIEW_COUNT_COMPLETED,

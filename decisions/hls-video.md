@@ -35,8 +35,8 @@ access for exact random access cuts. fMP4 keeps the encoded MP4 samples,
 avoids a transport stream muxer and avoids transcoding. An arbitrary byte
 slice cannot supply timestamps, decoder state or random access.
 
-Store each whole piece through the existing cookie writer. The last media
-write is the M3U8 itself. Keep the separate signed upload record for
+Write each whole piece through the selected wallet signer. Write the M3U8
+last among the media items. Keep the separate signed upload record for
 channel ownership, revisions and discovery. Bind the playlist digest to
 that record and each piece's SHA-256 to a comment in the playlist.
 A normal HLS client ignores the comments. The page must check the bytes
@@ -54,23 +54,45 @@ where the manifest owns the root.
 
 ## Signing boundary
 
-The pinned auth hook calls secret@1.0, which signs using the node's default
-commitment device. An exact read of a playlist's named commitment returned
-httpsig@1.0. The existing writer does not expose per-write ANS-104 signing.
-Keep that writer. Supply the [ANS-110 fields](https://raw.githubusercontent.com/ArweaveTeam/arweave-standards/master/ans/ANS-110.md)
-as message fields. The signing integration must encode the body as item
-data, preserve Content-Type, Title, Type, Description and Topic:<value>
-tag spelling (HyperBEAM normalizes keys to lowercase), and return the
-signed item's ID for each link. There is no browser wallet or second
-signing path here.
+Keep one [wallet signer](wallet-signers.md) for a publish attempt. A
+browser wallet signs two ANS-104 items, the playlist and the upload
+record. The playlist data is the exact UTF-8 M3U8. Only the
+[ANS-110 fields](https://raw.githubusercontent.com/ArweaveTeam/arweave-standards/master/ans/ANS-110.md)
+and Content-Type are tags. No ao-data-key is needed. The 3,072-byte
+limit on renamed fields does not apply to this body.
+
+Reuse the text-only connector's local signer for the init and all media
+pieces. Lazily generate one nonextractable RSA-PSS key for the upload
+and never persist it. A regenerated thumbnail can be signed separately
+by the picker with another disposable key. Only the wallet can authorize
+the playlist and record that bind these IDs. Prompting on every fragment
+would provide no extra binding of the bytes. After reload a fresh key can
+sign any missing pieces.
+
+Gateway Wallet keeps its existing hosted signer for every write, including
+the pieces. This costs no prompts and no key export. The stock
+`//commitments?%21` response identifies an `httpsig@1.0` commitment.
+Gateway items remain local. Producing ANS-104 with this identity would
+require changing the hosted signing contract.
+
+All browser-signed items go through the node's stock
+`/~bundler@1.0/item` without credentials. On the merged candidate
+`//id?committers=all` returned an empty map for signed WebM. Even with an
+ID the subsequent exact read failed. The old probe included the inbound
+HTTP store in the read stack. The candidate uses the bundler's local
+store. Its receipt and the original signed bytes both checked out there.
+This route queues even single-file videos for dispatch on a live node.
+The test node held dispatch and used only loopback destinations.
 
 ## Format and recovery
 
-Accept video/mp4 with a single avc1 track, optionally one mp4a.40.2
-(AAC-LC) track. Refuse fragmented sources, extra tracks, changing sample
-descriptions, non-sync starts and unsupported containers/codecs including
-WebM, MOV, HEVC and AV1. Non-video uploads retain their existing write.
-The player needs Web Crypto, so use a secure origin or localhost.
+Fragment video/mp4 with a single avc1 track, optionally one mp4a.40.2
+(AAC-LC) track. Preserve the original file as one item for other inputs,
+including WebM, MOV, HEVC, AV1, fragmented MP4, extra tracks, changing
+sample descriptions and non-sync starts. Make this choice before writing
+the first piece. A failed write interrupts the upload. It must never
+silently restart as a single file. Playback of an original file depends
+on the browser's decoder. The HLS checks require Web Crypto.
 
 Read the movie index, then one fragment at a time. Cut immediately before
 the first random access point after at least 2 MiB of combined sample data
@@ -79,23 +101,26 @@ both limits. Group audio by decode time and flush the tail at EOF. Keep
 both tracks in the same initialization item and one moof/mdat pair per
 track per segment. The byte count excludes container overhead. The upload
 record keeps the source size and media type for the existing projection.
-The original MP4 bytes are gone, so hide Download. Old single-file records
-still point to their old object. There is no conversion or guarantee of
-seeking on stock nodes.
+Download verifies and concatenates the initialization item and media in
+playlist order. The file has the same encoded streams in a new fMP4
+container. This needs memory for the whole file. Existing single-file
+records still point to their original object. The native browser may
+request ranges on that path and seeking on stock nodes is not guaranteed.
 
-Use a profile ID and hls-key as exact query selectors. The key is SHA-256
-of the piece, or a hash of the playlist digest and tags for the final item.
-Reselecting a file after interruption repeats the local packaging, verifies
-the named commitment and profile owner, and compares the returned bytes
-before reusing any ID. Apply the same rule to a regenerated video thumbnail.
-There is no local journal or retained file. Discovery
-requires a current match index. This does not make two concurrent publishers
-atomic or deduplicate independent upload records.
+For a retry, query by channel-id and hls-key (SHA-256 of the piece).
+Verify the named commitment, media type and actual bytes before reusing
+a piece or thumbnail. A profile selector alone gives no authority. Check
+the playlist separately by title and type, exact committer, text and
+metadata, avoiding private retry tags on the public playlist. Reselecting
+the file redoes local packaging. No file, key or journal survives reload.
+Discovery requires a current match index. Concurrent uploads can race
+and independent upload records are not deduplicated.
 
 The playlist carries Type=video, Title (150 characters), Description (300)
 and one Topic field per tag. The message parser treats spaces, plus signs
 and dots in keys specially. Percent-escape topic suffixes and keep the
-original value so an ANS-104 writer can reconstruct the canonical tag.
+original topic as the tag value. This keeps the signed tags readable
+through the node even for names such as `Topic:my%20topic`.
 The record retains the full editable metadata. Changing a title later
 does not rewrite the playlist.
 
@@ -116,8 +141,8 @@ engines verify every piece before giving the native element a local fMP4
 blob. This costs full-file memory and startup time. Direct navigation is
 outside these guarantees.
 
-On stock v0.11.1 the 32 s and 7 s Chromium uploads produced 11 and 7
-media pieces. ffprobe found a keyframe first in every piece. The player
+In the initial stock v0.11.1 test the 32 s and 7 s Chromium uploads
+produced 11 and 7 media pieces. ffprobe found a keyframe first in every piece. The player
 crossed five boundaries on each and sought to the middle and near the
 end. Delayed reads also exercised seeks outside the buffer. A one-byte
 change in piece two stopped playback and displayed Retry. After six
@@ -128,6 +153,17 @@ regenerated the same JPEG. The same video played on a name host and
 from a separate page origin. Removing MediaSource in Chromium exercised
 the full-file path. The lazy production chunk including MP4Box and the
 uploader was 207,311 bytes (47.85 kB gzip in the build report).
+
+On the merged stock candidate, the 7 s input yielded one init and seven
+media items. Gateway used its hosted signer throughout. Wander, PermawebOS
+and the web connector with local test wallets each made two signing
+calls. The 168 s input yielded 28 segments and a 3,451-byte playlist.
+The downloaded file equalled the concatenated player responses. Both
+Gateway and Wander passed interrupted upload, lost playlist reply and
+one-byte media corruption tests. A changed piece on Download yielded a
+visible error and no file. WebM, MOV, AV1 and fragmented MP4 played from
+their original items. HEVC round-tripped intact, but this Chromium showed
+zero video frames even when playing the input locally.
 
 Run `node tests/e2e/candidate.mjs <local-manifest-URL> --video` from the
 frontend for signup and steps 5 and 6. The check compares ffmpeg streamhash

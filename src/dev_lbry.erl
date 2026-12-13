@@ -11,7 +11,7 @@
 %%% This device is a pure verifier: `verify/3' is its one load-bearing
 %%% key, reached through the `commitment-device' dispatch in `dev_message'.
 %%% Evidence messages are constructed by the store layer through
-%%% `dev_lbry_commitment' (which this module also dispatches into for the
+%%% `lib_lbry_commitment' (which this module also dispatches into for the
 %%% claim-family recipes), so the device carries no `commit' or codec
 %%% surface of its own. `to_hint/3' remains because `hb_message' calls it
 %%% on the commitment device while converting a message to TABM for
@@ -98,11 +98,15 @@
 %%% vouches by its own re-derivation for every key its commitment lists,
 %%% the co-evidence keys (`sd-hash', `channel-evidence') included: no
 %%% commitment can accept keys only a sibling would have proven. See
-%%% `dev_lbry_commitment' for the recipe implementations and
+%%% `lib_lbry_commitment' for the recipe implementations and
 %%% `hb_message:verify' (always called with `ids' set to `all') for the
 %%% dispatch entrypoint.
 -module(dev_lbry).
 -implements(<<"lbry@1.0">>).
+-device_libraries([
+    lib_lbry_ancestry, lib_lbry_attestation, lib_lbry_claim_proto,
+    lib_lbry_commitment, lib_lbry_stream_descriptor, lib_lbry_tx
+]).
 -export([verify/3, to_hint/3, content_type/1]).
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
@@ -126,13 +130,13 @@ to_hint(_Msg, Req, _Opts) ->
 verify(Base, Req, Opts) ->
     case hb_maps:get(<<"evidence">>, Req, undefined, Opts) of
         <<"claim">> ->
-            {ok, valid(dev_lbry_commitment:claim_output_verification(Base, Req, Opts))};
+            {ok, valid(lib_lbry_commitment:claim_output_verification(Base, Req, Opts))};
         <<"channel">> ->
-            {ok, valid(dev_lbry_commitment:channel_output_verification(Base, Req, Opts))};
+            {ok, valid(lib_lbry_commitment:channel_output_verification(Base, Req, Opts))};
         <<"stream">> ->
-            {ok, valid(dev_lbry_commitment:stream_output_verification(Base, Req, Opts))};
+            {ok, valid(lib_lbry_commitment:stream_output_verification(Base, Req, Opts))};
         <<"attestation">> ->
-            {ok, valid(dev_lbry_commitment:attestation_verification(Base, Req, Opts))};
+            {ok, valid(lib_lbry_commitment:attestation_verification(Base, Req, Opts))};
         <<"blob">> -> verify_blob(Base, Req, Opts);
         <<"descriptor">> -> verify_descriptor(Base, Req, Opts);
         <<"transaction">> -> verify_transaction(Base, Req, Opts);
@@ -151,16 +155,16 @@ verify_blob(Base, Req, Opts) ->
         maybe
             <<"sha-384">> ?= hb_maps:get(<<"type">>, Req, undefined, Opts),
             ok ?=
-                dev_lbry_commitment:committed_subset(
+                lib_lbry_commitment:committed_subset(
                     Req,
                     [<<"blob-hash">>, <<"content-digest">>, <<"data">>],
                     Opts
                 ),
-            {ok, Hex, Bytes} ?= dev_lbry_commitment:native_id(Req, Opts),
+            {ok, Hex, Bytes} ?= lib_lbry_commitment:native_id(Req, Opts),
             48 ?= byte_size(Bytes),
             Data = hb_maps:get(<<"data">>, Base, undefined, Opts),
             true ?= is_binary(Data),
-            ok ?= dev_lbry_stream_descriptor:verify_blob_hash(Hex, Data),
+            ok ?= lib_lbry_stream_descriptor:verify_blob_hash(Hex, Data),
             true ?= digest_field_valid(Base, Data, Opts),
             Hex == hex_field(Base, <<"blob-hash">>, Opts)
         else
@@ -177,16 +181,16 @@ verify_descriptor(Base, Req, Opts) ->
         maybe
             <<"sha-384">> ?= hb_maps:get(<<"type">>, Req, undefined, Opts),
             ok ?=
-                dev_lbry_commitment:committed_subset(
+                lib_lbry_commitment:committed_subset(
                     Req,
                     [<<"raw">>, <<"sd-hash">>],
                     Opts
                 ),
-            {ok, Hex, Bytes} ?= dev_lbry_commitment:native_id(Req, Opts),
+            {ok, Hex, Bytes} ?= lib_lbry_commitment:native_id(Req, Opts),
             48 ?= byte_size(Bytes),
             Raw = hb_maps:get(<<"raw">>, Base, undefined, Opts),
             true ?= is_binary(Raw),
-            {ok, _Descriptor} ?= dev_lbry_stream_descriptor:parse(Raw, Hex),
+            {ok, _Descriptor} ?= lib_lbry_stream_descriptor:parse(Raw, Hex),
             Hex == hex_field(Base, <<"sd-hash">>, Opts)
         else
             _ -> false
@@ -202,19 +206,19 @@ verify_transaction(Base, Req, Opts) ->
         maybe
             <<"sha-256d">> ?= hb_maps:get(<<"type">>, Req, undefined, Opts),
             ok ?=
-                dev_lbry_commitment:committed_subset(
+                lib_lbry_commitment:committed_subset(
                     Req,
                     [<<"raw">>, <<"txid">>],
                     Opts
                 ),
-            {ok, Hex, Bytes} ?= dev_lbry_commitment:native_id(Req, Opts),
+            {ok, Hex, Bytes} ?= lib_lbry_commitment:native_id(Req, Opts),
             32 ?= byte_size(Bytes),
             {ok, Raw} ?=
-                dev_lbry_commitment:evidence_decode(
+                lib_lbry_commitment:evidence_decode(
                     hb_maps:get(<<"raw">>, Base, undefined, Opts)
                 ),
-            Hex ?= dev_lbry_tx:txid(Raw),
-            {ok, _Tx} ?= dev_lbry_tx:parse(Raw),
+            Hex ?= lib_lbry_tx:txid(Raw),
+            {ok, _Tx} ?= lib_lbry_tx:parse(Raw),
             Hex == hex_field(Base, <<"txid">>, Opts)
         else
             _ -> false
@@ -230,7 +234,7 @@ hex_field(Base, Key, Opts) ->
 digest_field_valid(Base, Data, Opts) ->
     case hb_maps:get(<<"content-digest">>, Base, undefined, Opts) of
         Digest when is_binary(Digest) ->
-            Digest =:= dev_lbry_commitment:content_digest_sha384(Data);
+            Digest =:= lib_lbry_commitment:content_digest_sha384(Data);
         _ ->
             true
     end.
@@ -241,8 +245,8 @@ digest_field_valid(Base, Data, Opts) ->
 
 blob_verify_test() ->
     Bytes = <<"encrypted blob bytes">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
-    Msg = dev_lbry_commitment:blob_message(Hash, Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
+    Msg = lib_lbry_commitment:blob_message(Hash, Bytes),
     [Commitment] = maps:values(maps:get(<<"commitments">>, Msg)),
     ?assertEqual(<<"blob">>, maps:get(<<"evidence">>, Commitment)),
     ?assertEqual({ok, true}, verify(Msg, Commitment, #{})),
@@ -250,8 +254,8 @@ blob_verify_test() ->
     ?assertEqual({ok, false}, verify(Tampered, Commitment, #{})).
 
 transaction_verify_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    {ok, Msg} = dev_lbry_commitment:transaction_message(Raw),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    {ok, Msg} = lib_lbry_commitment:transaction_message(Raw),
     [Commitment] = maps:values(maps:get(<<"commitments">>, Msg)),
     ?assertEqual({ok, true}, verify(Msg, Commitment, #{})),
     <<First, Rest/binary>> = Raw,
@@ -259,8 +263,8 @@ transaction_verify_test() ->
     ?assertEqual({ok, false}, verify(Tampered, Commitment, #{})).
 
 claim_verify_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    {ok, Msg} = dev_lbry_commitment:claim_output_message(Raw, 0),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    {ok, Msg} = lib_lbry_commitment:claim_output_message(Raw, 0),
     [Commitment] = maps:values(maps:get(<<"commitments">>, Msg)),
     ?assertEqual(<<"claim">>, maps:get(<<"evidence">>, Commitment)),
     ?assertEqual({ok, true}, verify(Msg, Commitment, #{})).
@@ -269,10 +273,10 @@ claim_verify_test() ->
 %% Relabeling a commitment to a different, mystery, or absent evidence
 %% kind must fail closed -- a wrong recipe cannot accept another recipe's
 %% message. The per-kind recipes are exercised end-to-end through
-%% `hb_message:verify' in `dev_lbry_commitment'.
+%% `hb_message:verify' in `lib_lbry_commitment'.
 dispatch_fails_closed_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    {ok, Msg} = dev_lbry_commitment:transaction_message(Raw),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    {ok, Msg} = lib_lbry_commitment:transaction_message(Raw),
     [Commitment] = maps:values(maps:get(<<"commitments">>, Msg)),
     ?assertEqual({ok, true}, verify(Msg, Commitment, #{})),
     ?assertEqual(

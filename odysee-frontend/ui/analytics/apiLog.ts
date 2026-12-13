@@ -9,14 +9,6 @@ type LogPublishParams = {
 };
 export type ApiLog = {
   setState: (enable: boolean) => void;
-  view: (
-    arg0: string,
-    arg1: string,
-    arg2: string,
-    arg3: number | null | undefined,
-    arg4: (() => void) | null | undefined,
-    arg5?: boolean
-  ) => Promise<any>;
   search: () => void;
   publish: (arg0: ChannelClaim | StreamClaim, successCb?: (claimResult: ChannelClaim | StreamClaim) => void) => void;
   desktopError: (message: string) => Promise<boolean>;
@@ -26,9 +18,6 @@ export const apiLog: ApiLog = {
   setState: (enable: boolean) => {
     gApiLogOn = enable;
   },
-  // View qualification is handled by analytics@1.0 engagement events. Keep
-  // this compatibility method resolved so reward call sites do not dual-write.
-  view: () => Promise.resolve(undefined),
   search: () => {
     if (gApiLogOn && isProduction) {
       Lbryio.call('event', 'search');

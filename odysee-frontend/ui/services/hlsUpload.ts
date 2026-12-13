@@ -3,7 +3,6 @@ import type { NativeUploadMetadata } from 'util/nativeUploadRevisions';
 import { HLS_TYPE, sha256 } from 'util/nativeHls';
 
 const TARGET_BYTES = 2 * 1024 * 1024;
-export const UNSUPPORTED = 'Choose an unfragmented MP4 with H.264 video and optional AAC-LC audio.';
 
 async function readMovie(file: Blob) {
   const mp4 = createFile();
@@ -11,10 +10,10 @@ async function readMovie(file: Blob) {
   for (let offset = 0; !mp4.moov && offset < file.size; ) {
     const chunk = await file.slice(offset, offset + 1024 * 1024).arrayBuffer();
     const next = mp4.appendBuffer(MP4BoxBuffer.fromArrayBuffer(chunk, offset));
-    if (!(next > offset)) throw new Error(UNSUPPORTED);
+    if (!(next > offset)) return;
     offset = next;
   }
-  if (!mp4.moov || !mp4.ftyp) throw new Error(UNSUPPORTED);
+  if (!mp4.moov || !mp4.ftyp) return;
   const { isFragmented, videoTracks, audioTracks, tracks } = mp4.getInfo();
   const [video] = videoTracks;
   const [audio] = audioTracks;
@@ -26,12 +25,12 @@ async function readMovie(file: Blob) {
     (audio && audio.codec !== 'mp4a.40.2') ||
     tracks.length !== 1 + audioTracks.length
   )
-    throw new Error(UNSUPPORTED);
+    return;
 
   for (const track of tracks) {
     const samples = mp4.getTrackSamplesInfo(track.id);
     if (!samples[0]?.is_sync || samples.some((s) => s.description_index !== 0 || s.offset + s.size > file.size)) {
-      throw new Error(UNSUPPORTED);
+      return;
     }
     mp4.setSegmentOptions(track.id, null, {});
   }
@@ -45,7 +44,9 @@ async function readMovie(file: Blob) {
 }
 
 async function* fragments(file: Blob) {
-  const { mp4, video, audio, init } = await readMovie(file);
+  const movie = await readMovie(file);
+  if (!movie) return;
+  const { mp4, video, audio, init } = movie;
   yield { bytes: init, duration: 0 };
 
   let firstVideo = 0;
@@ -72,7 +73,7 @@ async function* fragments(file: Blob) {
       const last = samples[to - 1];
       const bytes = await file.slice(offset, last.offset + last.size).arrayBuffer();
       mp4.stream = new MultiBufferStream(MP4BoxBuffer.fromArrayBuffer(bytes, offset));
-      if (!mp4.createFragment(track_id, from, to - 1, stream)) throw new Error(UNSUPPORTED);
+      if (!mp4.createFragment(track_id, from, to - 1, stream)) throw new Error('Could not create the MP4 fragment.');
       mp4.releaseUsedSamples(track_id, to);
     }
     await append(video, firstVideo, i + 1);
@@ -87,7 +88,7 @@ async function* fragments(file: Blob) {
 export async function uploadHls(
   file: Blob,
   metadata: NativeUploadMetadata,
-  store: (body: Blob, key: string, fields?: Record<string, string>) => Promise<string>
+  store: (body: Blob, hash: string) => Promise<string>
 ) {
   const lines: string[] = [];
   let longest = 0;
@@ -102,6 +103,7 @@ export async function uploadHls(
       lines.push(`#EXT-X-MAP:URI="/${id}"`);
     }
   }
+  if (!lines.length) return;
   const playlist = [
     '#EXTM3U',
     '#EXT-X-VERSION:7',
@@ -112,12 +114,14 @@ export async function uploadHls(
     '#EXT-X-ENDLIST',
     '',
   ].join('\n');
-  const tags = {
-    Title: Array.from(metadata.title || '')
+  const message = {
+    body: playlist,
+    'content-type': HLS_TYPE,
+    title: Array.from(metadata.title || '')
       .slice(0, 150)
       .join(''),
-    Type: 'video',
-    Description: Array.from(metadata.description || '')
+    type: 'video',
+    description: Array.from(metadata.description || '')
       .slice(0, 300)
       .join(''),
     // Spaces and + introduce types, dots scope keys in the singleton parser.
@@ -125,8 +129,5 @@ export async function uploadHls(
       (metadata.tags || []).map((topic) => [`Topic:${encodeURIComponent(topic).replaceAll('.', '%2E')}`, topic])
     ),
   };
-  const blob = new Blob([playlist], { type: HLS_TYPE });
-  const digest = await sha256(await blob.arrayBuffer());
-  const key = await sha256(new TextEncoder().encode(JSON.stringify([digest, tags])).buffer);
-  return { id: await store(blob, key, tags), digest };
+  return { message, digest: await sha256(new TextEncoder().encode(playlist).buffer) };
 }

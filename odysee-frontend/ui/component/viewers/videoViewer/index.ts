@@ -16,13 +16,7 @@ import { selectActiveLivestreamForChannel } from 'redux/selectors/livestream';
 import { selectNextUriForUriInPlayingCollectionForId } from 'redux/selectors/collections';
 import * as SETTINGS from 'constants/settings';
 import * as TAGS from 'constants/tags';
-import {
-  doChangeVolume,
-  doChangeMute,
-  doAnalyticsBuffer,
-  doAnalyticsViewForUri,
-  doSetVideoSourceLoaded,
-} from 'redux/actions/app';
+import { doChangeVolume, doChangeMute, doSetVideoSourceLoaded } from 'redux/actions/app';
 import { selectVolume, selectMute } from 'redux/selectors/app';
 import {
   savePosition,
@@ -172,18 +166,15 @@ function VideoViewerWithRedux(props: any) {
     toggleFloatingPlayer: isEmbeddedPlayback ? () => {} : () => dispatch(toggleFloatingPlayer()),
     autoplayMedia: autoplayMedia ?? true,
     toggleAutoplayMedia: () => dispatch(toggleAutoplayMedia()),
-    doSyncLastPosition: (u: string, p: number) => {}, // TODO: wire to sync action
     doClearContentHistoryUri: (u: string) => {}, // TODO: wire to content action
     changeVolume: (v: number) => dispatch(doChangeVolume(v)),
     savePosition: (u: string, p: number) => dispatch(savePosition(u, p)),
     clearPosition: (u: string) => dispatch(clearPosition(u)),
     changeMute: (m: boolean) => dispatch(doChangeMute(m)),
-    doAnalyticsBuffer: (u: string, data: any) => dispatch(doAnalyticsBuffer(u, data)),
     toggleVideoTheaterMode: () => dispatch(toggleVideoTheaterMode()),
     toggleAutoplayNext: () => dispatch(toggleAutoplayNext()),
     setVideoPlaybackRate: (rate: number) => dispatch(doSetClientSetting(SETTINGS.VIDEO_PLAYBACK_RATE, rate)),
     doPlayNextUri: (p: any) => dispatch(doPlayNextUri(p)),
-    doAnalyticsViewForUri: (u: string) => dispatch(doAnalyticsViewForUri(u)),
     claimRewards: () => dispatch(doClaimEligiblePurchaseRewards()),
     doToast: (p: any) => dispatch(doToast(p)),
     doSetContentHistoryItem: (u: string) => dispatch(doSetContentHistoryItem(u)),
