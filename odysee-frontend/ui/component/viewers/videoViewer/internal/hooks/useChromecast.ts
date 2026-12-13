@@ -88,8 +88,6 @@ export default function useChromecast() {
   }, []);
 
   useEffect(() => {
-    var chromeCastRetryId = null;
-
     const setupContext = (ctx) => {
       ctx.setOptions({
         receiverApplicationId: window.chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
@@ -124,53 +122,12 @@ export default function useChromecast() {
       }
     };
 
-    const initCast = (isAvailable) => {
-      if (!isAvailable) return;
-      try {
-        const ctx = window.cast.framework.CastContext.getInstance();
-        if (window.chrome && window.chrome.cast) {
-          setupContext(ctx);
-        } else {
-          chromeCastRetryId = setInterval(function () {
-            if (window.chrome && window.chrome.cast) {
-              clearInterval(chromeCastRetryId);
-              chromeCastRetryId = null;
-              try {
-                setupContext(ctx);
-              } catch (e) {}
-            }
-          }, 500);
-        }
-      } catch (e) {}
-    };
-
-    var retryCleanup = null;
-    var castReady = window.cast && window.cast.framework && window.cast.framework.CastContext;
-    if (castReady) {
-      initCast(true);
-    } else {
-      if (!document.querySelector('script[src*="cast_sender"]')) {
-        var s = document.createElement('script');
-        s.src = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
-        s.async = true;
-        document.head.appendChild(s);
-      }
-      window.__onGCastApiAvailable = initCast;
-      var retryId = setInterval(function () {
-        if (window.cast && window.cast.framework && window.cast.framework.CastContext) {
-          clearInterval(retryId);
-          initCast(true);
-        }
-      }, 500);
-      retryCleanup = function () {
-        clearInterval(retryId);
-      };
+    if (window.cast?.framework?.CastContext && window.chrome?.cast) {
+      setupContext(window.cast.framework.CastContext.getInstance());
     }
 
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
-      if (chromeCastRetryId) clearInterval(chromeCastRetryId);
-      if (retryCleanup) retryCleanup();
     };
   }, [startRemoteSync, stopRemoteSync]);
 
