@@ -4041,7 +4041,7 @@ function storeClaimFromHyperbeam(payload: any, channelPayload?: any, fallbackNam
     name,
     txid,
     nout,
-    ...(outpoint ? { outpoint, immutable_id: outpoint, immutable_store_path: `odysee/outpoint/${outpoint}` } : {}),
+    ...(outpoint ? { outpoint, immutable_id: outpoint, immutable_store_path: `odysee/outpoint/${txid}/${nout}` } : {}),
     type: 'claim',
     value_type: value(payload, 'value-type', 'value_type') || (isChannel ? 'channel' : 'stream'),
     canonical_url: value(payload, 'canonical-url', 'canonical_url') || url,
@@ -4201,7 +4201,7 @@ async function resolveImmutableClaimById(
   name?: string,
   immutableSigningChannelId?: string
 ): Promise<any | null> {
-  const result = await fetchCachedImmutableJsonOrNull(immutableId).then(responsePayload);
+  const result = await fetchCachedImmutableJsonOrNull(immutableId);
   if (isContentRestriction(result)) {
     return contentRestrictionClaim(immutableUri(immutableId) || `lbry://immutable_${immutableId}`, result, immutableId);
   }
@@ -4212,7 +4212,7 @@ async function resolveImmutableClaimById(
   const decodedClaim = decodeClaimMetadata(payload);
   const nativeSigningChannelId = value(payload, 'channel-id', 'channel_id');
   const signingChannelId = immutableSigningChannelId || nativeSigningChannelId || decodedClaim?.signedChannelId;
-  const isNativeRecord = isNativeMessageId(immutableId) && !hasLbryOutpointCommitment(payload, immutableId);
+  const isNativeRecord = isNativeMessageId(immutableId) && !hasLbryOutpointCommitment(result, immutableId);
   const nativeRecord = isNativeRecord
     ? await fetchVerifiedNativeMessage(canonicalImmutableId, payload).catch(() => null)
     : null;
@@ -5416,7 +5416,8 @@ const BUNDLE_META_HEADERS = new Set([
 // The source locates and stores the output. Use its exact proof for the page,
 // including when the discovery locator was a mutable claim ID or name.
 async function fetchLegacyOutput(kind: string, key: string): Promise<any | null> {
-  const located = await fetchCachedStoreJsonOrNull(storePath(`odysee/${kind}`, key));
+  const target = kind === 'claim-output' ? key.replace(':', '/') : key;
+  const located = await fetchCachedStoreJsonOrNull(storePath(`odysee/${kind}`, target));
   if (!located || isContentRestriction(located)) return located;
   const { txid, nout } = located;
   const point = outpointParts(key);
@@ -5426,16 +5427,13 @@ async function fetchLegacyOutput(kind: string, key: string): Promise<any | null>
   const result = await fetchCachedImmutableJsonOrNull(id);
   if (!hasLbryOutpointCommitment(result, id)) return null;
   if (isClaimId(key) && result['claim-id'] !== key.toLowerCase()) return null;
-  if (kind === 'channel' && result.commitments[id].evidence !== 'channel') return null;
+  if ((kind === 'channel' || kind === 'claim-output') && result.commitments[id].evidence !== 'channel') return null;
   if (located['channel-evidence'] && !result['channel-evidence']) return null;
   return result;
 }
 
 async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
-  if (isOutpointId(id)) {
-    const stream = await fetchLegacyOutput('stream-id', id);
-    return stream || fetchLegacyOutput('outpoint', id);
-  }
+  if (isOutpointId(id)) return fetchLegacyOutput('stream-id', id);
   if (!isStandaloneImmutableId(id)) return null;
   return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id));
 }

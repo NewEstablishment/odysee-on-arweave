@@ -43,3 +43,16 @@ The browser checks byte identity locally. The codec executing on the node
 checks the output, protobuf, displayed value and available channel evidence.
 This still depends on the serving node executing the selected codec honestly.
 A valid output alone proves neither a current name nor the canonical chain.
+
+## Browser pass
+
+The first pass fixed the committer requests but left the Local content grid
+empty. This grid discovers channel outpoints through source search. The
+browser sent `txid:nout` to `odysee/claim-output`, which requires
+`txid/nout` (`dev_odysee_store.erl`, line 1087). Correct the address and
+require channel evidence there. A failed stream read must stay failed.
+The source already handles missing media on a genuine non-stream claim
+at lines 373–389. Retrying a failed replay against generic output evidence
+could lose the channel attestation. Select the proof on the exact response
+before generic payload unwrapping so a nested data field cannot select a
+different trust path.
