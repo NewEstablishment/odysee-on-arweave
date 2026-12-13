@@ -4,7 +4,7 @@
 %%% input may also supply a list of distinct {Term, Impact} pairs.
 %%% Scratch is a fresh directory for disposable merge runs.
 -module(dev_search_index_build).
--export([build/5, build/6, details/1, sequence/1, word/1]).
+-export([build/5, build/6, details/1, word/1]).
 
 -define(WINDOW, 16384).
 -define(BUCKETS, 256).
@@ -29,13 +29,13 @@ build(Store, Scratch, Count, Source, Workers, Options)
     Spill = fun(Result, Acc) -> spill(Store, Scratch, Result, Acc) end,
     {_, Postings, Sizes} =
         parallel(lists:seq(0, N - 1), Workers, Write, Spill, {none, 0, #{}}),
-    Merge = fun({B, Size}) -> merge(Store, bucket(Scratch, B), Size, Extended) end,
+    Merge = fun({B, Size}) -> merge(Store, Scratch, B, Size, Extended) end,
     Terms = parallel(lists:sort(maps:to_list(Sizes)), min(4, Workers),
         Merge, fun erlang:'+'/2, 0),
     ok = file:del_dir(Scratch),
     ok = hb_store:flush(Store, #{}),
     ID = crypto:strong_rand_bytes(16),
-    Format = case Extended of true -> 2; false -> 1 end,
+    Format = case Extended of true -> 3; false -> 1 end,
     Meta = <<Format, Count:32, ID/binary>>,
     ok = hb_store:write(Store, #{ ?STATE => Meta }, #{}),
     ok = hb_store:flush(Store, #{}),
@@ -75,14 +75,21 @@ invert(I, Total, Source, Extended) ->
         false -> {Input, #{}};
         true ->
             N = length(Input),
-            {[{T, ID, Terms} || {T, ID, Terms, _} <- Input], extra(Input, Offset, #{})}
+            {[{T, ID, Terms} || {T, ID, Terms, _} <- Input], extra(Input, Offset, dev_search_index_column:pack(Input, Offset))}
     end,
     N = length(Rows),
     {Last, Index, Count} = documents(Rows, 0, none, #{}, 0),
     {Time, ID, _} = hd(Rows),
-    Groups = maps:fold(fun(K, V, A) -> partition(I, K, V, A) end, #{}, Index),
+    IDs = case Extended of
+        true -> dev_search_index_column:directory(Rows, Offset, #{});
+        false -> #{}
+    end,
+    Groups = maps:fold(fun(K, V, A) -> partition(I, K, V, A) end, IDs, Index),
     {{Time, ID}, Last, Count, locators(Rows, Offset, Extra),
-        maps:map(fun(_, Data) -> iolist_to_binary(Data) end, Groups)}.
+        maps:map(fun(_, Data) ->
+            Raw = iolist_to_binary(Data),
+            {byte_size(Raw), iolist_to_binary(zstd:compress(Raw))}
+        end, Groups)}.
 
 documents([], _, Last, Acc, Count) -> {Last, Acc, Count};
 documents([{Time, ID, Terms} | Rest], N, Prev, Acc, Count)
@@ -107,21 +114,19 @@ insert([{K, Score} | Rest], Ord, Acc)
     end.
 
 %% @doc Keep the numeric columns aligned with the 64-locator groups.
-%% Sequence keys double as exact membership checks for warmed input.
 details(N) -> <<"s2/n/", (integer_to_binary(N div 64))/binary>>.
-sequence(ID) -> <<"s2/x/", (hb_util:encode(ID))/binary>>.
 word(W) -> <<"s2/words/", (binary:encode_hex(W))/binary>>.
 
 extra([], _, Acc) -> Acc;
 extra(Rows, Ord, Acc) ->
-    {Left, Values, Next} = column(Rows, 64, <<>>, Acc),
-    extra(Left, Ord + 64, Next#{details(Ord) => Values}).
+    {Left, Values} = column(Rows, 64, <<>>),
+    extra(Left, Ord + 64, Acc#{details(Ord) => Values}).
 
-column([], _, Bin, Acc) -> {[], Bin, Acc};
-column(Rows, 0, Bin, Acc) -> {Rows, Bin, Acc};
-column([{_, ID, _, {D, A, Text}} | Rest], N, Bin, Acc)
-        when D >= -1, D < (1 bsl 48) - 1, A >= 0, A < 1 bsl 48, is_binary(Text) ->
-    column(Rest, N - 1, <<Bin/binary, (D + 1):48, A:48>>, Acc#{sequence(ID) => Text}).
+column([], _, Bin) -> {[], Bin};
+column(Rows, 0, Bin) -> {Rows, Bin};
+column([{_, _, _, {D, A, _}} | Rest], N, Bin)
+        when D >= -1, D < (1 bsl 48) - 1, A >= 0, A < 1 bsl 48 ->
+    column(Rest, N - 1, <<Bin/binary, (D + 1):48, A:48>>).
 
 %% @doc Pack IDs apart from postings. Only final winners need these reads.
 locators([], _, Acc) -> Acc;
@@ -149,11 +154,11 @@ spill(Store, Scratch, {First, Last, N, IDs, Groups}, {Prev, Count, Sizes}) ->
     true = Prev =:= none orelse Prev < First,
     ok = hb_store:write(Store, IDs, #{}),
     Next = maps:fold(
-        fun(B, Data, Acc) ->
-            Size = maps:get(B, Acc, 0) + byte_size(Data),
-            Size =< 256 * 1024 * 1024 orelse error('partition-too-large'),
+        fun(B, {Length, Data}, Acc) ->
+            {Raw, Packed} = maps:get(B, Acc, {0, 0}),
+            Raw + Length =< 256 * 1024 * 1024 orelse error('partition-too-large'),
             ok = file:write_file(bucket(Scratch, B), Data, [append, raw, binary]),
-            Acc#{ B => Size }
+            Acc#{ B => {Raw + Length, Packed + byte_size(Data)} }
         end,
         Sizes, Groups
     ),
@@ -161,23 +166,32 @@ spill(Store, Scratch, {First, Last, N, IDs, Groups}, {Prev, Count, Sizes}) ->
 
 %% @doc Require every run written during inversion. Group nearby keys in
 %% each batch and flush promptly to limit LMDB copy-on-write growth.
-merge(Store, Path, Size, Extended) ->
-    {ok, Data} = file:read_file(Path),
-    Size = byte_size(Data),
+merge(Store, Scratch, B, {Length, Size}, Extended) ->
+    Path = bucket(Scratch, B),
+    {ok, Packed} = file:read_file(Path),
+    Size = byte_size(Packed),
+    Data = iolist_to_binary(zstd:decompress(Packed)),
+    Length = byte_size(Data),
+    Count = case B >= ?BUCKETS of
+        true ->
+            flush(Store, dev_search_index_column:buckets(Data)),
+            0;
+        false -> postings(Store, Data, Extended)
+    end,
+    ok = file:delete(Path),
+    Count.
+
+postings(Store, Data, Extended) ->
     Index = runs(Data, #{}),
     Remaining = maps:fold(
         fun(K, Windows, Batch) ->
-            Entries = dev_search_index_block:entries(K, lists:reverse(Windows)),
-            case {Extended, K} of
-                {true, <<$w, W/binary>>} -> write(Store, [{word(W), <<>>} | Entries], Batch);
-                _ -> write(Store, Entries, Batch)
-            end
+            Key = dev_search_index_block:term(Extended, K),
+            write(Store, dev_search_index_block:entries(Key, lists:reverse(Windows)), Batch)
         end,
         #{},
         maps:iterator(Index, ordered)
     ),
     flush(Store, Remaining),
-    ok = file:delete(Path),
     map_size(Index).
 
 runs(<<>>, Acc) -> Acc;

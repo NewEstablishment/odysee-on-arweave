@@ -3,10 +3,22 @@
 %%% describes the first window and maximum impact of each leaf in two
 %%% bytes. Document ordinals increase from the newest to the oldest.
 -module(dev_search_index_block).
--export([term/1, leaf/2, rows/1, window/2, entries/2, root/1, row/2]).
+-export([term/2, leaf/2, rows/1, window/2, entries/2, root/1, row/2]).
 
 %% @doc A missing exact key must never be the parent of another key.
-term(Key) -> <<"s1/t/", (hb_util:encode(Key))/binary>>.
+term({_, _, Opts}, Key) -> term(is_map_key(<<"search-index-fields">>, Opts), Key);
+term(true, <<$w, W/binary>>) -> dev_search_index_build:word(W);
+term(true, <<$f, N, Name:N/binary, V/binary>> = Key)
+        when byte_size(V) >= 24, byte_size(V) rem 2 =:= 0 ->
+    % Pack high-cardinality lowercase hex strings only on an exact round trip.
+    try binary:decode_hex(V) of
+        Bytes ->
+            case binary:encode_hex(Bytes, lowercase) of
+                V -> <<"s3/h/", (hb_util:encode(<<N, Name/binary, Bytes/binary>>))/binary>>;
+                _ -> term(false, Key)
+            end
+    catch error:badarg -> term(false, Key) end;
+term(_, Key) -> <<"s1/t/", (hb_util:encode(Key))/binary>>.
 leaf(Key, First) -> <<"s1/p/", (integer_to_binary(First))/binary, "/", Key/binary>>.
 rows(N) -> <<"s1/d/", (integer_to_binary(N div 64))/binary>>.
 
@@ -48,8 +60,7 @@ dense(Entries, Base, Mask, Low, High, Bin) ->
 
 %% @doc Merge sorted runs. The count prefix on a window is temporary.
 %% The final root holds the document frequency for the whole segment.
-entries(Term, Runs) ->
-    Key = term(Term),
+entries(Key, Runs) ->
     {DF, Pages} = pages(Runs, 0, [], <<>>, 0),
     case Pages of
         [{Max, Page}] -> [{Key, <<0, DF:32, Max, Page/binary>>}];

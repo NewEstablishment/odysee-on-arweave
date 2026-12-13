@@ -54,3 +54,28 @@ the candidate's cache-write pipeline explicitly. Retain only local,
 read-only corpus acquisition and historical comparison evidence.
 No browser, kernel or deployment edits. The full device baseline is 520
 tests before retirement of the two obsolete modules.
+
+## Pilot and selected layout
+
+On 100,000 generated rows the unmodified writer used 359,890,944 file
+bytes and 138,657,792 bytes of live pages in the sequence subtree.
+First tried retaining the shortest distinguishing hash prefix per word
+within each row. On a million rows this used 241.6 MB of sequence data
+before page overhead. Pivoting from fixed hash prefixes to per-bucket
+placement because that reduced the same column to 158.8 MB. The encoder
+groups a row's distinct tokens by hash, largest group first. One seed
+per group selects distinct codes avoiding occupied positions. Reserve
+zero for boundaries. Up to 256 attempts, then store literal text.
+All phrase tokens must also occur in the document's exact postings.
+
+Use the word root itself for dictionary scans. Pack lowercase hex field
+values only on exact round trip, in a disjoint namespace. Keep the full
+locator once in the row column. The exact membership directory keeps
+a 32-bit routing hash and ordinal, with the high 17 bits in the key.
+A candidate costs a locator read to establish equality. A bucket above
+1,024 entries aborts a build. Refuse to admit on an unreadable bucket
+or more than eight matching routing hashes. The generic marker stays 1.
+Configured images use marker 3. A reader presented with marker 2 returns
+503. Rebuild before switching. The ordinary OTP zstd module compresses
+temporary files only. Check both byte totals against the inversion run.
+The serving device needs no scratch files or compression library.

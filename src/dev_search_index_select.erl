@@ -80,7 +80,7 @@ window(Ctx, K, W, [{A, Z, _} | Tail], Rev) when
 window(_, _, W, [{A, Z, _} | _] = Pages, _) when W < A; W > Z ->
     {Pages, {0, missing}};
 window(Ctx, K, W, [{A, Z, external} | Tail], Rev) ->
-    Key = dev_search_index_block:leaf(dev_search_index_block:term(K), A),
+    Key = dev_search_index_block:leaf(dev_search_index_block:term(Ctx, K), A),
     Data = dev_search_index_query:required(Ctx, Key),
     window(Ctx, K, W, [{A, Z, Data} | Tail], Rev);
 window(_, _, W, [{_, _, Bin} | _] = Pages, _) ->
@@ -112,7 +112,7 @@ lanes([I | Rest], Bits, W, Words, Ctx, P, Top) ->
             N = W * 16384 + I * 64,
             dev_search_index_query:charge(element(2, Ctx), 64),
             Numbers = numbers(Ctx, N, P),
-            collect(M, I * 64, Words, N, Numbers, Ctx, P, Top)
+            collect(M, I * 64, Words, N, Numbers, Ctx, P#{base => N}, Top)
     end,
     lanes(Rest, Bits, W, Words, Ctx, P, Next).
 
@@ -147,7 +147,7 @@ collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
             complete(T, Top, P),
             Key = {dev_search_index_plan:order(Sort, S, -T, Amount), T, ID},
             Eligible = fun() ->
-                exact(Ctx, ID, P) andalso
+                dev_search_index_column:phrase(Ctx, maps:get(base, P) + I, P) andalso
                     dev_search_index_versions:visible(dev_search_index_versions:overlay(Ctx), ID)
             end,
             {Loaded, dev_search_index_plan:keep(Key, P, Top, Eligible)}
@@ -184,11 +184,6 @@ complete(T, Top, #{limit := Limit, sort := Sort}) ->
                 _ -> ok
             end
     end.
-
-exact(Ctx, ID, #{phrase := _} = P) ->
-    Text = dev_search_index_query:required(Ctx, dev_search_index_build:sequence(ID)),
-    phrase(Text, P);
-exact(_, _, _) -> true.
 
 phrase(Text, #{phrase := Seq}) -> binary:match(Text, Seq) =/= nomatch;
 phrase(_, _) -> true.

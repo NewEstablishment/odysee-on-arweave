@@ -634,6 +634,84 @@ pages(Req, Opts) ->
         {ok, Cursor} -> IDs ++ pages(Req#{<<"cursor">> => Cursor}, Opts)
     end.
 
+%% @doc Two different locators can have the same routing hash. Check
+%% both outcomes against a real segment. Include a second phrase block,
+%% a value boundary and explicit refusal of the previous format.
+columns_test() ->
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    A = <<"50902">>,
+    B = <<"60903">>,
+    ?assertEqual(erlang:phash2(A, 1 bsl 32), erlang:phash2(B, 1 bsl 32)),
+    Fields = #{<<"search-index-fields">> => [<<"title">>, <<"label">>]},
+    Opts = Fields#{<<"search-index-segments">> => [Store]},
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Rows = [
+        begin
+            ID = case I of 17 -> A; _ -> integer_to_binary(I) end,
+            Title = case I of 17 -> <<"green tea">>; _ -> <<"green">> end,
+            {Terms, Details} = dev_search_index_text:project(
+                #{<<"title">> => Title, <<"label">> => <<"tea">>}, Fields
+            ),
+            {I - 18, ID, Terms, Details}
+        end
+    ||
+        I <- lists:seq(1, 17)
+    ],
+    dev_search_index_build:build(Store, Dir, 17, fun(0, 17) -> Rows end, 1, Fields),
+    ?assertNot(dev_search_index_column:absent(Store, A, Opts)),
+    ?assert(dev_search_index_column:absent(Store, B, Opts)),
+    Phrase = #{<<"q">> => <<"green tea">>, <<"mode">> => <<"phrase">>},
+    ?assertEqual([A], search(Phrase, Opts)),
+    ?assertEqual([], search(Phrase#{<<"q">> => <<"tea green">>}, Opts)),
+    ok = hb_store:write(Store, #{<<"s1/state">> => <<2, 17:32, 0:128>>}, Opts),
+    ?assertMatch({error, #{<<"status">> := 503}}, request(Phrase, Opts)).
+
+%% @doc The compact spelling of an exact value cannot merge two
+%% different strings or bleed into another field with the same value.
+exact_keys_test() ->
+    Key = fun(Field, V) ->
+        dev_search_index_block:term(true, dev_search_index_text:filter(Field, V))
+    end,
+    ID = <<"ab0123456789ab0123456789">>,
+    Short = Key(<<"first">>, ID),
+    ?assert(byte_size(Short) < byte_size(Key(<<"first">>, string:uppercase(ID)))),
+    ?assertNotEqual(Short, Key(<<"second">>, ID)),
+    ?assertNotEqual(Short, Key(<<"first">>, binary:decode_hex(ID))),
+    ?assertNotEqual(Short, Key(<<"first">>, <<"xy0123456789ab0123456789">>)).
+
+%% @doc A phrase containing two equal words cannot bridge two values.
+%% Every neighbouring pair must match in order even when the initial
+%% placement has collisions or the encoder stores literal text.
+phrase_positions_test() ->
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Opts = Fields#{<<"search-index-segments">> => [Store]},
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Row = fun(I, N) ->
+        Words = [integer_to_binary(K) || K <- lists:seq(1000, N)],
+        Title = iolist_to_binary(lists:join(<<" ">>, Words)),
+        {Terms, D} = dev_search_index_text:project(#{<<"title">> => [Title, Title]}, Fields),
+        {-I, integer_to_binary(I), Terms, D}
+    end,
+    Rows = [Row(2, 1200), Row(1, 3100)],
+    dev_search_index_build:build(Store, Dir, 2, fun(0, 2) -> Rows end, 1, Fields),
+    Ask = fun(A, B) ->
+        search(#{<<"q">> => <<A/binary, " ", B/binary>>, <<"mode">> => <<"phrase">>}, Opts)
+    end,
+    lists:foreach(
+        fun(K) ->
+            A = integer_to_binary(K),
+            B = integer_to_binary(K + 1),
+            ?assertEqual([<<"2">>, <<"1">>], Ask(A, B)),
+            ?assertEqual([], Ask(B, A))
+        end,
+        lists:seq(1000, 1199, 7)
+    ),
+    ?assertEqual([], Ask(<<"1200">>, <<"1000">>)),
+    ?assertEqual([], Ask(<<"1000">>, <<"1000">>)).
+
 %% @doc Count before deduplication and include flat parameters. Whitespace
 %% keeps the JSON valid at both sides of the byte boundary.
 selection_bounds_test() ->
@@ -922,11 +1000,13 @@ claim_admission_test() ->
     ?assertEqual([], search(Q, Opts)),
     ID = <<(maps:get(<<"txid">>, Msg))/binary, ":0">>,
     Frozen = hb_test_utils:test_store(hb_store_lmdb),
-    Key = dev_search_index_build:sequence(ID),
     Remote = Frozen#{<<"scope">> => remote},
     {ok, _} = hb_cache:write(Msg, Opts#{<<"search-index-segments">> => [Remote]}),
     ?assertEqual([], search(Q, Opts)),
-    ok = hb_store:write(Frozen, #{Key => <<0>>}, Opts),
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Row = fixture(1, ID, <<"first">>, <<"sample">>, [], 0, 0),
+    dev_search_index_build:build(Frozen, Dir, 1, fun(0, 1) -> [Row] end, 1, Opts),
     {ok, _} = hb_cache:write(Msg, Opts#{<<"search-index-segments">> => [Frozen]}),
     ?assertEqual([], search(Q, Opts)),
     {ok, _} = hb_cache:write(Msg, Opts),

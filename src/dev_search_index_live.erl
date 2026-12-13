@@ -89,11 +89,10 @@ project(Path, Store, Owner, Msg, Opts) ->
             hb_ao:resolve(Req, Opts#{<<"resolve-mode">> => raw}),
         true ?= is_binary(ID) andalso byte_size(ID) > 0 andalso byte_size(ID) =< 96,
         nomatch ?= binary:match(ID, [<<"/">>, <<0>>]),
-        Key = dev_search_index_build:sequence(ID),
         true ?= lists:all(
             fun(S) ->
                 hb_store:scope([S], local) =:= [S] andalso
-                    hb_store:read(S, Key, Opts) =:= {error, not_found}
+                    dev_search_index_column:absent(S, ID, Opts)
             end,
             maps:get(<<"search-index-segments">>, Opts, [])
         ),
