@@ -1162,6 +1162,33 @@ publication_order_test() ->
     ok = hb_store:write(Tail, Extra, #{}),
     ?assertMatch({error, #{<<"status">> := 422}}, request(Q, Opts)).
 
+%% @doc A phrase scan needs one position read per group, and no
+%% locator read at all for a lane with no actual phrase matches.
+phrase_group_test() ->
+    Store = test_lmdb(),
+    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Source = fun(0, 256) ->
+        [
+            {I - 300, hb_util:bin(I), #{<<"win">> => 1, <<"wgo">> => 1}, {-1, 0,
+                case I rem 127 of
+                    0 -> <<0,"in",0,"go",0>>;
+                    _ -> <<0,"go",0,"in",0>>
+                end}}
+        ||
+            I <- lists:seq(1, 256)
+        ]
+    end,
+    dev_search_index_build:build(Store, Dir, 256, Source, 1, Fields),
+    Opts = Fields#{<<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 21},
+    Q = #{<<"q">> => <<"in go">>, <<"mode">> => <<"phrase">>, <<"limit">> => 100},
+    ?assertEqual([<<"127">>, <<"254">>], search(Q#{<<"sort">> => <<"newest">>}, Opts)),
+    ?assertEqual([<<"254">>, <<"127">>], search(Q#{<<"sort">> => <<"oldest">>}, Opts)),
+    ?assertEqual([<<"127">>, <<"254">>], search(Q, Opts)),
+    Low = Opts#{<<"search-index-max-calls">> := 20},
+    ?assertMatch({error, #{<<"status">> := 422}}, request(Q, Low)).
+
 %% @doc Include an exact word below the frequency cutoff. The two
 %% lexically last completions outnumber all the other longer words.
 suggestions(N, Stem) ->
