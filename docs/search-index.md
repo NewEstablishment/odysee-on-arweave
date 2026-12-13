@@ -180,3 +180,46 @@ query budget and local DF calculation do not cover billions of objects.
 That would require hierarchical routing and pruning, coordinated document
 frequencies, generation-aware cursors and a way to bound remote page reads
 across shards. This candidate has no distributed coordinator.
+
+## What a frontend migration requires
+
+Line references are relative to `odysee-frontend/ui/` at the candidate's
+base commit. No frontend code or production routing changed.
+
+| Call site | Change required |
+| --- | --- |
+| `util/hyperbeam.ts:150,3115–3143` | Change the device target for eligible calls, preserve the exact claim-ID shortcut and homepage projection, carry a cursor per predicate set in place of page offsets and use the returned continuation. Keep ordered immutable hydration. |
+| `util/hyperbeam.ts:3406–3436` | Return continuation metadata alongside IDs. Allow blank text with fields, send scalar sort and exact predicates, cap the requested size at 100 and retain outpoint canonicalization. The current decoder already understands `ids`. Treat 400, 422 and 503 distinctly from an empty page. |
+| `util/hyperbeamSearch.ts:1,19,53,81` | Replace filter expressions, offset and sort arrays with the new request type. Map exact channel, tag, type and signer, plus descending time. |
+| `redux/actions/search.ts:173–181` | Key continuation state by normalized search and options, clear it on changes, and remove reliance on quoted phrase syntax until the engine supports phrases. |
+| `page/claim/internal/claimPageComponent/internal/channelPage/tabs/contentTab/internal/searchResults.tsx:137–139` | Pass the selected channel and the previous continuation to the integration layer. |
+| `effects/use-search.ts:21` and `page/claim/internal/claimPageComponent/internal/channelPage/tabs/homeTab/internal/homeTabSection/view.tsx:180` | Adapt first-page ID consumers to the new response shape. |
+
+A direct production switch would drop behavior. Multi-channel Following,
+OR groups, language, price, mature-content policy, media type, date and
+duration ranges, exclusions, alternative sorts, unrestricted empty
+listings and typo/phrase semantics require server-side equivalents. The
+verified current-upload projection must also be preserved. Never silently
+discard constraints or post-filter a ranked page in React.
+
+## Upstream requests against v0.11.1
+
+* `core/store/hb_store.erl:370–401` and
+  `core/store/hb_store_lmdb.erl:171–216` could expose exact point reads
+  without subtree fallback and ordered multi-get with per-key misses.
+  A top-20 page currently issues up to twenty final locator reads per
+  segment even when several winners share a group.
+* `core/store/hb_store_lmdb.erl:131–146,388–405` and
+  `elmdb/native/elmdb_nif/src/lib.rs:1350–1384` need a documented
+  visibility and commit-order contract for multi-key publication. A
+  stock compact-copy operation for a closed snapshot would avoid
+  publishing LMDB free pages.
+* `core/resolver/hb_cache.erl:696–715` could expose an explicit replay
+  position and retry result for cache-write hooks. The source can be
+  accepted before the index hook runs.
+* `core/store/hb_store_arlmdb.erl:271–276,687–704` could push the list
+  range into tree traversal and accept an offline image origin for
+  testing. The frozen reader only needs point reads.
+* `core/resolver/hb_link.erl:104` needs a documented literal-string
+  representation for public data beginning with a link prefix. The
+  prototype replay encountered two such strings in the first 100k.

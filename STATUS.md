@@ -87,3 +87,19 @@ writes, production changes, kernel patches or frontend edits.
 - Scratch measure.sh builds one size, checks all answers including
   scores, samples three live pairs, tests mixed HTTP and removes that
   store. Continue with 1M, 10M and 44M and the prototype baseline.
+
+## Branch and stress checks
+
+- Shared Git plumbing advanced only refs/heads/feat/search-engine.
+  The scratch index matches the committed tree. The sandbox still
+  refuses the normal linked-worktree index.lock. Its old index matches
+  c6469f1 exactly, so normal git status shows the inverse staged diff.
+  Save via scratch save and advance.sh and verify the branch each time.
+- All 34 distinct isolated mutations were caught. Scratch guards.md
+  records the rule and failed tests. The reference covers IDs and
+  scores for both first and continuation pages.
+- The next stage interleaves three sizes from the exact analyzed vectors
+  with the same ordered writer. Source reanalysis runs are reported
+  separately. Scratch next.sh runs ten11 after the raw 1M trial.
+  cycles.sh waits for the prototype to be checked and its stores removed
+  before the first 44M image. Record a marker proto-clean only then.

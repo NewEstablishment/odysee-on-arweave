@@ -57,8 +57,8 @@ target. No projections count as runs.
   impact streams and bit-by-bit decode complicate a BEAM-only reader.
   Use the [Roaring](https://arxiv.org/abs/1402.6407) idea of arrays for
   sparse windows and bitmaps for dense ones, with smaller windows so
-  the impact fits alongside the ordinal and the dense value fits an LMDB
-  leaf. Erlang bignums supply vector intersections without a device NIF.
+  the impact fits alongside the ordinal and the dense value fits a 16 KiB LMDB
+  leaf. Erlang integers supply lane intersections without a device NIF.
 * [BM25](https://xapian.org/docs/bm25.html) gives diminishing returns
   to repetitions, and Xapian floors effective length. Use coarse,
   capped integer impacts with a title boost, a minimum amount of
@@ -87,8 +87,8 @@ the actual quantized impact. Presence-only terms implement channel,
 tag, type and signer. No stemming, positions, OR, typo search or
 application policy language in this candidate.
 
-Keep the signed cache-write boundary and single-batch append layout
-for the recent tail, with ordered bounded lists on the writable store.
+Keep the signed cache-write boundary and publish each tail vector after
+its posting keys, with ordered bounded lists on the writable store.
 Write handlers share no counters or mutable chunks. Query each configured
 store explicitly, retain the best K in each, merge with one total order.
 Return immutable IDs and a search-after cursor. Reject invalid input and
@@ -144,6 +144,31 @@ the following objections.
    would bias the scale test. Sample the whole snapshot and grow
    vocabulary, channels and tags separately. Include the first 100k
    for the direct prototype comparison and document sampling errors.
+
+## Implementation evidence and refinements
+
+The first 10M vector build reached 12.93 GB on disk with 7.15 GB of
+live pages. Three 1M trials with ordered term traversal, 8,192-key
+batches and an explicit flush per batch reduced the median closed file
+from 1.596 GB to 1.146 GB. Use that writer. Record expected spill sizes
+while appending and require them again before consuming a run. Keep a
+hard partition limit to fail skewed jobs before an unbounded merge. The
+reader format did not change.
+
+The generator measures the full local sample then resamples its term
+vectors and perturbs singleton spellings. It also supports a separate
+mode that reanalyzes every raw source message before perturbation.
+The vector build measures the actual sorted-input builder contract.
+Report raw reanalysis timings separately because the production cost of
+extracting terms depends on the source encoding and field mix. Check
+both against an independent scan of the same analyzed rows. A physical
+file cap prevents retaining three 44M images simultaneously. Alternate
+the smaller and larger builds, interleave all nine queries in each
+round, and retire each measured image before starting the next.
+
+Keep the [device contract](../docs/search-index.md) separate from the
+deployed decision below. Consumer wiring, rotation, failure modes and
+the limits on scaling to billions of IDs are documented there.
 
 # Decision: Meilisearch backs `~search@1.0`
 
