@@ -192,7 +192,7 @@ await cdp.send('Runtime.enable');
 await cdp.send('Network.enable');
 cdp.on('Network.responseReceived', ({ requestId, response, type }) => {
   if (type !== 'Media') return;
-  const chunk = { url: response.url, status: response.status, bytes: 0 };
+  const chunk = { url: response.url, status: response.status, worker: response.fromServiceWorker, bytes: 0 };
   media.set(requestId, chunk);
   current.media.push(chunk);
 });
@@ -509,6 +509,12 @@ try {
     const outpoint = legacy?.outpoint || '6b63ac30e740324581a588142e32029a2f269cb8e54adf54b26f992a9ff864a7:0';
     await page.goto(legacy?.href || home + '#/$/id/' + outpoint, { waitUntil: 'domcontentloaded' });
     await play(evidence, outpoint);
+    const src = evidence.after.src;
+    assert.equal(new URL(src).pathname, base.pathname.replace(/\/*$/, '/') + 'lbry/' + outpoint);
+    assert(
+      current.media.some((r) => r.url === src && r.worker && r.bytes > 0),
+      'Expected worker media'
+    );
   });
 
   await step('views', async (evidence) => {

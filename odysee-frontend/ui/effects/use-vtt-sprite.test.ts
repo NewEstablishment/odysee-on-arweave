@@ -3,13 +3,7 @@ import { shouldGenerateVttSprite } from './use-vtt-sprite';
 
 describe('shouldGenerateVttSprite', () => {
   it('does not create a competing hidden player for HyperBEAM media', () => {
-    expect(
-      shouldGenerateVttSprite(
-        'http://127.0.0.1:18801/~cache@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Ftxid%3A0',
-        730,
-        false
-      )
-    ).toBe(false);
+    expect(shouldGenerateVttSprite(`https://example.test/lbry/${'a'.repeat(64)}:0`, 730, false)).toBe(false);
   });
 
   it('retains generated scrub previews for ordinary media sources', () => {
