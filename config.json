@@ -105,6 +105,14 @@
       ]
     },
     {
+      "store-module": "hb_store_fs",
+      "name": "cache-mainnet/http",
+      "ao-types": "atom=(\"store-module\")",
+      "access": [
+        "read"
+      ]
+    },
+    {
       "store-module": "hb_store_lmdb",
       "name": "cache-http",
       "ao-types": "atom=(\"store-module\")",

@@ -135,18 +135,16 @@ no-store, no-cache`; immutable ID reads may be cached indefinitely.
 
 ## Native account and writes
 
-Signup requests a Gateway Wallet with
+Gateway Wallet is the default. Users can also choose Wander, PermawebOS or
+a web wallet at a trusted HTTPS URL during signup or login. Only a verified
+profile whose committer matches the selected wallet restores an account.
+Local storage holds a profile and provider hint.
+
+Gateway signup uses
 `GET /~secret@1.0/generate?persist=client`. HyperBEAM returns Secure,
 HttpOnly cookies. The browser holds the wallet across node restarts.
 Serve the page and node on one HTTPS origin (localhost works for development).
 The node handles the key while signing. Losing the cookies loses the wallet.
-
-The frontend treats that cookie-owned committer as the authentication
-authority. Browser storage holds only the active/saved profile hint; startup
-and login hydrate the exact profile message and accept it only when its
-verified committer matches the current cookie owner. The resulting native
-Redux user unlocks account, settings, publish, channel, and moderation UI
-without pretending that the account has a legacy verified email.
 
 The page sends a JSON subject such as `{"payload":{"type":"channel","name":"example"}}`
 with the wallet cookies to
@@ -163,6 +161,14 @@ the reason to bypass cached resolutions and exact reference verification.
 Keep the indexed message store before the read-only UI store so a signed
 upload of a bundled asset retains its own commitment on readback.
 
+Browser wallets sign ANS-104 items locally. Send the bytes without cookies
+to `POST /~bundler@1.0/item`, except for video bytes, which stay local via
+`POST /~cache@1.0/read/id?read=<ID>&committers=all`. The HTTP server stores
+verified signed input in `cache-mainnet/http`. Keep that store readable.
+Gateway HTTPSig writes remain local. Private preferences and private playlist
+encryption require Gateway Wallet. See the [signer decision](decisions/wallet-signers.md)
+and [private-node checks](docs/wallet-validation.md).
+
 ### Uploads
 
 Native profiles support owner-authorized display-name, bio, avatar and banner
@@ -171,15 +177,16 @@ ID and handle remain stable; exact historical reads are preserved. See
 [profile revisions](decisions/native-profile-revisions.md). Google account
 linking and recovery remain a separate authentication workstream.
 
-The browser submits the file as a multipart `payload` and appends
+The selected signer commits the file bytes first.
+Gateway Wallet submits the file as a multipart `payload` and appends
 `/id&committers=all` to the commit sequence to avoid echoing the file.
-It then writes a generic
-`odysee-upload@1.0` index record that links the name and metadata to the
+Each signer then writes an `odysee-upload@1.0` index record that links
+the name and metadata to the
 immutable data ID. Bare `lbry://<name>` resolution queries that record and
 hydrates the immutable object before any historical claim of the same name.
 The uploads page queries the same records. A native record's signing profile
 is exposed as its channel only when both exact messages verify under the same
-cookie committer; this also drives publisher selection, channel routing, and
+committer. This also drives publisher selection, channel routing and
 creator controls.
 
 Direct immutable responses honor RFC 7233 single byte ranges. The generic
@@ -240,8 +247,7 @@ concurrency, search ownership and validation. The worker uses `HYPERBEAM_BASE_UR
 
 ### Comments
 
-Comments are ordinary cookie-signed messages, not Commentron records and not
-calls to a custom comment device. `query@1.0/only` discovers them from the
+The selected wallet signs each comment. `query@1.0/only` discovers them from the
 match index, then the frontend hydrates and verifies exact immutable IDs.
 
 - Roots and replies are committed messages.
@@ -277,8 +283,8 @@ evaluate its committed claim and signing-channel identifiers. See
 
 ### Reactions
 
-Video and comment likes/dislikes are cookie-signed `odysee-reaction@1.0`
-messages written through the same generic `message@1.0/commit` route. One target-wide
+The selected wallet signs video and comment likes and dislikes as
+`odysee-reaction@1.0` messages. One target-wide
 `query@1.0/only` request discovers immutable paths, then the frontend hydrates
 and verifies every commitment and committer before counting it.
 
@@ -302,12 +308,12 @@ strictly newer reference set. Libraries hide the playlist; its stable URL shows
 a deleted state. Exact historical snapshots remain readable with their original
 public/private access rules. See [playlist deletion](decisions/playlist-deletion.md).
 
-User-created playlists pair cookie-signed immutable snapshots with the pinned
+User-created playlists pair wallet-signed immutable snapshots with the pinned
 generic `reference@1.0` device. The reference init commitment is the stable
 route `/$/playlist/<reference-id>`. Public contents use
 `odysee-playlist@1.0`; private contents use an
 `odysee-private-playlist@1.0` WeaveMail RSA-OAEP/AES-256-GCM envelope whose
-decrypted payload has the same playlist contract. The frontend uses generic `message@1.0/commit`
+decrypted payload has the same playlist contract. The frontend uses generic signed
 writes, `query@1.0/only` discovery, and exact commitment hydration; it does not
 call the LBRY `collection_*` API.
 
@@ -387,8 +393,7 @@ newer same-owner set message. Earlier snapshots remain exactly addressable.
 
 ### Subscriptions
 
-Free channel follows are cookie-signed `odysee-subscription@1.0` messages, not
-paid memberships. A deterministic relationship reference binds the verified
+Free channel follows are wallet-signed `odysee-subscription@1.0` messages. A deterministic relationship reference binds the verified
 subscriber committer to either a native profile ID or a full legacy channel
 claim ID.
 

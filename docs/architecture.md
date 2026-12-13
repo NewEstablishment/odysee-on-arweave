@@ -120,13 +120,12 @@ client-side routing. No web server, proxy, or SSR tier exists.
 
 The UI talks to nodes over two channels:
 
-- **Reads** are plain `GET` requests against message IDs and — via
-  `/~cache@1.0/read` — store paths. Responses are httpsig-encoded messages;
-  the browser parses the multipart/header encoding, extracts the `lbry@1.0`
+- **Reads** use `GET /~cache@1.0/read` for both message IDs and store paths.
+  The browser parses the multipart/header encoding, extracts the `lbry@1.0`
   commitments, and re-runs the verification recipes in JavaScript. The node
   is a transport, not an oracle.
-- **Writes** use `message@1.0/commit` with the cookie wallet as the
-  commitment device. See [stock writes](../decisions/stock-writes.md).
+- **Writes** use the [selected signer](../decisions/wallet-signers.md) for
+  Gateway Wallet commits or locally signed ANS-104 items.
 
 The browser never uses the legacy SDK proxy as a product backend. In
 HyperBEAM mode, every legacy-only SDK method fails at the SDK facade before
@@ -259,20 +258,26 @@ exact historical reads do not advance. See
 [profile revisions](../decisions/native-profile-revisions.md). This does not
 change authentication or Google-account linking.
 
-There is no custom write device. Uploads, comments, reactions, playlists,
-subscriptions, encrypted preference snapshots, and moderation events are
-ordinary committed messages, using stock HyperBEAM machinery end to end:
+The [wallet signer](../decisions/wallet-signers.md) owns write transport.
 
-1. Signup calls `GET /~secret@1.0/generate?persist=client`. The browser
+1. Gateway signup calls `GET /~secret@1.0/generate?persist=client`. The browser
    returns both Secure, HttpOnly cookies on same-origin requests. The key is
    available to the node during signing and stays in the browser across node
    restarts. The request pipeline uses only kernel hooks.
-2. The client posts `{"payload": <message>}` to
+   The client posts `{"payload": <message>}` to
    `/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store`.
    Only the subject is signed. The cache directive forces fresh execution
    for each wallet and stores the result in the primary indexed store.
    The subject commitment key identifies the write. Files use a multipart
    subject and a final `/id&committers=all` stage.
+2. Browser wallets sign ANS-104 data items. Check the active address, owner,
+   signature, target, payload and tags before sending the original bytes
+   without cookies to `/~bundler@1.0/item`. Submit video bytes to
+   `/~cache@1.0/read/id?read=<ID>&committers=all` for local storage.
+   Validate the receipt against the locally computed ID. With
+   `store-all-signed`, HTTP ingress stores verified items in
+   `cache-mainnet/http` before resolving the request. Keep this store
+   readable. Only the primary LMDB needs a match index for discovery.
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
    author) returns matching message paths — and hydrate them with exact
@@ -281,7 +286,7 @@ ordinary committed messages, using stock HyperBEAM machinery end to end:
    deduplication preserves discovery order but prefers a locator whose exact
    named commitment verifies.
 4. Native account ownership is the verified committer established by the
-   Gateway Wallet. Claimed profile/channel fields are display
+   selected wallet. Claimed profile/channel fields are display
    metadata only. Product projections such as comment revisions, reactions,
    and subscriptions accept only contiguous same-committer chains. Public
    playlist content is an independently addressable immutable full snapshot;
@@ -290,10 +295,10 @@ ordinary committed messages, using stock HyperBEAM machinery end to end:
    Historical LBRY ownership remains governed by its separately verified
    source evidence.
 
-   Local storage keeps only an active/saved profile hint. At authentication the browser
-   asks the node for the cookie owner, exact-hydrates candidate channel
+   The browser keeps only an active/saved profile hint. At authentication it
+   asks the signer for the owner, exact-hydrates candidate channel
    profiles, and creates a native Redux user only for a same-committer match.
-   Preference hydration follows that verification during startup.
+   Encrypted preference hydration follows that verification for Gateway users.
 
 Free channel subscriptions use `odysee-subscription@1.0`. A deterministic
 `subscription-ref` combines the verified subscriber committer with a stable

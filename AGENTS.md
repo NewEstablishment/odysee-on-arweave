@@ -49,8 +49,8 @@ Static manifest browser
 
 - Historical Odysee services are locators or byte sources behind stores.
 - Native uploads, profiles, comments, reactions, playlists, subscriptions,
-  preference snapshots, and revisions are generic committed messages written through the stock
-  `/~message@1.0/commit` route and discovered with `query@1.0`.
+  preference snapshots, and revisions are generic committed messages written through the
+  selected wallet signer and discovered with `query@1.0`.
 - Production uses the manifest frontend served by the node. Do not introduce a
   required SSR/proxy product path.
 - Browser product code must not call Commentron, Lbryio, the SDK proxy,
@@ -125,7 +125,7 @@ Static manifest browser
     upload metadata updates, deletes, and mutable references create signed new
     state or revisions; they do not mutate immutable messages.
 11. **Native social writes use generic messages.** Comments, reactions, public
-    playlists, and follows/subscriptions are committed through `/~message@1.0/commit` and
+    playlists, and follows/subscriptions are committed through the selected signer and
     discovered with `query@1.0`; do not add product write devices or legacy API
     fallbacks for these flows.
 12. **Compatibility sourcing remains observable.** Weaker player-proxy or
@@ -167,15 +167,21 @@ shared projection, and an operator search worker. Public channel/Following
 search uses the shared indexed corpus and server-side filters/pagination.
 Older upload-device/SSR instructions below do not override that decision.
 
-Signup calls `/~secret@1.0/generate?persist=client`. The browser holds the
+For wallet selection and write transport, follow `decisions/wallet-signers.md`
+and `docs/wallet-validation.md` over older cookie-only route examples below.
+Gateway signup calls `/~secret@1.0/generate?persist=client`. The browser holds the
 Gateway Wallet in Secure, HttpOnly cookies. Write a `payload` subject with
 `message@1.0/commit`, `commitment-device=secret@1.0` and
 `cache-control=no-cache,store`. See [stock writes](decisions/stock-writes.md).
-Local storage contains display metadata only and grants no authority.
+Browser accounts use the selected wallet's address and signed ANS-104
+items without credentials. Keep selection, signature validation and
+transport in `odysee-frontend/ui/util/walletSigner.ts`. Local profile and
+provider hints grant no authority. Never switch signers on a rejected write.
 
 Uploads:
 
-- Post bytes as a multipart subject and append `/id&committers=all` to the commit sequence.
+- Use the selected signer for bytes first. Gateway uses multipart and a final
+  `/id&committers=all` stage. Browser wallets sign an ANS-104 item.
 - Write a generic `odysee-upload@1.0` index message linking metadata to the
   immutable data ID.
 - Resolve/list uploads through the match index and exact immutable reads.

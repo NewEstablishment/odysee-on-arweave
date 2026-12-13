@@ -1,6 +1,6 @@
-// HyperBEAM-native sign up: a name creates a cookie identity on the node. No
-// email, password, or web2 backend. See util/hyperbeamAccount.
 import React from 'react';
+import WalletField from 'component/hyperbeamSignUp/walletChoice';
+import type { WalletChoice } from 'util/walletSigner';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { FormField, Form } from 'component/common/form';
 import Button from 'component/button';
@@ -9,6 +9,7 @@ import { signUpHyperbeam } from 'util/hyperbeamAccount';
 
 export default function HyperbeamSignUp() {
   const navigate = useNavigate();
+  const [wallet, setWallet] = React.useState<WalletChoice>({ provider: 'gateway' });
   const location = useLocation();
   const [name, setName] = React.useState('');
   const [pending, setPending] = React.useState(false);
@@ -20,7 +21,7 @@ export default function HyperbeamSignUp() {
     setError(null);
     setPending(true);
     try {
-      await signUpHyperbeam(name);
+      await signUpHyperbeam(name, wallet);
       navigate(redirectTo);
       window.location.reload();
     } catch (e: any) {
@@ -33,11 +34,9 @@ export default function HyperbeamSignUp() {
     <div className="main--contained">
       <Card
         title={__('Create your account')}
-        subtitle={__(
-          'Pick a name. Your identity lives on this HyperBEAM node as a signed cookie, no email, no password.'
-        )}
         actions={
           <Form onSubmit={onSubmit}>
+            <WalletField value={wallet} onChange={setWallet} disabled={pending} />
             <FormField
               type="text"
               name="hyperbeam_name"

@@ -101,12 +101,12 @@ try {
   );
   const upload = await creator.page.evaluate(
     async ({ profile, path }) => {
-      const { writeNativeMessage } = await import(path);
-      const dataId = await writeNativeMessage(
+      const signer = (await import(path)).activeWalletSigner();
+      const dataId = await signer.write(
         new Blob(['native notification fixture'], { type: 'application/octet-stream' }),
         'fixture'
       );
-      return writeNativeMessage(
+      return signer.write(
         {
           schema: 'odysee-upload@1.0',
           type: 'upload',
@@ -122,7 +122,7 @@ try {
         'upload'
       );
     },
-    { profile: creator.profile, path: modulePath }
+    { profile: creator.profile, path: '/ui/util/hyperbeamAccount.ts' }
   );
   const parent = await viewer.page.evaluate(
     async ({ target, path }) =>

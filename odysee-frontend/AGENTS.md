@@ -87,16 +87,20 @@ a bundle served away from its node, and what a manifest build leaves out.
   deduplication and cache valid empty query results. Offline retry must re-read
   owner/reference evidence without a page reload or TTL wait.
 
+- `ui/util/walletSigner.ts` owns native write transport. Follow
+  `../decisions/wallet-signers.md` over older cookie-only examples here.
+  Test with `pnpm run test:native-wallet-signers` on the isolated setup in
+  `../docs/wallet-validation.md`.
+- Default to Gateway Wallet with client-held cookies. Browser accounts
+  sign ANS-104 items and post them without credentials. Verify the exact
+  profile committer against the selected provider on login and recovery.
+- Store only a profile and provider hint. Sign out keeps the hint and
+  the cookie. A second Gateway signup reuses that wallet.
+- Keep private preferences and Gateway Wallet export separate from
+  injected and web wallet signers.
 - Ask `/~secret@1.0/generate?persist=client` for the Gateway Wallet. Its
   cookies preserve the committer across node restarts. Commit the explicit
   subject as described in [stock writes](../decisions/stock-writes.md).
-- Signup asks only for a display name and commits a channel-profile message.
-- The cookie signer owns later uploads, comments, reactions, playlists,
-  subscriptions, and encrypted preference snapshots.
-- Local storage holds only the profile ID/name and signed-in display state. It
-  is not an authority source.
-- Sign out hides the local profile but retains the cookie so login can restore
-  it. A second signup with those cookies uses the existing wallet.
 - Do not reintroduce email, password, verified-email, Odysee-token, or LBRY
   channel-signature gates for native writes.
 
@@ -131,7 +135,8 @@ reads use exact committed IDs. Mutable names and claim IDs are locators only.
 
 ## Uploads and thumbnails
 
-- Send a file as multipart `payload` with wallet cookies. Append
+- The selected signer writes the file before the upload record.
+- For Gateway, send a file as multipart `payload` with wallet cookies. Append
   `/id&committers=all` after the commit stage to receive its signed ID.
 - It writes a generic `odysee-upload@1.0` record after the data write.
 - The uploads page queries those records rather than `claim_list`.
@@ -183,7 +188,7 @@ reads use exact committed IDs. Mutable names and claim IDs are locators only.
 ## Reactions
 
 - Video and comment likes/dislikes are generic `odysee-reaction@1.0` messages
-  written through `/~message@1.0/commit`.
+  written through the selected signer.
 - Discover them by target and subject through stock `query@1.0/only`, hydrate
   exact paths, and verify commitments and committers before projection.
 - A like/dislike switch and removal creates a contiguous append-only revision
@@ -210,7 +215,7 @@ logical comment links. Exact historical message reads remain unchanged.
 
 - Public playlists are generic `odysee-playlist@1.0` messages and private
   playlists are generic `odysee-private-playlist@1.0` ciphertext messages,
-  both written through `/~message@1.0/commit`; do not call
+  both written through the selected signer; do not call
   `collection_*` or add a playlist write device.
 - Store a complete ordered immutable item list in every snapshot. Native IDs
   and legacy outpoints are allowed; mutable claim IDs, names, and URIs are not.

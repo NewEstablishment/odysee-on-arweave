@@ -251,3 +251,154 @@ Only candidate failed `upload_video_roundtrip_test` and
 comments, reactions, subscriptions, preferences and playlists all passed.
 The range changes stayed out of the node. Playback, public deployment and
 cross-browser wallet recovery were outside this check.
+
+## Selected wallet transport
+
+Merge with `37b91b2`. The page calls `WalletSigner.write` in
+`ui/util/walletSigner.ts` for both files and records. Signup alone asks
+for a client wallet. On both hosts, `POST /~secret@1.0/commit/committers`
+with JSON `{}` and those cookies returned 200 with one DID in field `1`.
+Its decoded address matched the address from generation. Both this check
+and the explicit subject commit above work under the name hook.
+
+The original wallet experiment used a separate commit-stage key and
+indexed both LMDB and the HTTP store. Keep the cookie hook on authorization
+or `!`, `store-all-signed`, and `match@1.0/index`. Drop the stage key
+and the forced HTTP no-store directive. Only the primary LMDB needs
+indexing. It receives Gateway commits and the bundler's accepted items.
+Keep it ahead of the UI store. Read verified signed HTTP input from
+`cache-mainnet/http` as well. The HTTP server fixes this path relative
+to its working directory, so the launcher leaves it unprefixed. Nodes in
+one checkout share this inbound store even when their other stores differ.
+
+Browser wallets post signed ANS-104 bytes without credentials. For video
+the signer already knows the item ID. Ingress stores the verified item
+before the device runs, so asking the cache for that item's signed ID
+both checks visibility and avoids echoing a video.
+
+| POST with ANS-104 bytes | Plain | Named |
+| --- | --- | --- |
+| `//id?committers=all` | 200 signed ID | 200 index HTML |
+| `/~message@1.0/id?committers=all` | 200 different ID | 200 different ID |
+| `/~cache@1.0/read/id?read=<ID>&committers=all` | 200 matching body | 200 matching body |
+| `/~bundler@1.0/item` for records | 200 matching id | 200 matching id |
+
+The page reads signed records and verifies the selected commitment via
+the cache. For playback select `read/body?read=<ID>` for Gateway bytes
+and `read/data?read=<ID>` for ANS-104. A ranged read of the whole message
+returned a 46-byte link. For historical claims, cache JSON can omit an
+unsigned LBRY commitment. When the transaction and output hash to the
+requested ID, read `<ID>/commitments/<ID>` through the same cache before
+classifying the claim. Otherwise a homepage claim can be mistaken for
+a native record and rejected for lacking a wallet signature.
+
+### Can Gateway sign a bundler item?
+
+Yes, with the **node-wide** `commitment-device` set to `ans104@1.0`.
+The app keeps the stock HTTPSig default. This was a probe on a disposable
+node, with both Arweave routes and the outbound bundler pointed at a
+loopback 503 listener. The local bundler held all items.
+
+The requests below used the signup GET and JSON POST above with
+`{"payload":{"type":"channel","name":"item-probe"}}`. The JSON responses
+are summarized by the subject commitment. No cookies or key material
+are recorded. The POST path in the first row is the full subject commit
+shown at the top of this note.
+
+| Default node request | HTTP result |
+| --- | --- |
+| Subject commit, accept JSON | 200 `httpsig@1.0` ID `kDLDdbrNA-AsuZwv7Q9iVQaQyY3jLXU1Pm_j9wSn50A`, exact verify true |
+| Append `&type=ans104`, `&type=ans104@1.0` or `&secret-commitment-device=ans104@1.0` separately | 200 `httpsig@1.0` each |
+| `POST /~secret@1.0/commit&commitment-device=ans104@1.0` or `POST /~secret@1.0/commit&type=ans104` | 200 `httpsig@1.0` over the outer request including host and payload |
+| Subject commit with `Accept: application/ans104`, or GET its cache ID with that accept header | 200, 1,223 bytes. The encoded item has no valid ANS-104 signature |
+| `POST /~bundler@1.0/item` with the returned binary and `Content-Type: application/ans104`, or JSON `{"bundler-subject":"record","record":<signed subject>}` | 400 `invalid-item`, details `unsigned-item` |
+
+`dev_message.erl:303–313` uses the request's commitment device to select
+the signer. `dev_secret.erl:453–485,664` supplies the cookie key and calls
+`hb_message:commit/2`, which reads the codec from node options at
+`hb_message.erl:481–490`. Changing only that option on the test node gave
+the following results for wallet `poxhYdSvwAP_6OEJGCmcFg6HTBZNJjH8DQH2nTrQVNg`.
+
+| Request | HTTP result |
+| --- | --- |
+| Subject commit with `Accept: application/ans104` | 200, 1,075 bytes, valid ANS-104 item `TOB2rm9CLXkIQVO8avsiR3U75_iPVfV1mnSfonUeWQg` |
+| POST those bytes unchanged to `/~bundler@1.0/item` as `application/ans104` | 200, same `id`, timestamp `1797126671018` |
+| Subject commit with JSON response, then `GET /~cache@1.0/read?read=m3VqjHBZrYCK0MhsmSxVBFPGcqrfnJRXws3VrJdVb_A` accepting ANS-104 | 200 `ans104@1.0`, then 200, 1,075 bytes |
+| POST those bytes unchanged to the same device | 200, same `id`, timestamp `1797126670934` |
+
+Both item signatures verified independently, both RSA owners hashed to the
+cookie address, and both cache readbacks were byte-identical with exact
+verify true. This experiment covers a channel subject. Changing the node
+default also affects other commits. No publication flow or configuration
+change for that option is included.
+
+For the original HTTPSig record, `hb_client_remote:upload(Msg, Opts)`
+returned `{ok,[{error,no_httpsig_bundler}]}` on the default node.
+`hb_client_remote.erl:102–109` can POST the signed message to `/tx` on
+a configured `bundler-httpsig` service. Stock supplies no such endpoint.
+
+### Merged Chromium evidence
+
+`scripts/candidate.sh start . 19545` served the manifest at its ID and at
+`writes.localhost` through the stock local-name resolver. Only
+`hb-http-single-range` and `dev-cache-forward-range` were applied. The
+request hooks were rate limit, cookie auth, name, manifest and blacklist.
+The test used `CANDIDATE_MEILI_URL=http://127.0.0.1:19559` for the read-only
+proxy and directed `bundler-ans104` and `arweave-routes` to port 19558 for
+this run. The outbound listener saw zero requests. The generated limits
+were 100000000 items, 1000000000000000 bytes, 4000000000 ms idle and
+4000000000 ms dispatch delay.
+
+The twelve-step check compared the signup address with the profile's
+committer. It fetched each signed ID through the cache without credentials,
+checked that same signer and exact verification, and compared the stored
+video with the file. All seven responses per host supplied their own IDs.
+
+| Gateway write | Plain | Named |
+| --- | --- | --- |
+| Address | `7A50DZjd2xW6Xri9LGnsw34a1i91pmSlD8YjqIGSJsA` | `IuC_bpjYc5TWBts7wrOk5Gdn-RsTHh27jY9ccfpduqI` |
+| Signup | `H2KWiv6dPK-wPE2AOvlyMJfbsG1ncuM0L8ndDPCONI4` | `l74BXvxh-WgKaqmuc-XCTaUjXOuQ-8IyPezlxDypVEs` |
+| Profile edit | `V-3HbwkEHU1of4gK1ut8cfRTYqqpVKmy1kPM932cwjw` | `M2AIGHxCGh2uOpTPgG0ma_mzWZ3-Q2U3HPNANdBIV1A` |
+| Video | `R-KTPJ0FQJeFa4CMpz1hVY5oXNtsIxbi2vvJ6OTC8bE` | `wluWYPb5w-ghl-kvuPxH-z6xn_WcBurt2uRAQmwYZ5Y` |
+| Upload record | `Xz8Gf_Y_1figSRzVVdYDIZ7uZXrCflEFFg6nUas4MRI` | `DBlAf0ehMeL4CdIm2JvTvsLnTg4QXTGne7dj8MP7fxk` |
+| Comment | `WITqlpgiBnjzYVaJ8QJFal5iPIkJbm-OAMoKoq8Up6k` | `10tEprn8u-gXosnI4oxwv-4i4Vf1hfJNq55cBRWqkFg` |
+| Reaction | `w0ZsS1ZNIFGmtPZxmfozArcvDYQOvurTo6SD17S2mgA` | `ywvz9L3cG1OGYq_zbM7qJKElE51_yP9A-qEgPxYHG0w` |
+| Follow | `YLfQyRslTLeGZr2nT-Gmg-Otq-WyqkIWH0uPyUuLwlY` | `HJUIULlIbUEFzSENuVnd7WPl-GIQeHgXL1iqppclXXc` |
+
+The wallet suite verified 28 messages per host with fresh keys. It also
+compared all 21 browser items per host byte for byte, verified their RSA
+signatures independently and checked the hashes of their public keys.
+The text-only web wallet signed the descriptor. Its video key was unique and
+different from the account. All eight upload projections passed. A separate
+named-page playback check advanced the playhead for all four WebMs.
+
+| Named signer | Video ID | Verified video address |
+| --- | --- | --- |
+| gateway | `k__otg7RiKdRwmA8MHSlNYb2eyrEHC3TgUMGi634QLM` | `q80KyOCxJeJEvCNolP3CK_wyuX7E9lRw4UZPG8nqwaw` |
+| wander | `W12j2MbUOuYj7PjsrYgREpe_qJFAfrX2YI9r4XX6KHU` | `wsBmWqlr6sOK9X3U-1MF3-seBWBrybQxCcp3QuJKsHA` |
+| permaweb | `FtOnWaO-y2Id761dvQ2BPirGSey_fJseGIpO0ws99ds` | `gy5r11EHZGXAJkVdr13bwTYwhSuXMxTOeQECECeYzAM` |
+| web | `Lmceh_NQEzKwvTyRNFijNC_IC8XiStnsXgsvDfx1H78` | `3jthpKgBiAYHDbQyCuBgkvfUrYFswYai0Z42X-tHevA` |
+
+For the restart check on 19542, two fresh Chromium sessions remained open
+while the launcher node stopped and a new process loaded the same key,
+stores and manifest. Both profiles reloaded, saved a second title and
+reloaded again. All 16 writes still verified by ID and original signer,
+including the encrypted snapshots and references.
+
+| Host | Original address | Profile revision after restart |
+| --- | --- | --- |
+| localhost | `Wj4XvBHjStrqo62ChLvUuwEnm3AlaBuRDv2BjLJp4i8` | `t8lOvGjwAKPIvDM_PhB95bzvdmyXVt0srutjnxuiGV0` |
+| writes.localhost | `I39FOekLqaVGfzT-aYzbNFeTd-SGIPVtt9wwdPxGQ8k` | `Vem9GeiG1jCz64nM6AF4ZRyOjqUHKoPBoOipl9mgj_0` |
+
+The launcher run scored 9/12 on both origins. Homepage, signup, profile,
+upload, native playback, comment and reaction, follow, legacy playback
+and sign-out passed. Load contacted legacy hosts, the new title did not
+appear in search in 30 seconds, and the view count did not appear after
+32 seconds of playback. The read-only proxy refused the worker's index
+writes with HTTP 405. This run cannot measure writable-index latency.
+
+All five Gateway suites passed (comments, subscriptions, reactions,
+preferences and playlists), as did the eleven frontend unit commands,
+the manifest build, TypeScript and 18 static manifest tests. The frontend
+check reported six warnings and zero errors. Stand-ins exercised the
+wallet APIs. No public dispatch, settlement or real wallet was tested.
