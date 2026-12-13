@@ -360,12 +360,13 @@ these requests return 422 `query-budget-exceeded`. Each needs more than
 A caller must show the failure and retain the requested filters.
 
 * The [T4 channel search](search-requests.md) below needs duration
-  and amount values spread over too many groups of 64 rows. A later
-  group might still change the winners. With the same filters, newest,
+  and amount values spread over 16,980 groups of 64 rows in the
+  independent scan. A later group might still change the winners. With the same filters, newest,
   oldest and relevance each returned 24. Amount order also returned 24
   after setting `since` to 1792223736.
 * Amount ordering across all streams with no date range is a deliberate
-  stress case. It also reaches the cap on the legacy image.
+  stress case. The smaller legacy image answered all 12 pages after
+  the reader began skipping locator reads for losing amounts and ties.
 * The unfiltered phrase `in go` at **100 by relevance** needs too many
   position groups to fill the ranked page. With 20 and `nsfw=0`, ten
   relevance pages answered. Both date orders at 100 walked to the end
