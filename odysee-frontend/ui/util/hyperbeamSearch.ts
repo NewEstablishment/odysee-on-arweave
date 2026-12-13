@@ -1,116 +1,153 @@
-export type HyperbeamSearchRequest = {
-  limit: number;
-  offset?: number;
-  filter?: string | Array<string>;
-  sort?: Array<string>;
+export const SEARCH_PATH = '/~search-index@1.0/query';
+export const SEARCH_HEADERS = {
+  accept: 'application/json',
+  'accept-bundle': 'true',
+  'cache-control': 'no-cache, no-store',
+  'content-type': 'application/json',
 };
 
+export type HyperbeamSearchRequest = {
+  q?: string;
+  mode?: 'phrase' | 'any' | 'prefix';
+  where?: string;
+  sort?: 'newest' | 'oldest' | 'amount-desc' | 'amount-asc';
+  limit: number;
+  cursor?: string;
+};
+
+type SearchPage = { ids: Array<string>; cursor?: string };
+export type SearchContinuation = { request: HyperbeamSearchRequest; page: number; cursor?: string };
+type Where = Record<string, number | string | Array<string>>;
 const MEDIA_TYPES = ['audio', 'video', 'text', 'image', 'application'];
-const CLAIM_TYPE = 'claimType';
-const INCLUDE_MATURE = 'nsfw';
-const PRICE_FILTER_FREE = 'free_only';
-const LANGUAGE = 'language';
-const TIME_FILTER = 'time_filter';
-const MIN_DURATION = 'min_duration';
-const MAX_DURATION = 'max_duration';
-const SORT = 'sort_by';
-const RELATED_TO = 'related_to';
 
 export function hyperbeamSearchRequest(
+  query: string,
   options: Record<string, any>,
-  offset: number,
-  limit: number,
   nowSeconds = Math.floor(Date.now() / 1000)
 ): HyperbeamSearchRequest {
-  const filter: Array<string> = [];
-  const claimTypes = normalizedClaimTypes(options[CLAIM_TYPE]);
-  if (claimTypes.length && claimTypes.length < 3) filter.push(inFilter('claim_type', claimTypes));
+  const where: Where = {};
+  const types = normalizedClaimTypes(options.claimType);
+  if (types.length < 3) alternatives(where, 'type', types);
+  const media = MEDIA_TYPES.filter((type) => options[type]);
+  if (where.type !== 'channel' && media.length < MEDIA_TYPES.length) alternatives(where, 'media', media);
+  if (options.nsfw === false) where.nsfw = 0;
+  if (options.free_only) where.fee = 0;
+  if (options.related_to) where['not-claim-id'] = options.related_to;
+  alternatives(where, 'channel', options.channel_ids);
+  alternatives(where, 'not-channel', options.not_channel_ids);
+  alternatives(where, 'language', options.language);
 
-  const mediaTypes = MEDIA_TYPES.filter((mediaType) => Boolean(options[mediaType]));
-  if (mediaTypes.length && mediaTypes.length < MEDIA_TYPES.length) filter.push(inFilter('media_type', mediaTypes));
+  const since = earliestReleaseTime(options.time_filter, nowSeconds);
+  if (since !== null) where.since = since;
+  if (options.min_duration > 0) where['min-duration'] = Math.floor(options.min_duration * 60);
+  if (options.max_duration > 0) where['max-duration'] = Math.floor(options.max_duration * 60);
 
-  if (options[INCLUDE_MATURE] === false) filter.push('nsfw = 0');
-  if (options[PRICE_FILTER_FREE]) filter.push('fee = 0');
-
-  const relatedClaimId = String(options[RELATED_TO] || '').trim();
-  if (relatedClaimId) filter.push(`claim_id != ${JSON.stringify(relatedClaimId)}`);
-
-  const language = String(options[LANGUAGE] || '').trim();
-  if (language) filter.push(equalityFilter('language', language));
-
-  const earliest = earliestReleaseTime(options[TIME_FILTER], nowSeconds);
-  if (earliest) filter.push(`release_time >= ${earliest}`);
-
-  const minDuration = positiveNumber(options[MIN_DURATION]);
-  const maxDuration = positiveNumber(options[MAX_DURATION]);
-  if (minDuration) filter.push(`duration >= ${Math.floor(minDuration * 60)}`);
-  if (maxDuration) filter.push(`duration <= ${Math.floor(maxDuration * 60)}`);
-
-  const sort = searchSort(options[SORT]);
-  return compactRequest({ limit, offset, filter, sort });
+  const sort =
+    options.sort_by === '^release_time' ? 'oldest' : options.sort_by === 'release_time' ? 'newest' : undefined;
+  if (sort === 'newest') where.until = nowSeconds;
+  return {
+    ...searchText(query, options.mode, options.exact),
+    ...(Object.keys(where).length && { where: JSON.stringify(where) }),
+    ...(sort && { sort }),
+    limit: searchLimit(options.size),
+  };
 }
 
-export function hyperbeamChannelSearchRequest(params: {
-  channelId: string;
-  showMature?: boolean | null;
-  mediaType?: string | null;
-  earliestReleaseTime?: number | null;
-  minDuration?: number | null;
-  maxDuration?: number | null;
-  sortField?: string | null;
-  sortAscending?: boolean;
-  offset: number;
-  limit: number;
-}): HyperbeamSearchRequest {
-  const filter = [equalityFilter('channel_claim_id', params.channelId)];
-  if (!params.showMature) filter.push('nsfw = 0');
-  if (params.mediaType) filter.push(equalityFilter('media_type', params.mediaType));
-  if (positiveNumber(params.earliestReleaseTime)) {
-    filter.push(`release_time >= ${Math.floor(Number(params.earliestReleaseTime))}`);
-  }
-  if (positiveNumber(params.minDuration)) filter.push(`duration >= ${Math.floor(Number(params.minDuration))}`);
-  if (positiveNumber(params.maxDuration)) filter.push(`duration <= ${Math.floor(Number(params.maxDuration))}`);
+function searchText(query: string, mode?: HyperbeamSearchRequest['mode'], exact?: boolean) {
+  const text = query.trim();
+  if (mode) return { q: text, mode };
+  const quoted = /^".+"$/s.test(text);
+  if (quoted || exact) return { q: quoted ? text.slice(1, -1).trim() : text, mode: 'phrase' as const };
+  return { q: text };
+}
 
-  const sortField = ['release_time', 'effective_amount'].includes(String(params.sortField || ''))
-    ? String(params.sortField)
-    : '';
-  const sort = sortField ? [`${sortField}:${params.sortAscending ? 'asc' : 'desc'}`] : [];
-  return compactRequest({ limit: params.limit, offset: params.offset, filter, sort });
+export function hyperbeamChannelSearchRequest(
+  query: string,
+  params: {
+    channelId: string;
+    showMature?: boolean | null;
+    mediaType?: string | null;
+    earliestReleaseTime?: number | null;
+    minDuration?: number | null;
+    maxDuration?: number | null;
+    sortField?: string | null;
+    sortAscending?: boolean;
+    limit: number;
+  },
+  nowSeconds = Math.floor(Date.now() / 1000)
+): HyperbeamSearchRequest {
+  const request: HyperbeamSearchRequest = { ...searchText(query), limit: searchLimit(params.limit) };
+  const where: Where = { channel: params.channelId };
+  if (!params.showMature) where.nsfw = 0;
+  if (params.mediaType) where.media = params.mediaType;
+  if (params.earliestReleaseTime) where.since = Math.floor(params.earliestReleaseTime);
+  if (params.minDuration) where['min-duration'] = Math.floor(params.minDuration);
+  if (params.maxDuration) where['max-duration'] = Math.floor(params.maxDuration);
+  if (params.sortField === 'effective_amount') request.sort = params.sortAscending ? 'amount-asc' : 'amount-desc';
+  if (params.sortField === 'release_time') {
+    request.sort = params.sortAscending ? 'oldest' : 'newest';
+    if (!params.sortAscending) where.until = nowSeconds;
+  }
+  return { ...request, where: JSON.stringify(where) };
 }
 
 export function hyperbeamClaimSearchRequest(
   options: Record<string, any>,
-  offset: number,
-  limit: number
+  nowSeconds = Math.floor(Date.now() / 1000)
 ): HyperbeamSearchRequest {
-  const filter: Array<string> = [];
-  const claimTypes = normalizedClaimTypes(options.claim_type || options.claimType);
-  if (claimTypes.length) filter.push(inFilter('claim_type', claimTypes));
-
-  if (options.nsfw !== true) filter.push('nsfw = 0');
-
-  const languages = stringList(options.any_languages || options.language);
-  if (languages.length) filter.push(inFilter('language', languages));
-
-  const channelIds = stringList(
+  const where: Where = {};
+  alternatives(where, 'type', normalizedClaimTypes(options.claim_type || options.claimType));
+  if (options.nsfw !== true) where.nsfw = 0;
+  if (options.fee_amount === '<=0') where.fee = 0;
+  alternatives(where, 'language', options.any_languages || options.language);
+  alternatives(
+    where,
+    'channel',
     options.channel_ids || options.channelIds || options.channel_id || options['channel-id']
   );
-  if (channelIds.length) filter.push(inFilter('channel_claim_id', channelIds));
-  const anyTags = stringList(options.any_tags);
-  if (anyTags.length) filter.push(inFilter('tags', anyTags));
-  for (const tag of stringList(options.all_tags)) filter.push(equalityFilter('tags', tag));
-  const notTags = stringList(options.not_tags);
-  if (notTags.length) filter.push(`tags NOT IN [${notTags.map((tag) => JSON.stringify(tag)).join(', ')}]`);
-  const mediaTypes = stringList(options.stream_types || options.media_type);
-  if (mediaTypes.length) filter.push(inFilter('media_type', mediaTypes));
+  alternatives(where, 'not-channel', options.not_channel_ids);
+  alternatives(where, 'tag', options.any_tags);
+  alternatives(where, 'all-tag', options.all_tags);
+  alternatives(where, 'not-tag', options.not_tags);
+  alternatives(where, 'media', options.stream_types || options.media_type);
 
-  const releaseTime = numericComparison('release_time', options.release_time);
-  const timestamp = numericComparison('release_time', options.timestamp);
-  if (releaseTime) filter.push(releaseTime);
-  if (timestamp) filter.push(timestamp);
+  const sort = stringList(options.order_by)[0] === '^release_time' ? 'oldest' : 'newest';
+  if (sort === 'newest') where.until = nowSeconds;
+  applyRange(where, 'since', 'until', options.release_time);
+  applyRange(where, 'since', 'until', options.timestamp);
+  applyRange(where, 'min-duration', 'max-duration', options.duration);
+  return { where: JSON.stringify(where), sort, limit: searchLimit(options.page_size) };
+}
 
-  const sort = claimSearchSort(options.order_by);
-  return compactRequest({ limit, offset, filter, sort });
+function applyRange(where: Where, lower: string, upper: string, comparisons: string | Array<string>) {
+  for (const value of stringList(comparisons)) {
+    const match = value.match(/^(<=|>=|<|>|=)?\s*(\d+)$/);
+    if (!match) throw new Error('Invalid search range');
+    const [, op = '=', raw] = match;
+    const seconds = Number(raw);
+    if (!op.startsWith('<')) where[lower] = Math.max(Number(where[lower] ?? 0), seconds + (op === '>' ? 1 : 0));
+    if (!op.startsWith('>')) where[upper] = Math.min(Number(where[upper] ?? Infinity), seconds - (op === '<' ? 1 : 0));
+  }
+}
+
+function searchLimit(value: number) {
+  return Math.max(1, Math.min(100, Math.floor(Number(value) || 20)));
+}
+
+function alternatives(where: Where, field: string, value: any) {
+  const values = stringList(value);
+  if (values.length) where[field] = values.length === 1 ? values[0] : values;
+}
+
+function stringList(value: any): Array<string> {
+  const source = Array.isArray(value) ? value : String(value ?? '').split(',');
+  return source.map((item) => String(item ?? '').trim()).filter(Boolean);
+}
+
+function normalizedClaimTypes(value: any): Array<string> {
+  const requested = stringList(value);
+  const mapped = requested.flatMap((item) => (item === 'file' ? ['stream', 'repost'] : [item]));
+  return Array.from(new Set(mapped.filter((item) => ['stream', 'repost', 'channel'].includes(item))));
 }
 
 export function earliestReleaseTime(timeFilter: any, nowSeconds: number): number | null {
@@ -124,63 +161,37 @@ export function earliestReleaseTime(timeFilter: any, nowSeconds: number): number
   return seconds ? Math.max(0, Math.floor(nowSeconds - seconds)) : null;
 }
 
-function normalizedClaimTypes(value: any): Array<string> {
-  const requested = stringList(value);
-  const mapped = requested.flatMap((item) => (item === 'file' ? ['stream', 'repost'] : [item]));
-  return Array.from(new Set(mapped.filter((item) => ['stream', 'repost', 'channel'].includes(item))));
+export async function readSearchPage(response: Response): Promise<SearchPage> {
+  if (!response.ok) {
+    throw Object.assign(new Error(`Search failed (${response.status})`), { status: response.status });
+  }
+  const { ids, cursor } = await response.json();
+  if (
+    !Array.isArray(ids) ||
+    ids.some((id) => typeof id !== 'string' || !id) ||
+    (cursor !== undefined && typeof cursor !== 'string')
+  ) {
+    throw new Error('Invalid search response');
+  }
+  return { ids, cursor };
 }
 
-function claimSearchSort(value: any): Array<string> {
-  const [field] = stringList(value);
-  if (field === '^release_time') return ['release_time:asc'];
-  return ['release_time:desc'];
-}
-
-function numericComparison(field: string, value: any): string | null {
-  const match = String(value || '')
-    .trim()
-    .match(/^(<=|>=|<|>)?\s*(\d+)$/);
-  if (!match) return null;
-  return `${field} ${match[1] || '='} ${Number(match[2])}`;
-}
-
-function stringList(value: any): Array<string> {
-  const source = Array.isArray(value) ? value : String(value || '').split(',');
-  return source
-    .map(String)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-function searchSort(value: any): Array<string> {
-  if (value === '^release_time') return ['release_time:asc'];
-  if (value === 'release_time') return ['release_time:desc'];
-  return [];
-}
-
-function equalityFilter(field: string, value: string): string {
-  return `${field} = ${JSON.stringify(value)}`;
-}
-
-function inFilter(field: string, values: Array<string>): string {
-  return `${field} IN [${values.map((value) => JSON.stringify(value)).join(', ')}]`;
-}
-
-function positiveNumber(value: any): number | null {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
-
-function compactRequest(request: {
-  limit: number;
-  offset: number;
-  filter: Array<string>;
-  sort: Array<string>;
-}): HyperbeamSearchRequest {
-  return {
-    limit: Math.max(1, Math.floor(Number(request.limit) || 20)),
-    ...(request.offset > 0 ? { offset: Math.floor(request.offset) } : {}),
-    ...(request.filter.length ? { filter: request.filter } : {}),
-    ...(request.sort.length ? { sort: request.sort } : {}),
-  };
+// Redux keeps the last completed page. Direct SDK callers can request a
+// later page without that state, but must walk every preceding cursor.
+export async function fetchSearchPage(
+  request: HyperbeamSearchRequest,
+  page: number,
+  previous: SearchContinuation | undefined,
+  fetchPage: (request: HyperbeamSearchRequest) => Promise<SearchPage>
+) {
+  const resume = previous && previous.page < page && JSON.stringify(previous.request) === JSON.stringify(request);
+  let current = resume ? previous.page : 0;
+  let cursor = resume ? previous.cursor : undefined;
+  while (current < page) {
+    if (current && !cursor) throw new Error('Search page is past the end of the results');
+    const result = await fetchPage(cursor ? { ...request, cursor } : request);
+    cursor = result.cursor;
+    if (++current === page) return { ...result, continuation: { request, page, cursor } };
+  }
+  throw new Error('Invalid search page');
 }

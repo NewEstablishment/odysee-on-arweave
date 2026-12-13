@@ -373,7 +373,7 @@ function hyperbeamNodeSdkCall(method: string, params: any): Promise<any> | null 
     case 'resolve':
       return fetchHyperbeamResolve(stripHyperbeamNodeOnlyParams(params || {})).then(requireHyperbeamResult(method));
     case 'claim_search': {
-      const searchParams = stripHyperbeamNodeOnlyParams(claimSearchParamHook(params || {}));
+      const searchParams = stripHyperbeamNodeOnlyParams(params || {});
       const search = shouldResolveClaimIds(searchParams) ? fetchHyperbeamResolveClaimIds : fetchHyperbeamSearch;
       return search(searchParams).then(requireHyperbeamResult(method));
     }
@@ -496,20 +496,12 @@ function handleAuthentication(options: any) {
  * @returns
  */
 function claimSearchParamHook(options: any) {
-  // 1. Handle auth vs no_auth
   const finalOptions = handleAuthentication(options);
-  // 2. Limit [not_channel_ids]
   const LIMIT = 2048 - 1;
-  const ids = finalOptions.not_channel_ids;
+  const ids = finalOptions.claim_ids;
 
   if (ids && ids.length > LIMIT) {
-    finalOptions.not_channel_ids = ids.slice(0, LIMIT);
-  }
-
-  const ids2 = finalOptions.claim_ids;
-
-  if (ids2 && ids2.length > LIMIT) {
-    finalOptions.claim_ids = ids2.slice(0, LIMIT);
+    finalOptions.claim_ids = ids.slice(0, LIMIT);
   }
 
   return finalOptions;

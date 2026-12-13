@@ -131,7 +131,10 @@ type CollectionClaim = Claim & {
 
 type GenericClaim = Claim;
 
+type ClaimSearchContinuation = import('util/hyperbeamSearch').SearchContinuation & { now: number };
+
 type ClaimSearchOptions = {
+  continuation?: ClaimSearchContinuation;
   page_size?: number;
   page?: number;
   no_totals?: boolean;
@@ -154,6 +157,7 @@ type ClaimSearchOptions = {
 };
 
 type ClaimSearchResponse = {
+  continuation?: ClaimSearchContinuation;
   items: Array<Claim>;
   page: number;
   page_size: number;

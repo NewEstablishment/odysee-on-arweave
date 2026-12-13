@@ -6,7 +6,14 @@ import { resolveHyperbeamPayloadOutpoint } from 'util/hyperbeamOutpoint';
 import { legacyPlaybackUrl } from 'util/hyperbeam-playback';
 import { readStreamRecord } from 'util/lbryReads';
 import { isServedFromManifest } from 'util/manifest-prefix';
-import { hyperbeamClaimSearchRequest, type HyperbeamSearchRequest } from 'util/hyperbeamSearch';
+import {
+  SEARCH_HEADERS,
+  SEARCH_PATH,
+  fetchSearchPage,
+  hyperbeamClaimSearchRequest,
+  readSearchPage,
+  type HyperbeamSearchRequest,
+} from 'util/hyperbeamSearch';
 import { isClaimNsfw, isHyperbeamUploadClaim } from 'util/claim';
 import { rememberUploadVersion, serializeUploadWrite, uploadVersionHints } from 'util/nativeUploadWrites';
 import { cachedNativeRead } from 'util/nativeReadCache';
@@ -154,10 +161,8 @@ const NATIVE_COMMENT_READ_CONCURRENCY = 4;
 const QUERY_DEVICE = '~query@1.0';
 const CACHE_DEVICE = '~cache@1.0';
 const LEGACY_READ = '~odysee-store@1.0/read';
-const SEARCH_DEVICE = '~search@1.0';
 const PREFERENCE_DEVICE = '~odysee-preference@1.0';
 const SECRET_DEVICE = '~secret@1.0';
-const SEARCH_MAX_LIMIT = 100;
 const LEGACY_UNSET_RELEASE_TIME = 2_147_483_647;
 const HYPERBEAM_AUTH_DEVICE_PROXY_BASE = '/$/api/hyperbeam-auth-device/v1';
 const HYPERBEAM_PUBLIC_DEVICE_PROXY_BASE = '/$/api/hyperbeam-public-device/v1';
@@ -3008,19 +3013,27 @@ export async function fetchHyperbeamSearch(params: ClaimSearchOptions): Promise<
   if ((params as any).homepage_eligible === true) {
     return fetchHomepageEligibleSearchPage(params, page, pageSize);
   }
-  const offset = (page - 1) * pageSize;
-  const request = hyperbeamClaimSearchRequest(params, offset, pageSize);
-  const response = await fetchPublicOrProxiedDeviceJson(`${SEARCH_DEVICE}/query`, { q: '', ...request });
-  const locators = (await searchResultIds(responsePayload(response))).map(String).filter(Boolean);
+  const previous = page > 1 ? params.continuation : undefined;
+  const now = previous?.now ?? Math.floor(Date.now() / 1000);
+  let options = params;
+  if (params.channel) {
+    const channel = await resolveStoreClaimForUri(params.channel);
+    if (channel?.value_type !== 'channel' || !channel.claim_id) throw new Error('Search channel unavailable');
+    options = { ...params, channel_ids: [channel.claim_id] };
+  }
+
+  const request = hyperbeamClaimSearchRequest(options, now);
+  const { ids: locators, cursor, continuation } = await fetchSearchPage(request, page, previous, fetchSearchLocators);
   const items = (
     await Promise.all(locators.map((locator) => resolveImmutableClaimById(locator).catch(() => null)))
   ).filter(Boolean) as Array<Claim>;
-  const hasNextPage = locators.length === pageSize;
-  const discoveredItems = offset + items.length;
+  const hasNextPage = Boolean(cursor);
+  const discoveredItems = (page - 1) * request.limit + locators.length;
   return {
     items,
     page,
-    page_size: pageSize,
+    page_size: request.limit,
+    continuation: { ...continuation, now },
     has_more: hasNextPage,
     total_items: discoveredItems + (hasNextPage ? 1 : 0),
     total_pages: hasNextPage ? page + 1 : page,
@@ -3290,18 +3303,22 @@ function sortClaimSearchItems(items: Array<Claim>, params: ClaimSearchOptions): 
   });
 }
 
-export async function fetchSearchIds(query: string, options: number | HyperbeamSearchRequest): Promise<Array<string>> {
-  const trimmed = String(query || '').trim();
-  if (!trimmed) return [];
-  const request = typeof options === 'number' ? { limit: options } : options;
-  const response = await fetchPublicOrProxiedDeviceJson(`${SEARCH_DEVICE}/query`, {
-    q: trimmed,
-    limit: Math.max(1, Math.min(SEARCH_MAX_LIMIT, toNumber(request.limit, 20))),
-    ...(request.offset ? { offset: Math.max(0, Math.min(10000, toNumber(request.offset, 0))) } : {}),
-    ...(request.filter ? { filter: request.filter } : {}),
-    ...(request.sort?.length ? { sort: request.sort } : {}),
+async function fetchSearchLocators(request: HyperbeamSearchRequest) {
+  const direct = isServedFromManifest();
+  const base = direct ? hyperbeamBaseUrl() : HYPERBEAM_PUBLIC_DEVICE_PROXY_BASE;
+  if (!base) throw new Error('HyperBEAM node is not configured');
+  const response = await fetch(base + SEARCH_PATH, {
+    method: 'POST',
+    credentials: direct ? hyperbeamFetchCredentials(base) : 'same-origin',
+    headers: SEARCH_HEADERS,
+    body: JSON.stringify(request),
+    signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
   });
-  const ids = await searchResultIds(responsePayload(response));
+  return readSearchPage(response);
+}
+
+export async function fetchSearchIds(request: HyperbeamSearchRequest) {
+  const { ids, cursor } = await fetchSearchLocators(request);
   const canonicalIds = await Promise.all(
     ids.map(async (id) => {
       const locator = String(id || '');
@@ -3313,58 +3330,7 @@ export async function fetchSearchIds(query: string, options: number | HyperbeamS
       return storePayload(result) ? lbryOutpointCommitmentId(outpoint.txid, outpoint.nout) : null;
     })
   );
-  return canonicalIds.filter((id): id is string => typeof id === 'string' && Boolean(id));
-}
-
-async function searchResultIds(result: any): Promise<Array<any>> {
-  if (Array.isArray(result)) return result.map(searchHitId).filter(Boolean);
-  if (!isObject(result)) return [];
-  if (Array.isArray(result.ids)) return result.ids;
-  const inline = searchIndexedValues(result.ids);
-  if (inline.length) return inline;
-  const rootIndexed = searchIndexedValues(result);
-  if (rootIndexed.length) return rootIndexed.map(searchHitId).filter(Boolean);
-  const link = value(result, 'ids+link', 'ids-link');
-  if (typeof link !== 'string' || !link) return [];
-  const linked = responsePayload(await fetchPublicOrProxiedDeviceJson(`${CACHE_DEVICE}/read`, { read: link }));
-  const linkedIds = Array.isArray(linked) ? linked : searchIndexedValues(linked);
-  return linkedIds.map(searchHitId).filter(Boolean);
-}
-
-function searchHitId(hit: any): string | null {
-  if (typeof hit === 'string') return hit;
-  if (!isObject(hit)) return null;
-  const id = value(hit, 'message+link', 'message-link', 'message', 'id');
-  return typeof id === 'string' && id ? id : null;
-}
-
-async function fetchPublicOrProxiedDeviceJson(path: string, body: Record<string, any>): Promise<any> {
-  if (isServedFromManifest()) return fetchPublicDeviceJson(path, body);
-  const response = await fetch(`${HYPERBEAM_PUBLIC_DEVICE_PROXY_BASE}/${path}`, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify(body),
-    signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-  });
-  const text = await response.text();
-  if (!response.ok) {
-    const error = new Error(`HyperBEAM ${path} failed with ${response.status}`);
-    Object.assign(error, { status: response.status, responseBody: text });
-    throw error;
-  }
-  return parseDeviceJson(text);
-}
-
-function searchIndexedValues(source: any): Array<any> {
-  if (!isObject(source)) return [];
-  return Object.keys(source)
-    .filter((key) => /^[1-9]\d*$/.test(key))
-    .sort((left, right) => Number(left) - Number(right))
-    .map((key) => source[key]);
+  return { ids: canonicalIds.filter((id): id is string => Boolean(id)), cursor };
 }
 
 async function fetchHyperbeamSourceClaimSearch(params: ClaimSearchOptions): Promise<ClaimSearchResponse> {
