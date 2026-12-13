@@ -47,3 +47,25 @@ of that date and walk the IDs forwards from the cursor. Scan the
 remaining date range in reverse only if the page is short. The same
 request then took 75 calls. Both changes use existing columns, the
 original budget and the original cursor key.
+
+## Reading the first full-size image
+
+The five-page text matrix passed. Three other inventory cases still hit
+the budget. The related query spent 16 million slots scoring windows
+even after the weakest winner required the rare word. Shorts spent
+16,384 calls opening duration groups before it ruled out low scores.
+The channel amount sort loaded locators for ties which could not win
+in ordinal order. The channel finder also spent hundreds of milliseconds
+forming large sparse masks, even where only the highest impact could
+improve its page.
+
+Test a reader-only change on the same image. For ranked alternatives,
+look for a necessary sparse term using the upper bound of all the other
+terms. Charge its postings and screen on the word score before reading
+attributes. For a single prefix position, use the weakest winner to
+drop low impacts. Do not apply this transformation to an earlier word
+which is also a completion. An amount tie arriving later can never
+displace a full page because its time and locator follow the earlier
+row. Keep every attempt and candidate charge under the same caps.
+Compare every successful ordered digest before and after. Do not
+change the format or request contract to supplement missing columns.

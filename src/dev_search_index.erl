@@ -1190,6 +1190,50 @@ oldest_budget() ->
     Expected = [ID(I) || I <- lists:seq(7, 16999) ++ lists:seq(0, 6)],
     ?assertEqual(Expected, pages(Q, Opts)).
 
+%% @doc A full ranked page should not read every later duration group.
+%% The better score in the second window fails the duration predicate.
+%% The third window wins. Ties in the amount column keep ordinal order.
+ranked_columns_test_() ->
+    {timeout, 60, fun ranked_columns/0}.
+
+ranked_columns() ->
+    Store = test_lmdb(),
+    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Entry = fun(I) ->
+        case I of
+            0 -> {<<"rare">>, 2, 1, 30};
+            20000 -> {<<"rare">>, 3, 9, 50};
+            40000 -> {<<"rare">>, 2, 1, 40};
+            48000 -> {<<"rain">>, 3, 1, 30};
+            _ -> {<<"rain">>, 0, 1, 30}
+        end
+    end,
+    Terms = fun
+        (40000, _, I) -> #{<<"wrare">> => I, <<"wrain">> => 0};
+        (_, W, I) -> #{<<$w, W/binary>> => I}
+    end,
+    Source = fun(Start, Count) -> [
+        {I - 50000, hb_util:bin(I), Terms(I, Word, Impact),
+            {Duration, Amount, <<0, Word/binary, 0>>}}
+    ||
+        I <- lists:seq(Start, Start + Count - 1),
+        {Word, Impact, Duration, Amount} <- [Entry(I)]
+    ] end,
+    dev_search_index_build:build(Store, Dir, 50000, Source, 2, Fields),
+    Opts = Fields#{<<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 280},
+    Q = (where(#{<<"max-duration">> => 2}))#{<<"limit">> => 1},
+    Any = Q#{<<"q">> => <<"rain rare">>, <<"mode">> => <<"any">>},
+    Prefix = Q#{<<"q">> => <<"ra">>, <<"mode">> => <<"prefix">>},
+    ?assertEqual([<<"40000">>], search(Any, Opts)),
+    ?assertEqual([<<"48000">>], search(Prefix, Opts)),
+    ?assertEqual([<<"0">>], search(Prefix#{<<"q">> := <<"rare ra">>}, Opts)),
+    Amount = Any#{<<"limit">> := 2, <<"sort">> => <<"amount-desc">>},
+    Columns = Opts#{<<"search-index-max-calls">> := 810},
+    ?assertEqual([<<"40000">>, <<"0">>], search(Amount, Columns)),
+    ?assertEqual([<<"0">>, <<"1">>], search(Amount#{<<"sort">> := <<"amount-asc">>}, Columns)).
+
 %% @doc A phrase scan needs one position read per group, and no
 %% locator read at all for a lane with no actual phrase matches.
 phrase_group_test() ->

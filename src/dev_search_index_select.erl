@@ -13,7 +13,7 @@ search(Ctx, Count, Roots, P = #{weights := Weights}) ->
     ||
         {K, Q} <- Weights, Q > 0, {_, Pages} <- [maps:get(K, Roots)]
     ]),
-    Plan = P#{maximum => Max, start => Start, stop => Stop},
+    Plan = P#{screen => screen(P), maximum => Max, start => Start, stop => Stop},
     try traverse(Ctx, Streams, Plan)
     catch throw:{complete, Hits} -> Hits end.
 
@@ -77,22 +77,17 @@ bounds([{W, _, Value}, {Next, _, _} | _] = Pages, Count) ->
 
 scan([], _, _, _, Top) -> gb_sets:to_list(Top);
 scan([W | Rest], Streams, Ctx, P, Top) ->
-    {Next, Data} = maps:fold(
-        fun(K, Pages, {A, D}) ->
-            {Later, Block} = window(Ctx, K, W, Pages, maps:get(reverse, P)),
-            {A#{K => Later}, D#{K => Block}}
-        end,
-        {#{}, #{}}, Streams
-    ),
-    Mask = membership(P, Data),
+    Screen = case gb_sets:size(Top) =:= maps:get(limit, P) of
+        true -> maps:get(screen, P);
+        false -> none
+    end,
+    {Next, Words, Mask} = candidates(Ctx, W, Streams, P, Top, Screen),
     Start = max(0, maps:get(start, P) - W * 16384),
     Stop = min(16384, maps:get(stop, P) - W * 16384),
     Bits = Mask band ((1 bsl Stop) - (1 bsl Start)),
     After = case Bits of
         0 -> Top;
         _ ->
-            Words = [{K, Q, B} || {K, Q} <- maps:get(weights, P), Q > 0,
-                {_, B} <- [maps:get(K, Data)], B =/= missing],
             Lanes = case maps:get(reverse, P) of
                 true -> lists:seq(255, 0, -1);
                 false -> lists:seq(0, 255)
@@ -101,14 +96,90 @@ scan([W | Rest], Streams, Ctx, P, Top) ->
     end,
     scan(Rest, Next, Ctx, P, After).
 
+%% @doc Only a single alternative word group can be screened this way.
+%% A required word may also complete a prefix and must keep all its hits.
+screen(#{sort := <<"relevance">>, groups := [[<<$w, _/binary>>, _ | _] = Keys | Rest],
+        weights := Weights} = P) ->
+    case lists:any(fun([<<$w, _/binary>> | _]) -> true; (_) -> false end, Rest) of
+        true -> none;
+        false ->
+            {Q, K} = lists:max([{V, Term} || {Term, V} <- Weights]),
+            case is_map_key(completions, P) of
+                true -> {Keys, Rest, {prefix, Q}};
+                false -> {Keys, Rest, {any, K, Q}}
+            end
+    end;
+screen(_) -> none.
+
+%% @doc With a full page, ties lose in forward ordinal order. First
+%% examine the word streams. Do not open filter leaves for a window
+%% with no possible improvement, even if it contains many low hits.
+candidates(Ctx, W, Streams, P, Top, {Keys, Rest, Test}) ->
+    {Cut, _, _} = gb_sets:largest(Top),
+    -Cut < maps:get(maximum, P) orelse throw({complete, gb_sets:to_list(Top)}),
+    Terms = maps:with(Keys, Streams),
+    Filters = maps:without(Keys, Streams),
+    {Later, Blocks} = read_window(Ctx, W, Terms, false),
+    Words = words(P, Blocks),
+    Eligible = eligible(Ctx, Test, -Cut, Blocks, Words),
+    case Eligible of
+        0 -> {maps:merge(Later, Filters), Words, 0};
+        _ ->
+            {Next, Data} = read_window(Ctx, W, Filters, false),
+            Mask = membership(P#{groups := Rest}, Data),
+            {maps:merge(Later, Next), Words, Eligible band Mask}
+    end;
+candidates(Ctx, W, Streams, P, _, none) ->
+    {Next, Data} = read_window(Ctx, W, Streams, maps:get(reverse, P)),
+    {Next, words(P, Data), membership(P, Data)}.
+
+read_window(Ctx, W, Streams, Reverse) ->
+    maps:fold(
+        fun(K, Pages, {A, D}) ->
+            {Later, Block} = window(Ctx, K, W, Pages, Reverse),
+            {A#{K => Later}, D#{K => Block}}
+        end,
+        {#{}, #{}}, Streams
+    ).
+
+words(P, Data) ->
+    [{K, Q, B} || {K, Q} <- maps:get(weights, P), Q > 0,
+        B <- [maps:get(K, Data)], B =/= missing].
+
+%% @doc All completions have the same weight and only the strongest
+%% one scores. For a sum, a word is necessary if every other word at
+%% its maximum still loses. Charge a sparse probe before scoring it.
+eligible(_, {prefix, Q}, Floor, Blocks, _) ->
+    union(Blocks, Floor div Q);
+eligible(Ctx, {any, Key, Q}, Floor, Blocks, Words) ->
+    Rest = [{Len, V, Bin, Max} || {K, V, {Len, _, Bin, Max}} <- Words, K =/= Key],
+    Bound = lists:sum([V * (1 + Max) || {_, V, _, Max} <- Rest]),
+    case maps:get(Key, Blocks) of
+        _ when Floor < Bound -> union(Blocks, 0);
+        missing -> 0;
+        {_, _, _, M} when Floor >= Bound + Q * (M + 1) -> 0;
+        {Len, _, Bin, _} when Len < 4096 ->
+            dev_search_index_query:charge(element(2, Ctx), Len div 2),
+            competitive_words(Bin, Rest, Q, Floor, 0);
+        _ -> union(Blocks, 0)
+    end.
+
+competitive_words(<<>>, _, _, _, Mask) -> Mask;
+competitive_words(<<N:14, I:2, Bin/binary>>, Rest, Q, Floor, Mask) ->
+    Score = Q * (1 + I) + lists:sum([
+        S || B <- Rest, S <- [dev_search_index_rank:match(N, [B], 0)], S =/= miss
+    ]),
+    Next = case Score > Floor of true -> Mask bor (1 bsl N); false -> Mask end,
+    competitive_words(Bin, Rest, Q, Floor, Next).
+
 %% @doc A leaf can span many sparse windows. Keep it until the scan
 %% crosses its boundary, also when walking backwards for oldest first.
-window(_, _, _, [], _) -> {[], {0, missing}};
+window(_, _, _, [], _) -> {[], missing};
 window(Ctx, K, W, [{A, Z, _} | Tail], Rev) when
         Rev andalso W < A; not Rev andalso W > Z ->
     window(Ctx, K, W, Tail, Rev);
 window(_, _, W, [{A, Z, _} | _] = Pages, _) when W < A; W > Z ->
-    {Pages, {0, missing}};
+    {Pages, missing};
 window(Ctx, K, W, [{A, Z, external} | Tail], Rev) ->
     Key = dev_search_index_block:leaf(dev_search_index_block:term(Ctx, K), A),
     Data = dev_search_index_query:required(Ctx, Key),
@@ -116,20 +187,43 @@ window(Ctx, K, W, [{A, Z, external} | Tail], Rev) ->
 window(_, _, W, [{_, _, Bin} | _] = Pages, _) ->
     case dev_search_index_rank:seek(Bin, W) of
         <<W:14, M:2, Len:16, B:Len/binary, _/binary>> ->
-            {Pages, {mask(B), {Len, 1, B, M}}};
-        _ -> {Pages, {0, missing}}
+            {Pages, {Len, 1, B, M}};
+        _ -> {Pages, missing}
     end.
 
-mask(B) when byte_size(B) =:= 6144 ->
-    binary:decode_unsigned(<< <<M:64/little>> || <<M:64, _:128>> <= B >>, little);
-mask(B) -> sparse(B, 0).
+union(Blocks, Min) ->
+    maps:fold(fun(_, Block, A) -> A bor mask(Block, Min) end, 0, Blocks).
 
-sparse(<<>>, Mask) -> Mask;
-sparse(<<N:14, _:2, Tail/binary>>, Mask) -> sparse(Tail, Mask bor (1 bsl N)).
+mask(missing, _) -> 0;
+mask({_, _, _, Max}, Min) when Max < Min -> 0;
+mask({6144, _, B, _}, Min) ->
+    binary:decode_unsigned(<<
+        <<(at_least(M, Low, High, Min)):64/little>>
+    || <<M:64, Low:64, High:64>> <= B >>, little);
+mask({_, _, B, _}, Min) -> sparse(B, Min, 0, 0, <<>>).
+
+at_least(M, _, _, 0) -> M;
+at_least(_, L, H, 1) -> L bor H;
+at_least(_, _, H, 2) -> H;
+at_least(_, L, H, 3) -> L band H.
+
+%% @doc Accumulate sparse bits in a small integer. Appending each
+%% completed lane once avoids copying a window-sized integer per hit.
+sparse(<<>>, _, _, Bits, Out) ->
+    binary:decode_unsigned(<<Out/binary, Bits:64/little>>, little);
+sparse(<<_:14, I:2, B/binary>>, Min, Base, Bits, Out) when I < Min ->
+    sparse(B, Min, Base, Bits, Out);
+sparse(<<N:14, _:2, B/binary>>, Min, Base, Bits, Out) when N < Base + 64 ->
+    sparse(B, Min, Base, Bits bor (1 bsl (N - Base)), Out);
+sparse(<<N:14, _:2, B/binary>>, Min, Base, Bits, Out) ->
+    Next = N band (bnot 63),
+    sparse(B, Min, Next, 1 bsl (N - Next),
+        <<Out/binary, Bits:64/little, 0:(Next - Base - 64)>>).
 
 membership(#{groups := Groups, exclude := Exclude}, Data) ->
+    Masks = maps:map(fun(_, Block) -> mask(Block, 0) end, Data),
     Union = fun(Keys) ->
-        lists:foldl(fun(K, A) -> A bor element(1, maps:get(K, Data)) end, 0, Keys)
+        lists:foldl(fun(K, A) -> A bor maps:get(K, Masks) end, 0, Keys)
     end,
     lists:foldl(fun(G, A) -> A band Union(G) end, bnot Union(Exclude), Groups).
 
@@ -171,7 +265,7 @@ collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort}, Top) ->
         IScore <- [dev_search_index_rank:match(N + I, [B], 0)],
         IScore =/= miss
     ]),
-    {Match, Current} = case duration(Duration, P) andalso competitive(S, Top, P) of
+    {Match, Current} = case duration(Duration, P) andalso competitive(S, Amount, Top, P) of
         false -> {false, Block};
         true -> dev_search_index_column:phrase(Ctx, maps:get(base, P) + I, P, Block)
     end,
@@ -199,10 +293,10 @@ position(M, true) -> trunc(math:log2(M)).
 %% @doc A ranked scan visits tied hits in final order. Once the heap
 %% fills, only a better score needs the locator column. Skip a whole
 %% lane read when no candidate passes the duration and score tests.
-competitive(_, Top, #{sort := Sort, limit := K, reverse := false})
+competitive(_, _, Top, #{sort := Sort, limit := K, reverse := false})
         when Sort =:= <<"newest">>; Sort =:= <<"oldest">> ->
     gb_sets:size(Top) < K orelse throw({complete, gb_sets:to_list(Top)});
-competitive(S, Top, #{sort := <<"relevance">>, limit := K, maximum := Max}) ->
+competitive(S, _, Top, #{sort := <<"relevance">>, limit := K, maximum := Max}) ->
     case gb_sets:size(Top) =:= K of
         false -> true;
         true ->
@@ -210,7 +304,10 @@ competitive(S, Top, #{sort := <<"relevance">>, limit := K, maximum := Max}) ->
             -Floor < Max orelse throw({complete, gb_sets:to_list(Top)}),
             S > -Floor
     end;
-competitive(_, _, _) -> true.
+competitive(_, _, _, #{sort := <<"oldest">>}) -> true;
+competitive(_, Amount, Top, #{sort := Sort, limit := K}) ->
+    gb_sets:size(Top) < K orelse
+        dev_search_index_plan:order(Sort, 0, 0, Amount) < element(1, gb_sets:largest(Top)).
 
 locators(Ctx, N) when is_integer(N) ->
     dev_search_index_query:required(Ctx, dev_search_index_block:rows(N));
