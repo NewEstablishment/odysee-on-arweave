@@ -62,7 +62,7 @@ fold_values(Msg, K, Fun, Acc) ->
 part(V, Weight, {Words, Parts, B, N}) when is_binary(V), byte_size(V) =< B, N > 0 ->
     Tokens = case unicode:characters_to_binary(V) of
         V ->
-            Plain = re:replace(V, <<"(?:[a-z]+://|www\\.)[^\\s]+">>, <<" ">>,
+            Plain = re:replace(V, <<"(?:[a-z]+://|www\\.|\\b(?:[a-z0-9-]{1,63}\\.)+[a-z]{2,24}/)\\S+">>, <<" ">>,
                 [caseless, global, unicode, {return, binary}]),
             split(Plain);
         _ -> []
@@ -192,7 +192,7 @@ signer(_, Terms) -> Terms.
 %% @doc Preserve case in identifiers. Escape filters at the store boundary.
 filter(<<"channel">>, V) -> <<$c, V/binary>>;
 filter(<<"signer">>, V) -> <<$s, V/binary>>;
-filter(<<"tag">>, V) -> <<$g, (normalize(V))/binary>>;
+filter(<<"tag">>, V) -> <<$g, (string:trim(normalize(V)))/binary>>;
 filter(<<"type">>, V) -> <<$t, (normalize(V))/binary>>;
 filter(Field, V) -> <<$f, (byte_size(Field)), Field/binary, V/binary>>.
 

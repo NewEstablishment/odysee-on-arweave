@@ -658,9 +658,9 @@ upload() ->
     #{<<"schema">> => <<"odysee-upload@1.0">>, <<"type">> => <<"video">>,
         <<"name">> => <<"newfilm">>, <<"data-id">> => hb_util:encode(crypto:strong_rand_bytes(32)),
         <<"timestamp">> => 111, <<"title">> => <<"Botanical">>,
-        <<"description">> => <<"Gardens https://thumbnails.odycdn.com/unused">>,
+        <<"description">> => <<"Gardens https://fresh.example/unused s.odycdn.com/thumb">>,
         <<"amount">> => <<"invisible">>, <<"languages">> => [<<"en">>],
-        <<"content-type">> => <<"video/mp4">>, <<"tags">> => [<<"green">>, <<"landscape">>]}.
+        <<"content-type">> => <<"video/mp4">>, <<"tags">> => [<<" Green ">>, <<"landscape">>]}.
 
 admission_test_() -> {timeout, 30, fun admission/0}.
 admission() ->
@@ -682,7 +682,7 @@ admission() ->
     lists:foreach(
         fun(Q) -> ?assertEqual({Q, []}, {Q, search(#{<<"q">> => Q}, Opts)}) end,
         [<<"privateword">>, <<"unsignedword">>, <<"title">>, <<"amount">>,
-            <<"invisible">>, <<"odycdn">>, <<"falseowner">>]
+            <<"invisible">>, <<"fresh">>, <<"odycdn">>, <<"falseowner">>]
     ).
 
 
@@ -827,5 +827,17 @@ duration_budget_test() ->
     dev_search_index_build:build(Store, Dir, 192, fun(0, 192) -> Rows end, 1, Fields),
     Q = #{<<"q">> => <<"clip">>, <<"where">> => <<"{\"max-duration\":8}">>},
     ?assertEqual([<<"192">>], search(Q, Opts)).
+
+%% @doc An unsigned commitment is evidence of integrity only. It must
+%% not pass a signed rule even if all expected fields are committed.
+signed_rule_test() ->
+    Opts = (test_opts())#{<<"search-index-admit">> => [#{<<"signed">> => true}]},
+    Msg = #{<<"title">> => <<"ephemeral">>},
+    Unsigned = hb_message:commit(Msg, Opts, #{<<"type">> => <<"unsigned">>}),
+    {ok, _} = hb_cache:write(Unsigned, Opts),
+    Q = #{<<"q">> => <<"ephemeral">>},
+    ?assertEqual([], search(Q, Opts)),
+    ID = write(Msg, Opts),
+    ?assertEqual([ID], search(Q, Opts)).
 
 -endif.

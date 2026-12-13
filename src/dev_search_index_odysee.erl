@@ -131,7 +131,7 @@ owned(_, _, _) -> false.
 mature(Tags) ->
     case lists:any(fun(Tag) ->
         unicode:characters_to_binary(Tag) =:= Tag andalso
-            lists:member(string:casefold(Tag), [<<"mature">>, <<"nsfw">>])
+            lists:member(string:trim(string:casefold(Tag)), [<<"mature">>, <<"nsfw">>])
     end, Tags) of
         true -> 1;
         false -> 0
