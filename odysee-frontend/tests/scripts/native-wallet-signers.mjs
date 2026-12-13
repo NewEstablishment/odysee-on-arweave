@@ -2,14 +2,16 @@
 // the wallet cryptography, HyperBEAM endpoints or application services.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { ArweaveVerifier } from 'arweave-wallet-connector';
 import { createData, ArweaveSigner, DataItem } from 'warp-arbundles';
 import { chromium } from '@playwright/test';
 import { collectUploads, uploadSearchDocuments } from '../../scripts/native-upload-search.mjs';
 import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
 import { checkBundler } from './stock-bundler.mjs';
-import { GATEWAY_WALLET_PATH, FORWARD_ITEM_PATH, STORE_VIDEO_PATH } from '../../ui/util/nativeWrite.mjs';
+import { verified } from './stock-writes.mjs';
+import { GATEWAY_WALLET_PATH, STORE_ITEM_PATH, STORE_VIDEO_PATH } from '../../ui/util/nativeWrite.mjs';
+import { nativePreferencePlaintext, nativePreferenceSnapshotMessage } from '../../ui/util/nativePreferences.ts';
 import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 
 const home = new URL(process.env.HYPERBEAM_MANIFEST_URL);
@@ -22,7 +24,7 @@ const digest = (bytes) => createHash('sha256').update(bytes).digest('base64url')
 const local = (url) => assert.equal(new URL(url).hostname, '127.0.0.1', 'Expected a private loopback test service');
 if (!/(^|\.)localhost$/.test(home.hostname)) local(node);
 local(vite);
-const checkForward = await checkBundler(node);
+const bundler = await checkBundler(node);
 
 async function read(path, body) {
   const r = await fetch(node + '/' + path, {
@@ -43,7 +45,8 @@ async function check(id, owner, selectors) {
   const commitment = payload.commitments[id];
   assert.ok(commitment);
   assert.equal(committerAddress(commitment.committer), owner);
-  assert.equal(String((await read('~cache@1.0/read/verify?read=' + id + '&ids=' + id)).body), 'true');
+  if (payload.device === 'reference@1.0') assert.ok(await verified(node, id));
+  else assert.equal(String((await read('~cache@1.0/read/verify?read=' + id + '&ids=' + id)).body), 'true');
   if (selectors) {
     const paths = await read('~query@1.0/only', { ...selectors, only: Object.keys(selectors), return: 'paths' });
     assert.ok(Object.values(paths).includes(id), 'Index omitted ' + id);
@@ -51,9 +54,25 @@ async function check(id, owner, selectors) {
   return payload;
 }
 
-const routes = Object.values(await read('~meta@1.0/info/arweave-routes'));
-assert.ok(routes.length);
-for (const route of routes) local(route.node.with || route.node.prefix);
+// Private settings use the Gateway cookie. Exercise browser wallet transport
+// with a real encrypted test snapshot without granting the signer a cookie.
+function preferenceFixture(owner) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', randomBytes(32), iv);
+  const plaintext = nativePreferencePlaintext({ 'enable-sync': true });
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return nativePreferenceSnapshotMessage(
+    {
+      owner,
+      algorithm: 'aes-256-gcm',
+      key_version: 1,
+      iv: iv.toString('base64url'),
+      ciphertext: ciphertext.toString('base64url'),
+      tag: cipher.getAuthTag().toString('base64url'),
+    },
+    Date.now()
+  );
+}
 
 async function inject(page, provider) {
   const key = generateWallet();
@@ -140,6 +159,7 @@ async function run(mode) {
   try {
     const page = await browser.newPage();
     const sent = new Map();
+    const submitted = new Map();
     const external = mode !== 'gateway';
     const web = mode === 'web';
     const address = web ? await webStandIn(page.context()) : external ? await inject(page, mode) : null;
@@ -147,9 +167,9 @@ async function run(mode) {
       const req = route.request();
       const url = new URL(req.url());
       if (web && url.href.startsWith(walletUrl)) return route.fallback();
-      if (url.origin !== node) return route.abort();
-      if (url.pathname === '/test-services')
-        return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Wallet services</title>' });
+      const bundle = url.href === bundler.url;
+      assert.notEqual(url.pathname, '/~arweave@2.9/tx');
+      if (url.origin !== node && !bundle) return route.abort();
       if (url.pathname === '/test-wallet.mjs') {
         return route.fulfill({
           path: 'node_modules/warp-arbundles/build/web/esm/bundle.js',
@@ -161,12 +181,17 @@ async function run(mode) {
         const response = await route.fetch({ url: vite + url.pathname + url.search, maxRedirects: 0 });
         return route.fulfill({ response });
       }
-      if (req.method() === 'POST' && [FORWARD_ITEM_PATH, STORE_VIDEO_PATH].includes(url.pathname + url.search)) {
+      if (
+        req.method() === 'POST' &&
+        (bundle || [STORE_ITEM_PATH, STORE_VIDEO_PATH].includes(url.pathname + url.search))
+      ) {
         const raw = req.postDataBuffer();
         const id = digest(raw.subarray(2, 514));
-        assert(!sent.has(id), 'Repeated item POST ' + id);
+        if (!bundle) assert.equal(url.pathname, submitted.has(id) ? STORE_ITEM_PATH : STORE_VIDEO_PATH);
+        const target = bundle ? submitted : sent;
+        assert(!target.has(id), 'Repeated item POST ' + id);
         assert.equal((await req.allHeaders()).cookie, undefined);
-        sent.set(id, { path: url.pathname + url.search, raw });
+        target.set(id, raw);
       }
       if (external) assert.ok(!url.pathname.startsWith('/~message@1.0/commit') && !url.pathname.startsWith('/~secret'));
       return route.continue();
@@ -195,11 +220,11 @@ async function run(mode) {
     const cookie = (await page.context().cookies()).some((c) => c.name.startsWith('secret-'));
     assert.equal(cookie, !external);
 
-    // Use one connector instance per document. Keep the same origin, profile
-    // and cookie jar while running the development entry points.
-    await page.goto(node + '/test-services');
+    // Use a fresh document served by the node. Chromium blocks loopback
+    // bundler requests from a synthetic page with no network address.
+    await page.goto(node + '/~meta@1.0/info/address');
     const result = await page.evaluate(
-      async ({ name, video, mp4, thumbnail, id }) => {
+      async ({ name, video, mp4, thumbnail, id, preference }) => {
         window.process = { env: { NODE_ENV: 'development', HYPERBEAM_STATIC_MANIFEST: 'true', URL: location.origin } };
         window.Buffer = (await import('/public/node_modules/.vite/deps/buffer.js')).Buffer;
         const hb = await import('/public/ui/util/hyperbeam.ts');
@@ -231,6 +256,34 @@ async function run(mode) {
         ).outputs;
         if (claim.value.description !== 'Signed upload'.repeat(220)) throw new Error('Lost the video description.');
         const target = claim.claim_id;
+        const list = await hb.fetchHyperbeamPlaylistSave({ title: name, items: [target], visibility: 'public' });
+        const saved = await hb.fetchHyperbeamPlaylistById(list.claim_id);
+        if (saved?.hyperbeam.message_id !== list.hyperbeam.message_id) throw new Error('Playlist readback failed');
+        if (preference) {
+          const { nativePreferenceReferenceInitMessage } = await import('/public/ui/util/nativePreferences.ts');
+          const signer = accounts.activeWalletSigner();
+          const snapshot = await signer.write(preference, 'preference snapshot');
+          const reference = nativePreferenceReferenceInitMessage(
+            snapshot,
+            preference['updated-at'],
+            await signer.owner()
+          );
+          const ref = await signer.write(reference, 'preference reference');
+          const response = await fetch('/~cache@1.0/read?read=' + ref + '&accept-bundle=true', {
+            headers: { accept: 'application/json' },
+          });
+          const record = await response.json();
+          const saved = await hb.fetchVerifiedNativeMessage(snapshot);
+          if (
+            !record.commitments[ref] ||
+            record['reference-value'] !== snapshot ||
+            saved?.payload.ciphertext !== preference.ciphertext
+          )
+            throw new Error('Browser wallet preference readback failed');
+        } else {
+          await hb.fetchHyperbeamPreferenceSet({ key: 'enable-sync', value: true });
+          if (!(await hb.fetchHyperbeamPreferenceGet())['enable-sync']) throw new Error('Preference readback failed');
+        }
         const comment = await hb.fetchHyperbeamCommentCreate({ claim_id: target, comment: 'Wallet comment ✨' });
         if (comment.comment !== 'Wallet comment ✨' || !comment.is_my_comment)
           throw new Error('Comment projection failed');
@@ -255,6 +308,8 @@ async function run(mode) {
           likes: reaction.my_reactions[target].like,
           following: following.length,
           edit: profile.hyperbeam.profile_version,
+          list: list.claim_id,
+          snapshot: list.hyperbeam.message_id,
         };
       },
       {
@@ -263,12 +318,24 @@ async function run(mode) {
         mp4: mp4.toString('base64'),
         thumbnail: thumbnail.toString('base64'),
         id: account.id,
+        preference: external ? preferenceFixture(owner) : null,
       }
     );
 
     assert.equal(result.channel, account.id);
     assert.equal(result.likes, 1);
     assert.equal(result.following, 1);
+    const reference = await check(result.list, owner, {
+      'reference-type': 'odysee-playlist',
+      'profile-id': account.id,
+    });
+    assert.equal(reference['reference-value'], result.snapshot);
+    assert.equal((await check(result.snapshot, owner)).title, name);
+    const selector = { 'reference-type': 'odysee-preferences', 'preference-owner': owner };
+    const refs = await read('~query@1.0/only', { ...selector, only: Object.keys(selector), return: 'paths' });
+    const [preference] = Object.values(refs);
+    const settings = (await check(preference, owner, selector))['reference-value'];
+    assert.equal((await check(settings, owner)).schema, 'odysee-preferences@1.0');
     const upload = await check(result.upload, owner, { schema: 'odysee-upload@1.0', name });
     await check(result.upload, owner, { schema: 'odysee-upload@1.0', 'channel-id': account.id });
     assert.equal(upload.title, 'Wallet video');
@@ -311,7 +378,7 @@ async function run(mode) {
     const hashes = [...text.matchAll(/^#SHA256:([\w-]{43})$/gm)].map((m) => m[1]);
     assert(pieces.length >= 3, 'Expected init and multiple media segments');
     assert.equal(hashes.length, pieces.length);
-    const forwarded = [
+    const bundled = [
       account.id,
       result.comment,
       result.upload,
@@ -320,19 +387,25 @@ async function run(mode) {
       result.edit,
       playlist,
       result.hls,
+      result.list,
+      result.snapshot,
+      preference,
+      settings,
     ];
     const local = [media, result.thumbnail, ...pieces];
     const partOwners = new Set();
-    for (const id of [...forwarded, ...local]) {
+    for (const id of [...bundled, ...local]) {
       const video = local.includes(id);
-      await checkForward(id, video, sent.get(id)?.raw);
+      await bundler.checkItem(id, video, sent.get(id));
+      if (video) assert(!submitted.has(id));
+      else assert.ok(submitted.get(id)?.equals(sent.get(id)));
       if (external || id !== media) {
-        assert.equal(sent.get(id)?.path, video ? STORE_VIDEO_PATH : FORWARD_ITEM_PATH);
+        assert(sent.has(id));
       }
       const raw = await fetch(node + '/~cache@1.0/read?read=' + id, { headers: { accept: 'application/ans104' } });
       assert.equal(raw.status, 200);
       const bytes = Buffer.from(await raw.arrayBuffer());
-      if (sent.has(id)) assert.ok(bytes.equals(sent.get(id).raw), 'Data item changed on readback');
+      if (sent.has(id)) assert.ok(bytes.equals(sent.get(id)), 'Data item changed on readback');
       const item = new DataItem(bytes);
       assert.equal(await item.id, id);
       assert.ok(await ArweaveSigner.verify(item.owner, await item.getSignatureData(), item.rawSignature));
@@ -348,7 +421,8 @@ async function run(mode) {
       } else assert.equal(signer, id === media ? mediaOwner : owner);
     }
     assert.equal(partOwners.size, 1);
-    assert.equal(sent.size, forwarded.length + local.length - (external ? 0 : 1));
+    assert.equal(submitted.size, bundled.length);
+    assert.equal(sent.size, bundled.length + local.length - (external ? 0 : 1));
     if (external && !web) {
       const count = sent.size;
       const rejected = await page.evaluate(async (target) => {
@@ -400,7 +474,20 @@ async function run(mode) {
     await page.goto('about:blank');
     await page.unrouteAll({ behavior: 'wait' });
     await page.context().unrouteAll({ behavior: 'wait' });
-    const row = { mode, owner, ...result, media, mediaOwner, follow, playlist, pieces, forwarded, local };
+    const row = {
+      mode,
+      owner,
+      ...result,
+      preference,
+      settings,
+      media,
+      mediaOwner,
+      follow,
+      playlist,
+      pieces,
+      bundled,
+      local,
+    };
     console.log(JSON.stringify(row));
     return row;
   } finally {

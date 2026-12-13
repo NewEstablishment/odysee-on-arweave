@@ -62,6 +62,7 @@
     "test:manifest-homepage": "node --experimental-strip-types --test tests/scripts/homepage.test.mjs && node --experimental-strip-types tests/scripts/thumbnail-proxy.mjs",
     "test:native-comment-revisions": "node --experimental-strip-types tests/scripts/native-comment-revisions.mjs",
     "test:native-upload-revisions": "node --experimental-strip-types tests/scripts/native-upload-revisions.mjs && node --experimental-strip-types tests/scripts/native-upload-search.mjs",
+    "test:native-write": "node --experimental-strip-types --test tests/scripts/native-write.test.mjs",
     "test:native-wallet-signers": "node --experimental-strip-types tests/scripts/native-wallet-signers.mjs",
     "test:native-message-verification": "node --experimental-strip-types tests/scripts/native-message-verification.mjs",
     "test:native-cookie-comments": "node --experimental-strip-types tests/scripts/native-cookie-comments-smoke.mjs",

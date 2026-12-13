@@ -163,16 +163,18 @@ The node handles the key while signing. Losing the cookies loses the wallet.
 Browser wallets sign ANS-104 locally. Gateway Wallet signs the explicit
 `payload` through `~message@1.0/commit` with `no-cache,no-store` and
 `Accept: application/ans104`. The node uses `commitment-device=ans104@1.0`.
-Both send the signed metadata without cookies to
-`POST /~arweave@2.9/tx?cache-control=no-cache,store`. The node forwards it
-to its configured bundler (stock default `https://up.arweave.net:443`) and
-indexes it locally on success. This includes HLS playlists, upload records,
-wallet-signed images and encrypted snapshots.
+The page reads the bundler origin from `GET /~meta@1.0/info/bundler-ans104`
+once per node and posts the signed item without cookies to the bundler's
+`/~bundler@1.0/tx`. Once the bundler returns the item ID, the page sends the
+same bytes to the node's `/~ans104@1.0/deserialize&cache-control=no-cache,store`
+and checks the ANS-104 commitment under that ID. Only this local step retries.
+This includes HLS playlists, upload records, wallet-signed images and encrypted snapshots.
 A 402 refuses the save without retry. The bundler operator pays for the L1
 transaction. Its service policy determines any user allowance.
 
 Video pieces, whole videos and thumbnails signed by a disposable key stay
-local. The browser stores signed items with `~ans104@1.0/deserialize`.
+local. The browser appends `/id&committers=all` to the store request for
+these items to avoid downloading the bytes again.
 Gateway stores whole videos with a multipart commit.
 Neither route queues a bundle. See [stock writes](decisions/stock-writes.md#where-a-write-goes)
 for the wire requests and [validation](docs/wallet-validation.md#how-to-repeat)

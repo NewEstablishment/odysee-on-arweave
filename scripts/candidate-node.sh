@@ -65,10 +65,9 @@ prepare_node() {
 }
 
 start_node() {
-    # The app is not a bundler. The page never posts to ~bundler@1.0.
-    # Hold that open stock queue to keep third-party submissions from spending
-    # the node key's AR during a run. These are finite limits (about 46 days
-    # for the timers). They do not affect ~arweave@2.9/tx forwarding.
+    # The page posts metadata directly to the named bundler's ~bundler@1.0/tx.
+    # Hold the stock queue on both test nodes to prevent dispatch during a
+    # run. These are finite limits (about 46 days for the timers).
     jq --argjson port "$port" '
         .port = $port
         | .["priv-key-location"] = env.HB_KEY

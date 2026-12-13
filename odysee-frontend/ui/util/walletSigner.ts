@@ -1,15 +1,16 @@
 import { Buffer } from 'buffer';
-import { HLS_TYPE } from './nativeHls';
+import { HLS_TYPE } from './nativeHls.ts';
 import type { DataItem } from 'warp-arbundles';
 import {
   GATEWAY_WALLET_PATH,
   SIGN_ITEM_PATH,
   BYTE_WRITE_PATH,
-  FORWARD_ITEM_PATH,
+  BUNDLE_ITEM_PATH,
+  STORE_ITEM_PATH,
   STORE_VIDEO_PATH,
   bytePayload,
 } from './nativeWrite.mjs';
-import { committerAddress } from './nativeMessageVerification';
+import { committerAddress } from './nativeMessageVerification.ts';
 
 export type WalletChoice = { provider: 'gateway' | 'wander' | 'permaweb' | 'web'; url?: string };
 export type BrowserWallet = WalletChoice & { address: string };
@@ -74,27 +75,68 @@ function localOnly(message: Message | Blob, part?: VideoPart) {
   );
 }
 
-// Only metadata goes to the node's configured bundler. Deserialize video
-// locally so neither the forwarding device nor a local bundling queue sees it.
-async function postItem(base: string, item: DataItem, label: string, local: boolean) {
+const bundlers = new Map<string, Promise<string>>();
+
+async function readBundler(base: string) {
+  const value = await fetch(base + '/~meta@1.0/info/bundler-ans104', {
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'error',
+  })
+    .then(async (response) => (response.ok ? (await response.text()).trim() : ''))
+    .catch(() => '');
+  // Check the literal authority before URL normalizes paths like /.. away.
+  if (!/^https?:\/\/[^\\/?#@\s]+$/i.test(value) || value.endsWith(':') || !URL.canParse(value)) {
+    throw new Error('This node did not provide a valid bundler address. Contact the node operator.');
+  }
+  return new URL(value).origin;
+}
+
+function bundlerFor(base: string) {
+  if (!bundlers.has(base)) bundlers.set(base, readBundler(base));
+  return bundlers.get(base);
+}
+
+async function postItem(base: string, item: DataItem, label: string, bundler: string | undefined) {
   const id = await item.id;
   const raw = item.getRaw();
   if (!(raw.buffer instanceof ArrayBuffer)) throw new Error('Expected an unshared data item.');
-  const response = await post(
-    base + (local ? STORE_VIDEO_PATH : FORWARD_ITEM_PATH),
-    new Uint8Array(raw.buffer, raw.byteOffset, raw.length),
-    local ? 'application/octet-stream' : 'application/ans104',
-    false
+  const bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.length);
+  if (bundler) {
+    const response = await post(bundler + BUNDLE_ITEM_PATH, bytes, 'application/ans104', false).catch(() => {
+      throw new Error('Could not reach the bundler. Check your connection and reload before trying again.');
+    });
+    // Payment can fail after acceptance. Never repeat the bundler request.
+    if (response.status === 402) throw new Error('The free upload allowance is used up.');
+    if (!response.ok) throw new Error(`Could not save the ${label} (${response.status}). Try again.`);
+    if ((await response.json()).id !== id) throw new Error('The bundler returned a different data item ID.');
+  }
+
+  // Only video needs a scalar receipt. Resolving /id on a reference
+  // would return the ID of its current value.
+  const path = bundler ? STORE_ITEM_PATH : STORE_VIDEO_PATH;
+  for (const delay of [0, 250, 750]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    try {
+      const response = await post(base + path, bytes, 'application/octet-stream', false);
+      if (!bundler && response.status === 402) throw new Error('The free upload allowance is used up.');
+      if (!response.ok) throw new Error(`Could not save the ${label} (${response.status}). Try again.`);
+      const receipt = await response.json();
+      if (!bundler) {
+        if (receipt.body !== id) throw new Error('The node returned a different data item ID.');
+        return id;
+      }
+      if (receipt.commitments?.[id]?.['commitment-device'] === 'ans104@1.0') return id;
+    } catch (error) {
+      if (!bundler) throw error;
+    }
+  }
+  throw new Error(
+    `The bundler accepted the ${label}, but this node could not confirm storage. Do not submit it again. Contact the node operator with ID ${id}.`
   );
-  // A bundler may have accepted the bytes even if payment failed. Never retry.
-  if (response.status === 402) throw new Error('The free upload allowance is used up.');
-  if (!response.ok) throw new Error(`Could not save the ${label} (${response.status}). Try again.`);
-  const receipt = await response.json();
-  if ((local ? receipt.body : receipt.id) !== id) throw new Error('The node returned a different data item ID.');
-  return id;
 }
 
-function gatewaySigner(base: string): WalletSigner {
+function gatewaySigner(base: string) {
   return {
     async owner() {
       const response = await post(base + '/~secret@1.0/commit/committers', '{}', 'application/json', true);
@@ -107,9 +149,9 @@ function gatewaySigner(base: string): WalletSigner {
       }
       return owner;
     },
-    async write(message, label) {
+    async write(message: Message | Blob, label: string, bundler: string | undefined) {
       const file = message instanceof Blob;
-      const video = localOnly(message);
+      const video = !bundler;
       const response = await post(
         base + (video ? BYTE_WRITE_PATH : SIGN_ITEM_PATH),
         file ? bytePayload(message) : JSON.stringify({ payload: message }),
@@ -120,7 +162,7 @@ function gatewaySigner(base: string): WalletSigner {
       if (!response.ok) throw new Error(`Gateway Wallet ${label} failed (${response.status}).`);
       if (!video) {
         const { DataItem } = await import('warp-arbundles');
-        return postItem(base, new DataItem(Buffer.from(await response.arrayBuffer())), label, false);
+        return postItem(base, new DataItem(Buffer.from(await response.arrayBuffer())), label, bundler);
       }
       const signed = await response.json();
       if (!addressPattern.test(signed.body)) throw new Error('Gateway Wallet did not return a file ID.');
@@ -294,10 +336,11 @@ export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner
       return wallet.address;
     },
     async write(message, label, part) {
-      if (!wallet && !part) return gateway.write(message, label);
+      const local = localOnly(message, part);
+      const bundler = local ? undefined : await bundlerFor(base);
+      if (!wallet && !part) return gateway.write(message, label, bundler);
       const { DataItem, ArweaveSigner, SignatureConfig } = await import('warp-arbundles');
       const provider = await activeProvider();
-      const local = localOnly(message, part);
       const disposable = Boolean(part) || (wallet?.provider === 'web' && local);
       if (wallet?.provider === 'web' && message instanceof Blob && !disposable)
         throw new Error('This web wallet cannot sign binary attachments.');
@@ -322,7 +365,7 @@ export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner
       )
         throw new Error('The wallet returned a different or invalid data item.');
       await activeProvider();
-      return postItem(base, item, label, local);
+      return postItem(base, item, label, bundler);
     },
   };
 }

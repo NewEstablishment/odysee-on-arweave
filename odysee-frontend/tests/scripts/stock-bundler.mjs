@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { DataItem } from 'warp-arbundles';
+import { BUNDLE_ITEM_PATH } from '../../ui/util/nativeWrite.mjs';
 
-// Read the actual second node, so a local hit cannot stand in for forwarding.
+// Read the actual second node, so a local hit cannot stand in for bundler acceptance.
 export async function checkBundler(node) {
   async function setting(origin, key) {
     const r = await fetch(origin + '/~meta@1.0/info/' + key, { redirect: 'error' });
@@ -15,7 +16,7 @@ export async function checkBundler(node) {
     assert.ok(Number(await setting(bundler.origin, 'bundler-' + key)) >= 1000000, 'Hold the test bundler queue');
   }
 
-  return async (id, video, raw) => {
+  async function checkItem(id, video, raw) {
     const r = await fetch(bundler.origin + '/~cache@1.0/read?read=' + id, {
       headers: { accept: 'application/ans104' },
       redirect: 'error',
@@ -27,6 +28,8 @@ export async function checkBundler(node) {
     assert.equal(r.status, 200, 'Bundler missing ' + id);
     const bytes = Buffer.from(await r.arrayBuffer());
     assert.equal(await new DataItem(bytes).id, id);
-    assert.ok(bytes.equals(raw), 'Forwarded item changed ' + id);
-  };
+    assert.ok(bytes.equals(raw), 'Bundled item changed ' + id);
+  }
+
+  return { url: bundler.origin + BUNDLE_ITEM_PATH, checkItem };
 }

@@ -2,12 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import {
-  GATEWAY_WALLET_PATH,
-  FORWARD_ITEM_PATH,
-  STORE_VIDEO_PATH,
-  BYTE_WRITE_PATH,
-} from '../../ui/util/nativeWrite.mjs';
+import { GATEWAY_WALLET_PATH, STORE_ITEM_PATH, STORE_VIDEO_PATH, BYTE_WRITE_PATH } from '../../ui/util/nativeWrite.mjs';
 import { checkBundler } from '../scripts/stock-bundler.mjs';
 import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -25,7 +20,8 @@ assert(
     !base.password,
   'Pass the local candidate URL'
 );
-const checkForward = await checkBundler(origin);
+const bundler = await checkBundler(origin);
+const submitted = new Map();
 const home = origin + base.pathname.replace(/\/*$/, '/');
 const stamp = Date.now().toString(36);
 const handle = 'viewer-' + stamp;
@@ -133,11 +129,13 @@ async function readBack(write, step) {
   assert(write.verified, 'Named commitment failed verification');
 }
 
-// Keep external image requests observable, prevent any off-node submissions.
+// Keep external image requests observable. Only the named stand-in can
+// receive a submission off the app origin.
 await context.route('**/*', (route) => {
   const req = route.request();
-  const external = new URL(req.url()).origin !== origin;
-  return external && (req.isNavigationRequest() || !['GET', 'HEAD', 'OPTIONS'].includes(req.method()))
+  if (new URL(req.url()).origin === origin) return route.continue();
+  if (req.url() === bundler.url && req.method() === 'POST') return route.continue();
+  return req.isNavigationRequest() || !['GET', 'HEAD', 'OPTIONS'].includes(req.method())
     ? route.abort()
     : route.continue();
 });
@@ -145,6 +143,13 @@ context.on('request', (req) => {
   const url = req.url();
   if (!/^https?:/.test(url)) return;
   const entry = { at: new Date().toISOString(), method: req.method(), url, type: req.resourceType(), status: null };
+  if (new URL(url).pathname === '/~arweave@2.9/tx') current.errors.push('Unexpected forwarding request ' + url);
+  if (url === bundler.url && req.method() === 'POST') {
+    const raw = req.postDataBuffer();
+    entry.id = digest(raw.subarray(2, 514));
+    if (submitted.has(entry.id)) current.errors.push('Repeated bundler POST ' + entry.id);
+    submitted.set(entry.id, raw);
+  }
   if (req.headers().range) entry.range = req.headers().range;
   if (url.startsWith(origin + '/') && /\/(query|engagement|event|view-count|only)$/.test(new URL(url).pathname)) {
     try {
@@ -179,10 +184,11 @@ context.on('response', (res) => {
   }
   if (
     req.method() === 'POST' &&
-    [FORWARD_ITEM_PATH, STORE_VIDEO_PATH, BYTE_WRITE_PATH].includes(url.pathname + url.search)
+    [STORE_ITEM_PATH, STORE_VIDEO_PATH, BYTE_WRITE_PATH].includes(url.pathname + url.search)
   ) {
     const piece = url.pathname === STORE_VIDEO_PATH;
     const binary = piece || url.pathname === BYTE_WRITE_PATH;
+    const raw = binary ? null : req.postDataBuffer();
     const write = {
       binary,
       piece,
@@ -192,12 +198,16 @@ context.on('response', (res) => {
     capture(
       (async () => {
         assert(res.ok(), 'Write returned HTTP ' + res.status());
-        const signed = await res.json();
-        write.id = binary ? signed.body : signed.id;
+        const receipt = await res.json();
+        write.id = binary ? receipt.body : digest(raw.subarray(2, 514));
         entry.id = write.id;
+        if (!binary) {
+          assert.equal(receipt.commitments[write.id]['commitment-device'], 'ans104@1.0');
+          assert.ok(submitted.get(write.id)?.equals(raw), 'Missing or different bundler POST ' + write.id);
+        }
         await readBack(write, step);
-        await checkForward(write.id, binary, binary ? null : req.postDataBuffer());
-        write.forwarded = !binary;
+        await bundler.checkItem(write.id, binary, raw);
+        write.bundled = !binary;
       })(),
       write
     );
@@ -276,6 +286,9 @@ async function step(name, run) {
       current.errors.push('Expected a disposable signer for ' + write.id);
     if (account && !write.piece && write.signer !== account.signer)
       current.errors.push('Expected the account signer for ' + write.id);
+  }
+  for (const post of current.network.filter((r) => r.url === bundler.url && r.method === 'POST')) {
+    if (!current.writes.some((w) => w.id === post.id && w.bundled)) current.errors.push('Missing node copy ' + post.id);
   }
   if (current.errors.length)
     current.text = await page
@@ -491,7 +504,7 @@ try {
     pieces = [...playlist.matchAll(/^(?:#EXT-X-MAP:URI=")?\/([\w-]{43})"?$/gm)].map((match) => match[1]);
     assert(pieces.length >= 7, 'Expected initialization and at least six media segments');
     await Promise.allSettled(pending);
-    assert(video.forwarded);
+    assert(video.bundled);
     assert.deepEqual(
       pieces,
       current.writes.filter((w) => w.type === 'video/mp4').map((w) => w.id)
