@@ -18,6 +18,7 @@ export type NativeMessagePayload = Record<string, any>;
 export type VerifiedNativeMessage<T extends NativeMessagePayload = NativeMessagePayload> = {
   messageId: string;
   payload: T;
+  rawData: Uint8Array;
   owner: string;
   committers: Array<string>;
 };
@@ -50,7 +51,7 @@ export async function verifyNativeMessage(
 
     const owner = await sha256(new Uint8Array(item.rawOwner).buffer);
     const payload = signedFields(item, DataItem, dependencies.onLink);
-    return { messageId: normalizedId, payload, owner, committers: [owner] };
+    return { messageId: normalizedId, payload, rawData: item.rawData, owner, committers: [owner] };
   } catch (_error) {
     return null;
   }

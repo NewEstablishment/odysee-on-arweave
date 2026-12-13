@@ -9,7 +9,7 @@ import {
   BYTE_WRITE_PATH,
 } from '../../ui/util/nativeWrite.mjs';
 import { checkBundler } from '../scripts/stock-bundler.mjs';
-import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
+import { committerAddress, verifyNativeMessage } from '../../ui/util/nativeMessageVerification.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -508,7 +508,11 @@ try {
     await nativePage();
     await play(evidence, upload.data['data-id']);
     await expect.poll(() => received.size, { timeout: 45000 }).toBe(pieces.length + 1);
-    assert.equal(received.get(upload.data['data-id']).toString(), playlist);
+    const item = await verifyNativeMessage(upload.data['data-id'], {
+      loadItem: async (id) => new Uint8Array(received.get(id)).buffer,
+    });
+    assert(item, 'Invalid signed playlist response');
+    assert.deepEqual(Buffer.from(item.rawData), Buffer.from(playlist));
     for (const request of current.network) {
       assert(!request.range, 'Unexpected Range request to ' + request.url);
       if (received.has(new URL(request.url).searchParams.get('read'))) {

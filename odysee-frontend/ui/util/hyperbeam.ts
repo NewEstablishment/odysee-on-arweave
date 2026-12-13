@@ -4364,7 +4364,10 @@ function fetchCachedImmutableJsonOrNull(id: string): Promise<any | null> {
   );
 }
 
-export async function fetchVerifiedNativeMessage(messageId: string): Promise<VerifiedNativeMessage | null> {
+export async function fetchVerifiedNativeMessage(
+  messageId: string,
+  signal?: AbortSignal
+): Promise<VerifiedNativeMessage | null> {
   const base = hyperbeamBaseUrl();
   if (!base) return null;
   return verifyNativeMessage(messageId, {
@@ -4372,7 +4375,7 @@ export async function fetchVerifiedNativeMessage(messageId: string): Promise<Ver
       const response = await fetch(`${base}/${hyperbeamStoreReadPath(id)}`, {
         headers: { accept: 'application/ans104' },
         redirect: 'error',
-        signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
+        signal: signal || timeoutSignal(HYPERBEAM_TIMEOUT_MS),
       });
       return response.ok ? response.arrayBuffer() : null;
     },
