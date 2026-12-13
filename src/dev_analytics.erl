@@ -26,12 +26,11 @@
     engagement/3,
     count/3,
     counts/3,
-    subjects/3,
-    baseline/3
+    subjects/3
 ]).
 -include_lib("hb/include/hb.hrl").
 
--define(NO_CACHE, [<<"no-cache">>, <<"no-store">>]).
+-define(NO_CACHE, <<"no-cache, no-store">>).
 -define(MAX_DAYS, 365).
 -define(DEFAULT_DAYS, 14).
 -define(MAX_DURATION_MS, 86_400_000).
@@ -75,8 +74,7 @@ info(_Opts) ->
             <<"engagement">>,
             <<"count">>,
             <<"counts">>,
-            <<"subjects">>,
-            <<"baseline">>
+            <<"subjects">>
         ]
     }.
 
@@ -496,7 +494,7 @@ counts(_Base, Req, Opts) ->
 
 %% @doc Return an authenticated, paginated list of subject aggregates for a
 %% tracking key. Subject IDs remain product-defined; the device only exposes
-%% generic counters and migration metadata already available through `count'.
+%% generic counters already available through `count'.
 subjects(_Base, Req, Opts) ->
     case owner_site_for_request(Req, Opts) of
         {ok, Owner, Site} ->
@@ -539,31 +537,6 @@ subjects(_Base, Req, Opts) ->
             json_error(Status, Reason)
     end.
 
-%% @doc Import a one-time aggregate baseline for a subject. This is an
-%% authenticated generic migration primitive: the device stores source/version
-%% metadata but does not interpret it. A baseline cannot be replaced with a
-%% different value or version after it is accepted.
-baseline(_Base, Req, Opts) ->
-    case baseline_site_for_request(Req, Opts) of
-        {ok, _Owner, Site} ->
-            case baseline_request(Req, Opts) of
-                {error, Reason} ->
-                    json_error(400, Reason);
-                {ok, Input} ->
-                    Key = hb_maps:get(<<"key">>, Site, <<>>, Opts),
-                    SubjectID = maps:get(<<"subject-id">>, Input),
-                    baseline_result(
-                        with_subject_lock(
-                            Key,
-                            SubjectID,
-                            fun() -> set_baseline(Key, Input, Opts) end
-                        )
-                    )
-            end;
-        {error, Status, Reason} ->
-            json_error(Status, Reason)
-    end.
-
 engagement_result({ok, Interaction, Aggregate, Idempotent}) ->
     json_ok(
         #{
@@ -577,19 +550,6 @@ engagement_result({error, Status, Reason}) ->
     json_error(Status, Reason);
 engagement_result({aborted, _Reason}) ->
     json_error(503, <<"Engagement update was aborted.">>).
-
-baseline_result({ok, Aggregate, Idempotent}) ->
-    json_ok(
-        #{
-            <<"ok">> => true,
-            <<"idempotent">> => Idempotent,
-            <<"count">> => public_count(Aggregate)
-        }
-    );
-baseline_result({error, Status, Reason}) ->
-    json_error(Status, Reason);
-baseline_result({aborted, _Reason}) ->
-    json_error(503, <<"Baseline update was aborted.">>).
 
 with_subject_lock(Key, SubjectID, Fun) ->
     Resource = {?MODULE, path_component(Key), path_component(SubjectID)},
@@ -634,36 +594,6 @@ engagement_request(Req, Opts) ->
             end;
         _ ->
             {error, <<"Missing required engagement field.">>}
-    end.
-
-baseline_request(Req, Opts) ->
-    case {
-        required(<<"subject-id">>, Req, Opts),
-        required(<<"value">>, Req, Opts),
-        required(<<"version">>, Req, Opts),
-        required(<<"cutover-at">>, Req, Opts)
-    } of
-        {{ok, RawSubjectID}, {ok, RawValue}, {ok, RawVersion}, {ok, RawCutoverAt}} ->
-            SubjectID = limit_binary(trim_bin(RawSubjectID), 512),
-            Value = int_value(RawValue, -1),
-            Version = limit_binary(trim_bin(RawVersion), 128),
-            CutoverAt = int_value(RawCutoverAt, -1),
-            Source = limit_binary(trim_bin(hb_maps:get(<<"source">>, Req, <<>>, Opts)), 256),
-            case SubjectID =/= <<>> andalso Value >= 0 andalso Version =/= <<>> andalso CutoverAt >= 0 of
-                true ->
-                    {ok,
-                        #{
-                            <<"subject-id">> => SubjectID,
-                            <<"value">> => Value,
-                            <<"version">> => Version,
-                            <<"cutover-at">> => CutoverAt,
-                            <<"source">> => Source
-                        }};
-                false ->
-                    {error, <<"Invalid baseline fields.">>}
-            end;
-        _ ->
-            {error, <<"Missing required baseline field.">>}
     end.
 
 engagement_event(Raw) ->
@@ -901,35 +831,6 @@ suspicious_engagement(SubjectPath, Aggregate0, Status, Reason, Opts) ->
     ok = write_json(SubjectPath, Aggregate, Opts),
     {error, Status, Reason}.
 
-set_baseline(Key, Input, Opts) ->
-    SubjectID = maps:get(<<"subject-id">>, Input),
-    Path = subject_path(Key, SubjectID, Opts),
-    Aggregate0 = read_json(Path, subject_default(SubjectID), Opts),
-    case maps:is_key(<<"baseline-version">>, Aggregate0) of
-        false ->
-            Aggregate =
-                Aggregate0#{
-                    <<"baseline">> => maps:get(<<"value">>, Input),
-                    <<"baseline-version">> => maps:get(<<"version">>, Input),
-                    <<"baseline-cutover-at">> => maps:get(<<"cutover-at">>, Input),
-                    <<"baseline-source">> => maps:get(<<"source">>, Input),
-                    <<"updated-at">> => now_ms()
-                },
-            ok = write_json(Path, Aggregate, Opts),
-            {ok, Aggregate, false};
-        true ->
-            case same_baseline(Aggregate0, Input) of
-                true -> {ok, Aggregate0, true};
-                false -> {error, 409, <<"A different baseline already exists for this subject.">>}
-            end
-    end.
-
-same_baseline(Aggregate, Input) ->
-    int_value(maps:get(<<"baseline">>, Aggregate, -1), -1) =:= maps:get(<<"value">>, Input) andalso
-        maps:get(<<"baseline-version">>, Aggregate, undefined) =:= maps:get(<<"version">>, Input) andalso
-        int_value(maps:get(<<"baseline-cutover-at">>, Aggregate, -1), -1) =:= maps:get(<<"cutover-at">>, Input) andalso
-        maps:get(<<"baseline-source">>, Aggregate, <<>>) =:= maps:get(<<"source">>, Input).
-
 subject_default(SubjectID) ->
     #{
         <<"subject-id">> => SubjectID,
@@ -938,32 +839,23 @@ subject_default(SubjectID) ->
         <<"suspicious">> => 0,
         <<"active-ms">> => 0,
         <<"completions">> => 0,
-        <<"baseline">> => 0,
         <<"events">> => #{},
         <<"updated-at">> => 0
     }.
 
 public_count(Aggregate) ->
-    Baseline = int_value(maps:get(<<"baseline">>, Aggregate, 0), 0),
     Qualified = int_value(maps:get(<<"qualified">>, Aggregate, 0), 0),
-    Base =
-        #{
-            <<"subject-id">> => maps:get(<<"subject-id">>, Aggregate, <<>>),
-            <<"raw">> => int_value(maps:get(<<"raw">>, Aggregate, 0), 0),
-            <<"qualified">> => Qualified,
-            <<"suspicious">> => int_value(maps:get(<<"suspicious">>, Aggregate, 0), 0),
-            <<"active-ms">> => int_value(maps:get(<<"active-ms">>, Aggregate, 0), 0),
-            <<"completions">> => int_value(maps:get(<<"completions">>, Aggregate, 0), 0),
-            <<"baseline">> => Baseline,
-            <<"total">> => Baseline + Qualified,
-            <<"events">> => map_value(maps:get(<<"events">>, Aggregate, #{})),
-            <<"updated-at">> => int_value(maps:get(<<"updated-at">>, Aggregate, 0), 0)
-        },
-    copy_optional_keys(
-        Aggregate,
-        Base,
-        [<<"baseline-version">>, <<"baseline-cutover-at">>, <<"baseline-source">>]
-    ).
+    #{
+        <<"subject-id">> => maps:get(<<"subject-id">>, Aggregate, <<>>),
+        <<"raw">> => int_value(maps:get(<<"raw">>, Aggregate, 0), 0),
+        <<"qualified">> => Qualified,
+        <<"suspicious">> => int_value(maps:get(<<"suspicious">>, Aggregate, 0), 0),
+        <<"active-ms">> => int_value(maps:get(<<"active-ms">>, Aggregate, 0), 0),
+        <<"completions">> => int_value(maps:get(<<"completions">>, Aggregate, 0), 0),
+        <<"total">> => Qualified,
+        <<"events">> => map_value(maps:get(<<"events">>, Aggregate, #{})),
+        <<"updated-at">> => int_value(maps:get(<<"updated-at">>, Aggregate, 0), 0)
+    }.
 
 public_interaction(Interaction) ->
     maps:with(
@@ -989,18 +881,6 @@ public_interaction(Interaction) ->
         Interaction
     ).
 
-copy_optional_keys(Source, Target, Keys) ->
-    lists:foldl(
-        fun(Key, Acc) ->
-            case maps:find(Key, Source) of
-                {ok, Value} -> Acc#{ Key => Value };
-                error -> Acc
-            end
-        end,
-        Target,
-        Keys
-    ).
-
 owner_site_for_request(Req, Opts) ->
     case owner_for_request(Req, Opts) of
         {ok, Owner} ->
@@ -1021,33 +901,6 @@ owner_site_for_request(Req, Opts) ->
         {error, Status, Reason} ->
             {error, Status, Reason}
     end.
-
-baseline_site_for_request(Req, Opts) ->
-    case owner_for_request(Req, Opts) of
-        {ok, Owner} ->
-            case required(<<"key">>, Req, Opts) of
-                {ok, Key} ->
-                    case read_site(Key, Opts) of
-                        undefined ->
-                            {error, 404, <<"Unknown tracking key.">>};
-                        Site ->
-                            case baseline_writer_allowed(Site, Owner, Opts) of
-                                true -> {ok, Owner, Site};
-                                false -> {error, 403, <<"Wallet cannot import baselines for this site.">>}
-                            end
-                    end;
-                {error, Reason} ->
-                    {error, 400, Reason}
-            end;
-        {error, Status, Reason} ->
-            {error, Status, Reason}
-    end.
-
-baseline_writer_allowed(Site, Wallet, Opts) ->
-    SiteOwner = hb_maps:get(<<"owner">>, Site, <<>>, Opts),
-    NodeWriter = truthy(hb_maps:get(<<"node-baseline-writer">>, Site, false, Opts)),
-    Wallet =:= SiteOwner orelse
-        (NodeWriter andalso Wallet =:= node_wallet_address(Opts)).
 
 owner_for_request(Req, Opts) ->
     case auth_owner(Req, Opts) of
@@ -2399,8 +2252,6 @@ normalize_configured_site(Site, Opts) ->
         <<"visitor-id-mode">> => visitor_id_mode(Site, Opts),
         <<"engagement-threshold-ms">> => engagement_threshold_ms(Site, Opts),
         <<"engagement-dedupe-window-ms">> => engagement_dedupe_window_ms(Site, Opts),
-        <<"node-baseline-writer">> =>
-            truthy(hb_maps:get(<<"node-baseline-writer">>, Site, false, Opts)),
         <<"configured">> => true,
         <<"enabled">> => truthy(hb_maps:get(<<"enabled">>, Site, true, Opts))
     }.
@@ -4444,99 +4295,30 @@ engagement_rejects_regressions_test() ->
     ?assertEqual(1, maps:get(<<"suspicious">>, CountBody)),
     ?assertEqual(0, maps:get(<<"qualified">>, CountBody)).
 
-baseline_is_authenticated_immutable_and_included_in_total_test() ->
-    Opts = test_opts(),
-    Wallet = ar_wallet:new(),
-    RegReq = signed_req(#{ <<"name">> => <<"Migration">> }, Wallet, Opts),
-    {ok, RegRes} = register(#{}, RegReq, Opts),
-    Key = maps:get(<<"key">>, hb_json:decode(maps:get(<<"body">>, RegRes))),
-    BaselineFields =
-        #{
-            <<"key">> => Key,
-            <<"subject-id">> => <<"subject-1">>,
-            <<"value">> => 42,
-            <<"version">> => <<"legacy-2026-08-20">>,
-            <<"cutover-at">> => 1_787_184_000,
-            <<"source">> => <<"legacy-export">>
-        },
-    {ok, BaselineRes} = baseline(#{}, signed_req(BaselineFields, Wallet, Opts), Opts),
-    BaselineBody = hb_json:decode(maps:get(<<"body">>, BaselineRes)),
-    CountBody = maps:get(<<"count">>, BaselineBody),
-    ?assertEqual(42, maps:get(<<"baseline">>, CountBody)),
-    ?assertEqual(42, maps:get(<<"total">>, CountBody)),
-    {ok, DuplicateRes} = baseline(#{}, signed_req(BaselineFields, Wallet, Opts), Opts),
-    ?assertEqual(true, maps:get(<<"idempotent">>, hb_json:decode(maps:get(<<"body">>, DuplicateRes)))),
-    ConflictFields = BaselineFields#{ <<"value">> => 43 },
-    {ok, ConflictRes} = baseline(#{}, signed_req(ConflictFields, Wallet, Opts), Opts),
-    ?assertEqual(409, maps:get(<<"status">>, ConflictRes)).
-
-configured_node_baseline_writer_is_limited_to_node_signer_test() ->
-    NodeWallet = ar_wallet:new(),
-    OwnerWallet = ar_wallet:new(),
-    OtherWallet = ar_wallet:new(),
-    Owner = hb_util:human_id(ar_wallet:to_address(OwnerWallet)),
-    Key = <<"configured-migration">>,
-    Opts =
-        (test_opts())#{
-            <<"priv-wallet">> => NodeWallet,
-            <<"analytics-sites">> =>
-                [
-                    #{
-                        <<"key">> => Key,
-                        <<"name">> => <<"Configured migration">>,
-                        <<"owner">> => Owner,
-                        <<"node-baseline-writer">> => true
-                    }
-                ]
-        },
-    Fields =
-        #{
-            <<"key">> => Key,
-            <<"subject-id">> => <<"subject-node">>,
-            <<"value">> => 17,
-            <<"version">> => <<"source-v1">>,
-            <<"cutover-at">> => 0,
-            <<"source">> => <<"source">>
-        },
-    {ok, NodeRes} = baseline(#{}, signed_req(Fields, NodeWallet, Opts), Opts),
-    ?assertEqual(200, maps:get(<<"status">>, NodeRes)),
-    {ok, OtherRes} =
-        baseline(
-            #{},
-            signed_req(Fields#{ <<"subject-id">> => <<"subject-other">> }, OtherWallet, Opts),
-            Opts
-        ),
-    ?assertEqual(403, maps:get(<<"status">>, OtherRes)),
-    {ok, OwnerRes} =
-        baseline(
-            #{},
-            signed_req(Fields#{ <<"subject-id">> => <<"subject-owner">> }, OwnerWallet, Opts),
-            Opts
-        ),
-    ?assertEqual(200, maps:get(<<"status">>, OwnerRes)).
-
 subjects_lists_authorized_paginated_aggregates_test() ->
     Opts = test_opts(),
     Wallet = ar_wallet:new(),
     RegReq = signed_req(#{ <<"name">> => <<"Subjects">> }, Wallet, Opts),
     {ok, RegRes} = register(#{}, RegReq, Opts),
     Key = maps:get(<<"key">>, hb_json:decode(maps:get(<<"body">>, RegRes))),
-    Import =
-        fun(SubjectID, Value) ->
-            Fields =
+    lists:foreach(
+        fun(SubjectID) ->
+            {ok, Result} = engagement(
+                #{},
                 #{
                     <<"key">> => Key,
                     <<"subject-id">> => SubjectID,
-                    <<"value">> => Value,
-                    <<"version">> => <<"migration-v1">>,
-                    <<"cutover-at">> => 1_787_184_000,
-                    <<"source">> => <<"migration">>
+                    <<"interaction-id">> => <<"play">>,
+                    <<"event">> => <<"start">>,
+                    <<"sequence">> => 0,
+                    <<"active-ms">> => 0
                 },
-            {ok, Result} = baseline(#{}, signed_req(Fields, Wallet, Opts), Opts),
+                Opts
+            ),
             ?assertEqual(200, maps:get(<<"status">>, Result))
         end,
-    Import(<<"subject-1">>, 10),
-    Import(<<"subject-2">>, 20),
+        [<<"subject-1">>, <<"subject-2">>]
+    ),
     Request =
         signed_req(
             #{ <<"key">> => Key, <<"page">> => 1, <<"page-size">> => 1 },
@@ -4564,7 +4346,8 @@ subjects_lists_authorized_paginated_aggregates_test() ->
         hb_json:decode(maps:get(<<"body">>, Page2Res))
     ),
     ?assertNotEqual(maps:get(<<"subject-id">>, First), maps:get(<<"subject-id">>, Second)),
-    ?assertEqual(30, maps:get(<<"total">>, First) + maps:get(<<"total">>, Second)).
+    ?assertEqual(1, maps:get(<<"raw">>, First)),
+    ?assertEqual(1, maps:get(<<"raw">>, Second)).
 
 track_updates_daily_report_test() ->
     Opts = test_opts(),

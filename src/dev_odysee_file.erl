@@ -1,11 +1,8 @@
-%%% @doc Public Odysee file compatibility reads backed by generic analytics.
-%%%
-%%% Historical sourcing belongs here, not in analytics@1.0. The endpoint
-%%% accepts stable product IDs, imports missing legacy baselines once, and
-%%% returns the generic public totals without user authentication.
+%%% @doc Public view totals combine the frozen legacy snapshot with qualified
+%%% engagement from analytics@1.0. Native IDs are case sensitive.
 -module(dev_odysee_file).
 -implements(<<"odysee-file@1.0">>).
--device_libraries([lib_odysee_client, lib_odysee_util]).
+-device_libraries([lib_odysee_util]).
 
 -export([info/1, 'view-count'/3, view_count/3]).
 
@@ -16,20 +13,55 @@ info(_Opts) ->
     view_count(Base, Req, Opts).
 
 view_count(_Base, Req, Opts) ->
-    ClaimIDs = request_ids(Req, Opts),
-    case ClaimIDs of
+    case request_ids(Req, Opts) of
         [] ->
             error_response(400, <<"At least one claim ID is required.">>);
+        IDs ->
+            Default = hb_opts:get(<<"odysee-analytics-key">>, <<"odysee">>, Opts),
+            Key = case string:trim(hb_maps:get(<<"key">>, Req, Default, Opts)) of
+                <<>> -> Default;
+                Value -> Value
+            end,
+            Query = (maps:with([<<"origin">>], Req))#{
+                <<"key">> => Key, <<"subject-ids">> => IDs
+            },
+            {ok, Analytics} = hb_device_load:reference(<<"analytics@1.0">>, Opts),
+            case Analytics:counts(#{}, Query, Opts) of
+                {ok, #{ <<"status">> := 200, <<"body">> := Body }} ->
+                    #{ <<"counts">> := Counts } = hb_json:decode(Body),
+                    totals(Counts, [], Opts);
+                Other -> Other
+            end
+    end.
+
+totals([], Acc, _Opts) ->
+    Counts = lists:reverse(Acc),
+    json_response(#{
+        <<"counts">> => Counts,
+        <<"view_counts">> => [maps:get(<<"total">>, Count) || Count <- Counts]
+    });
+totals([Count | Rest], Acc, Opts) ->
+    #{ <<"subject-id">> := ID, <<"qualified">> := Qualified } = Count,
+    case historical_count(ID, Opts) of
+        {ok, Old} ->
+            Total = Count#{ <<"baseline">> => Old, <<"total">> => Old + Qualified },
+            totals(Rest, [Total | Acc], Opts);
         _ ->
-            case dev_odysee_file_views:counts(ClaimIDs, Req, Opts) of
-                {ok, CountsByID} ->
-                    Counts = [maps:get(ID, CountsByID, empty_count(ID)) || ID <- normalize_ids(ClaimIDs)],
-                    json_response(#{
-                        <<"counts">> => Counts,
-                        <<"view_counts">> => [maps:get(<<"total">>, Count, 0) || Count <- Counts]
-                    });
-                {error, Reason} ->
-                    error_response(502, iolist_to_binary(io_lib:format("~p", [Reason])))
+            error_response(502, <<"Historical view count unavailable.">>)
+    end.
+
+historical_count(ID, Opts) ->
+    case lib_odysee_util:valid_hex(ID, 20) of
+        false -> {ok, 0};
+        true ->
+            case hb_store:read(<<"~odysee-file@1.0/views/", ID/binary>>, Opts) of
+                {ok, Value} when is_binary(Value) ->
+                    case string:to_integer(Value) of
+                        {N, <<>>} when N >= 0 -> {ok, N};
+                        _ -> {error, invalid_count}
+                    end;
+                {error, not_found} -> {ok, 0};
+                Error -> Error
             end
     end.
 
@@ -45,50 +77,28 @@ request_ids(Req, Opts) ->
         [],
         Opts
     ),
-    parse_ids(Value).
+    IDs = case Value of
+        List when is_list(List) -> List;
+        Bin when is_binary(Bin) -> binary:split(Bin, <<",">>, [global]);
+        _ -> []
+    end,
+    lists:sublist(lists:uniq([normalize_id(ID) || V <- IDs, (ID = to_binary(V)) =/= <<>>]), 100).
 
-parse_ids(Value) when is_list(Value) ->
-    [to_binary(ID) || ID <- Value, to_binary(ID) =/= <<>>];
-parse_ids(Value) when is_binary(Value) ->
-    [ID || ID <- binary:split(Value, <<",">>, [global]), ID =/= <<>>];
-parse_ids(_) ->
-    [].
-
-normalize_ids(IDs) ->
-    stable_unique([hb_util:to_lower(string:trim(ID)) || ID <- IDs]).
-
-stable_unique(Values) ->
-    {Unique, _Seen} =
-        lists:foldl(
-            fun(Value, {Acc, Seen}) ->
-                case sets:is_element(Value, Seen) of
-                    true -> {Acc, Seen};
-                    false -> {[Value | Acc], sets:add_element(Value, Seen)}
-                end
-            end,
-            {[], sets:new([{version, 2}])},
-            Values
-        ),
-    lists:reverse(Unique).
+normalize_id(ID) ->
+    case lib_odysee_util:valid_hex(ID, 20) of
+        true -> hb_util:to_lower(ID);
+        false -> ID
+    end.
 
 to_binary(Value) when is_binary(Value) -> string:trim(Value);
 to_binary(Value) when is_list(Value) -> string:trim(unicode:characters_to_binary(Value));
 to_binary(_) -> <<>>.
 
-empty_count(ID) ->
-    #{
-        <<"subject-id">> => ID,
-        <<"raw">> => 0,
-        <<"qualified">> => 0,
-        <<"baseline">> => 0,
-        <<"total">> => 0
-    }.
-
 json_response(Body) ->
     {ok, #{
         <<"status">> => 200,
         <<"content-type">> => <<"application/json">>,
-        <<"cache-control">> => [<<"no-store">>],
+        <<"cache-control">> => <<"no-store">>,
         <<"body">> => hb_json:encode(Body)
     }}.
 
@@ -96,17 +106,41 @@ error_response(Status, Reason) ->
     {ok, #{
         <<"status">> => Status,
         <<"content-type">> => <<"application/json">>,
-        <<"cache-control">> => [<<"no-store">>],
+        <<"cache-control">> => <<"no-store">>,
         <<"body">> => hb_json:encode(#{ <<"error">> => Reason })
     }}.
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 
-normalize_ids_preserves_order_test() ->
-    ?assertEqual(
-        [<<"bbbb">>, <<"aaaa">>, <<"cccc">>],
-        normalize_ids([<<" BBBB ">>, <<"aaaa">>, <<"bbbb">>, <<"CCCC">>])
-    ).
+request_ids_preserves_order_and_native_case_test() ->
+    Claim = <<"0f462458e87ffccad6a93fa102eeaec1d51ab391">>,
+    Native = <<"buyMM5krk81CNpKSWExfsKfe-ZuFuNwmwApjVIQtR_M">>,
+    Req = #{ <<"claim-ids">> => [Native, string:uppercase(Claim), Claim, <<>>, Native] },
+    ?assertEqual([Native, Claim], request_ids(Req, #{})).
+
+view_count_test() ->
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Opts = #{
+        <<"store">> => Store,
+        <<"analytics-sites">> => [#{ <<"key">> => <<"odysee">>, <<"owner">> => <<"owner">> }]
+    },
+    Claim = <<"0f462458e87ffccad6a93fa102eeaec1d51ab391">>,
+    Missing = <<"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">>,
+    Native = <<"buyMM5krk81CNpKSWExfsKfe-ZuFuNwmwApjVIQtR_M">>,
+    Path = <<"~odysee-file@1.0/views/", Claim/binary>>,
+    ok = hb_store:write(#{
+        Path => <<"42">>,
+        <<"~odysee-file@1.0/views/", Native/binary>> => <<"99">>,
+        <<"analytics/subjects/odysee/", Claim/binary>> =>
+            hb_json:encode(#{ <<"subject-id">> => Claim, <<"qualified">> => 1, <<"baseline">> => 42 }),
+        <<"analytics/subjects/odysee/", Native/binary>> =>
+            hb_json:encode(#{ <<"subject-id">> => Native, <<"qualified">> => 1 })
+    }, Opts),
+    Req = #{ <<"claim-ids">> => [Claim, Native, Missing] },
+    {ok, #{ <<"status">> := 200, <<"body">> := Body }} = view_count(#{}, Req, Opts),
+    ?assertMatch(#{ <<"view_counts">> := [43, 1, 0] }, hb_json:decode(Body)),
+    ok = hb_store:write(#{ Path => <<"bad">> }, Opts),
+    ?assertMatch({ok, #{ <<"status">> := 502 }}, view_count(#{}, Req, Opts)).
 
 -endif.
