@@ -173,7 +173,8 @@ metadata only and grants no authority.
 
 Uploads:
 
-- Post raw bytes to `/id?0.%21=true&committers=all`.
+- Use the generic committed ID write. For video, write the fMP4 pieces and
+  then the pinned HLS playlist as the data item. See `decisions/hls-video.md`.
 - Write a generic `odysee-upload@1.0` index message linking metadata to the
   immutable data ID.
 - Resolve/list uploads through the match index and exact immutable reads.

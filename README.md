@@ -169,8 +169,14 @@ ID and handle remain stable; exact historical reads are preserved. See
 [profile revisions](decisions/native-profile-revisions.md). Google account
 linking and recovery remain a separate authentication workstream.
 
-The browser posts raw file bytes directly to the same stage-scoped `/id` write.
-It then writes a generic
+The browser uses the same generic ID write for every item. For native video
+it repackages an unfragmented H.264 MP4 with optional AAC-LC into an fMP4
+initialization item, keyframe-aligned segments and an [HLS playlist](decisions/hls-video.md).
+The upload record pins the playlist hash. The player verifies the playlist
+and each whole piece before playback. Seeking works on stock HyperBEAM.
+The original container is discarded. Non-video uploads retain a single data item.
+
+The browser then writes a generic
 `odysee-upload@1.0` index record that links the name and metadata to the
 immutable data ID. Bare `lbry://<name>` resolution queries that record and
 hydrates the immutable object before any historical claim of the same name.
@@ -179,10 +185,10 @@ is exposed as its channel only when both exact messages verify under the same
 cookie committer; this also drives publisher selection, channel routing, and
 creator controls.
 
-Direct immutable responses honor RFC 7233 single byte ranges. The generic
-cache read forwards range fields to range-aware source stores, while the HTTP
-boundary derives a `206` slice for locally stored immutable bodies and removes
-whole-object commitment headers from that partial representation. Historical
+With the range patches, direct immutable responses honor RFC 7233 single byte
+ranges. The generic cache read forwards range fields to range-aware source
+stores. The HTTP boundary slices locally stored immutable bodies and removes
+whole-object commitment headers from the partial `206` response. Historical
 LBRY open-ended ranges use a bounded, descriptor-aligned one-blob window by
 default, avoiding overlap between adjacent browser requests without making
 startup or a seek wait for a large response to be fully materialized; explicit
@@ -525,8 +531,8 @@ sequence.
   settings are not implemented.
 - Mutable-name currentness still depends on an external locator; the evidence
   proves content integrity, not canonical-chain freshness.
-- HTTP multi-range responses are not implemented; browser single-range seeking
-  is supported for native immutable uploads and range-aware source stores.
+- Existing single-file videos have no seek guarantee on stock nodes.
+  New video uploads require H.264 MP4 and have no original-file download.
 - The cookie account is local to a node/browser and is not yet a portable or
   recoverable production identity.
 - Private-playlist recovery is therefore bounded by the same limit: the

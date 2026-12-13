@@ -375,10 +375,16 @@ reference before a valid save can complete. The frontend retains the newest
 exact-verified state per owner, so queued saves during index lag continue the
 same reference chain rather than creating another init.
 
-HTTP delivery supports one RFC 7233 byte range. Range-aware cache/source stores
-receive the requested bounds directly; locally materialized immutable bodies
-are sliced at the HTTP boundary and returned as an unsigned derived `206`
-representation, leaving the exact whole message as the verification surface.
+For [native video](../decisions/hls-video.md), the upload record's data ID
+identifies a signed HLS VOD playlist. Its relative streaming URL pins the
+playlist SHA-256 in a fragment. The browser checks that digest and the
+playlist's whole-item digests before handing bytes to the player. Exact
+cache reads also work where a name host routes bare IDs to the page.
+
+With the range patches, HTTP delivery supports one RFC 7233 byte range.
+Range-aware cache/source stores receive the requested bounds directly.
+The HTTP boundary slices local immutable bodies into unsigned `206` responses.
+Verification uses the exact whole message.
 For historical LBRY media, an open-ended browser range remains bounded to one
 plaintext source blob by default and ends on the verified descriptor's blob
 boundary when possible. The next request therefore starts at the next source

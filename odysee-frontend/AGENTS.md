@@ -131,8 +131,10 @@ reads use exact committed IDs. Mutable names and claim IDs are locators only.
 
 ## Uploads and thumbnails
 
-- HyperBEAM mode posts raw bytes directly to
-  `/id?0.%21=true&committers=all` with cookie credentials.
+- HyperBEAM mode posts each item through the cookie-authenticated ID write.
+  Native video uses `services/hlsUpload.ts` to fragment H.264 MP4 and
+  `services/hlsPlayback.ts` to check each whole item before playback.
+  Keep node addresses out of the playlist. See `../decisions/hls-video.md`.
 - It writes a generic `odysee-upload@1.0` record after the data write.
 - The uploads page queries those records rather than `claim_list`.
 - Upload edits are full editable metadata snapshots; preserve explicit empty
@@ -368,9 +370,9 @@ HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-subscripti
 HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-preferences
 ```
 
-Also verify the actual browser lifecycle: manifest loads, signup mints the
-cookie, raw upload resolves and plays, comments, playlists, and subscriptions render after
-reload, and no
+Verify that the manifest loads, signup mints the cookie and the HLS upload
+resolves and plays. For video, run `node tests/e2e/candidate.mjs <URL> --video`.
+Check that comments, playlists and subscriptions render after reload and no
 normal-flow request reaches a legacy host.
 
 ## Current limitations
@@ -383,7 +385,7 @@ normal-flow request reaches a legacy host.
   are not implemented.
 - Upload conflicts stop at the last unambiguous version; automatic merging of
   genuinely conflicting edits is not supported.
-- Only single HTTP byte ranges are supported; multipart range responses are not.
+- Original video containers are discarded. The HLS player requires no byte ranges.
 - The cookie identity is node/browser-local and is not yet portable or
   recoverable. Preference recovery consequently remains local to the same hosted
   wallet until a portable identity or secret-sync contract exists.
