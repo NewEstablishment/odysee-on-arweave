@@ -58,7 +58,7 @@ categories use `/$/<category-name>` alongside it.
 - hash routing;
 - relative asset paths;
 - filenames and paths accepted by the node manifest handler;
-- JSON-like assets stored opaquely so `/id` does not parse them as message
+- JSON-like assets stored opaquely so the node does not parse them as message
   fields;
 - no node address in the emitted JavaScript: the node is the serving origin.
 
@@ -72,8 +72,8 @@ product-data architecture.
 with `pnpm run materialize:manifest-homepage`; never hand-maintain search IDs in
 that file. Use `HYPERBEAM_BASE_URL` to override the materializer's node.
 
-The manifest and node should be same-origin so the `secret-*` identity cookie
-is sent on native writes.
+The manifest and node should be same-origin so the wallet cookies
+are sent on native writes.
 
 `DEPLOY.md` covers publishing the bundle to a node or to Arweave
 (`build/arweave-manifest.mjs`), the `hyperbeam-node` meta in `index.html` for
@@ -87,16 +87,16 @@ a bundle served away from its node, and what a manifest build leaves out.
   deduplication and cache valid empty query results. Offline retry must re-read
   owner/reference evidence without a page reload or TTL wait.
 
-- The node's `cookie@1.0` provider mints identity on the first committed write.
-- Its private non-volatile wallet store lets the same cookie recover the same
-  committer across node restarts.
+- Ask `/~secret@1.0/generate?persist=client` for the Gateway Wallet. Its
+  cookies preserve the committer across node restarts. Commit the explicit
+  subject as described in [stock writes](../decisions/stock-writes.md).
 - Signup asks only for a display name and commits a channel-profile message.
 - The cookie signer owns later uploads, comments, reactions, playlists,
   subscriptions, and encrypted preference snapshots.
 - Local storage holds only the profile ID/name and signed-in display state. It
   is not an authority source.
 - Sign out hides the local profile but retains the cookie so login can restore
-  it. Creating a new account clears the old identity cookie first.
+  it. A second signup with those cookies uses the existing wallet.
 - Do not reintroduce email, password, verified-email, Odysee-token, or LBRY
   channel-signature gates for native writes.
 
@@ -131,8 +131,8 @@ reads use exact committed IDs. Mutable names and claim IDs are locators only.
 
 ## Uploads and thumbnails
 
-- HyperBEAM mode posts raw bytes directly to
-  `/id?0.%21=true&committers=all` with cookie credentials.
+- Send a file as multipart `payload` with wallet cookies. Append
+  `/id&committers=all` after the commit stage to receive its signed ID.
 - It writes a generic `odysee-upload@1.0` record after the data write.
 - The uploads page queries those records rather than `claim_list`.
 - Upload edits are full editable metadata snapshots; preserve explicit empty
@@ -183,7 +183,7 @@ reads use exact committed IDs. Mutable names and claim IDs are locators only.
 ## Reactions
 
 - Video and comment likes/dislikes are generic `odysee-reaction@1.0` messages
-  written through `/id?0.%21=true&committers=all`.
+  written through `/~message@1.0/commit`.
 - Discover them by target and subject through stock `query@1.0/only`, hydrate
   exact paths, and verify commitments and committers before projection.
 - A like/dislike switch and removal creates a contiguous append-only revision
@@ -210,7 +210,7 @@ logical comment links. Exact historical message reads remain unchanged.
 
 - Public playlists are generic `odysee-playlist@1.0` messages and private
   playlists are generic `odysee-private-playlist@1.0` ciphertext messages,
-  both written through `/id?0.%21=true&committers=all`; do not call
+  both written through `/~message@1.0/commit`; do not call
   `collection_*` or add a playlist write device.
 - Store a complete ordered immutable item list in every snapshot. Native IDs
   and legacy outpoints are allowed; mutable claim IDs, names, and URIs are not.
@@ -227,7 +227,7 @@ logical comment links. Exact historical message reads remain unchanged.
   see `../decisions/playlist-deletion.md`. Preserve exact historical reads.
 - New and copied playlists default private. `ui/util/weavemail.ts` carries the
   shared WeaveMail 1.0 client primitives (vendored from PermawebOS-Browser; do
-  not reimplement them). The recipient key is the verified owner's hosted
+  not reimplement them). The recipient key is the verified owner's cookie
   wallet, exported through `~secret@1.0/export` and held in memory only. Do not
   call or add a private-playlist or WeaveMail HTTP device, and do not generate
   or persist browser keys. Verify the exact ciphertext commitment and owner
@@ -245,7 +245,7 @@ logical comment links. Exact historical message reads remain unchanged.
 ## Subscriptions
 
 - Free follows use generic `odysee-subscription@1.0` messages written through
-  `/id?0.%21=true&committers=all`; do not call the legacy `subscription` API,
+  `/~message@1.0/commit`; do not call the legacy `subscription` API,
   wallet sync, or add a subscription device.
 - Build a deterministic owner/channel `subscription-ref` from the verified
   committer and a stable native profile ID or full legacy channel claim ID.
@@ -266,7 +266,7 @@ logical comment links. Exact historical message reads remain unchanged.
   configured HyperBEAM node routes them through `ui/util/hyperbeam.ts`. Do not
   fall back to the legacy daemon after a native request fails.
 - Persist an immutable encrypted `odysee-preferences@1.0` snapshot through the
-  generic stage-scoped ID write, then move its generic `reference@1.0` head
+  generic message commit, then move its generic `reference@1.0` head
   with a strictly newer same-owner set message.
 - Discover only reference locators through `query@1.0`; hydrate and verify the
   exact init, set, and snapshot messages. Reference discovery includes the
@@ -385,7 +385,7 @@ normal-flow request reaches a legacy host.
   genuinely conflicting edits is not supported.
 - Only single HTTP byte ranges are supported; multipart range responses are not.
 - The cookie identity is node/browser-local and is not yet portable or
-  recoverable. Preference recovery consequently remains local to the same hosted
+  recoverable. Preference recovery consequently remains local to the same cookie
   wallet until a portable identity or secret-sync contract exists.
 
 Update this guide whenever the manifest, account, upload, comment, playback,

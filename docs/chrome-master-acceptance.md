@@ -275,7 +275,7 @@ Repeat on comment, reaction, follow, profile, playlist and preferences writes:
 - **FAIL-03:** Double-click and save from two tabs; observe acknowledged state,
   stale conflicts and duplicates. A request with lost response has ambiguous
   outcome: reconcile it before retrying, do not assume no write happened.
-- **NET-01:** Product writes use `/id?0.%21=true&committers=all`; discovery via
+- **NET-01:** Product writes use `/~message@1.0/commit`; discovery via
   generic query/search yields locators; reads hydrate exact IDs/store paths.
   Existing crypto/analytics boundaries are legitimate exceptions to plain ID reads.
 - **NET-02:** No direct browser Commentron, SDK proxy, Lbryio, Lighthouse,

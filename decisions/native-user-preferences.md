@@ -11,10 +11,10 @@ storage and revisions would also violate the generic-write architecture.
 
 - The persisted value is a cookie-signed immutable
   `odysee-preferences@1.0` snapshot written through
-  `/id?0.%21=true&committers=all`.
+  `/~message@1.0/commit`.
 - Snapshot payloads contain only an authenticated-encryption envelope:
   `aes-256-gcm`, key version, owner, IV, ciphertext, tag, and update time.
-  Preference plaintext, cookie values, and hosted-wallet material are never
+  Preference plaintext, cookie values, and cookie wallet material are never
   committed.
 - The pinned generic `reference@1.0` init commitment is the stable preference
   identity. A successful update writes a new snapshot and a strictly newer
@@ -25,7 +25,7 @@ storage and revisions would also violate the generic-write architecture.
   equal-time updates. If one owner has duplicate init messages, the oldest
   timestamp and then lowest message ID chooses the canonical root.
 - The narrow `odysee-preference@1.0` device is an authenticated cryptographic
-  boundary only. It obtains the caller's hosted wallet through
+  boundary only. It obtains the caller's Gateway Wallet through
   `secret@1.0/export`, derives an owner-bound encryption key, and seals or
   opens ciphertext for that same authenticated owner. It stores no preference
   state and all responses are `no-store, private`.
@@ -54,6 +54,6 @@ storage and revisions would also violate the generic-write architecture.
 
 Preference contents are private at rest in public message stores, while their
 history and current-head movement remain append-only and auditable. Recovery
-currently inherits the cookie account's limitation: the same hosted wallet
-must be available on the serving node, so cross-node/device recovery requires
+currently inherits the cookie account's limitation: the browser must still hold
+the same wallet cookies, so cross-node/device recovery requires
 a future portable identity or secret-sync contract.

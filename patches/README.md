@@ -1,7 +1,7 @@
 # Proposed upstream HyperBEAM changes
 
 The build uses HyperBEAM as published and applies none of these.
-`scripts/kernel-patches.sh apply` puts the four that are rebased to v0.11.1 on
+`scripts/kernel-patches.sh apply` puts the two that are rebased to v0.11.1 on
 the fetched dependency, `revert` takes them off, `status` lists them. Each
 should become its own pull request against HyperBEAM; when one lands, bump the
 ref in `rebar.config` and delete the file. Any
@@ -12,10 +12,8 @@ An explicitly accepted generic upstream feature may be larger when it preserves
 backward compatibility and includes its complete dependency and test surface.
 Sections state when a staged patch is not yet activated by this application.
 
-On HyperBEAM v0.11.1 the script applies four of these, each rebased:
-`hb-http-single-range`, `dev-cache-forward-range`, `secret-default-persist`
-and `reference-message-operations` (now against the core
-`src/preloaded/name/dev_reference.erl`). The other four files
+On HyperBEAM v0.11.1 the script applies two range changes,
+`hb-http-single-range` and `dev-cache-forward-range`. The other four files
 (`hyperbeam-is-id-lbry-claim-ids`, `dev-query-match-error-tuple`,
 `hyperbeam-hb-beamr-otp29`, `blacklist-content-restrictions`) are not rebased
 to v0.11.1 and are not applied; their sections below describe the pre-v0.11.1
@@ -73,30 +71,7 @@ the first locator only for unsigned indexed messages. This keeps query generic
 while ensuring a stale resolver-stage locator does not hide the exact committed
 application message.
 
-## 4. `reference-message-operations.patch`
-
-The canonical `reference@1.0` default resolver dereferences unknown keys to the
-current value. Its exclude list omitted reserved `message@1.0` operations, so
-`/<reference-id>/verify` verified the pointed-at snapshot and exact committer
-lookup could not reach the init/set commitment. The patch keeps `id`,
-`commitments`, `committers`, `committed`, and `verify` bound to `message@1.0`
-and adds a regression assertion.
-
-## 5. `secret-default-persist.patch`
-
-`secret@1.0` otherwise hard-codes new hosted wallets to `in-memory`, so a valid
-browser cookie can resolve to another wallet after a restart. The patch adds a
-generic `secret-default-persist` node option; `config.json` selects
-`non-volatile`, while upstream behavior remains unchanged unless configured.
-Recovered wallets are warmed in memory so the same cookie keeps the same
-committer.
-
-The patch also removes the application `body` from credential verification.
-The cookie is verified first and the complete application message is then
-signed, preventing ordinary document bodies such as comment text from being
-interpreted as verifier messages.
-
-## 6. `hyperbeam-hb-beamr-otp29.patch`
+## 4. `hyperbeam-hb-beamr-otp29.patch`
 
 HyperBEAM's `hb_beamr` driver passes `long *` and `char **` values to the OTP
 29 `ei` API, whose current signatures require `int *`, `size_t *`, and
@@ -104,7 +79,7 @@ HyperBEAM's `hb_beamr` driver passes `long *` and `char **` values to the OTP
 patch uses the API's declared types and makes the WebAssembly memory bounds
 check overflow-safe; it does not change the driver protocol.
 
-## 7. `hb-http-single-range.patch`
+## 5. `hb-http-single-range.patch`
 
 HyperBEAM's HTTP layer otherwise ignores a browser `Range` header when the
 resolved message body has already been materialized, returning a full `200`
@@ -116,7 +91,7 @@ and signature headers from the derived partial representation; the complete
 immutable message remains the verification surface. Multipart ranges are not
 implemented.
 
-## 8. `blacklist-content-restrictions.patch`
+## 6. `blacklist-content-restrictions.patch`
 
 Expand upstream `blacklist@1.0` from a request-only newline-ID blacklist into a
 backward-compatible generic content-policy device. Structured policy snapshots

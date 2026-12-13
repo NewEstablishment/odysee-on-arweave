@@ -125,9 +125,8 @@ The UI talks to nodes over two channels:
   the browser parses the multipart/header encoding, extracts the `lbry@1.0`
   commitments, and re-runs the verification recipes in JavaScript. The node
   is a transport, not an oracle.
-- **Writes** are `POST` requests carrying `?!=true` (or an inline `&!` path
-  flag), which the stock `~auth-hook@1.0` request hook intercepts and signs
-  with a node-hosted per-user wallet. See "Writes" below.
+- **Writes** use `message@1.0/commit` with the cookie wallet as the
+  commitment device. See [stock writes](../decisions/stock-writes.md).
 
 The browser never uses the legacy SDK proxy as a product backend. In
 HyperBEAM mode, every legacy-only SDK method fails at the SDK facade before
@@ -264,23 +263,16 @@ There is no custom write device. Uploads, comments, reactions, playlists,
 subscriptions, encrypted preference snapshots, and moderation events are
 ordinary committed messages, using stock HyperBEAM machinery end to end:
 
-1. The client sends `POST //id?committers=all&%21`. On HyperBEAM v0.11.1 the
-   leading `//` makes the request message the base, and unscoped keys apply to
-   every stage, so the node sets `auth-hook-commit-key` to a key no request
-   uses: the hook then signs the request once and re-signs no stage, which
-   keeps one locator per semantic write. The stock `~auth-hook@1.0`
-   request hook (in the default `on/request` pipeline) matches the `!` commit
-   flag, derives a per-user secret via its secret provider (HTTP Basic by
-   default; a cookie provider for anonymous-but-stable identity), obtains the
-   user's node-hosted wallet from `~secret@1.0`, and signs the `!`-marked
-   application message with a real RSA-PSS commitment. Transport, credential,
-   browser fetch, and commit-control fields are removed before that commitment.
-   The user never handles key material.
-2. The node persists verified signed inbound messages to a dedicated
-   `cache-http` filesystem store (`store-all-signed`, default on); every
-   cache write also populates the `~match@1.0` reverse index in its target
-   store, so query-serving nodes include `cache-http` in their `store` and
-   `match-index` stacks.
+1. Signup calls `GET /~secret@1.0/generate?persist=client`. The browser
+   returns both Secure, HttpOnly cookies on same-origin requests. The key is
+   available to the node during signing and stays in the browser across node
+   restarts. The request pipeline uses only kernel hooks.
+2. The client posts `{"payload": <message>}` to
+   `/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store`.
+   Only the subject is signed. The cache directive forces fresh execution
+   for each wallet and stores the result in the primary indexed store.
+   The subject commitment key identifies the write. Files use a multipart
+   subject and a final `/id&committers=all` stage.
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
    author) returns matching message paths — and hydrate them with exact
@@ -289,7 +281,7 @@ ordinary committed messages, using stock HyperBEAM machinery end to end:
    deduplication preserves discovery order but prefers a locator whose exact
    named commitment verifies.
 4. Native account ownership is the verified committer established by the
-   cookie-derived node wallet. Claimed profile/channel fields are display
+   Gateway Wallet. Claimed profile/channel fields are display
    metadata only. Product projections such as comment revisions, reactions,
    and subscriptions accept only contiguous same-committer chains. Public
    playlist content is an independently addressable immutable full snapshot;
@@ -298,7 +290,7 @@ ordinary committed messages, using stock HyperBEAM machinery end to end:
    Historical LBRY ownership remains governed by its separately verified
    source evidence.
 
-   The browser keeps only an active/saved profile hint. At authentication it
+   Local storage keeps only an active/saved profile hint. At authentication the browser
    asks the node for the cookie owner, exact-hydrates candidate channel
    profiles, and creates a native Redux user only for a same-committer match.
    Preference hydration follows that verification during startup.
@@ -320,13 +312,11 @@ before caching a write. `~query@1.0` remains a dumb locator index rather than
 an authority. The end user trusts the TEE-terminated serving node rather than
 verifying in the browser.
 
-The configured cookie deployment persists hosted wallets in the node's private
-store and warms recovered wallets in memory. A valid cookie therefore maps to
-the same committer after a process restart. Credential verification excludes
-the application `body`; only after the cookie is verified is the complete
-message signed. Native comment text can consequently live in `body`, making an
-exact immutable read the comment document while older `comment`/`text` fields
-remain read-compatible.
+Use `/~cache@1.0/read?read=<ID>` for immutable reads on both host forms.
+A bare ID can select the site manifest on a name host. To verify a reference
+init or set, select its exact commitment and send the record as the explicit
+subject of `POST /~message@1.0/verify`. Calling `/verify` on the reference
+itself follows the reference to its current value.
 
 Comments, reactions, and subscriptions model changes as contiguous append-only
 revisions. Playlists separate identity from content: each save writes an
@@ -342,7 +332,7 @@ unambiguous set. Query order is never authority.
 New and copied playlists use private snapshots by default. The browser uses the
 shared WeaveMail 1.0 client primitives (vendored from PermawebOS-Browser): a
 fresh AES-256-GCM key per snapshot, wrapped with RSA-OAEP/SHA-256 to the
-owner's own hosted wallet. The wallet is exported in-session through the
+owner's own Gateway Wallet. The wallet is exported in-session through the
 cookie-authenticated `~secret@1.0/export` boundary and held in memory only, so
 the recipient key is the identity itself and recovery follows the account. The
 public message reveals the encryption format, purpose, verified owner,
@@ -364,7 +354,7 @@ owner, hydrate and verify every exact reference/snapshot commitment, bind the
 indexed owner to the verified committer, and fail closed on foreign ownership,
 stale changes, or conflicting tied heads. The narrow
 `odysee-preference@1.0` device is not a write device: it
-authenticates the cookie-owned hosted wallet and seals or opens owner-bound
+authenticates the cookie wallet and seals or opens owner-bound
 ciphertext without storing preference state. Its private/no-store response is
 the only plaintext boundary; credentials and key material never enter public
 messages.

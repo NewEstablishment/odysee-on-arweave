@@ -5,7 +5,7 @@
 Native comments originally stored text under a product-specific `comment`
 field. An exact read by message ID therefore did not behave like reading the
 comment document itself. Moving text to `body` exposed an upstream auth bug:
-the hosted-wallet verifier reused the entire application request as its own
+the cookie wallet verifier reused the entire application request as its own
 verification request and tried to interpret a string body as a message map.
 
 ## Decision
@@ -14,10 +14,9 @@ New `odysee-comment@1.0` roots, replies, edits, and deletes use `body` for their
 text. Readers remain compatible with `comment` and `text` records already in
 the store.
 
-Cookie credential verification strips the application body from its internal
-verification request. After credential verification, the auth hook signs the
-complete application message, including `body`, through the normal committed
-`POST /id?0.%21=true&committers=all` flow.
+The page wraps the message in `payload`. Stock `message@1.0/commit` selects
+that subject and signs the complete message, including `body`. The cookie
+credentials remain outside the subject. See [stock writes](stock-writes.md).
 
 ## Consequences
 

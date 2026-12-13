@@ -20,7 +20,7 @@ This is a feature-family inventory, targeted source audit, and executable contra
 ## Architecture to preserve
 
 1. A static manifest frontend talks to the serving node. Production does not require a frontend SSR/proxy service.
-2. Native creates use `POST /id?0.%21=true&committers=all`; the cookie hook signs the message and the response supplies `message-id`.
+2. Native creates use `POST /~message@1.0/commit`; the wallet signs the payload and its commitment supplies the ID.
 3. Exact objects are read with `GET /<ID>`; namespaced legacy locators use generic cache reads. `query@1.0` and `search@1.0` discover locators, then the integration boundary hydrates them.
 4. Updates and deletes are new signed revisions/events. Public history and bytes are not erased by a tombstone. Generic stable references are available where logical identity must survive new snapshots.
 5. Historical LBRY bytes are sourced through stores and verified by the single `lbry@1.0` commitment device. Metadata hints from an SDK/index do not establish authority.

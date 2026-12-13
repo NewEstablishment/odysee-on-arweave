@@ -19,9 +19,9 @@ The shortest useful description is:
 The architectural points worth emphasizing are:
 
 - The browser has one product data route: the manifest's HyperBEAM origin.
-- Native writes use the generic `/id?0.%21=true&committers=all` path; product
+- Native writes use the generic `/~message@1.0/commit` path; product
   schemas are messages, not a fleet of product write devices.
-- The node's `secret-*` cookie is the account authority. Email, password, and
+- The browser's Gateway Wallet is the account authority. Email, password, and
   legacy verified-email state are not required.
 - Search and query only discover locators. Exact committed messages remain the
   source of truth.
@@ -119,7 +119,7 @@ owner-imported historical baseline with qualified, deduplicated native
 Open **Channels**, then open **My channel page**. Point out the banner, avatar,
 tabs, owner edit controls, upload count, and channel-attributed tiles.
 
-What to say: the hosted cookie wallet, not local storage or a claimed profile
+What to say: the cookie wallet, not local storage or a claimed profile
 field, is the authority. The exact profile message is verified under that same
 committer and normalized into the legacy-compatible UI shape at one frontend
 boundary.
@@ -167,7 +167,7 @@ What to say: each playlist version is a full immutable snapshot. The canonical
 `reference@1.0` init commitment is the stable ID, and authorized set messages
 advance its head without mutating history. Private versions contain only
 a WeaveMail-format envelope: the browser creates a fresh AES key and wraps it
-to the signed-in owner's own hosted wallet, exported in-session through the
+to the signed-in owner's own Gateway Wallet, exported in-session through the
 cookie-authenticated `~secret@1.0` boundary. The node only receives ciphertext
 and generic reference writes; there is no playlist crypto device. Save is the committed write, and conversion
 to public is one-way because public history cannot be hidden later.
@@ -243,7 +243,7 @@ HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:hyperbeam-upload-smoke
 - Browser identity is local to this node/browser and is not yet portable or
   recoverable on another deployment.
 - Private-playlist recovery follows the account: the recipient key is the
-  owner's hosted wallet, so it is exactly as portable as the identity itself.
+  owner's Gateway Wallet, so it is exactly as portable as the identity itself.
 - Single HTTP ranges work; multipart byte ranges are not implemented.
 - Production deployments must tune the per-IP rate-limit bucket together with
   their static asset delivery and abuse controls; the demo uses 10,000
