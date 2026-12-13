@@ -17,8 +17,12 @@ specific and verifying an empty collection succeeds.
 
 ## Choice
 
-Use the bare resource for exact AO IDs. Keep discovery and legacy locators
-on the source device. The browser can bind the transaction bytes and output
+Use `~odysee-store@1.0/outpoint?outpoint-id=<ID>` for exact legacy outputs.
+The original bare read returns the site manifest under a name. The source
+device reads only local stores and carries the selected commitment as
+`proof` alongside its committed fields in `output`, so both survive device
+resolution. Keep discovery and legacy locators on the source device.
+The browser can bind the transaction bytes and output
 number to the requested ID with WebCrypto. Replay the selected fields and
 their proof through the single LBRY codec before using them. Never render
 uncommitted extensions. Native records still require the exact wallet

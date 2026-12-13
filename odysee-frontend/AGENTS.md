@@ -118,8 +118,8 @@ updates or modify Google authentication for this feature.
 
 Read native IDs through `~cache@1.0/read` on plain and named hosts.
 Mutable names and claim IDs are locators only. Locate historical records
-with `~odysee-store@1.0`, then fetch the exact legacy ID with a bundled
-bare GET. Preserve the selected proof and replay the committed fields
+with `~odysee-store@1.0`, then fetch the exact output and proof with a bundled
+`GET /~odysee-store@1.0/outpoint?outpoint-id=<ID>`. Replay the committed fields
 through `lbry@1.0/verify-outpoint`. See
 [the verification boundary](../decisions/legacy-exact-id.md).
 

@@ -114,9 +114,12 @@ hosts. Resolve mutable names and claim IDs through `odysee-store@1.0`.
 
 ## Historical reads and playback
 
-Fetch an exact legacy output with `GET /<ID>?accept-bundle=true` and
-`Accept: application/json`. For legacy outputs this retains the selected
-LBRY commitment. The browser checks the transaction and outpoint hashes,
+Fetch an exact legacy output with
+`GET /~odysee-store@1.0/outpoint?outpoint-id=<ID>&accept-bundle=true` and
+`Accept: application/json`. The device returns `output` and `proof` from
+local storage on both plain and named hosts. A missing record or one
+without that LBRY outpoint commitment returns 404.
+The browser checks the transaction and outpoint hashes,
 then sends the committed fields and proof to `POST /~lbry@1.0/verify-outpoint`.
 See [exact evidence replay](decisions/legacy-exact-id.md).
 

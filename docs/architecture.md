@@ -91,7 +91,7 @@ The Forge archive contains five readers.
 4. `descriptor` parses descriptors by SHA-384.
 5. `blob` reads encrypted bytes by SHA-384.
 
-The public keys are `read`, `list`, `descriptor` and `blob`. The last two
+The public keys are `read`, `list`, `outpoint`, `descriptor` and `blob`. The last two
 serve whole bytes by hash. The device offers no match or write operation.
 Native reads use the kernel's usual stores and match index. The source
 and verifier archives each include private copies of the shared `lib_lbry_*`
@@ -110,7 +110,8 @@ The UI talks to nodes over two channels:
 
 - **Reads** use `GET /~cache@1.0/read` for exact native IDs on plain and
   named hosts and `/~odysee-store@1.0/` for legacy locators. Fetch the exact
-  legacy proof with a bundled JSON `GET /<ID>`. The browser checks the
+  legacy output and proof from local storage with a bundled JSON
+  `GET /~odysee-store@1.0/outpoint?outpoint-id=<ID>`. The browser checks the
   transaction and outpoint hashes and asks `/~lbry@1.0/verify-outpoint`
   to replay the proof against the selected fields. The manifest worker
   independently verifies the stream record, descriptor and blobs for the
@@ -246,8 +247,7 @@ an authority. The end user trusts the TEE-terminated serving node rather than
 verifying in the browser.
 
 Use `/~cache@1.0/read?read=<ID>` for native reads on both host forms.
-A bare ID can select the site manifest on a name host. The data node must
-serve bare IDs for legacy proofs. To verify a reference
+A bare ID can select the site manifest on a name host. To verify a reference
 init or set, select its exact commitment and send the record as the explicit
 subject of `POST /~message@1.0/verify`. Calling `/verify` on the reference
 itself follows the reference to its current value.
