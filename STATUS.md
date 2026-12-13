@@ -1,18 +1,20 @@
 # Reusable search device
 
-Round 3 starts at `9748f08` on `feat/search-wiring`. Keep the page
-contract frozen and the browser and kernel unchanged. See the
-[decision](decisions/search-wiring.md#make-the-device-reusable-round-3).
-Move native field, reference and revision choices into the operator policy.
-Serve legacy projection through the existing store device. Verify the
-default signed walker and hook locality on stock stores. Rebuild the image,
-run the independent scan and HTTP comparisons, measure the added write
-cost and run the complete device suite plus removal guards. The first
-rebuilt image passed 44 comparisons and 24 HTTP walks. The node held
-its default remote stores. Unknown reference writes produced zero
-outbound calls. The revised policy now binds a chain to its rule, and
-44 packaged search tests pass. Repeat the integration check with the
-final policy and finish the mutation checks and measurements.
+Round 3 on `feat/search-wiring` is complete. [Node policy](scripts/search/odysee.json)
+selects the native fields and revision rules. The existing store device
+projects verified legacy claims. See the [decision](decisions/search-wiring.md#make-the-device-reusable-round-3)
+and [evidence](docs/search-parity.md#configured-hook). The query contract
+is unchanged from `9748f08`. The separate page migration needs to
+[sign two fields](docs/search-index.md#what-the-page-writes). Start with
+a fresh tail or replay roots and edits under this rule.
+
+* Stock v0.11.1, 520 tests, 45 packaged search tests and seven verified
+  archives. All 44 ordered comparisons and 24 complete walks passed.
+  The 96 missing-reference writes produced 96 hits and no outbound calls.
+* The browser and kernel were unchanged. All test services have stopped.
+  Benchmark images, source exports, test keys and tails were removed.
+  The linked index remains at `9748f08`. The branch was advanced by
+  checked commits from a separate index.
 
 # Store search wiring
 

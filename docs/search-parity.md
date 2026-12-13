@@ -15,6 +15,113 @@ extra, duplicated within a walk or incorrectly ordered locators against
 the eligible source sets sorted by the requested time and locator.
 Meilisearch itself returned a different order on many requests.
 
+## Configured hook
+
+The candidate now uses the [operator policy](../scripts/search/odysee.json)
+and the existing store device's `search-document` key. The [page request
+contract](search-index.md#page-request-contract) is byte-identical to
+`9748f08` (6,430 bytes). For the new signed fields see
+[What the page writes](search-index.md#what-the-page-writes).
+
+The fresh GET export contained 651,657 records in the claims index and
+9 in the messages index. Of these, 649,090 were distinct legacy outpoints.
+The rebuilt image held 2,685,552 terms and 55,874,788 postings in a
+1,947,992,064-byte LMDB data file. `scan.py` evaluated the raw export.
+`parity.py check` found all 44 ordered cases exact in the warmup and
+three replays. `lists.py` walked 24 results to the end. All 1,499,056
+locators were in order, with zero missing, extra or duplicate IDs within
+a walk. The original comparison with Meilisearch below still describes
+the differences in relevance and matching.
+
+### Added cost of the cache-write hook
+
+The [harness](../scripts/search/README.md#isolate-the-hooks-cost) loaded
+separate Forge preloads for `9748f08` and `47fadc8`. Each cell gives
+**off / on / difference** in microseconds per `hb_cache:write`. Each
+arm warmed 64 writes, then timed 1,024 writes in alternating batches of
+16. The order of the versions was old first, new first, old first.
+Six schedulers, one-minute load 6.20–7.04, five-minute 7.51–7.75,
+fifteen-minute 6.84–6.91.
+
+| Case | Run 1 | Run 2 | Run 3 | Median added |
+| --- | ---: | ---: | ---: | ---: |
+| Native before | 166.32 / 315.80 / 149.48 | 164.28 / 297.47 / 133.19 | 168.18 / 306.03 / 137.85 | 137.85 |
+| Native after | 178.63 / 325.07 / 146.43 | 196.26 / 406.94 / 210.67 | 174.08 / 302.54 / 128.46 | 146.43 |
+| Legacy before | 588.51 / 793.65 / 205.14 | 727.87 / 1005.55 / 277.67 | 787.01 / 955.27 / 168.26 | 205.14 |
+| Legacy after | 593.68 / 862.83 / 269.16 | 586.65 / 821.07 / 234.42 | 584.37 / 786.78 / 202.41 | 234.42 |
+
+The deltas use unrounded times. Ranges overlap. Native inputs were
+distinct signed ANS-104 items naming absent channels. Legacy writes
+replayed one real committed transaction output. The latter now includes
+one AO-Core resolution. No frozen image, HTTP transport, signing, or
+shutdown flush was timed. A warmed outpoint also costs one local lookup
+per image until a match. The measurements do not isolate resolution time
+or predict the cost of a corpus of distinct claims.
+
+### Locality on default stores
+
+The check ran the launcher through its node startup and search health
+check, skipping the browser build and publication. No local-store override
+was set. On PID 30015, the effective source stack contained LMDB, FS
+and Arweave. The match stack contained LMDB and ARLMDB. Stock startup
+performed seven public Arweave GETs for offset data before the first
+HTTP health check. The same seven startup reads occurred on each of
+the three launches. No legacy service was contacted.
+
+* Sent 96 fresh signed items, each naming a different unknown channel,
+  to the stock local `/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all`
+  path on 19416. All receipts matched. All 96 hit the tag query and
+  none hit the claimed channel name. There were 96 calls to the packaged
+  reference check and 200 cache reads. Across 44 process-specific
+  `lsof -nP -a -p 30015 -iTCP` samples there was no outbound socket.
+  BEAM call counters recorded zero HTTP requests, TCP or TLS connects,
+  Arweave store reads and ARLMDB reads. The node log had zero peer
+  requests in the interval. The counters cover short-lived calls too.
+* In another 46 samples over a signed root, edit and delete, the same
+  counters stayed at zero. The old title disappeared, the new title
+  found the edit with its root filter intact, and deletion hid it.
+  In a separate same-key check both signers' documents matched the
+  common title. Only the owner's item matched the channel or its name.
+* Repeated the lifecycle on the page's actual
+  `/~arweave@2.9/tx?cache-control=no-cache,store` route. The receipt
+  transport made exactly three POSTs to the held stand-in on 127.0.0.1
+  port 19401. No remote store reads or external connections appeared
+  in this check.
+* Wrote a real verified transaction output absent from the image to the
+  running node cache. The HTTP query for its claim ID and video media
+  returned its exact outpoint. Projection made no outbound request.
+
+### Regression checks
+
+The candidate module list plus `dev_search_index` passed **520 tests**
+on the pinned kernel. Ten new tests ran both as source and packaged
+devices. The packaged search suite has 45 tests. Compile, package,
+verify and the seven-archive self-containment check passed. Running
+`grep -niE 'odysee|lbry|claim|outpoint|upload' src/dev_search_index*.erl`
+finds 25 lines in the candidate configuration tests and “claiming” in
+a comment on time ties. The packaged search BEAM atoms, strings and
+literals contain none of the five patterns.
+
+During implementation 45 one-change copies of the devices were exercised
+with Forge EUnit. Every copy produced assertion failures, including
+repeat checks after hardening. The numeric binding test also failed on
+the pre-fix writer. No original assertion was removed or relaxed.
+
+| Guard | What broke it |
+| --- | --- |
+| default_hook | Omit signed IDs in the unconfigured hook. |
+| mapped_fields | Skip required inputs, initial markers, list parsing, the time fallback, renamed fields, amount, constants, or root validation. |
+| mapped_versions | Ignore bindings, predecessor, step, edit markers, replacement list, root filter, alias or semantic comparison. |
+| mapped_reference, verify_reference | Trust a foreign key, wrong kind or damaged signature, or retain dependent text. |
+| local_reference | Restore the full store list or permit a remote tail. |
+| simple_map | Expose a credential through an alias or omit a mapping without revisions. |
+| admission, signed_facets | Accept the wrong category or lose the signed flag. |
+| claim_admission | Skip proof selection, resolve another path, or ignore frozen membership or image locality. |
+| revisions, numeric_binding | Drop default markers or the deleted flag, or compare a decimal timestamp tag literally with an integer. |
+| search_document | Lose the channel classification, mature tag or nested duration. |
+
+The following sections record the original cutover at `9748f08`.
+
 ## Evidence and scope
 
 * Read-only snapshot on 2026-12-13 with unchanged index metadata during

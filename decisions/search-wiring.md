@@ -151,3 +151,12 @@ the private metadata format. Start with an empty writable tail and
 replay signed roots and revisions in order when changing the rule.
 An additional test damages a signed reference in an isolated local
 store. The signer field survives but the verified reference must fail.
+
+A mixed-encoding check caught a real difference from the old projection.
+An integer creation time and the same decimal tag compared unequal.
+Canonicalize decimal sources of the three numeric columns before binding
+and comparing versions. The guard first reproduced the rejected edit.
+It now checks both acceptance of an equivalent decimal and rejection of
+an actual timestamp change. The [evidence](../docs/search-parity.md#configured-hook)
+uses the corrected build. Native signed facets and the exact request
+contract are described in the [device guide](../docs/search-index.md).
