@@ -12,6 +12,17 @@ export function bundleItemPath(bundler) {
   return `/~relay@1.0/call?relay-path=${target}&relay-method=POST&content-type=application%2Fans104`;
 }
 
+// Sign structured fields as JSON text. Otherwise the Gateway Wallet signs
+// a link to a separate message instead of the field's contents.
+export function flatMessage(message) {
+  return Object.fromEntries(
+    Object.entries(message).map(([key, value]) => [
+      key,
+      value !== null && typeof value === 'object' ? JSON.stringify(value) : value,
+    ])
+  );
+}
+
 export function bytePayload(blob) {
   const body = new FormData();
   body.append('payload', blob, 'data');

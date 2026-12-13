@@ -9,6 +9,7 @@ import {
   STORE_VIDEO_PATH,
   bundleItemPath,
   bytePayload,
+  flatMessage,
 } from './nativeWrite.mjs';
 import { committerAddress } from './nativeMessageVerification.ts';
 
@@ -149,10 +150,7 @@ function gatewaySigner(base: string) {
       const video = !bundler;
       const response = await post(
         base + (video ? BYTE_WRITE_PATH : SIGN_ITEM_PATH),
-        // Keep lists inline like browser-wallet tags. P4 cannot load links to the signing node's store.
-        file
-          ? bytePayload(message)
-          : JSON.stringify({ payload: message }, (_, value) => (Array.isArray(value) ? JSON.stringify(value) : value)),
+        file ? bytePayload(message) : JSON.stringify({ payload: message }),
         file ? undefined : 'application/json',
         true,
         video ? 'application/json' : 'application/ans104'
@@ -270,7 +268,7 @@ async function walletItem(message: Message | Blob, part?: VideoPart): Promise<It
     .filter(([key, value]) => key !== dataKey && value != null)
     .map(([key, value]) => ({
       name: names[key] || key,
-      value: typeof value === 'object' ? JSON.stringify(value) : String(value),
+      value: String(value),
     }));
   const data = new TextEncoder().encode(fields[dataKey] || '');
   // Use the raw data field for profile bios and M3U8 text. Stock verification
@@ -334,6 +332,7 @@ export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner
       return wallet.address;
     },
     async write(message, label, part) {
+      if (!(message instanceof Blob)) message = flatMessage(message);
       const local = localOnly(message, part);
       const bundler = local ? undefined : await bundlerFor(base);
       if (!wallet && !part) return gateway.write(message, label, bundler);
