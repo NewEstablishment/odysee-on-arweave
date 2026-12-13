@@ -245,12 +245,31 @@ stream_sd_hash(Message) when is_binary(Message) ->
 %% protobuf (`Claim.channel.public_key'). The bytes are returned untouched:
 %% legacy channels store DER/SPKI-wrapped keys, which the caller must
 %% normalize before use.
+channel_public_key(#{ <<"encoding">> := <<"v1-protobuf">>, <<"message">> := Claim }) ->
+    maybe
+        <<8, 1, 16, 2, Rest/binary>> ?= Claim,
+        {ok, Cert} ?= length_field(Rest, 4),
+        1 ?= varint_field(Cert, 1),
+        ok ?= v1_key_type(varint_field(Cert, 2)),
+        length_field(Cert, 4)
+    else
+        {error, _} = Error -> Error;
+        _ -> {error, not_a_channel_claim}
+    end;
+channel_public_key(#{ <<"message">> := Message }) ->
+    channel_public_key(Message);
 channel_public_key(Message) when is_binary(Message) ->
     maybe
         {ok, Channel} ?= length_field(Message, 2),
         {ok, PublicKey} ?= length_field(Channel, 1),
         {ok, PublicKey}
     end.
+
+%% Only key type 3 is secp256k1. The key bytes still have to normalize.
+v1_key_type(3) -> ok;
+v1_key_type(_) ->
+    hb_event:record(<<"lbry">>, <<"unsupported-channel-curve">>, #{}),
+    {error, unsupported_channel_curve}.
 
 length_field(Message, FieldNum) ->
     case find_field(Message, FieldNum) of

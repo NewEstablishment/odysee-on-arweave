@@ -349,10 +349,7 @@ channel_output_message(Raw, Nout, Ancestry) ->
     maybe
         {ok, ClaimMsg} ?= claim_output_message(Raw, Nout, Ancestry),
         Envelope = maps:get(<<"claim-envelope">>, ClaimMsg),
-        {ok, RawPublicKey} ?=
-            lib_lbry_claim_proto:channel_public_key(
-                maps:get(<<"message">>, Envelope)
-            ),
+        {ok, RawPublicKey} ?= lib_lbry_claim_proto:channel_public_key(Envelope),
         {ok, PublicKey} ?= lib_lbry_attestation:normalize_public_key(RawPublicKey),
         PublicKeyHex = hb_util:to_hex(PublicKey),
         ClaimID = maps:get(<<"claim-id">>, ClaimMsg),
@@ -995,10 +992,7 @@ reverse(Bin) ->
 channel_output_verification(Base, Req, Opts) ->
     maybe
         {ok, Envelope} ?= claim_output_verification(Base, Req, Opts),
-        {ok, RawPublicKey} ?=
-            lib_lbry_claim_proto:channel_public_key(
-                maps:get(<<"message">>, Envelope)
-            ),
+        {ok, RawPublicKey} ?= lib_lbry_claim_proto:channel_public_key(Envelope),
         {ok, PublicKey} ?= lib_lbry_attestation:normalize_public_key(RawPublicKey),
         PublicKeyHex = hb_util:to_hex(PublicKey),
         PublicKeyHex ?= lower_field(Base, <<"public-key">>, Opts),
@@ -1555,6 +1549,89 @@ claim_output_verify_rejects_type_forgery_test() ->
         false,
         hb_message:verify(Forged, #{ <<"ids">> => <<"all">> }, #{})
     ).
+
+v1_channel_test() ->
+    lists:foreach(
+        fun({Raw, Nout, ID, Key}) ->
+            {ok, Msg} = channel_output_message(Raw, Nout),
+            ?assertEqual(ID, maps:get(<<"channel-id">>, Msg)),
+            ?assertEqual(Key, maps:get(<<"public-key">>, Msg)),
+            ?assert(verify_evidence(Msg, #{ <<"ids">> => <<"all">> }, #{}))
+        end,
+        [
+            {v1_channel_tx(), 1,
+                <<"1f30267438257020f08abf452746a48e53a71ad5">>,
+                <<"03c5f1523643efbfbaaf1bb42c9ea51a7bf37a7e5e6e4abf80d9266214f93839ee">>},
+            {v1_second_channel_tx(), 1,
+                <<"d4a887bcc20999f22aeedaad779810f77930c331">>,
+                <<"03f22db6c443791cf5bebe0f19711f33476c9153cb7819b8feecf4948ada74e88c">>},
+            {v1_third_channel_tx(), 1,
+                <<"82433028490fb130238ad6cdd59d48bdb64b7d79">>,
+                <<"02c73e433e1fa00b5e52c09d10f5a23629f123976c8fe11cbe0f21bd0afb155962">>},
+            {v1_quicktime_channel_tx(), 0,
+                <<"a044967804fc026860ef96a2403e07ac83a23108">>,
+                <<"03357f46c2f53942dba815b68a8c90d2b3edef30ffd7865f652e8e973e1fbf580a">>}
+        ]
+    ).
+
+v1_wrong_curve_test() ->
+    Raw = v1_channel_tx(),
+    % Keep a valid secp256k1 point and change only the declared key type.
+    Bad = binary:replace(Raw, <<8, 1, 16, 3, 34, 88>>, <<8, 1, 16, 1, 34, 88>>),
+    ?assertEqual({error, unsupported_channel_curve}, channel_output_message(Bad, 1)).
+
+v1_channel_tx() ->
+    hb_util:decode(<<
+        "AQAAAAI__BGJG5KoRAHP4V57Txk0ieE_9xJu4NvIlzJzv1HVWAAAAABqRzBEAiAHNZcn3Eor"
+        "DloG7SXtZfZYDQhWdudFsnRJ91z_YXGJowIgO4OvK6LglS3hFN8sDRSref6ndrKrS4RUkqvS"
+        "o_2gKFoBIQKmugZDYOcrAsgdUfJEsV6Ml2yqccHPAwjRQnkGg1OAhv____-cf2sOTUJJQM2A"
+        "ZmAfoo3mUwsc_nqp1C-i6ANxAlGoowIAAABrSDBFAiEAyesHO_ucnl2Wm0NBpkFupdeG3zZq"
+        "nt0PN7PEIuPUYvwCICPt5tzHfiUXjMDTQ9CaEYnoYC3RulrGMHp5974vpocaASEC5ILuVpxR"
+        "1fwmZcrUMJ4I6fIvlxUF2wrG_VbJaNfcjin_____AhyRsp8AAAAAGXapFE8ZT8quSoPb86Iz"
+        "5sAqLCJx2v8EiKwA5AtUAgAAAJW1EkBDYXN1YWxseUV4cGxhaW5lZExkCAEQAiJeCAEQAyJY"
+        "MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAExfFSNkPvv7qvG7QsnqUae_N6fl5uSr-A2SZiFPk4"
+        "Oe6j63JcoYTbBLeTmz5Lv96JJX5jJyYQnYRCuPg4j_XsG211dqkUZeNHCSt1vfXfTxZMrQs_"
+        "Sqf7rYyIrAAAAAA"
+    >>).
+
+v1_second_channel_tx() ->
+    hb_util:decode(<<
+        "AQAAAAJV6K9zJYT3LU-S7CK-zDgQoVr54x0E_iYGyf6GWsuXnQIAAABqRzBEAiBlEaYj-cJc"
+        "h6GE6LQBR3Y_Em7BXqWyLL2AtXXYr-339QIgbbB5PPS62rnU_ONnzSnkXG3ivHG-jNM8qB-8"
+        "piXlAd4BIQKmugZDYOcrAsgdUfJEsV6Ml2yqccHPAwjRQnkGg1OAhv____97SHUwMe1CU8MR"
+        "zneffcFEZGl9jtLKU2AznS8jIvZloAAAAABrSDBFAiEAtj51BMDQPaFM5i02pGZMv8PlFof7"
+        "_XHTdTXS5cDu2rECIGEERRks6kxu4xN_jMeagbK03-N2nbP5Fm0oNJMcy9rOASEC5ILuVpxR"
+        "1fwmZcrUMJ4I6fIvlxUF2wrG_VbJaNfcjin_____AjTKUZEAAAAAGXapFCOwbw4GlF55kpM9"
+        "ztfpQcVEvFlyiKwA5AtUAgAAAJC1DUBHcmFkZUFVbmRlckFMZAgBEAIiXggBEAMiWDBWMBAG"
+        "ByqGSM49AgEGBSuBBAAKA0IABPIttsRDeRz1vr4PGXEfM0dskVPLeBm4_uz0lIradOiMlbFl"
+        "yNlWayFPpNt6eSZDVEdK0skF0VsXqIMgVC-hDbltdXapFEKDO-Q9oUjgkFtpMnhOcP2vdzl8"
+        "iKwAAAAA"
+    >>).
+
+v1_third_channel_tx() ->
+    hb_util:decode(<<
+        "AQAAAAJv6d5g7wwQUf-0pxq9NO0B_gXEQ9el9EYPywC3IfURJgAAAABqRzBEAiA7R9563oF2"
+        "cZ5CTNSa1m5EhddLa7JNVzP-4_RhZO4eAgIgV08EnRfPFRksNo0mdChUtTyE4QwxzLn_oT82"
+        "f9OOjBIBIQLkgu5WnFHV_CZlytQwngjp8i-XFQXbCsb9Vslo19yOKf____8K7Sr9VMKN5QyX"
+        "VQm4e-cfq2sRlvBQDaj7WcGS_NS0iwAAAABrSDBFAiEArwGDd-xWpd8deCs6mBpS5eTQVzdj"
+        "NHPDtVQhVocQxV4CIDdUIhUUkMD1ZHQbocpnmqpbFyh0MMQfah4zt6LhhvwQASEC5ILuVpxR"
+        "1fwmZcrUMJ4I6fIvlxUF2wrG_VbJaNfcjin_____AqS233gBAAAAGXapFF2FkmTAr2JEU-rn"
+        "gy3m043xoe-xiKwA5AtUAgAAAI21CkBJR05vbkxCUllMZAgBEAIiXggBEAMiWDBWMBAGByqG"
+        "SM49AgEGBSuBBAAKA0IABMc-Qz4foAteUsCdEPWiNinxI5dsj-Ecvg8hvQr7FVliA887PHNG"
+        "qP_QBYtxg-XHWA2mRVW2qvEO108ga5UvGIBtdXapFLr1XuJL0Z3aS1pRJAIXKIQPkWQfiKwA"
+        "AAAA"
+    >>).
+
+v1_quicktime_channel_tx() ->
+    hb_util:decode(<<
+        "AQAAAAEiqjlxxL1np5sCWKxbfRvqP8eNAs2pakDUcODmf-WSAwAAAABqRzBEAiBBNiITLoE5"
+        "2CrbNKPtMSzmcPI4AP3j3VliyphMNoiSNAIgT2Dtmo-y7Gs9wzZTDA-xj0hu7Ln3U68cpJPK"
+        "fnxHLoYBIQJraZADgFA7kIUFeURsAFUvPBdUzCmXlSRyvNVizKDMav____8CAMqaOwAAAACO"
+        "tQtAbWljaGFlbGJsdUxkCAEQAiJeCAEQAyJYMFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAENX9G"
+        "wvU5QtuoFbaKjJDSs-3vMP_Xhl9lLo6XPh-_WAr6TA5aHl6FwF6Tf47nFXrqBU0K01ko8B9y"
+        "_kuiHgelM211dqkUxQbWehOMHOwC8CSblgKAhBO3h02IrFBgTO4AAAAAGXapFJmwRRoGeYrZ"
+        "AHdkcR5bLLcYWjhxiKwAAAAA"
+    >>).
 
 channel_output_message_normalizes_public_key_test() ->
     {Compressed, Uncompressed} = sample_channel_keys(),
