@@ -1,7 +1,7 @@
 %%% @doc The vocabulary shared by the cache-write hook, offline builder
 %%% and query parser. The leading byte separates words and exact fields.
 -module(dev_search_index_text).
--export([document/2, split/1, filter/2, time/1, signer/2]).
+-export([document/2, split/1, filter/2, time/1, signer/2, sequence/1]).
 
 -record(doc, {
     keys = [], title = [], text = [], filters = #{},
@@ -128,7 +128,12 @@ signer(_, Terms) -> Terms.
 filter(<<"channel">>, V) -> <<$c, V/binary>>;
 filter(<<"signer">>, V) -> <<$s, V/binary>>;
 filter(<<"tag">>, V) -> <<$g, (normalize(V))/binary>>;
-filter(<<"type">>, V) -> <<$t, (normalize(V))/binary>>.
+filter(<<"type">>, V) -> <<$t, (normalize(V))/binary>>;
+filter(Field, V) -> <<$f, (byte_size(Field)), Field/binary, V/binary>>.
+
+%% @doc Words cannot contain NUL or SOH. Keep phrase matches at token
+%% boundaries, separating distinct field values with SOH.
+sequence(Words) -> iolist_to_binary([0, [[W, 0] || W <- Words]]).
 
 %% @doc UTC Unix seconds, zero for undated messages.
 time(N) when is_integer(N), N >= 0, N < 1 bsl 48 -> N;

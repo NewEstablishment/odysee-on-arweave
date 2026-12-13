@@ -2,7 +2,7 @@
 %%% document's vector, written last, is the publication record. Losing
 %%% the writer between the two writes leaves invisible candidates.
 -module(dev_search_index_live).
--export([write/4, search/4, stores/1]).
+-export([write/4, search/2, stores/1, publish/6]).
 
 stores(Opts) ->
     case hb_opts:get(<<"search-index-store">>, [], Opts) of
@@ -23,23 +23,31 @@ write(IDs, [Store], Req, Opts) ->
         fun(ID) ->
             Signer = hb_util:deep_get([ID, <<"committer">>], Commitments, Opts),
             Vector = dev_search_index_text:signer(Signer, Terms),
-            ok = publish(Store, row(T, ID), Vector, Opts)
+            ok = publish(Store, T, ID, Vector, {-1, 0, <<>>}, Opts)
         end,
         IDs
     ),
     {ok, Req}.
 
 %% @doc One key per term and one small, independently readable vector.
-publish(_, _, Terms, _) when map_size(Terms) =:= 0 -> ok;
-publish(Store, Row, Terms, Opts) ->
+publish(_, _, _, Terms, _, _) when map_size(Terms) =:= 0 -> ok;
+publish(Store, T, ID, Terms, Details, Opts) ->
+    Row = row(T, ID),
     Postings = maps:from_list([
         {<<(group(Key))/binary, "/", Row/binary>>, <<>>}
     ||
         Key <- maps:keys(Terms)
     ]),
-    Vector = << <<(byte_size(K)):16, K/binary, I>> || K := I <- Terms >>,
+    Index = case maps:is_key(<<"search-index-fields">>, Opts) of
+        true ->
+            maps:merge(Postings, maps:from_list([
+                {dev_search_index_build:word(W), <<>>} || <<$w, W/binary>> <- maps:keys(Terms)
+            ]));
+        false -> Postings
+    end,
+    Vector = term_to_binary({Terms, Details}),
     maybe
-        ok ?= hb_store:write(Store, Postings, Opts),
+        ok ?= hb_store:write(Store, Index, Opts),
         ok ?= hb_store:write(Store, #{ record_key(Row) => Vector }, Opts)
     end.
 
@@ -51,69 +59,62 @@ row(T, ID) ->
     Prefix = integer_to_binary(999999999999999 - T),
     <<Prefix/binary, ID/binary>>.
 
-%% @doc Intersect ordered lists by seek. For a date sort, resume at
-%% the cursor and stop as soon as the page is full.
-search(Ctx, Terms, Limit, Cut) ->
-    Newest = lists:all(fun({_, Q}) -> Q =:= 0 end, Terms),
-    Start =
-        case {Newest, Cut} of
-            {true, {_, T, ID}} -> row(-T, ID);
-            _ -> <<>>
-        end,
-    Streams = [{group(K), []} || {K, _} <- Terms],
-    scan(Streams, Start, {Ctx, Terms, Limit, Cut, Newest}, gb_sets:empty()).
+%% @doc Search one required group in its entirety. Each union member is
+%% in time order and shares the same top K. Other conditions are checked
+%% on the publication record before a candidate can displace a result.
+search(Ctx, P = #{groups := Groups}) ->
+    {_, Driver} = lists:min([{priority(G), G} || G <- Groups]),
+    Start = case P of
+        #{sort := <<"newest">>, cut := {_, T, ID}} -> row(-T, ID);
+        _ -> <<>>
+    end,
+    Top = lists:foldl(
+        fun(K, A) -> scan(Ctx, group(K), Start, P, A) end,
+        gb_sets:empty(), Driver
+    ),
+    gb_sets:to_list(Top).
 
-scan(Streams, Start, Query = {Ctx, Terms, Limit, Cut, Newest}, Top) ->
-    case intersect(Streams, Start, Ctx, []) of
-        done -> gb_sets:to_list(Top);
-        {seek, Key, Next} -> scan(Next, Key, Query, Top);
-        {hit, Row, Next} ->
-            Result =
-                case hit(Ctx, Row, Terms) of
-                    miss -> Top;
-                    Hit when Cut =/= none, Hit =< Cut -> Top;
-                    Hit -> keep(Hit, Top, Limit)
-                end,
-            case Newest andalso gb_sets:size(Result) =:= Limit of
-                true -> gb_sets:to_list(Result);
-                false -> scan(Next, <<Row/binary, 0>>, Query, Result)
-            end
+priority([]) -> 0;
+priority([<<Kind, _/binary>> | _]) when Kind =:= $c; Kind =:= $s; Kind =:= $g -> 1;
+priority([<<$w, _/binary>> | _]) -> 2;
+priority(_) -> 3.
+
+scan(Ctx, Group, Start, P, Top) ->
+    Rows = dev_search_index_query:page(Ctx, Group, Start),
+    dev_search_index_query:charge(element(2, Ctx), length(Rows)),
+    case collect(Rows, Ctx, P, Top) of
+        {more, Next} when length(Rows) =:= 128 ->
+            scan(Ctx, Group, <<(lists:last(Rows))/binary, 0>>, P, Next);
+        {_, Next} -> Next
     end.
 
-keep(Hit, Hits, Limit) ->
-    New = gb_sets:add(Hit, Hits),
-    case gb_sets:size(New) > Limit of
-        true -> element(2, gb_sets:take_largest(New));
-        false -> New
+collect([], _, _, Top) -> {more, Top};
+collect([Row = <<Time:15/binary, ID/binary>> | Rest], Ctx, P, Top) ->
+    T = 999999999999999 - hb_util:int(Time),
+    case done(T, ID, P, Top) of
+        true -> {stop, Top};
+        false ->
+            Next = case dev_search_index_select:time(T, P) of
+                false -> Top;
+                true -> candidate(Ctx, Row, T, ID, P, Top)
+            end,
+            collect(Rest, Ctx, P, Next)
     end.
 
-%% @doc Retain each head until the other streams have caught up.
-intersect([], Key, _, Acc) -> {hit, Key, Acc};
-intersect([{Group, [K | More]} | Rest], Key, Ctx, Acc) when K < Key ->
-    intersect([{Group, More} | Rest], Key, Ctx, Acc);
-intersect([{_, [K | _]} | _] = Streams, Key, _, Acc) when K > Key ->
-    {seek, K, Streams ++ Acc};
-intersect([Stream = {_, [Key | _]} | Rest], Key, Ctx, Acc) ->
-    intersect(Rest, Key, Ctx, [Stream | Acc]);
-intersect([{Group, []} | Rest], Key, Ctx, Acc) ->
-    case dev_search_index_query:page(Ctx, Group, Key) of
-        [] -> done;
-        Rows -> intersect([{Group, Rows} | Rest], Key, Ctx, Acc)
-    end.
+done(T, ID, #{sort := <<"newest">>, limit := K}, Top) ->
+    gb_sets:size(Top) =:= K andalso {0, -T, ID} >= gb_sets:largest(Top);
+done(_, _, _, _) -> false.
 
-%% @doc Require the published vector to match every term, including
-%% after replay of a message with newly available local children.
-hit(Ctx, Row = <<Time:15/binary, ID/binary>>, Terms) ->
+candidate(Ctx, Row, T, ID, P = #{sort := Sort, weights := Weights}, Top) ->
     case dev_search_index_query:read(Ctx, record_key(Row)) of
-        missing -> miss;
+        missing -> Top;
         Bin ->
-            Vector = maps:from_list([{K, I} || <<N:16, K:N/binary, I>> <= Bin]),
-            case lists:all(fun({K, _}) -> is_map_key(K, Vector) end, Terms) of
-                false -> miss;
-                true ->
-                    Score = lists:sum([
-                        Q * (1 + maps:get(K, Vector)) || {K, Q} <- Terms
-                    ]),
-                    {-Score, hb_util:int(Time) - 999999999999999, ID}
-            end
+            {Vector, {D, A, Text}} = binary_to_term(Bin, [safe]),
+            Score = dev_search_index_plan:score(Weights, Vector),
+            Hit = {dev_search_index_plan:order(Sort, Score, T, A), -T, ID},
+            dev_search_index_plan:keep(Hit, P, Top, fun() ->
+                dev_search_index_plan:matches(P, Vector) andalso
+                    dev_search_index_select:duration(D, P) andalso
+                    dev_search_index_select:phrase(Text, P)
+            end)
     end.

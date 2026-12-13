@@ -1,0 +1,180 @@
+%%% @doc Grouped predicates over frozen windows. Form membership before
+%%% scoring, check attributes before reducing to K, and read each group
+%%% of winning locators once. All work uses the caller's single budget.
+-module(dev_search_index_select).
+-export([search/4, duration/2, time/2, phrase/2]).
+
+search(Ctx, Count, Roots, P = #{sort := Sort, weights := Weights}) ->
+    {Start, Stop} = range(Ctx, Count, P),
+    Last = (Stop - 1) div 16384,
+    First = Start div 16384,
+    Reverse = Sort =:= <<"oldest">>,
+    Order = fun(X) -> case Reverse of true -> lists:reverse(X); false -> X end end,
+    Streams = maps:map(fun(_, {_, Pages}) -> Order(bounds(Pages, Count)) end, Roots),
+    Max = lists:sum([
+        Q * (1 + lists:max([0 | [M || {_, M, _} <- Pages]]))
+    ||
+        {K, Q} <- Weights, Q > 0, {_, Pages} <- [maps:get(K, Roots)]
+    ]),
+    Windows = case Start < Stop of true -> Order(lists:seq(First, Last)); false -> [] end,
+    Plan = P#{maximum => Max, reverse => Reverse, start => Start, stop => Stop},
+    try scan(Windows, Streams, Ctx, Plan, gb_sets:empty())
+    catch throw:{complete, Hits} -> Hits end.
+
+%% @doc A zero time is missing on an imported row. An explicit range
+%% requires a date. A cursor can also narrow a forward date scan.
+range(Ctx, Count, P) ->
+    Lower = fun(T) -> dev_search_index_rank:lower_bound(Ctx, {T, <<>>}, 0, Count) end,
+    Start = case maps:find(<<"until">>, P) of
+        {ok, Hi} -> Lower(-Hi);
+        error -> 0
+    end,
+    Stop = case maps:get(timed, P) of
+        true -> Lower(1 - max(1, maps:get(<<"since">>, P, 0)));
+        false -> Count
+    end,
+    case P of
+        #{sort := <<"newest">>, cut := {_, T, ID}} when Start < Stop ->
+            {dev_search_index_rank:lower_bound(Ctx, {T, ID}, Start, Stop), Stop};
+        #{sort := <<"oldest">>, cut := {_, T, _}} -> {Start, min(Stop, Lower(T + 1))};
+        _ -> {Start, Stop}
+    end.
+
+bounds([], _) -> [];
+bounds([{W, _, Value}], Count) -> [{W, Count div 16384, Value}];
+bounds([{W, _, Value}, {Next, _, _} | _] = Pages, Count) ->
+    [{W, Next - 1, Value} | bounds(tl(Pages), Count)].
+
+scan([], _, _, _, Top) -> gb_sets:to_list(Top);
+scan([W | Rest], Streams, Ctx, P, Top) ->
+    {Next, Data} = maps:fold(
+        fun(K, Pages, {A, D}) ->
+            {Later, Block} = window(Ctx, K, W, Pages, maps:get(reverse, P)),
+            {A#{K => Later}, D#{K => Block}}
+        end,
+        {#{}, #{}}, Streams
+    ),
+    Mask = membership(P, Data),
+    Start = max(0, maps:get(start, P) - W * 16384),
+    Stop = min(16384, maps:get(stop, P) - W * 16384),
+    Bits = Mask band ((1 bsl Stop) - (1 bsl Start)),
+    After = case Bits of
+        0 -> Top;
+        _ ->
+            Words = [{Q, B} || {K, Q} <- maps:get(weights, P), Q > 0,
+                {_, B} <- [maps:get(K, Data)], B =/= missing],
+            Lanes = case maps:get(reverse, P) of
+                true -> lists:seq(255, 0, -1);
+                false -> lists:seq(0, 255)
+            end,
+            lanes(Lanes, <<Bits:16384/little>>, W, Words, Ctx, P, Top)
+    end,
+    scan(Rest, Next, Ctx, P, After).
+
+%% @doc A leaf can span many sparse windows. Keep it until the scan
+%% crosses its boundary, also when walking backwards for oldest first.
+window(_, _, _, [], _) -> {[], {0, missing}};
+window(Ctx, K, W, [{A, Z, _} | Tail], Rev) when
+        Rev andalso W < A; not Rev andalso W > Z ->
+    window(Ctx, K, W, Tail, Rev);
+window(_, _, W, [{A, Z, _} | _] = Pages, _) when W < A; W > Z ->
+    {Pages, {0, missing}};
+window(Ctx, K, W, [{A, Z, external} | Tail], Rev) ->
+    Key = dev_search_index_block:leaf(dev_search_index_block:term(K), A),
+    Data = dev_search_index_query:required(Ctx, Key),
+    window(Ctx, K, W, [{A, Z, Data} | Tail], Rev);
+window(_, _, W, [{_, _, Bin} | _] = Pages, _) ->
+    case dev_search_index_rank:seek(Bin, W) of
+        <<W:14, M:2, Len:16, B:Len/binary, _/binary>> ->
+            {Pages, {mask(B), {Len, 1, B, M}}};
+        _ -> {Pages, {0, missing}}
+    end.
+
+mask(B) when byte_size(B) =:= 6144 ->
+    binary:decode_unsigned(<< <<M:64/little>> || <<M:64, _:128>> <= B >>, little);
+mask(B) -> sparse(B, 0).
+
+sparse(<<>>, Mask) -> Mask;
+sparse(<<N:14, _:2, Tail/binary>>, Mask) -> sparse(Tail, Mask bor (1 bsl N)).
+
+membership(#{groups := Groups, exclude := Exclude}, Data) ->
+    Union = fun(Keys) ->
+        lists:foldl(fun(K, A) -> A bor element(1, maps:get(K, Data)) end, 0, Keys)
+    end,
+    lists:foldl(fun(G, A) -> A band Union(G) end, bnot Union(Exclude), Groups).
+
+lanes([], _, _, _, _, _, Top) -> Top;
+lanes([I | Rest], Bits, W, Words, Ctx, P, Top) ->
+    <<_:(I * 8)/binary, M:64/little, _/binary>> = Bits,
+    Next = case M of
+        0 -> Top;
+        _ ->
+            N = W * 16384 + I * 64,
+            dev_search_index_query:charge(element(2, Ctx), 64),
+            Rows = dev_search_index_query:required(Ctx, dev_search_index_block:rows(N)),
+            Numbers = numbers(Ctx, N, P),
+            collect(M, I * 64, Words, Rows, Numbers, Ctx, P, Top)
+    end,
+    lanes(Rest, Bits, W, Words, Ctx, P, Next).
+
+numbers(Ctx, N, P = #{sort := Sort}) when
+        Sort =:= <<"amount-asc">>; Sort =:= <<"amount-desc">>;
+        is_map_key(<<"min-duration">>, P); is_map_key(<<"max-duration">>, P) ->
+    dev_search_index_query:required(Ctx, dev_search_index_build:details(N));
+numbers(_, _, _) -> none.
+
+collect(0, _, _, _, _, _, _, Top) -> Top;
+collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
+    Bit = M band (-M),
+    I = trunc(math:log2(Bit)),
+    {T, ID} = dev_search_index_block:row(Rows, I),
+    complete(T, Top, P),
+    {Duration, Amount} = case Numbers of
+        none -> {-1, 0};
+        _ ->
+            <<_:(I * 12)/binary, D:48, A:48, _/binary>> = Numbers,
+            {D - 1, A}
+    end,
+    S = lists:sum([
+        IScore * Q
+    ||
+        {Q, B} <- Words,
+        IScore <- [dev_search_index_rank:match(N + I, [B], 0)],
+        IScore =/= miss
+    ]),
+    Key = {dev_search_index_plan:order(Sort, S, -T, Amount), T, ID},
+    Next = dev_search_index_plan:keep(Key, P, Top, fun() ->
+        duration(Duration, P) andalso exact(Ctx, ID, P)
+    end),
+    collect(M bxor Bit, N, Words, Rows, Numbers, Ctx, P, Next).
+
+%% @doc Reverse windows can split a group of equal timestamps. Finish
+%% that entire tie before claiming the earliest page is complete.
+complete(T, Top, #{limit := Limit, sort := Sort, maximum := Max}) ->
+    case gb_sets:size(Top) =:= Limit of
+        false -> ok;
+        true ->
+            {Floor, Last, _} = gb_sets:largest(Top),
+            case Sort of
+                <<"newest">> -> throw({complete, gb_sets:to_list(Top)});
+                <<"oldest">> when T < Last -> throw({complete, gb_sets:to_list(Top)});
+                <<"relevance">> when -Floor >= Max -> throw({complete, gb_sets:to_list(Top)});
+                _ -> ok
+            end
+    end.
+
+exact(Ctx, ID, #{phrase := _} = P) ->
+    Text = dev_search_index_query:required(Ctx, dev_search_index_build:sequence(ID)),
+    phrase(Text, P);
+exact(_, _, _) -> true.
+
+phrase(Text, #{phrase := Seq}) -> binary:match(Text, Seq) =/= nomatch;
+phrase(_, _) -> true.
+
+duration(D, P) when is_map_key(<<"min-duration">>, P); is_map_key(<<"max-duration">>, P) ->
+    D >= maps:get(<<"min-duration">>, P, 0) andalso D =< maps:get(<<"max-duration">>, P, D);
+duration(_, _) -> true.
+
+time(T, P = #{timed := true}) ->
+    T > 0 andalso T >= maps:get(<<"since">>, P, 0) andalso T =< maps:get(<<"until">>, P, T);
+time(_, _) -> true.

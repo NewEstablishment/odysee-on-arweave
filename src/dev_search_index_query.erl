@@ -2,16 +2,17 @@
 %%% stores. Frozen document frequencies give every segment the same
 %%% fixed-point inverse document weights, including the writable tail.
 -module(dev_search_index_query).
--export([run/2, read/2, required/2, page/3, charge/2]).
+-export([run/2, read/2, required/2, page/3, list/4, charge/2]).
 
 %% @doc Reject malformed inputs before touching a store. Return no hits
 %% when the query cannot prove a full page.
 run(Req, Opts) ->
     try
-        {Keys, Sort, Limit, Cursor} = parse(Req),
-        case Keys of
-            [] -> response([], Limit, <<>>);
-            _ -> search(Keys, Sort, Limit, Cursor, Opts)
+        {Plan, Cursor} = dev_search_index_plan:parse(Req, Opts),
+        case Plan of
+            #{groups := [], prefix := _} -> search(Plan, Cursor, Opts);
+            #{groups := []} -> response([], Plan, <<>>);
+            _ -> search(Plan, Cursor, Opts)
         end
     catch
         throw:'invalid-query' -> failure(400, <<"invalid-query">>);
@@ -22,56 +23,9 @@ run(Req, Opts) ->
 failure(Status, Reason) ->
     {error, #{ <<"status">> => Status, <<"body">> => Reason }}.
 
-%% @doc One exact predicate per field. No implicit interpretation of
-%% offsets, expressions, or an unsupported sort. Parameters must be
-%% scalars. Loading a linked parameter would escape the store budget.
-parse(Req) ->
-    Q = maps:get(<<"q">>, Req, <<>>),
-    valid(is_binary(Q) andalso byte_size(Q) =< 2048),
-    valid(unicode:characters_to_binary(Q) =:= Q),
-    Words = dev_search_index_text:split(Q),
-    valid(length(Words) =< 16),
-    valid(not maps:is_key(<<"offset">>, Req) andalso not maps:is_key(<<"filter">>, Req)),
-    Fields = [<<"channel">>, <<"tag">>, <<"type">>, <<"signer">>],
-    Filters = [
-        exact(K, V)
-    ||
-        K <- Fields,
-        {ok, V} <- [maps:find(K, Req)]
-    ],
-    Terms =
-        case {Q, Words} of
-            {<<>>, []} -> Filters;
-            {_, []} -> [];
-            _ -> Filters ++ lists:usort([<<$w, W/binary>> || W <- Words])
-        end,
-    Default = case Words of [] -> <<"newest">>; _ -> <<"relevance">> end,
-    Sort = maps:get(<<"sort">>, Req, Default),
-    valid(Sort =:= <<"newest">> orelse Sort =:= <<"relevance">>),
-    Limit = limit(maps:get(<<"limit">>, Req, 20)),
-    Cursor = maps:get(<<"cursor">>, Req, <<>>),
-    valid(is_binary(Cursor) andalso byte_size(Cursor) =< 192),
-    valid(Cursor =:= <<>> orelse Terms =/= []),
-    {Terms, Sort, Limit, Cursor}.
-
-exact(K, V) ->
-    valid(is_binary(V) andalso byte_size(V) > 0 andalso byte_size(V) =< 128),
-    valid(unicode:characters_to_binary(V) =:= V),
-    Key = dev_search_index_text:filter(K, V),
-    valid(byte_size(Key) =< 129),
-    Key.
-
-limit(N) when is_integer(N), N >= 1, N =< 100 -> N;
-limit(B) when is_binary(B), byte_size(B) =< 3 ->
-    try limit(hb_util:int(B)) catch error:_ -> throw('invalid-query') end;
-limit(_) -> throw('invalid-query').
-
-valid(true) -> ok;
-valid(false) -> throw('invalid-query').
-
 %% @doc Every configured segment must be present and complete. Never
 %% combine unrelated stores through the store manager's fallback path.
-search(Keys, Sort, Limit, Cursor, Opts) ->
+search(Plan, Cursor, Opts) ->
     Budget = atomics:new(3, []),
     Calls = hb_opts:get(<<"search-index-max-calls">>, 16384, Opts),
     atomics:put(Budget, 1, min(16384, hb_util:int(Calls))),
@@ -79,25 +33,26 @@ search(Keys, Sort, Limit, Cursor, Opts) ->
     atomics:put(Budget, 3, 16000000),
     Stores = hb_opts:get(<<"search-index-segments">>, [], Opts),
     length(Stores) =< 16 orelse throw('unavailable'),
-    Frozen = [open({S, Budget, Opts}, Keys) || S <- Stores],
+    Static = [{S, Budget, Opts} || S <- Stores],
+    Live = [{S, Budget, Opts} || S <- dev_search_index_live:stores(Opts)],
+    Query = dev_search_index_plan:expand(Plan, Static ++ Live),
+    Keys = dev_search_index_plan:keys(Query),
+    Frozen = [open(C, Keys) || C <- Static],
     Generations = [ID || {_, ID, _, _} <- Frozen],
-    Digest = crypto:hash(sha256, term_to_binary({Keys, Sort, Generations})),
-    Cut = cursor(Cursor, Digest),
+    Digest = crypto:hash(sha256, term_to_binary({maps:remove(limit, Query), Generations})),
+    Sort = maps:get(sort, Query),
     Weights = [{K, weight(K, Sort, Frozen)} || K <- Keys],
-    StaticHits = [
-        segment(F, Weights, Limit, Cut) || F <- Frozen
-    ],
-    LiveHits = [
-        dev_search_index_live:search({S, Budget, Opts}, Weights, Limit, Cut)
-    ||
-        S <- dev_search_index_live:stores(Opts)
-    ],
+    P = Query#{cut => cursor(Cursor, Digest), weights => Weights},
+    StaticHits = [segment(F, P) || F <- Frozen],
+    LiveHits = [dev_search_index_live:search(C, P) || C <- Live],
     Hits = lists:usort(lists:append(StaticHits ++ LiveHits)),
-    response(lists:sublist(Hits, Limit), Limit, Digest).
+    response(lists:sublist(Hits, maps:get(limit, P)), P, Digest).
 
 open(Ctx, Keys) ->
     case required(Ctx, <<"s1/state">>) of
-        <<1, Count:32, ID:16/binary>> ->
+        <<Format, Count:32, ID:16/binary>> when Format =:= 1; Format =:= 2 ->
+            Configured = maps:is_key(<<"search-index-fields">>, element(3, Ctx)),
+            (Format =:= 2) =:= Configured orelse throw('unavailable'),
             Roots = maps:from_list([{K, root(Ctx, K)} || K <- Keys]),
             {Count, ID, Ctx, Roots};
         _ -> throw('unavailable')
@@ -116,7 +71,13 @@ weight(<<$w, _/binary>> = K, <<"relevance">>, Frozen) ->
     max(1, round(256 * math:log((N + 1) / (DF + 0.5))));
 weight(_, _, _) -> 0.
 
-segment({Count, _, Ctx, Roots}, Weights, Limit, Cut) ->
+segment({Count, _, Ctx, Roots}, P = #{weights := Weights, limit := Limit, cut := Cut}) ->
+    case dev_search_index_plan:simple(P) of
+        true -> conjunction(Count, Ctx, Roots, Weights, Limit, Cut);
+        false -> dev_search_index_select:search(Ctx, Count, Roots, P)
+    end.
+
+conjunction(Count, Ctx, Roots, Weights, Limit, Cut) ->
     Streams = [
         {Weight, dev_search_index_block:term(K), Pages}
     ||
@@ -131,25 +92,28 @@ segment({Count, _, Ctx, Roots}, Weights, Limit, Cut) ->
 
 %% @doc Only public immutable locators leave the index. A cursor is a
 %% position in a query, never evidence of identity or an access token.
-response(Hits, Limit, Digest) ->
+response(Hits, #{limit := Limit, sort := Sort}, Digest) ->
     IDs = [ID || {_, _, ID} <- Hits],
-    Scores = [-Score || {Score, _, _} <- Hits],
+    Scores = case Sort of
+        <<"relevance">> -> [-Score || {Score, _, _} <- Hits];
+        _ -> lists:duplicate(length(Hits), 0)
+    end,
     Page = #{ <<"ids">> => IDs, <<"scores">> => Scores },
     case length(Hits) =:= Limit of
         false -> {ok, Page};
         true ->
             {S, T, Last} = lists:last(Hits),
-            Data = <<Digest/binary, (-S):32, (-T):48, Last/binary>>,
+            Data = <<Digest/binary, S:64/signed, (-T):48, Last/binary>>,
             {ok, Page#{ <<"cursor">> => hb_util:encode(Data) }}
     end.
 
 cursor(<<>>, _) -> none;
 cursor(B, Digest) ->
     case hb_util:safe_decode(B) of
-        {ok, Data = <<Digest:32/binary, Score:32, Time:48, ID/binary>>}
+        {ok, Data = <<Digest:32/binary, Score:64/signed, Time:48, ID/binary>>}
                 when byte_size(ID) >= 1, byte_size(ID) =< 96 ->
-            valid(hb_util:encode(Data) =:= B),
-            {-Score, -Time, ID};
+            hb_util:encode(Data) =:= B orelse throw('invalid-query'),
+            {Score, -Time, ID};
         _ -> throw('invalid-query')
     end.
 
@@ -171,11 +135,15 @@ required(Ctx, Path) ->
         Value -> Value
     end.
 
-page({Store, Budget, Opts}, Group, From) ->
+page(Ctx, Group, From) -> list(Ctx, Group, From, 128).
+
+list({Store, Budget, Opts}, Group, From, Max) ->
     spend(Budget, 1, 1),
-    Req = #{ <<"list">> => Group, <<"from">> => From, <<"limit">> => 128 },
+    Req = #{ <<"list">> => Group, <<"from">> => From, <<"limit">> => Max },
     case hb_store:list(Store, Req, Opts) of
-        {ok, Rows} -> spend(Budget, 2, length(Rows) * 58), Rows;
+        {ok, Rows} ->
+            spend(Budget, 2, lists:sum([byte_size(Row) || Row <- Rows])),
+            Rows;
         {error, not_found} -> [];
         _ -> throw('unavailable')
     end.

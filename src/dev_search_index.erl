@@ -561,4 +561,86 @@ blocks() ->
         )
     ).
 
+%% @doc Mix a fresh writable store with a closed extended image. These
+%% predicates must apply to the union before cutting a result page.
+selection_test_() -> {timeout, 30, fun selection/0}.
+selection() ->
+    Fields = #{<<"search-index-fields">> => [<<"title">>],
+        <<"search-index-filters">> => [<<"language">>, <<"nsfw">>]},
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Tail = hb_test_utils:test_store(hb_store_lmdb),
+    Opts = Fields#{<<"search-index-store">> => Tail, <<"search-index-segments">> => [Store]},
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Rows = [
+        fixture(50, <<"a">>, <<"A">>, <<"green garden tea">>, [<<"red">>], 80, 9),
+        fixture(40, <<"b">>, <<"B">>, <<"green tea">>, [<<"red">>, <<"blue">>], 30, 1),
+        fixture(40, <<"c">>, <<"C">>, <<"other">>, [<<"blue">>], -1, 5),
+        fixture(0, <<"z">>, <<"C">>, <<"green">>, [], 60, 4)
+    ],
+    dev_search_index_build:build(Store, Dir, 4, fun(0, 4) -> Rows end, 1, Fields),
+    {_, _, Terms, Attrs} = fixture(45, <<"d">>, <<"D">>, <<"green tea">>, [<<"red">>], 40, 7),
+    ok = dev_search_index_live:publish(Tail, 45, <<"d">>, Terms, Attrs, Opts),
+    Ask = fun(W) -> #{<<"where">> => iolist_to_binary(json:encode(W))} end,
+    Group = Ask(#{<<"channel">> => [<<"B">>, <<"D">>, <<"A">>],
+        <<"not-channel">> => <<"A">>, <<"language">> => [<<"de">>, <<"en">>]}),
+    ?assertEqual([<<"d">>, <<"b">>], search(Group, Opts)),
+    ?assertEqual([<<"b">>], search(Ask(#{<<"all-tag">> => [<<"RED">>, <<"blue">>]}), Opts)),
+    Tags = Ask(#{<<"tag">> => [<<"red">>, <<"blue">>], <<"not-tag">> => [<<"red">>]}),
+    ?assertEqual([<<"c">>], search(Tags, Opts)),
+    Dates = Ask(#{<<"nsfw">> => 0, <<"since">> => 40, <<"until">> => 45}),
+    ?assertEqual([<<"d">>, <<"b">>, <<"c">>], search(Dates, Opts)),
+    ?assertEqual([<<"b">>, <<"c">>, <<"d">>], search(Dates#{<<"sort">> => <<"oldest">>}, Opts)),
+    Length = Ask(#{<<"nsfw">> => 0, <<"min-duration">> => 30, <<"max-duration">> => 40}),
+    ?assertEqual([<<"d">>, <<"b">>], search(Length, Opts)),
+    ?assertEqual([<<"b">>, <<"c">>, <<"d">>], search(Dates#{<<"sort">> => <<"amount-asc">>}, Opts)),
+    ?assertEqual([<<"d">>, <<"c">>, <<"b">>], search(Dates#{<<"sort">> => <<"amount-desc">>}, Opts)),
+    Phrase = #{<<"mode">> => <<"phrase">>, <<"q">> => <<"green tea">>},
+    ?assertEqual([<<"d">>, <<"b">>], search(Phrase, Opts)),
+    ?assertEqual([], search(Phrase#{<<"q">> => <<"tea green">>}, Opts)),
+    ?assertEqual([<<"a">>, <<"d">>, <<"b">>], search(#{
+        <<"mode">> => <<"prefix">>, <<"q">> => <<"green te">>, <<"sort">> => <<"newest">>
+    }, Opts)),
+    ?assertEqual([<<"a">>, <<"c">>], search(#{
+        <<"mode">> => <<"any">>, <<"q">> => <<"other garden">>, <<"sort">> => <<"newest">>
+    }, Opts)),
+    lists:foreach(
+        fun(S) ->
+            Req = Dates#{<<"sort">> => S, <<"limit">> => 1},
+            ?assertEqual(search(Dates#{<<"sort">> => S}, Opts), pages(Req, Opts)),
+            {ok, #{<<"cursor">> := Cursor}} = request(Req, Opts),
+            ?assertMatch({error, #{<<"status">> := 400}},
+                request(Group#{<<"sort">> => S, <<"cursor">> => Cursor}, Opts))
+        end,
+        [<<"newest">>, <<"oldest">>, <<"amount-desc">>, <<"amount-asc">>]
+    ),
+    ?assertMatch({error, #{<<"status">> := 422}},
+        request(Group, Opts#{<<"search-index-max-calls">> => 3})).
+
+fixture(T, ID, Channel, Title, Tags, D, A) ->
+    Words = dev_search_index_text:split(Title),
+    Filters = [{<<"channel">>, Channel}, {<<"language">>, <<"en">>}, {<<"nsfw">>, <<"0">>} |
+        [{<<"tag">>, Tag} || Tag <- Tags]],
+    Terms = maps:from_keys([<<$w, W/binary>> || W <- Words] ++
+        [dev_search_index_text:filter(K, V) || {K, V} <- Filters], 0),
+    {-T, ID, Terms, {D, A, dev_search_index_text:sequence(Words)}}.
+
+pages(Req, Opts) ->
+    {ok, Page = #{<<"ids">> := IDs}} = request(Req, Opts),
+    case maps:find(<<"cursor">>, Page) of
+        error -> IDs;
+        {ok, Cursor} -> IDs ++ pages(Req#{<<"cursor">> => Cursor}, Opts)
+    end.
+
+selection_bounds_test() ->
+    lists:foreach(
+        fun(W) ->
+            ?assertMatch({error, #{<<"status">> := 400}},
+                request(#{<<"where">> => W}, test_opts()))
+        end,
+        [<<"[">>, <<"[]">>, <<"{\"tag\":[]}">>, <<"{\"missing\":0}">>,
+            <<"{\"since\":-1}">>, <<"{\"until\":1.5}">>,
+            iolist_to_binary(json:encode(#{<<"tag">> => lists:seq(1, 513)}))]
+    ).
+
 -endif.

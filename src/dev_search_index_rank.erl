@@ -2,7 +2,7 @@
 %%% the tie-break have the same order. Once K documents are known, a
 %%% later window must strictly improve the weakest retained score.
 -module(dev_search_index_rank).
--export([search/5]).
+-export([search/5, lower_bound/4, seek/2, match/3]).
 
 -record(top, {left, hits, floor = -1, ceiling, cut, budget}).
 
