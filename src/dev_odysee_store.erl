@@ -4,8 +4,8 @@
 %%% return complete verified bytes by SHA-384 hash. The facade
 %%% serves `odysee/' paths, including uncommitted discovery, display
 %%% metadata and media. Its evidence carries `lbry@1.0' commitments that are
-%%% verified through `hb_message:verify/3' and narrowed to their committed
-%%% keys. The SDK locates claims and supplies transaction bytes.
+%%% verified through `lib_lbry_commitment:verify_evidence/3' and narrowed
+%%% to their committed keys. The SDK locates claims and supplies transaction bytes.
 %%%
 %%% Supported read paths (bare keys are classified onto them):
 %%% <ul>
@@ -471,7 +471,9 @@ read_native_outpoint(_TxID, _Nout, [], _StoreOpts, _NodeOpts) ->
 %% HTTP layer links nested maps against the local store when encoding
 %% unbundled responses, and peers read the same copies through the cache.
 evidence_result(Msg, Opts) ->
-    case hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, Opts) of
+    case
+        lib_lbry_commitment:verify_evidence(Msg, #{ <<"ids">> => <<"all">> }, Opts)
+    of
         true ->
             case hb_message:with_only_committed(Msg, Opts) of
                 {ok, Narrowed} ->
