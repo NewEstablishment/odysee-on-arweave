@@ -664,7 +664,9 @@ function App() {
             >
               <Router uri={uri} />
             </React.Suspense>
-            <React.Suspense fallback={null}>{isAuthenticated && !embedPath && <Wander />}</React.Suspense>
+            <React.Suspense fallback={null}>
+              {isAuthenticated && !user?.is_native && !embedPath && <Wander />}
+            </React.Suspense>
             <React.Suspense fallback={null}>
               <ModalRouter />
             </React.Suspense>

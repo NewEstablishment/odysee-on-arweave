@@ -121,8 +121,7 @@ import {
   type NativeSubscription,
   type NativeSubscriptionOperation,
 } from 'util/nativeSubscriptions';
-import { getHyperbeamAccount } from 'util/hyperbeamAccount';
-import { sessionRejected } from 'util/hyperbeamSession';
+import { activeWalletSigner, getHyperbeamAccount } from 'util/hyperbeamAccount';
 import { normalizeContentRestrictionResponse } from 'util/hyperbeamContentRestriction';
 import {
   hasNativeCommentControlAuthority,
@@ -147,6 +146,7 @@ const NATIVE_COMMENT_TARGET_OWNER_CACHE_MS = 30 * 1000;
 const NATIVE_COMMENT_READ_CONCURRENCY = 4;
 const QUERY_DEVICE = '~query@1.0';
 const CACHE_DEVICE = '~cache@1.0';
+const LEGACY_READ = '~odysee-store@1.0/read';
 const SEARCH_DEVICE = '~search@1.0';
 const PREFERENCE_DEVICE = '~odysee-preference@1.0';
 const SECRET_DEVICE = '~secret@1.0';
@@ -154,12 +154,7 @@ const SEARCH_MAX_LIMIT = 100;
 const LEGACY_UNSET_RELEASE_TIME = 2_147_483_647;
 const HYPERBEAM_AUTH_DEVICE_PROXY_BASE = '/$/api/hyperbeam-auth-device/v1';
 const HYPERBEAM_PUBLIC_DEVICE_PROXY_BASE = '/$/api/hyperbeam-public-device/v1';
-const HYPERBEAM_NATIVE_WRITE_PROXY_PATH = '/$/api/hyperbeam-native-message/v1/write';
 const NATIVE_UPLOAD_SCHEMA = 'odysee-upload@1.0';
-// Scope the auth-hook commit flag to stage 0 (the posted message). A global
-// `!` also commits resolver stages, producing multiple locators for one
-// semantic write and nondeterministic discovery.
-const HYPERBEAM_NATIVE_WRITE_PATH = '/id?committers=all&%21';
 const storeReadCache = new Map<string, { expiresAt: number; promise: Promise<any | null> }>();
 const nativeCommentQueryCache = new Map<string, { expiresAt: number; promise: Promise<Array<any>> }>();
 const nativeCommentControlQueryCache = new Map<
@@ -258,7 +253,7 @@ const nativeNotificationInbox = createNativeNotificationInbox({
     const result = await fetchPreferenceDeviceJson('open', envelope);
     return String(value(result, 'plaintext', 'body') || '');
   },
-  write: (message) => writeNativeMessage(message, 'notification receipt'),
+  write: (message) => activeWalletSigner().write(message, 'notification receipt'),
 });
 
 export function fetchHyperbeamNotifications() {
@@ -482,37 +477,15 @@ export async function fetchHyperbeamCommentCreate(params: CommentCreateParams): 
   if (params.dry_run) {
     return commentFromHyperbeam({
       ...message,
-      'message-id': 'dry-run',
+      message_id: 'dry-run',
       'commitment-verification': 'not-written',
     });
   }
-  const commentId = await writeNativeMessage(message, 'comment');
+  const commentId = await activeWalletSigner().write(message, 'comment');
   clearNativeCommentCaches();
   const comment = await fetchNativeCommentVersionById(commentId);
   if (!comment) throw new Error('HyperBEAM native comment failed commitment verification');
   return comment;
-}
-
-async function writeNativeMessage(message: Record<string, any>, label: string): Promise<string> {
-  const baseUrl = hyperbeamBaseUrl();
-  if (!baseUrl) throw new Error('HyperBEAM node is not configured');
-
-  const response = await fetch(`${baseUrl}/${HYPERBEAM_NATIVE_WRITE_PATH}`, {
-    method: 'POST',
-    credentials: hyperbeamFetchCredentials(baseUrl),
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify(message),
-    signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-  });
-  const result = await responseJsonWithHeaders(response);
-  if (!response.ok) throw new Error(`HyperBEAM native ${label} write failed with ${response.status}`);
-
-  const commentId = nativeWriteId(result);
-  if (!commentId) throw new Error(`HyperBEAM native ${label} write did not return an ID`);
-  return commentId;
 }
 
 export function hyperbeamPreferencesEnabled(): boolean {
@@ -520,7 +493,7 @@ export function hyperbeamPreferencesEnabled(): boolean {
 }
 
 export async function fetchHyperbeamPreferenceGet(params: { key?: string } = {}): Promise<Record<string, any>> {
-  if (!getHyperbeamAccount()) return params.key ? { [String(params.key)]: null } : {};
+  if (!getHyperbeamAccount() || getHyperbeamAccount()?.wallet) return params.key ? { [String(params.key)]: null } : {};
   const owner = await fetchNativePreferenceOwner();
   if (!owner) throw new Error('The HyperBEAM preference wallet could not be authenticated');
 
@@ -592,23 +565,10 @@ async function writeNativePreference(key: string, preferenceValue: any): Promise
   return { [key]: preferenceValue };
 }
 
-// Null means the node rejected the session (util/hyperbeamSession); every
-// other failure propagates so callers can tell transient from final.
-async function fetchNativePreferenceOwnerStrict(): Promise<string | null> {
-  try {
-    const result = await fetchPreferenceDeviceJson('owner', {});
-    const owner = String(value(result, 'owner', 'body') || '');
-    return isNativeMessageId(owner) ? owner : null;
-  } catch (error) {
-    if (sessionRejected(error)) return null;
-    throw error;
-  }
-}
-
 async function fetchNativePreferenceOwner(): Promise<string | null> {
   const accountId = getHyperbeamAccount()?.id || '';
   return cachedNativeQuery(nativePreferenceOwnerCache, accountId, async () => {
-    const owner = await fetchNativePreferenceOwnerStrict();
+    const owner = await activeWalletSigner().owner();
     if (!owner) throw new Error('The HyperBEAM session has no owner');
     return owner;
   }).catch(() => null);
@@ -671,13 +631,11 @@ async function fetchNativePreferenceReferenceCollection(
 }
 
 async function fetchNativePreferenceReferenceMessageById(id: string): Promise<NativePreferenceReference | null> {
-  if (!isNativeMessageId(id)) return null;
-  const normalizedId = id.replace(/^\/+/, '');
-  const verified = await fetchVerifiedNativeMessage(normalizedId);
+  const verified = await fetchVerifiedReference(id);
   if (!verified) return null;
   return normalizeNativePreferenceReference({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: verified.messageId,
     'hyperbeam-owner': verified.owner,
   });
 }
@@ -690,7 +648,7 @@ async function fetchNativePreferenceSnapshotById(id: string): Promise<NativePref
   if (!verified) return null;
   return normalizeNativePreferenceSnapshot({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     'hyperbeam-owner': verified.owner,
   });
 }
@@ -715,36 +673,16 @@ function nativePreferenceEnvelope(result: any): NativePreferenceEnvelope | null 
 }
 
 async function writeNativePreferenceMessage(message: Record<string, any>, label: string): Promise<string> {
-  const baseUrl = hyperbeamBaseUrl();
-  if (!baseUrl) throw new Error('HyperBEAM node is not configured');
-  const direct = typeof window === 'undefined' || isServedFromManifest();
-  const response = await fetch(
-    direct ? `${baseUrl}/${HYPERBEAM_NATIVE_WRITE_PATH}` : HYPERBEAM_NATIVE_WRITE_PROXY_PATH,
-    {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        accept: 'application/json',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(message),
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    }
-  );
-  const result = await responseJsonWithHeaders(response);
-  if (!response.ok) throw new Error(`HyperBEAM native ${label} write failed with ${response.status}`);
-  const id = nativeWriteId(result);
-  if (!id) throw new Error(`HyperBEAM native ${label} write did not return an ID`);
-  return id;
+  if (getHyperbeamAccount()?.wallet) throw new Error('Private preferences require Gateway Wallet.');
+  return activeWalletSigner().write(message, label);
 }
 
 export async function recoverHyperbeamAccountProfile(
-  saved?: { name: string; id: string } | null
+  saved: { name: string; id: string } | null,
+  owner: string
 ): Promise<{ name: string; id: string } | null> {
-  const owner = await fetchNativePreferenceOwnerStrict();
-  if (!owner) return null;
   // The saved profile proves itself by its own id; only an unknown or stale
-  // profile falls back to discovering the cookie's channels through the index.
+  // profile falls back to discovering the wallet's channels through the index.
   if (saved && (await verifyHyperbeamAccountProfile(saved, owner))) return saved;
 
   const paths = await fetchHyperbeamQueryPaths({ type: 'channel' });
@@ -832,7 +770,7 @@ async function currentProfileVersion(root: ProfileVersion): Promise<ProfileVersi
 }
 
 function overlayProfile(claim: any, version: ProfileVersion): any {
-  const image = (id: string) => (id ? { url: `${hyperbeamBaseUrl()}/${id}` } : undefined);
+  const image = (id: string) => (id ? { url: `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(id)}` } : undefined);
   return {
     ...claim,
     value: {
@@ -869,7 +807,7 @@ export async function fetchHyperbeamProfileSave(
     if (!owner || root.owner !== owner) throw new Error('Only the profile owner can edit this profile');
     const head = await currentProfileVersion(root);
     if (head.id !== previousId) throw new Error('This profile changed. Reload the editor before saving.');
-    const messageId = await writeNativeMessage(profileRevisionMessage(head, metadata), 'profile revision');
+    const messageId = await activeWalletSigner().write(profileRevisionMessage(head, metadata), 'profile revision');
     const written = await readProfileVersion(messageId);
     if (!written || projectProfileVersion(head, [written]).id !== messageId)
       throw new Error('Profile save could not be verified');
@@ -1087,7 +1025,10 @@ async function saveHyperbeamPlaylist(params: NativePlaylistWriteParams): Promise
 
   const message =
     visibility === 'private' ? await nativePrivatePlaylistMessage(playlistMessage, owner) : playlistMessage;
-  const messageId = await writeNativeMessage(message, visibility === 'private' ? 'private playlist' : 'playlist');
+  const messageId = await activeWalletSigner().write(
+    message,
+    visibility === 'private' ? 'private playlist' : 'playlist'
+  );
   nativePlaylistQueryCache.clear();
   const written = await fetchNativePlaylistSnapshotById(messageId);
   if (!written || written.owner !== owner || written.message_id !== messageId) {
@@ -1110,7 +1051,7 @@ async function saveHyperbeamPlaylist(params: NativePlaylistWriteParams): Promise
         snapshotId: messageId,
         timestamp,
       });
-  const referenceMessageId = await writeNativeMessage(referenceMessage, 'playlist reference');
+  const referenceMessageId = await activeWalletSigner().write(referenceMessage, 'playlist reference');
   nativePlaylistReferenceQueryCache.clear();
   const verifiedReference = await fetchNativePlaylistReferenceMessageById(referenceMessageId);
   const referenceId = reference?.reference_id || referenceMessageId;
@@ -1141,7 +1082,7 @@ export async function fetchHyperbeamPlaylistDelete(referenceId: string): Promise
     if (!current) throw new Error('Playlist could not be verified. Nothing was deleted.');
     if (current.playlist.state === 'deleted') return nativePlaylistClaim(current.playlist, true, referenceId);
     const timestamp = Math.max(Date.now(), current.reference.timestamp + 1);
-    const snapshotId = await writeNativeMessage(
+    const snapshotId = await activeWalletSigner().write(
       nativePlaylistDeletionMessage(current.reference, timestamp),
       'playlist deletion'
     );
@@ -1166,7 +1107,7 @@ export async function fetchHyperbeamPlaylistDelete(referenceId: string): Promise
     };
     const deleted = evidence && playlistDeletionSnapshot(evidence.payload, snapshotId, evidence.owner, init, expected);
     if (!deleted) throw new Error('Playlist deletion snapshot could not be verified');
-    const setId = await writeNativeMessage(set, 'playlist deletion reference');
+    const setId = await activeWalletSigner().write(set, 'playlist deletion reference');
     const verifiedSet = await fetchNativePlaylistReferenceMessageById(setId);
     if (!verifiedSet || !playlistDeletionSnapshot(evidence.payload, snapshotId, evidence.owner, init, verifiedSet)) {
       throw new Error('Playlist deletion reference could not be verified');
@@ -1201,14 +1142,11 @@ async function fetchNativePlaylistReferenceCollection(
 }
 
 async function fetchNativePlaylistReferenceMessageById(id: string): Promise<NativePlaylistReference | null> {
-  if (!isNativeMessageId(id)) return null;
-  const normalizedId = id.replace(/^\/+/, '');
-  const result = await fetchCachedImmutableJsonOrNull(normalizedId);
-  const verified = await fetchVerifiedNativeMessage(normalizedId, storePayload(result));
+  const verified = await fetchVerifiedReference(id);
   if (!verified) return null;
   return normalizeNativePlaylistReference({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: verified.messageId,
     'hyperbeam-owner': verified.owner,
   });
 }
@@ -1306,7 +1244,7 @@ async function fetchNativePlaylistById(id: string): Promise<NativePlaylist | nul
   if (!verified) return null;
   const playlist = normalizeNativePlaylist({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     'hyperbeam-owner': verified.owner,
   });
   if (!playlist) return null;
@@ -1328,7 +1266,7 @@ async function fetchNativePrivatePlaylistById(id: string): Promise<NativePlaylis
   if (!verified) return null;
   const snapshot = normalizeNativePrivatePlaylistSnapshot({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     'hyperbeam-owner': verified.owner,
   });
   if (!snapshot || snapshot.owner !== verified.owner) return null;
@@ -1414,7 +1352,7 @@ async function nativePrivatePlaylistMessage(
 function validateNativePlaylistWrite(message: Record<string, any>, owner: string) {
   const candidate = normalizeNativePlaylist({
     ...message,
-    'message-id': 'v'.repeat(43),
+    message_id: 'v'.repeat(43),
     'hyperbeam-owner': owner,
   });
   if (!candidate) throw new Error('Native playlist fields are invalid or exceed their limits');
@@ -1537,7 +1475,7 @@ export async function fetchHyperbeamSubscriptionUpdate(
   });
   validateNativeSubscriptionWrite(message, owner);
 
-  const messageId = await writeNativeMessage(message, `channel ${operation}`);
+  const messageId = await activeWalletSigner().write(message, `channel ${operation}`);
   nativeSubscriptionQueryCache.clear();
   const written = await fetchNativeSubscriptionById(messageId);
   const validWrite = current
@@ -1615,7 +1553,7 @@ async function fetchNativeSubscriptionById(id: string): Promise<NativeSubscripti
   if (!verified) return null;
   const subscription = normalizeNativeSubscription({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     'hyperbeam-owner': verified.owner,
   });
   if (!subscription) return null;
@@ -1704,7 +1642,7 @@ function nativeSubscriptionMessage(params: {
 function validateNativeSubscriptionWrite(message: Record<string, any>, owner: string) {
   const candidate = normalizeNativeSubscription({
     ...message,
-    'message-id': 's'.repeat(43),
+    message_id: 's'.repeat(43),
     'hyperbeam-owner': owner,
   });
   if (!candidate) throw new Error('Native subscription fields are invalid or exceed their limits');
@@ -1794,7 +1732,7 @@ async function writeNativeReaction(params: {
     'profile-name': profile?.name,
     'signature-scope': NATIVE_REACTION_SIGNATURE_SCOPE,
   });
-  const messageId = await writeNativeMessage(message, `${params.subject} reaction`);
+  const messageId = await activeWalletSigner().write(message, `${params.subject} reaction`);
   nativeReactionQueryCache.clear();
   const written = await fetchNativeReactionById(messageId);
   if (!written || written.owner !== owner) {
@@ -1809,7 +1747,7 @@ async function writeNativeReaction(params: {
 
   return {
     success: true,
-    'message-id': messageId,
+    message_id: messageId,
     ...reactionListResponse([params.target], projected.my_reactions, projected.others_reactions),
   };
 }
@@ -1886,7 +1824,7 @@ async function fetchNativeReactionById(id: string): Promise<NativeReaction | nul
   if (!verified) return null;
   return normalizeNativeReaction({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     'hyperbeam-owner': verified.owner,
   });
 }
@@ -2198,7 +2136,7 @@ async function fetchNativeCommentVersionById(id: string): Promise<any | null> {
   const profile = await verifiedNativeCommentProfile(payload, verified.owner);
   const message = {
     ...payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     'comment-id': value(payload, 'comment-id', 'comment_id') || normalizedId,
     'verified-profile-id': profile?.id,
     'verified-profile-name': profile?.name,
@@ -2384,7 +2322,7 @@ async function fetchNativeCommentControlById(id: string): Promise<NativeCommentC
   if (!verified) return null;
   const control = normalizeNativeCommentControl({
     ...verified.payload,
-    'message-id': normalizedId,
+    message_id: normalizedId,
     hyperbeam_owner: verified.owner,
     hyperbeam_committers: verified.committers,
     hyperbeam_commitment_verification: 'verified',
@@ -2484,7 +2422,7 @@ function nativeCommentControlMessage(params: {
 }
 
 async function writeNativeCommentControl(message: Record<string, any>, label: string): Promise<string> {
-  const id = await writeNativeMessage(message, label);
+  const id = await activeWalletSigner().write(message, label);
   clearNativeCommentCaches();
   if (!(await fetchNativeCommentControlById(id))) {
     throw new Error(`HyperBEAM native ${label} failed commitment verification`);
@@ -2603,26 +2541,6 @@ export function fetchHyperbeamNodeAddress(): Promise<string | null> {
   return hyperbeamNodeAddressPromise;
 }
 
-export async function fetchHyperbeamLocalNameId(name: string): Promise<string | null> {
-  const baseUrl = hyperbeamBaseUrl();
-  if (!baseUrl || !name) return null;
-
-  try {
-    const response = await fetch(buildDeviceUrl(baseUrl, `~local-name@1.0/${encodeDataPath(name)}/snapshot-id`), {
-      method: 'GET',
-      credentials: hyperbeamFetchCredentials(baseUrl),
-      headers: { accept: 'text/plain' },
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    });
-    if (!response.ok) return null;
-    const parsed = parseDeviceJson((await response.text()).trim());
-    const id = String(typeof parsed === 'string' ? parsed : value(parsed, 'body', 'value') || '').trim();
-    return isNativeMessageId(id) ? id : null;
-  } catch {
-    return null;
-  }
-}
-
 async function fetchPublicDeviceJson(path: string, body: Record<string, any>): Promise<any> {
   const baseUrl = hyperbeamBaseUrl();
   if (!baseUrl) throw new Error('HyperBEAM node is not configured');
@@ -2645,11 +2563,12 @@ async function fetchPublicDeviceJson(path: string, body: Record<string, any>): P
   return parseDeviceJson(text);
 }
 
-function fetchPreferenceDeviceJson(method: 'owner' | 'seal' | 'open', body: Record<string, any>): Promise<any> {
+function fetchPreferenceDeviceJson(method: 'seal' | 'open', body: Record<string, any>): Promise<any> {
+  if (getHyperbeamAccount()?.wallet) throw new Error('Private settings require Gateway Wallet.');
   return fetchAuthDeviceJson(PREFERENCE_DEVICE, method, body);
 }
 
-// The signed-in owner's hosted wallet, exported through the cookie-authenticated
+// The signed-in owner's Gateway Wallet, exported through the cookie-authenticated
 // secret@1.0 boundary and held in memory only. It is the WeaveMail recipient:
 // identity and key are the same wallet, so recovery follows the account.
 // Always requested bundled: an unbundled reply offloads its nested wallet record
@@ -2657,6 +2576,7 @@ function fetchPreferenceDeviceJson(method: 'owner' | 'seal' | 'open', body: Reco
 const walletKeyfiles = new Map<string, Promise<WalletKeyfile>>();
 
 function ownerWalletKeyfile(owner: string): Promise<WalletKeyfile> {
+  if (getHyperbeamAccount()?.wallet) throw new Error('Private playlists require Gateway Wallet.');
   let pending = walletKeyfiles.get(owner);
   if (!pending) {
     pending = fetchAuthDeviceJson(SECRET_DEVICE, 'export', {}, { 'accept-bundle': 'true' }).then((exported) => {
@@ -2735,27 +2655,6 @@ function queryPayload(response: any): any {
   }
 }
 
-function nativeWriteId(result: any): string {
-  const payload = responsePayload(result);
-  const id =
-    value(result, 'message-id', 'path', 'id', 'read-path', 'read_path', 'url', 'body') ||
-    value(payload, 'message-id', 'path', 'id', 'read-path', 'read_path', 'url', 'body') ||
-    (typeof payload === 'string' ? payload : '');
-  return typeof id === 'string' ? id.replace(/^\/+/, '') : '';
-}
-
-function responseJsonWithHeaders(response: Response): Promise<any> {
-  return response.text().then((text) => {
-    const parsed = parseDeviceJson(text);
-    const result = isObject(parsed) ? parsed : { body: parsed };
-    ['message-id', 'id', 'path', 'read-path', 'url'].forEach((name) => {
-      const header = response.headers.get(name);
-      if (header) result[name] = header;
-    });
-    return result;
-  });
-}
-
 function dedupeComments(comments: Array<any>): Array<any> {
   const seen = new Set<string>();
   return comments.filter((comment) => {
@@ -2813,7 +2712,7 @@ export async function fetchHyperbeamCommentEdit(params: CommentEditParams): Prom
   }
 
   const message = nativeCommentRevisionMessage(root, current, params);
-  const revisionId = await writeNativeMessage(message, 'comment revision');
+  const revisionId = await activeWalletSigner().write(message, 'comment revision');
   clearNativeCommentCaches();
   const revision = await fetchNativeCommentVersionById(revisionId);
   if (!revision || !isNextNativeCommentRevision(root, current, revision)) {
@@ -2900,7 +2799,7 @@ export async function fetchHyperbeamCommentAbandon(
   }
 
   const message = nativeCommentRevisionMessage(root, current, { comment_id: rootId }, 'delete');
-  const revisionId = await writeNativeMessage(message, 'comment deletion');
+  const revisionId = await activeWalletSigner().write(message, 'comment deletion');
   clearNativeCommentCaches();
   const revision = await fetchNativeCommentVersionById(revisionId);
   if (!revision || !isNextNativeCommentRevision(root, current, revision)) {
@@ -3596,7 +3495,7 @@ function sourceClaimQuery(params: ClaimSearchOptions): Record<string, any> {
 // List the active cookie identity's native uploads as claims. The match-index
 // discovers every `odysee-upload@1.0' record on the node, so ownership is
 // verified from each exact commitment before pagination.
-// ── Upload revisions (edit/delete as plain /id writes) ─────────────────────
+// ── Upload revisions (edit/delete as signed messages) ─────────────────────
 
 async function fetchNativeUploadRevisionItem(id: string): Promise<NativeUploadRevision | null> {
   const normalizedId = String(id || '').replace(/^\/+/, '');
@@ -3688,7 +3587,7 @@ export async function fetchHyperbeamUploadUpdate(claim: any, metadata: NativeUpl
   return serializeUploadWrite(uploadWriteKey(initial.root), async () => {
     const { root, tip } = await fetchNativeUploadChainForClaim(claim);
     const message = nativeUploadRevisionMessage(root, tip, metadata, 'edit');
-    const messageId = await writeNativeMessage(message, 'upload revision');
+    const messageId = await activeWalletSigner().write(message, 'upload revision');
     const written = await fetchNativeUploadRevisionItem(messageId);
     if (!written || !isNextNativeUploadRevision(root, tip, written)) {
       throw new Error('HyperBEAM upload revision failed commitment or ownership verification');
@@ -3703,7 +3602,7 @@ export async function fetchHyperbeamUploadDelete(claim: any): Promise<void> {
   return serializeUploadWrite(uploadWriteKey(initial.root), async () => {
     const { root, tip } = await fetchNativeUploadChainForClaim(claim);
     const message = nativeUploadRevisionMessage(root, tip, {}, 'delete');
-    const messageId = await writeNativeMessage(message, 'upload deletion');
+    const messageId = await activeWalletSigner().write(message, 'upload deletion');
     const written = await fetchNativeUploadRevisionItem(messageId);
     if (!written || !isNextNativeUploadRevision(root, tip, written)) {
       throw new Error('HyperBEAM upload deletion failed commitment or ownership verification');
@@ -3763,13 +3662,15 @@ async function fetchStoreClaimByAnyId(id: string): Promise<Array<Claim>> {
     return claim ? [claim] : [];
   }
   if (!isOutpointId(id) && !isStandaloneImmutableId(id)) return [];
-  const claims = await fetchHyperbeamImmutableClaim(id);
-  if (claims.length) return claims;
+  if (isAoId(id)) {
+    const claims = await fetchHyperbeamImmutableClaim(id);
+    if (claims.length) return claims;
+  }
   // Native upload records serve their media bytes at `GET /<id>` with the
   // claim fields in headers, so the JSON-body read above yields nothing.
   // Fall back to the headers-aware immutable-route builder.
-  const nativeClaim = await resolveImmutableClaimById(id).catch(() => null);
-  return nativeClaim ? [nativeClaim] : [];
+  const claim = await resolveImmutableClaimById(id).catch(() => null);
+  return claim ? [claim] : [];
 }
 
 async function fetchHyperbeamImmutableClaim(claimId: string): Promise<Array<Claim>> {
@@ -3777,12 +3678,12 @@ async function fetchHyperbeamImmutableClaim(claimId: string): Promise<Array<Clai
   if (!baseUrl) return [];
 
   try {
-    const url = `${baseUrl}/${encodeURIComponent(claimId)}`;
+    const url = `${baseUrl}/${hyperbeamStoreReadPath(claimId)}`;
     const requestHeaders = {
       accept: 'application/json',
     };
     const callId = `immutable-read-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    const immutablePath = `/${claimId}`;
+    const immutablePath = `/${hyperbeamStoreReadPath(claimId)}`;
     pushHyperbeamDebug(
       'request',
       {
@@ -3926,7 +3827,7 @@ async function expandHyperbeamLinkedChannel(baseUrl: string, claimId: string, ch
 
 async function fetchHyperbeamImmutableSubmessage(baseUrl: string, claimId: string, path: string) {
   try {
-    const response = await fetch(`${baseUrl}/${encodeURIComponent(claimId)}/${path}`, {
+    const response = await fetch(`${baseUrl}/${CACHE_DEVICE}/read?read=${claimId}/${path}`, {
       method: 'GET',
       credentials: hyperbeamFetchCredentials(baseUrl),
       headers: { accept: 'application/json' },
@@ -4082,7 +3983,7 @@ function commentFromHyperbeam(comment: any): any {
     type: value(comment, 'type'),
     comment_id: revisionOf || commentRef || value(comment, 'comment-id', 'comment_id', 'id'),
     comment_ref: commentRef,
-    hyperbeam_message_id: value(comment, 'message-id', 'message_id', 'comment-id', 'comment_id', 'id'),
+    hyperbeam_message_id: value(comment, 'message_id', 'comment-id', 'comment_id', 'id'),
     revision_of: revisionOf,
     previous_version: value(comment, 'previous-version', 'previous_version'),
     version_ref: value(comment, 'version-ref', 'version_ref'),
@@ -4236,7 +4137,9 @@ function sdkClaimFromHyperbeam(result: any, requestedClaimId?: string): any {
             ...hyperbeam,
             upload_id: claimId,
             media_id: mediaId,
-            read_path: value(hyperbeam, 'read_path', 'read-path') || (mediaId ? `/${mediaId}` : undefined),
+            read_path:
+              value(hyperbeam, 'read_path', 'read-path') ||
+              (mediaId ? `/${hyperbeamStoreReadPath(mediaId)}` : undefined),
           },
         }
       : {}),
@@ -4251,8 +4154,8 @@ function sdkClaimFromHyperbeam(result: any, requestedClaimId?: string): any {
     name: value(claim, 'name', 'claim-name') || claim.name,
     ...(nativeUpload
       ? {
-          streaming_url: `${hyperbeamBaseUrl()}/${encodeDataPath(String(claimId))}`,
-          download_url: `${hyperbeamBaseUrl()}/${encodeDataPath(String(claimId))}`,
+          streaming_url: `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(String(mediaId || claimId))}`,
+          download_url: `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(String(mediaId || claimId))}`,
         }
       : {}),
     canonical_url: nativeUpload
@@ -4672,13 +4575,42 @@ export async function fetchVerifiedNativeMessage<T extends Record<string, any> =
   );
 }
 
+// A reference delegates /verify to its current value. Give message@1.0
+// the exact record and just its selected commitment as the subject.
+async function fetchVerifiedReference(id: string): Promise<VerifiedNativeMessage | null> {
+  const base = hyperbeamBaseUrl();
+  if (!base || !isNativeMessageId(id)) return null;
+  const response = await fetch(`${base}/${hyperbeamStoreReadPath(id)}&accept-bundle=true`, {
+    headers: { accept: 'application/json' },
+    signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
+  });
+  if (!response.ok) return null;
+  const record = await response.json();
+  const commitment = record.commitments?.[id];
+  if (record.device !== REFERENCE_DEVICE || !commitment?.committer) return null;
+  record.commitments = { [id]: commitment };
+  return verifyNativeMessage(id, {
+    loadPayload: async () => record,
+    loadCommitter: async () => commitment.committer,
+    verifyCommitment: async () => {
+      const result = await fetch(`${base}/~message@1.0/verify`, {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify({ 'message-subject': 'record', record, ids: id }),
+        signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
+      });
+      return result.ok && String((await result.json()).body) === 'true';
+    },
+  });
+}
+
 async function fetchNativeMessageCommitmentVerification(messageId: string): Promise<boolean> {
   const baseUrl = hyperbeamBaseUrl();
   if (!baseUrl) return false;
 
   try {
     const encodedId = encodeURIComponent(messageId);
-    const response = await fetch(`${baseUrl}/${encodedId}/verify?commitment-ids=${encodedId}`, {
+    const response = await fetch(`${baseUrl}/${CACHE_DEVICE}/read/verify?read=${encodedId}&ids=${encodedId}`, {
       method: 'GET',
       credentials: hyperbeamFetchCredentials(baseUrl),
       headers: { accept: 'application/json' },
@@ -4708,12 +4640,15 @@ async function fetchNativeMessageCommitter(messageId: string): Promise<string | 
     // path. `/<id>/committers/1` is shorter, but byte-identical messages may
     // be co-signed and share a stored content group; selecting the first
     // group committer could then attribute a record to the wrong owner.
-    const response = await fetch(`${baseUrl}/${encodedId}/commitments/${encodedId}/committer`, {
-      method: 'GET',
-      credentials: hyperbeamFetchCredentials(baseUrl),
-      headers: { accept: 'application/json' },
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    });
+    const response = await fetch(
+      `${baseUrl}/${CACHE_DEVICE}/read?read=${encodedId}/commitments/${encodedId}/committer`,
+      {
+        method: 'GET',
+        credentials: hyperbeamFetchCredentials(baseUrl),
+        headers: { accept: 'application/json' },
+        signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
+      }
+    );
     if (!response.ok) return null;
     const text = await response.text();
     const parsed = parseDeviceJson(text);
@@ -4736,10 +4671,9 @@ function playbackPayloadFromUploadClaim(claim: any): any | null {
   const dataId = value(hyperbeam, 'data-id', 'data_id') || value(source, 'sd_hash', 'sd-hash', 'source');
   const recordId = value(hyperbeam, 'record-id', 'record_id') || value(claim, 'claim_id', 'claim-id');
   const explicitMediaUrl = absoluteHyperbeamUrl(claim.streaming_url || claim.download_url || source.url);
+  const mediaId = dataId || recordId;
   const mediaUrl =
-    explicitMediaUrl ||
-    (recordId ? `${hyperbeamBaseUrl()}/${encodeDataPath(String(recordId))}` : '') ||
-    (dataId ? `${hyperbeamBaseUrl()}/${encodeDataPath(String(dataId))}` : '');
+    explicitMediaUrl || (mediaId ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(String(mediaId))}` : '');
   if (!mediaUrl) return null;
 
   return {
@@ -4882,15 +4816,17 @@ function immutableClaimFromHyperbeam(
     // file name in that case.
     mediaTypeFromFileName(value(payload, 'filename', 'file-name', 'file_name')) ||
     (device === 'lbry-stream@1.0' && sdHash ? 'video/mp4' : undefined);
-  const explicitMediaUrl = absoluteHyperbeamUrl(
-    value(payload, 'streaming_url', 'streaming-url', 'download_url', 'download-url') ||
-      value(payloadSource, 'url') ||
-      value(valueSource, 'url')
-  );
+  const dataId = value(payload, 'data-id');
+  const explicitMediaUrl =
+    value(payload, 'schema') === NATIVE_UPLOAD_SCHEMA && dataId
+      ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(dataId, payload.commitments?.[storeId]?.['commitment-device'] === 'ans104@1.0' ? 'data' : 'body')}`
+      : absoluteHyperbeamUrl(
+          value(payload, 'streaming_url', 'streaming-url', 'download_url', 'download-url') ||
+            value(payloadSource, 'url') ||
+            value(valueSource, 'url')
+        );
   const directMediaUrl =
-    !String(storeId).includes(':') && isMediaContentType(mediaType)
-      ? `${hyperbeamBaseUrl()}/${encodeDataPath(storeId)}`
-      : '';
+    isAoId(storeId) && isMediaContentType(mediaType) ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(storeId)}` : '';
   const mediaUrl = explicitMediaUrl || hyperbeamMediaUrl(outpoint, sdHash) || directMediaUrl;
   const immutableCanonicalUrl = immutableUri(storeId);
   const nativeChannelCanonicalUrl = isNativeChannelProfile ? nativeChannelUri(name, storeId) : undefined;
@@ -4999,7 +4935,7 @@ function immutableClaimFromHyperbeam(
       ...(isObject(value(claim, 'hyperbeam')) ? value(claim, 'hyperbeam') : {}),
       immutable_id: String(storeId),
       'immutable-id': String(storeId),
-      'store-path': `/${encodeDataPath(String(storeId))}`,
+      'store-path': `/${hyperbeamStoreReadPath(String(storeId))}`,
       'source-claim-id': sourceClaimId,
       txid,
       nout,
@@ -5028,18 +4964,18 @@ async function fetchStoreJsonOrNull(path: string, preferJson: boolean = true): P
   // requests cannot rely on wildcard-exposed custom response headers. The
   // node response still includes the evidence bytes and commitments. Native
   // multipart remains available to callers that explicitly request it.
-  const cacheReadTarget = longCacheReadTarget(path);
-  const url = cacheReadTarget
-    ? `${buildDeviceUrl(baseUrl, `${CACHE_DEVICE}/read`)}?accept-bundle=true`
+  const longRead = longLegacyReadTarget(path);
+  const url = longRead
+    ? `${buildDeviceUrl(baseUrl, LEGACY_READ)}?accept-bundle=true`
     : `${buildDeviceUrl(baseUrl, path)}${path.includes('?') ? '&' : '?'}accept-bundle=true`;
   try {
     const response = await fetch(url, {
-      method: cacheReadTarget ? 'POST' : 'GET',
+      method: longRead ? 'POST' : 'GET',
       headers: {
         ...(preferJson ? { accept: 'application/json' } : {}),
-        ...(cacheReadTarget ? { 'content-type': 'application/json' } : {}),
+        ...(longRead ? { 'content-type': 'application/json' } : {}),
       },
-      ...(cacheReadTarget ? { body: JSON.stringify({ read: cacheReadTarget }) } : {}),
+      ...(longRead ? { body: JSON.stringify({ read: longRead }) } : {}),
       signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
     });
     const parsed = await parseStoreResponse(response);
@@ -5050,8 +4986,8 @@ async function fetchStoreJsonOrNull(path: string, preferJson: boolean = true): P
   }
 }
 
-function longCacheReadTarget(path: string): string | null {
-  const prefix = `${CACHE_DEVICE}/read?`;
+function longLegacyReadTarget(path: string): string | null {
+  const prefix = `${LEGACY_READ}?`;
   if (path.length < 4_096 || !path.startsWith(prefix)) return null;
   return new URLSearchParams(path.slice(prefix.length)).get('read');
 }
@@ -5061,12 +4997,15 @@ function fetchCachedStoreJsonOrNull(path: string, preferJson: boolean = true): P
   return cachedNativeRead(storeReadCache, key, () => fetchStoreJsonOrNull(path, preferJson), HYPERBEAM_READ_CACHE_MS);
 }
 
-// Stock HyperBEAM does not resolve bare store paths; arbitrary store paths
-// are served by the cache device (`~cache@1.0/read?read=<path>`), the same
-// shape hb_store_remote_node uses. Every odysee/* read builds its request
-// path here, so a node-side bare-path surface would be a one-line change.
-export function hyperbeamStoreReadPath(path: string): string {
-  return `${CACHE_DEVICE}/read?read=${encodeURIComponent(path)}`;
+// The broader immutable-ID pattern also accepts 64- and 96-digit LBRY hashes.
+function isAoId(id: string): boolean {
+  return /^[A-Za-z0-9_-]{43}$/.test(id);
+}
+
+// Legacy keys go to the source device. Exact AO IDs belong to the node's cache.
+export function hyperbeamStoreReadPath(path: string, field?: 'body' | 'data'): string {
+  const device = isAoId(path) ? `${CACHE_DEVICE}/read${field ? '/' + field : ''}` : LEGACY_READ;
+  return `${device}?read=${encodeURIComponent(path)}`;
 }
 
 function storePath(prefix: string, value: string): string {
@@ -5074,7 +5013,7 @@ function storePath(prefix: string, value: string): string {
 }
 
 function isCompatibilityStorePath(path: string): boolean {
-  const readPrefix = `${CACHE_DEVICE}/read?read=`;
+  const readPrefix = `${LEGACY_READ}?read=`;
   const targetPath = path.startsWith(readPrefix) ? decodeURIComponent(path.slice(readPrefix.length)) : path;
   return [
     'odysee/claim/',
@@ -5090,18 +5029,11 @@ function isCompatibilityStorePath(path: string): boolean {
   ].some((prefix) => targetPath.startsWith(prefix));
 }
 
-function encodeDataPath(id: string): string {
-  return id
-    .split('/')
-    .filter(Boolean)
-    .map((part) => encodeURIComponent(part))
-    .join('/');
-}
-
 function absoluteHyperbeamUrl(url: any): string {
   if (typeof url !== 'string' || !url) return '';
   if (/^https?:\/\//.test(url)) return url;
   const baseUrl = hyperbeamBaseUrl();
+  if (baseUrl && /^\/[\w-]{43}$/.test(url)) return `${baseUrl}/${hyperbeamStoreReadPath(url.slice(1))}`;
   return baseUrl && url.startsWith('/') ? `${baseUrl}${url}` : url;
 }
 
@@ -5705,8 +5637,7 @@ const BUNDLE_META_HEADERS = new Set([
   'signature-input',
 ]);
 
-// Legacy outpoints read the store's immutable stream/outpoint routes; native
-// immutable ids read the bare message store. `accept-bundle` inlines the
+// Resolve outpoints with the source device. `accept-bundle` inlines the
 // node-decoded native `value` sub-message so the client reads `claim.value.*`
 // the same way for legacy and native content.
 async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
@@ -5716,12 +5647,12 @@ async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
     return fetchStoreJsonOrNull(storePath('odysee/outpoint', id));
   }
   if (!isStandaloneImmutableId(id)) return null;
-  return fetchStoreJsonOrNull(encodeDataPath(id));
+  return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id));
 }
 
 function fetchImmutableBundleOrNull(id: string): Promise<any | null> {
   if (!isStandaloneImmutableId(id)) return Promise.resolve(null);
-  return fetchStoreJsonOrNull(encodeDataPath(id), false);
+  return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id), false);
 }
 
 function fetchCachedImmutableChannelJsonOrNull(id: string): Promise<any | null> {
@@ -5738,7 +5669,7 @@ function fetchCachedImmutableChannelJsonOrNull(id: string): Promise<any | null> 
               : Promise.resolve(null);
           })()
         : isStandaloneImmutableId(id)
-          ? fetchStoreJsonOrNull(encodeDataPath(id))
+          ? fetchStoreJsonOrNull(hyperbeamStoreReadPath(id))
           : fetchStoreJsonOrNull(storePath('odysee/channel', id)),
     HYPERBEAM_READ_CACHE_MS
   );

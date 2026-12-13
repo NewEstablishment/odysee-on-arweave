@@ -1,5 +1,9 @@
 # Architecture
 
+[Stock deployment](../decisions/store-devices.md#stock-v0111-supersedes-the-adapter-deployment)
+supersedes the source store stack described below. Legacy keys now use
+`~odysee-store@1.0`. Read exact AO IDs with `~cache@1.0/read`.
+
 Odysee on HyperBEAM: the Odysee video platform (built on the LBRY blockchain)
 implemented on AO-Core, such that **any standard HyperBEAM node can help
 serve Odysee trustlessly**. Legacy Odysee infrastructure (SDK proxy, blob
@@ -120,14 +124,12 @@ client-side routing. No web server, proxy, or SSR tier exists.
 
 The UI talks to nodes over two channels:
 
-- **Reads** are plain `GET` requests against message IDs and — via
-  `/~cache@1.0/read` — store paths. Responses are httpsig-encoded messages;
-  the browser parses the multipart/header encoding, extracts the `lbry@1.0`
+- **Reads** use `GET /~cache@1.0/read` for both message IDs and store paths.
+  The browser parses the multipart/header encoding, extracts the `lbry@1.0`
   commitments, and re-runs the verification recipes in JavaScript. The node
   is a transport, not an oracle.
-- **Writes** are `POST` requests carrying `?!=true` (or an inline `&!` path
-  flag), which the stock `~auth-hook@1.0` request hook intercepts and signs
-  with a node-hosted per-user wallet. See "Writes" below.
+- **Writes** use the [selected signer](../decisions/wallet-signers.md) for
+  Gateway Wallet commits or locally signed ANS-104 items.
 
 The browser never uses the legacy SDK proxy as a product backend. In
 HyperBEAM mode, every legacy-only SDK method fails at the SDK facade before
@@ -179,12 +181,10 @@ taken from SDK JSON.
 Commitments carry no node signature. Consequences:
 
 - Any node can serve any evidence message; there is nothing to impersonate.
-- Verification is `hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, Opts)`.
-  The `commitment-ids => all` selection is **required**: the default selection
-  covers only `httpsig@1.0` commitments, and the committers-based selection
-  (`hb_message:verify(Msg)`) covers only commitments with a `committer` field
-  — `lbry@1.0` commitments, being content-addressed, have neither. A caller
-  using the defaults verifies nothing.
+- On HyperBEAM v0.11.1, `hb_message:verify(Msg)` selects all commitments
+  by default, including those without a committer. Each recipe sees only
+  its own commitment. The source store also checks the [whole evidence
+  message](lbry-data-model.md#anti-forgery-rules) before caching it.
 
 Verification happens **between nodes**, at two points. The end user does not
 verify (see above — client-side checks of node-served data are meaningless);
@@ -260,27 +260,24 @@ exact historical reads do not advance. See
 [profile revisions](../decisions/native-profile-revisions.md). This does not
 change authentication or Google-account linking.
 
-There is no custom write device. Uploads, comments, reactions, playlists,
-subscriptions, encrypted preference snapshots, and moderation events are
-ordinary committed messages, using stock HyperBEAM machinery end to end:
+The [wallet signer](../decisions/wallet-signers.md) owns write transport.
 
-1. The client sends `POST //id?committers=all&%21`. On HyperBEAM v0.11.1 the
-   leading `//` makes the request message the base, and unscoped keys apply to
-   every stage, so the node sets `auth-hook-commit-key` to a key no request
-   uses: the hook then signs the request once and re-signs no stage, which
-   keeps one locator per semantic write. The stock `~auth-hook@1.0`
-   request hook (in the default `on/request` pipeline) matches the `!` commit
-   flag, derives a per-user secret via its secret provider (HTTP Basic by
-   default; a cookie provider for anonymous-but-stable identity), obtains the
-   user's node-hosted wallet from `~secret@1.0`, and signs the `!`-marked
-   application message with a real RSA-PSS commitment. Transport, credential,
-   browser fetch, and commit-control fields are removed before that commitment.
-   The user never handles key material.
-2. The node persists verified signed inbound messages to a dedicated
-   `cache-http` filesystem store (`store-all-signed`, default on); every
-   cache write also populates the `~match@1.0` reverse index in its target
-   store, so query-serving nodes include `cache-http` in their `store` and
-   `match-index` stacks.
+1. Gateway signup calls `GET /~secret@1.0/generate?persist=client`. The browser
+   returns both Secure, HttpOnly cookies on same-origin requests. The key is
+   available to the node during signing and stays in the browser across node
+   restarts. The request pipeline uses only kernel hooks.
+   The client posts `{"payload": <message>}` to
+   `/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store`.
+   Only the subject is signed. The cache directive forces fresh execution
+   for each wallet and stores the result in the primary indexed store.
+   The subject commitment key identifies the write. Files use a multipart
+   subject and a final `/id&committers=all` stage.
+2. Browser wallets sign ANS-104 data items. Check the active address, owner,
+   signature, target, payload and tags before sending the original bytes
+   without cookies to `/~bundler@1.0/item`, including video bytes.
+   Validate the receipt against the locally computed ID. The bundler
+   stores and queues the item. Both paths use the [kernel's default stores
+   and match index](../decisions/stock-writes.md#default-stores-on-the-merged-candidate).
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
    author) returns matching message paths — and hydrate them with exact
@@ -289,7 +286,7 @@ ordinary committed messages, using stock HyperBEAM machinery end to end:
    deduplication preserves discovery order but prefers a locator whose exact
    named commitment verifies.
 4. Native account ownership is the verified committer established by the
-   cookie-derived node wallet. Claimed profile/channel fields are display
+   selected wallet. Claimed profile/channel fields are display
    metadata only. Product projections such as comment revisions, reactions,
    and subscriptions accept only contiguous same-committer chains. Public
    playlist content is an independently addressable immutable full snapshot;
@@ -299,9 +296,9 @@ ordinary committed messages, using stock HyperBEAM machinery end to end:
    source evidence.
 
    The browser keeps only an active/saved profile hint. At authentication it
-   asks the node for the cookie owner, exact-hydrates candidate channel
+   asks the signer for the owner, exact-hydrates candidate channel
    profiles, and creates a native Redux user only for a same-committer match.
-   Preference hydration follows that verification during startup.
+   Encrypted preference hydration follows that verification for Gateway users.
 
 Free channel subscriptions use `odysee-subscription@1.0`. A deterministic
 `subscription-ref` combines the verified subscriber committer with a stable
@@ -320,13 +317,11 @@ before caching a write. `~query@1.0` remains a dumb locator index rather than
 an authority. The end user trusts the TEE-terminated serving node rather than
 verifying in the browser.
 
-The configured cookie deployment persists hosted wallets in the node's private
-store and warms recovered wallets in memory. A valid cookie therefore maps to
-the same committer after a process restart. Credential verification excludes
-the application `body`; only after the cookie is verified is the complete
-message signed. Native comment text can consequently live in `body`, making an
-exact immutable read the comment document while older `comment`/`text` fields
-remain read-compatible.
+Use `/~cache@1.0/read?read=<ID>` for immutable reads on both host forms.
+A bare ID can select the site manifest on a name host. To verify a reference
+init or set, select its exact commitment and send the record as the explicit
+subject of `POST /~message@1.0/verify`. Calling `/verify` on the reference
+itself follows the reference to its current value.
 
 Comments, reactions, and subscriptions model changes as contiguous append-only
 revisions. Playlists separate identity from content: each save writes an
@@ -342,7 +337,7 @@ unambiguous set. Query order is never authority.
 New and copied playlists use private snapshots by default. The browser uses the
 shared WeaveMail 1.0 client primitives (vendored from PermawebOS-Browser): a
 fresh AES-256-GCM key per snapshot, wrapped with RSA-OAEP/SHA-256 to the
-owner's own hosted wallet. The wallet is exported in-session through the
+owner's own Gateway Wallet. The wallet is exported in-session through the
 cookie-authenticated `~secret@1.0/export` boundary and held in memory only, so
 the recipient key is the identity itself and recovery follows the account. The
 public message reveals the encryption format, purpose, verified owner,
@@ -364,7 +359,7 @@ owner, hydrate and verify every exact reference/snapshot commitment, bind the
 indexed owner to the verified committer, and fail closed on foreign ownership,
 stale changes, or conflicting tied heads. The narrow
 `odysee-preference@1.0` device is not a write device: it
-authenticates the cookie-owned hosted wallet and seals or opens owner-bound
+authenticates the cookie wallet and seals or opens owner-bound
 ciphertext without storing preference state. Its private/no-store response is
 the only plaintext boundary; credentials and key material never enter public
 messages.
@@ -402,27 +397,21 @@ Watch-page related content is also a generic full-text search: a bounded
 tag-and-title query plus a server-side current-claim exclusion replaces the
 legacy recommendation endpoint, while exact hydration remains unchanged.
 
-Static manifests embed homepage presentation templates, not node-specific
-claim selections. The node stores its immutable Lua materializer and homepage
-plan, runs the computation against its own configured stores, and publishes
-node-signed `odysee-homepage@1.0` snapshots. Stock `cron@1.0` refreshes all
-languages every hour. The browser uses `query@1.0` only for locator discovery,
-then exact-hydrates and verifies the node committer before using a snapshot.
-There is no SSR timer or filesystem snapshot authority. Homepage selection
-accepts only exact-hydrated audio, video, image, and Markdown blog-post streams
-with a usable thumbnail, and rejects media whose effective release time is in
-the future; the separate manifest-local content selection applies the same
-media and thumbnail eligibility before emitting immutable IDs while retaining
-scheduled content.
+The [homepage computation](../decisions/homepage-compute.md) uses the
+serving node's stock Lua device. Each build pins the program and editorial
+plan. An unsigned request for a language and epoch hour yields a signed
+hashpath. Only complete responses allow storage. The script selects exact
+audio, video, image and Markdown streams with usable thumbnails and a
+release time no later than the requested hour. Pinned claims take precedence
+and media rows contain at most one stream from a signing channel. Local
+content uses live discovery and can include scheduled releases.
 
-Observational analytics are recorded by the reusable `analytics@1.0` device.
-Odysee maps playback to generic subject engagement in the frontend, while the
-device exposes only aggregate counts and wallet-authenticated reports. The
-Odysee file adapter lazily imports a missing historical view baseline with the
-node signer when a legacy claim is first hydrated for view display. Operators
-can also perform a one-time owner-authenticated bulk import before retiring the
-legacy source. Native qualified engagement is added after cutover. These analytics remain
-non-authoritative signals and do not affect content verification.
+The player sends one qualified playback to `odysee-file@1.0/view`.
+The device stores a distinct marker per file, UTC day and viewer.
+Its batch `view-count` key adds the [historical snapshot](views.md#cutover)
+for legacy claims. Native IDs skip the historical read. These totals are
+observational and do not affect verification. See the [store layout and
+roll-up decision](../decisions/view-counter.md).
 
 Other legacy-only interactive surfaces with no verifiable representation —
 aggregate subscription counts and paid membership state — are excluded from

@@ -1,25 +1,18 @@
-// HyperBEAM-native account: identity is a cookie the node's `~cookie@1.0`
-// provider mints on the first committed write. The cookie IS the credential;
-// the browser sends it automatically (credentials: 'include') on every later
-// write, so uploads and comments share one signing identity with no token,
-// password, or web2 backend. localStorage holds only the display name and the
-// profile id for the UI, never anything secret.
-//
-// Session model:
-//   sign up  -> mint a FRESH cookie identity + a channel profile with the name.
-//   sign out -> keep the cookie (identity persists); hide the account, keep it
-//               as the login hint.
-//   log in   -> verify the cookie still owns the hinted profile or discover one
-//               it owns; no session shows an error and keeps the hint.
-//   boot     -> same check on a signed-in account; a final 401/403 forgets it.
-
+// A profile hint identifies which signer to ask. Only an exact verified
+// profile whose committer matches the active wallet can restore an account.
+import {
+  createGatewayWallet,
+  connectWallet,
+  walletSigner,
+  type WalletChoice,
+  type BrowserWallet,
+} from 'util/walletSigner';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 
 const ACCOUNT_KEY = 'hyperbeam-account';
 const SAVED_KEY = 'hyperbeam-account-saved';
-const COOKIE_PREFIX = 'secret-';
 
-export type HyperbeamAccount = { name: string; id: string };
+export type HyperbeamAccount = { name: string; id: string; wallet?: BrowserWallet };
 
 function read(key: string): HyperbeamAccount | null {
   if (typeof localStorage === 'undefined') return null;
@@ -39,49 +32,49 @@ export function isHyperbeamSignedIn(): boolean {
   return Boolean(getHyperbeamAccount());
 }
 
-function clearNodeCookies(): void {
-  if (typeof document === 'undefined') return;
-  document.cookie.split(';').forEach((entry) => {
-    const name = entry.split('=')[0].trim();
-    if (name.startsWith(COOKIE_PREFIX)) {
-      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
-    }
-  });
+export function activeWalletSigner() {
+  const base = hyperbeamNodeBase();
+  if (!base) throw new Error('No HyperBEAM node configured.');
+  const account = getHyperbeamAccount();
+  if (!account) throw new Error('Sign in before writing.');
+  return walletSigner(base, account.wallet);
 }
 
-// Create a fresh identity: drop any existing cookie so the node mints a new
-// one, then commit a channel profile with the given name.
-export async function signUpHyperbeam(name: string): Promise<HyperbeamAccount> {
+export async function signUpHyperbeam(
+  name: string,
+  choice: WalletChoice = { provider: 'gateway' }
+): Promise<HyperbeamAccount> {
   const base = hyperbeamNodeBase();
   if (!base) throw new Error('No HyperBEAM node configured.');
   const trimmed = name.trim();
   if (!trimmed) throw new Error('A name is required.');
 
-  clearNodeCookies();
-
-  const response = await fetch(`${base}//id?committers=all&%21`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { accept: 'application/json', type: 'channel', name: trimmed },
-  });
-  const id =
-    response.headers.get('message-id') ||
-    (response.ok ? String((await response.json().catch(() => null))?.['message-id'] || '') : '');
-  if (!response.ok || !id) throw new Error(`Sign up failed (${response.status}).`);
-
-  const account = { name: trimmed, id };
+  const wallet = await connectWallet(choice);
+  if (!wallet) await createGatewayWallet(base);
+  const signer = walletSigner(base, wallet);
+  const id = await signer.write({ type: 'channel', name: trimmed }, 'signup');
+  const account = { name: trimmed, id, wallet };
   const { verifyHyperbeamAccountProfile } = await import('util/hyperbeam');
-  if (!(await verifyHyperbeamAccountProfile(account))) {
-    throw new Error('The new HyperBEAM account could not be verified against this browser session.');
+  const owner = await signer.owner();
+  if (!owner || !(await verifyHyperbeamAccountProfile(account, owner))) {
+    throw new Error('The new profile could not be verified against this wallet.');
   }
   localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account));
   return account;
 }
 
-export async function recoverHyperbeamAccount(): Promise<HyperbeamAccount | null> {
+export async function recoverHyperbeamAccount(choice?: WalletChoice): Promise<HyperbeamAccount | null> {
+  const base = hyperbeamNodeBase();
+  if (!base) throw new Error('No HyperBEAM node configured.');
+  const current = read(ACCOUNT_KEY);
+  const wallet = choice ? await connectWallet(choice) : current?.wallet;
+  const owner = await walletSigner(base, wallet).owner();
+  if (!owner) return null;
   const { recoverHyperbeamAccountProfile } = await import('util/hyperbeam');
-  const account = await recoverHyperbeamAccountProfile(read(ACCOUNT_KEY) || read(SAVED_KEY));
-  if (account) localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account));
+  const profile = await recoverHyperbeamAccountProfile(current || read(SAVED_KEY), owner);
+  if (!profile) return null;
+  const account = { ...profile, wallet };
+  localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account));
   return account;
 }
 

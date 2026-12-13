@@ -8,61 +8,35 @@ device, and for hosting the UI. Node options are shown as Erlang maps in
 
 ## Seed node
 
-A seed node runs this repository as a rebar3 application (it depends on
-HyperBEAM; see `rebar.config`), which puts the store modules and the
-`lbry@1.0` device on the code path. Its job: source from legacy Odysee
-infrastructure ([data-sourcing.md](data-sourcing.md)), verify, cache, serve.
+The seed loads `odysee-store@1.0` and `lbry@1.0` from Forge archives.
+Use an unmodified v0.11.1 build. Point `SOURCE` at this repository's
+`src` directory and `PRELOAD` at a new local directory. In the kernel
+build, run
 
-```erlang
-#{
-    <<"store">> => [
-        %% Local caches first: a verified fact is fetched from legacy
-        %% infrastructure once, then served from disk with its commitments.
-        #{ <<"store-module">> => hb_store_lmdb, <<"name">> => <<"cache-mainnet">> },
-        %% The facade: `odysee/...` namespaced paths and bare LBRY-shaped
-        %% keys; performs SDK locator lookups and delegates to the stores
-        %% below.
-        #{ <<"store-module">> => hb_store_odysee },
-        %% Immutable sources. Descriptor before blob: both accept 96-hex
-        %% keys; the descriptor store answers only descriptor-shaped blobs
-        %% and returns not_found otherwise, falling through to the raw blob
-        %% store.
-        #{ <<"store-module">> => hb_store_lbry_transaction },
-        #{
-            <<"store-module">> => hb_store_lbry_claim_output,
-            <<"walk-ancestry">> => true,
-            <<"ancestry-depth-limit">> => 128
-        },
-        #{ <<"store-module">> => hb_store_lbry_stream_descriptor },
-        #{ <<"store-module">> => hb_store_lbry_blob }
-    ]
-}
+```sh
+rebar3 compile
+rebar3 device preload --device-src "$SOURCE" --devices dev_odysee_store,dev_lbry \
+  --output-dir "$PRELOAD"
+export HB_PRELOADED_STORE="$PRELOAD"
 ```
 
-Notes:
+Boot the node with this environment. The Forge index supplies both
+implementations. No application ebin directory or remote signer is needed.
+The full demo also uses application hooks, so preload all of `src` for that
+configuration. A two-device seed can omit the homepage job, reply-ID
+and search hooks. Leave `store` and `match-index` at their kernel defaults.
 
-- List order is the read order: first success wins, `not_found` falls
-  through. The LBRY stores are `remote`-scoped, so scope-filtered operations
-  (commitment listing, lazy-link loads) consult only the local cache — a slow
-  legacy endpoint is never probed for internal bookkeeping.
-- Store opts cross the wire JSON-encoded: booleans and integers may arrive as
-  binaries (`<<"true">>`, `<<"128">>`). The store modules normalize; any new
-  opt must too.
-- `odysee-default-range-size` is the strict byte cap for an open-ended
-  historical-media response. It defaults to `2097151` bytes (one standard
-  LBRY plaintext blob); the store rounds the response down to a verified
-  descriptor blob boundary when possible. Lower values reduce per-viewer
-  transient memory at the cost of more browser and source requests. Explicit
-  closed ranges are unaffected.
-- Device availability: for development, `rebar3 device local` runs a node
-  with the working-tree device compiled in; deployed seed nodes should pin
-  the *published* implementation exactly as serving nodes do (below), so
-  every node in the network runs a byte-identical `lbry@1.0`.
-- Write-through caching is automatic: reads resolved over HTTP are cached per
-  the node's `http-extra-opts` (see the caveat under "Serving node" — it
-  applies to seeds too).
+Ask `/~odysee-store@1.0/read?read=odysee%2Fclaim-id%2F<id>` for evidence,
+or `/~odysee-store@1.0/list?list=<channel-id>%2Fclaims` for locators.
+The operator selects the device code. Readers rely on the node for path
+answers. See [source checks](data-sourcing.md) for the limits of native
+proof. Use `/descriptor?hash=` and `/blob?hash=` on the same device to
+retrieve entire objects independently of HTTP range support.
 
 ## Serving node
+
+A replication-only peer can serve already stored IDs. For fresh legacy
+lookups or the complete web client, load both devices as above.
 
 Stock HyperBEAM. No code from this repository. Two pieces of configuration:
 trust for `lbry@1.0`, and replication from seed peers.
@@ -117,14 +91,9 @@ serving node's cache with well-shaped forgeries. Close the gap with one of:
     <<"paranoid-verify">> => true
 ```
 
-or verify explicitly after replication with
-`hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, Opts)` —
-the `commitment-ids => all` selection is required, because content-addressed
-`lbry@1.0` commitments have no committer and are skipped by both the default
-and the committer-based selections
-([architecture.md](architecture.md#trust-model)). End users are protected
-regardless (the browser re-verifies); this setting protects your cache and
-your peers.
+or explicitly check for the expected native commitments and verify them
+with `hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, Opts)`.
+See [the trust model](architecture.md#trust-model) for limitations.
 
 **`http-extra-opts` and mutable surfaces.** The stock default is
 

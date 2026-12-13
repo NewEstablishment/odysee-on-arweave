@@ -16,6 +16,7 @@ import {
   publishArweaveManifest,
   resolveBundler,
   signDataItem,
+  signHomepage,
   walletAddress,
 } from './arweave-manifest.mjs';
 import { MANIFEST_CONTENT_TYPE, MANIFEST_ID_REGEX } from './static-manifest.mjs';
@@ -117,6 +118,22 @@ function verifyDataItem(raw) {
     data,
   };
 }
+
+test('signs the editorial plan and binds the Lua to its ANS-104 ID', async () => {
+  const [plan, script] = await signHomepage(wallet);
+  const checkedPlan = verifyDataItem(plan.raw);
+  const checkedScript = verifyDataItem(script.raw);
+  assert.ok(checkedPlan.verified && checkedScript.verified);
+  assert.equal(checkedPlan.id, plan.id);
+  assert.equal(checkedScript.id, script.id);
+  assert.ok(JSON.parse(checkedPlan.data).en.categories);
+  assert.deepEqual(checkedScript.tags, [
+    { name: 'Content-Type', value: 'application/lua' },
+    { name: 'plan', value: plan.id },
+    { name: 'category-pool-size', value: '12' },
+  ]);
+  assert.match(checkedScript.data.toString(), /function homepage\(base, req\)/);
+});
 
 async function temporaryBuild(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'odysee-arweave-manifest-'));
@@ -533,7 +550,7 @@ test('starts no two requests closer than the request interval, a redirected read
 // allowance are not to be provoked on purpose, and no test uploads anything
 // to it, so the 429s, the 402s and the dropped connections come from this
 // server. Like the bundler, it takes an item before it answers for it.
-const STAND_IN_PORT = 19283;
+const STAND_IN_PORT = Number(process.env.BUNDLER_TEST_PORT || 19283);
 
 async function standInBundler(t) {
   const held = new Map();
@@ -581,6 +598,71 @@ async function standInBundler(t) {
   });
   return { bundler: resolveBundler(`http://127.0.0.1:${STAND_IN_PORT}`), held, posts, requests, answers };
 }
+
+test('publishes the homepage in order and reuses both verified items on the next run', async (t) => {
+  const { bundler, held, posts, requests, answers } = await standInBundler(t);
+  const options = { homepage: true, bundler, jwk: wallet, concurrency: 4, fundsWaitMs: 20, requestIntervalMs: 10 };
+  // The plan was refused. The Lua was accepted despite the 402.
+  answers.POST.push({ status: 402, refuse: true }, undefined, { status: 402 });
+  const report = await publishArweaveManifest({ ...options, confirmUpload: true });
+  const { plan, script } = report.homepage;
+  assert.equal(formatReport(report), `HOMEPAGE_SCRIPT_ID=${script}\nHOMEPAGE_PLAN_ID=${plan}\n`);
+  assert.deepEqual(
+    posts.map(({ id }) => id),
+    [plan, plan, script]
+  );
+  assert.deepEqual(
+    requests.filter(({ method }) => method === 'GET').map(({ url }) => url),
+    [`/${plan}`, `/${script}`]
+  );
+  assert.deepEqual(held.get(plan).tags, [
+    { name: 'Content-Type', value: 'application/json' },
+    { name: 'schema', value: 'odysee-homepage-plan@1.0' },
+    { name: 'type', value: 'homepage-plan' },
+  ]);
+  assert.ok(held.get(script).tags.some((tag) => tag.name === 'plan' && tag.value === plan));
+
+  requests.length = 0;
+  const next = await publishArweaveManifest({ ...options, confirmUpload: true });
+  assert.deepEqual(next.homepage, report.homepage);
+  assert.equal(next.reusedCount, 2);
+  assert.equal(next.itemBytes, 0);
+  assert.deepEqual(
+    requests.map(({ url }) => url),
+    ['/graphql', `/${plan}`, `/${script}`]
+  );
+  assert.equal(posts.length, 3);
+});
+
+test('a homepage dry run checks bytes and execution tags before keeping either ID', async (t) => {
+  const { bundler, held, posts } = await standInBundler(t);
+  const options = { homepage: true, bundler, jwk: wallet, ...quick };
+  const {
+    homepage: { plan, script },
+  } = await publishArweaveManifest({ ...options, confirmUpload: true });
+  const program = held.get(script);
+  const pool = program.tags.find((tag) => tag.name === 'category-pool-size');
+  pool.value = '13';
+  const changed = await publishArweaveManifest({ ...options, dryRun: true });
+  assert.equal(changed.reusedCount, 1);
+  assert.equal(changed.homepage.plan, plan);
+  assert.notEqual(changed.homepage.script, script);
+
+  pool.value = '12';
+  held.get(plan).data[0] ^= 1;
+  const replaced = await publishArweaveManifest({ ...options, dryRun: true });
+  assert.equal(replaced.reusedCount, 0);
+  assert.notEqual(replaced.homepage.plan, plan);
+  assert.notEqual(replaced.homepage.script, script);
+  assert.equal(posts.length, 2);
+
+  const { homepage } = await publishArweaveManifest({ ...options, confirmUpload: true });
+  assert.deepEqual(
+    posts.slice(2).map(({ id }) => id),
+    [homepage.plan, homepage.script]
+  );
+  assert.ok(held.get(homepage.script).tags.some((tag) => tag.name === 'plan' && tag.value === homepage.plan));
+});
 
 test('a run that stops part-way is picked up by the next, with nothing posted twice', async (t) => {
   const directory = await temporaryBuild(t);

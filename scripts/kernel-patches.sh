@@ -7,7 +7,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 D=_build/default/lib/hb
-PATCHES="hb-http-single-range dev-cache-forward-range secret-default-persist reference-message-operations"
+PATCHES="hb-http-single-range dev-cache-forward-range"
 
 [ -d "$D/src/core" ] || {
     echo "no HyperBEAM dependency at $D: run 'rebar3 compile' first" >&2
@@ -32,6 +32,14 @@ case "${1:-status}" in
     status)
         for N in $PATCHES; do
             if applied "$N"; then echo "applied  $N"; else echo "stock    $N"; fi
+        done
+        # These devices must also be pristine on a stock write node.
+        for F in src/preloaded/auth/dev_secret.erl src/preloaded/name/dev_reference.erl; do
+            if git -C "$D" diff --quiet HEAD -- "$F"; then
+                echo "stock    ${F##*/}"
+            else
+                echo "modified ${F##*/}"
+            fi
         done ;;
     apply)
         for N in $PATCHES; do

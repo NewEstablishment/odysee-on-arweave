@@ -8,8 +8,13 @@ import {
   VISIBILITY_TAGS,
 } from 'constants/tags';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
-import { getHyperbeamAccount } from 'util/hyperbeamAccount';
-import { fetchHyperbeamResolve, fetchHyperbeamUploadDelete, fetchHyperbeamUploadUpdate } from 'util/hyperbeam';
+import { activeWalletSigner, getHyperbeamAccount } from 'util/hyperbeamAccount';
+import {
+  fetchHyperbeamResolve,
+  fetchHyperbeamUploadDelete,
+  fetchHyperbeamUploadUpdate,
+  hyperbeamStoreReadPath,
+} from 'util/hyperbeam';
 
 const METADATA_KEYS = [
   'title',
@@ -58,8 +63,7 @@ export function canDeleteThroughHyperbeam(claim: any) {
   return Boolean(hyperbeamNodeBase() && hyperbeamClaimRecordId(claim));
 }
 
-// Edit and delete are append-only revision messages through the generic
-// `/id` write path (no app device): see ui/util/nativeUploadRevisions.ts.
+// Edits and deletes are signed revisions. See ui/util/nativeUploadRevisions.ts.
 export async function updateThroughHyperbeam(
   claim: any,
   publishPayload: PublishParams,
@@ -120,21 +124,12 @@ export async function publishThroughHyperbeam(
       channel,
     },
   };
-  const storeResponse = await genericStoreWriteResponse(file);
-  if (!storeResponse) throw new Error('HyperBEAM node is not configured.');
-  const storeJson = await responseJsonWithHeaders(storeResponse);
-  if (!storeResponse.ok) throw new Error(errorMessage(storeJson, storeResponse.status));
-
-  const dataId = storeWriteId(storeJson);
-  if (!dataId) throw new Error('HyperBEAM store write response did not include an ID.');
-
-  const indexResponse = await indexUploadResponse(dataId, uploadPayload);
-  if (!indexResponse) throw new Error('HyperBEAM node is not configured.');
-  const indexJson = await responseJsonWithHeaders(indexResponse);
-  if (!indexResponse.ok) throw new Error(errorMessage(indexJson, indexResponse.status));
-
-  const recordId = storeWriteId(indexJson);
-  if (!recordId) throw new Error('HyperBEAM upload index did not return an ID.');
+  const signer = activeWalletSigner();
+  const dataId = await signer.write(file, 'media');
+  // Select the bytes explicitly. A ranged read of the entire message can
+  // return the link to the body instead of its contents.
+  const readPath = `/${hyperbeamStoreReadPath(dataId, account.wallet ? 'data' : 'body')}`;
+  const recordId = await signer.write(uploadRecord(dataId, readPath, uploadPayload), 'upload');
 
   // Read the record back through the verified resolver so the claim carries
   // the node-checked committer and channel attribution, not a client claim.
@@ -152,36 +147,16 @@ export async function publishThroughHyperbeam(
     );
   }
 
+  if (claim.hyperbeam?.owner !== (await signer.owner())) throw new Error('The upload signer changed.');
   return normalizePublishResponse(
-    { 'record-id': recordId, 'read-path': `/${dataId}`, outputs: [claim] },
+    { 'record-id': recordId, 'read-path': readPath, outputs: [claim] },
     publishPayload,
     file,
     myChannels
   );
 }
 
-async function genericStoreWriteResponse(file: Blob) {
-  const base = hyperbeamNodeBase();
-  if (!base) return null;
-
-  return fetch(`${base}//id?committers=all&%21`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      accept: 'application/json',
-      'content-type': file.type || 'application/octet-stream',
-    },
-    body: file,
-  });
-}
-
-// The index record is a plain native message. Stage 0 is committed with the
-// caller's auth-hook identity and persisted exactly like a comment; the
-// trailing `id` stage only resolves that immutable identity.
-async function indexUploadResponse(dataId: string, uploadPayload: Record<string, any>) {
-  const base = hyperbeamNodeBase();
-  if (!base) return null;
-
+function uploadRecord(dataId: string, readPath: string, uploadPayload: Record<string, any>) {
   const metadata = uploadPayload.metadata || {};
   const channel = metadata.channel || {};
   const message: Record<string, any> = {
@@ -198,7 +173,7 @@ async function indexUploadResponse(dataId: string, uploadPayload: Record<string,
     'media-type': uploadPayload.content_type,
     'source-size': String(uploadPayload.size || ''),
     'data-id': dataId,
-    'streaming-url': `/${dataId}`,
+    'streaming-url': readPath,
     title: metadata.title,
     description: metadata.description,
     tags: metadata.tags,
@@ -215,19 +190,9 @@ async function indexUploadResponse(dataId: string, uploadPayload: Record<string,
     'channel-name': channel.name,
     timestamp: Math.floor(Date.now() / 1000),
   };
-  const body = Object.fromEntries(
+  return Object.fromEntries(
     Object.entries(message).filter(([, value]) => value !== undefined && value !== null && value !== '')
   );
-
-  return fetch(`${base}//id?committers=all&%21`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  });
 }
 
 function publishMetadata(publishPayload: PublishParams) {
@@ -349,8 +314,8 @@ function mediaUrlFromResponse(json: any) {
   const responsePath = json?.['read-path'] || json?.read_path || json?.url || json?.['media-path'] || json?.media_path;
   const path =
     recordId && String(responsePath || '').includes('/~odysee-upload@1.0/')
-      ? `/${recordId}`
-      : responsePath || (recordId ? `/${recordId}` : '');
+      ? `/${hyperbeamStoreReadPath(recordId)}`
+      : responsePath || (recordId ? `/${hyperbeamStoreReadPath(recordId)}` : '');
   if (!path) return '';
   if (/^https?:\/\//.test(path)) return path;
   return `${base}${path.startsWith('/') ? '' : '/'}${path}`;
@@ -368,36 +333,6 @@ function uploadRecordId(json: any, claim: any) {
     claim?.claim_id ||
     claim?.['claim-id']
   );
-}
-
-function storeWriteId(json: any) {
-  const path =
-    json?.['message-id'] || json?.path || json?.id || json?.['read-path'] || json?.read_path || json?.url || json?.body;
-  return typeof path === 'string' ? path.replace(/^\//, '') : '';
-}
-
-async function responseJsonWithHeaders(response: Response) {
-  const json = await responseJson(response);
-  const headers = ['message-id', 'id', 'path', 'read-path', 'url'].reduce<Record<string, string>>((acc, name) => {
-    const value = response.headers.get(name);
-    if (value) acc[name] = value;
-    return acc;
-  }, {});
-  return { ...json, ...headers };
-}
-
-function responseJson(response: Response) {
-  return response.text().then((text) => {
-    try {
-      return text ? JSON.parse(text) : {};
-    } catch {
-      return { error: text };
-    }
-  });
-}
-
-function errorMessage(json: any, status: number) {
-  return json?.body || json?.details || json?.error || `HyperBEAM upload failed with ${status}`;
 }
 
 function hasValue(value: any) {

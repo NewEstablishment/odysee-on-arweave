@@ -4,45 +4,67 @@ The frontend is a static bundle. It deploys on its own, to a HyperBEAM node or
 to Arweave, as an Arweave path manifest. `HYPERBEAM-STATIC.md` explains how the
 bundle works under a manifest.
 
-## Build
+## Publish the homepage inputs
+
+Run `pnpm install` in this directory first. The editorial plan is the
+compressed JSON in `homepage/`. To regenerate it from an editorial checkout
+at `custom/homepages/v2/index.cjs`, run `node ../scripts/build_homepage_plan.mjs`.
+The publisher signs the decompressed JSON and then signs the Lua with the
+plan ID as a tag. Keep the two printed IDs together.
+
+`scripts/candidate.sh` and the beta UI stage store the inputs and set the
+build variables automatically. For a manually started private node, run
+`HB_CONFIG=config.json rebar3 device local` from the repository root.
+Once the node is live, evaluate this in its Erlang shell.
+
+```erlang
+file:script("scripts/publish-homepage.script").
+```
+
+This uses a fresh in-memory publisher and the node's configured store. Other
+nodes need access to that store or to the two published items. The node needs
+the Odysee source stores or a peer that serves those paths.
+
+For permanent publication, the operator runs the following in the frontend
+directory. With a wallet, both a dry run and a confirmed upload check the
+signer's indexed items through the same paced client as the static files.
+The publisher keeps items whose tags match and whose bytes download
+identically. It resolves the plan first, so a changed plan ID requires a
+new program item even when the Lua bytes match. Without a wallet, a dry
+run signs both locally with a temporary key. Use only the IDs printed by
+the confirmed upload for the public build.
 
 ```sh
-pnpm install          # once; also installs web/, which the build needs
+node build/arweave-manifest.mjs --homepage --dry-run
+node build/arweave-manifest.mjs --homepage --wallet <jwk-file> --confirm-upload
+```
+
+## Build
+
+Use the pair from the same publication. Reuse it for UI-only releases.
+
+```sh
+export HOMEPAGE_SCRIPT_ID='<script-id>'
+export HOMEPAGE_PLAN_ID='<plan-id>'
 pnpm run build:manifest
 ```
 
-Output: `web/dist/public/`. `build:manifest` first materializes the homepage
-from the node at `HYPERBEAM_BASE_URL` and fails if that node has no search
-corpus. To build without one, run the bundler step alone:
-
-```sh
-NODE_ENV=production CUSTOM_HOMEPAGE=true HOMEPAGE_LOCAL_CONTENT=true \
-  HYPERBEAM_STATIC_MANIFEST=true pnpm exec vp build
-```
+Output goes to `web/dist/public/`. The build needs no live search index.
 
 ## Which node the bundle talks to
 
-Resolved once at page load, first match wins:
+The static bundle uses the origin that served it, both under `/<ManifestID>/`
+and at the origin root when the node serves the manifest under a name.
+The build leaves the `hyperbeam-node` meta field empty and fails if
+`HYPERBEAM_BASE_URL` or `ODYSEE_HYPERBEAM_NODE_API` reaches an emitted
+script. Those addresses still configure ordinary builds and development.
 
-1. `<meta name="hyperbeam-node" content="…">` in `index.html`, empty by
-   default. Set it at build time with
-   `HYPERBEAM_MANIFEST_NODE=https://node.example`, or edit the built
-   `web/dist/public/index.html` before publishing. No rebuild is needed.
-2. The origin that served the page, whatever its path: under
-   `/<ManifestID>/`, or at the origin root, where a node serves the bundle
-   under a name (`https://odysee.<node>/`). This is the default, so one
-   bundle runs on any node that serves it.
-
-No node address is built into the bundle. `HYPERBEAM_BASE_URL` and
-`ODYSEE_HYPERBEAM_NODE_API` name the node the homepage is materialized from,
-and the node of the dev server and of an ordinary build. `build:manifest`
-fails if either value reaches an emitted script.
-
-Nothing a visitor or a link supplies changes the node.
-
-A node on another origin serves reads only. Signing up, uploading, commenting
-and every other write use the node's identity cookie, which the browser sends
-only to the serving origin.
+Use HTTPS or loopback for Web Crypto. The browser reads the signing address
+from `~meta@1.0/info` on the node and checks its signature, the hashpath,
+the requested hour and language, the pinned inputs and the response bytes.
+A static gateway alone cannot supply those computations. A deployer can
+edit the meta field to point reads at a different origin. Cookie-owned
+writes require the serving origin. A visitor or link cannot change the node.
 
 ## What a manifest build leaves out
 
@@ -57,9 +79,9 @@ maps and no legacy-browser fallback bundle. Ordinary builds keep all of them.
 node build/static-manifest.mjs --node http://127.0.0.1:10000
 ```
 
-Each file is posted to the node's `//id?committers=all&%21` route, where the
-node's `auth-hook@1.0` signs it with a hosted wallet (the publisher holds no
-key); the path manifest is posted last. Prints the manifest ID. Open
+The publisher requests one temporary client wallet from that node and
+posts each file as a multipart subject of `message@1.0/commit`. The last
+write stores the path manifest. The publisher prints its ID. Open
 `<node>/<ManifestID>/`. `pnpm run publish:manifest` builds first.
 
 ## Publish to Arweave

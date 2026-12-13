@@ -255,17 +255,13 @@ test('ranking balances recency with bounded views and channel subscribers', () =
   assert.ok(oldHighEngagement > freshLowEngagement);
 });
 
-test('engagement enrichment batches view and channel subscriber counts into ranking documents', async () => {
+test('engagement enrichment preserves indexed views and fetches only subscriber counts', async () => {
   const originalFetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (url, init) => {
     const params = new URLSearchParams(String(init.body));
     requests.push({ url: String(url), params });
-    const data = String(url).endsWith('/file/view_count')
-      ? [12, 3]
-      : {
-          aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 45,
-        };
+    const data = { aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: 45 };
     return new Response(JSON.stringify({ success: true, error: null, data }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
@@ -276,6 +272,7 @@ test('engagement enrichment batches view and channel subscriber counts into rank
     const documents = [
       normalizeDoc({
         doc_id: 'tx:0',
+        view_count: 12,
         claim_id: '1111111111111111111111111111111111111111',
         channel_claim_id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         claim_type: 'stream',
@@ -283,6 +280,7 @@ test('engagement enrichment batches view and channel subscriber counts into rank
       }),
       normalizeDoc({
         doc_id: 'tx:1',
+        view_cnt: 3,
         claim_id: '2222222222222222222222222222222222222222',
         channel_claim_id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         claim_type: 'stream',
@@ -291,7 +289,8 @@ test('engagement enrichment batches view and channel subscriber counts into rank
     ];
     const enriched = await enrichEngagement(documents, 'https://api.example.test', 'request-token');
 
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, 'https://api.example.test/subscription/sub_count');
     assert.equal(requests[0].params.get('auth_token'), 'request-token');
     assert.equal(enriched[0].view_cnt, 12);
     assert.equal(enriched[1].view_cnt, 3);

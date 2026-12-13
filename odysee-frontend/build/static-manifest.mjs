@@ -1,3 +1,4 @@
+import { GATEWAY_WALLET_PATH, BYTE_WRITE_PATH, bytePayload } from '../ui/util/nativeWrite.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -116,100 +117,25 @@ export function createPathManifest(fileIds) {
   };
 }
 
-function normalizeStoredId(candidate) {
-  if (typeof candidate !== 'string') return '';
-  const value = candidate.trim().replace(/^['"]|['"]$/g, '');
-  if (MANIFEST_ID_REGEX.test(value)) return value;
-
-  try {
-    const url = new URL(value, 'http://manifest.local');
-    return (
-      url.pathname
-        .split('/')
-        .filter(Boolean)
-        .find((segment) => MANIFEST_ID_REGEX.test(segment)) || ''
-    );
-  } catch {
-    return '';
-  }
+async function storedIdFromResponse(response) {
+  if (!response.ok) throw new Error(`HyperBEAM write failed with ${response.status}`);
+  const { body } = await response.json();
+  if (!MANIFEST_ID_REGEX.test(body)) throw new Error('HyperBEAM write returned no stored message ID');
+  return body;
 }
 
-function jsonIdCandidates(value) {
-  if (!value || typeof value !== 'object') return [];
-
-  const candidates = [];
-  for (const key of ['message-id', 'message_id', 'id', 'path', 'read-path', 'read_path', 'url']) {
-    candidates.push(value[key]);
-  }
-
-  if (value.commitments && typeof value.commitments === 'object') {
-    candidates.push(...Object.keys(value.commitments));
-  }
-
-  for (const key of ['result', 'data']) {
-    candidates.push(...jsonIdCandidates(value[key]));
-  }
-
-  if (typeof value.body === 'string') {
-    candidates.push(value.body);
-    try {
-      candidates.push(...jsonIdCandidates(JSON.parse(value.body)));
-    } catch {}
-  } else {
-    candidates.push(...jsonIdCandidates(value.body));
-  }
-
-  return candidates;
-}
-
-export async function storedIdFromResponse(response) {
-  const body = await response.text();
-  if (!response.ok) {
-    throw new Error(`HyperBEAM write failed with ${response.status}: ${body.slice(0, 500)}`);
-  }
-
-  const candidates = [
-    response.headers.get('message-id'),
-    response.headers.get('id'),
-    response.headers.get('path'),
-    response.headers.get('read-path'),
-    response.headers.get('location'),
-    response.headers.get('url'),
-  ];
-
-  try {
-    candidates.push(...jsonIdCandidates(JSON.parse(body)));
-  } catch {
-    candidates.push(body);
-  }
-
-  for (const candidate of candidates) {
-    const id = normalizeStoredId(candidate);
-    if (id) return id;
-  }
-
-  throw new Error(`HyperBEAM write returned no stored message ID: ${body.slice(0, 500)}`);
-}
-
-function requestHeaders(contentType, authToken) {
-  return {
-    accept: 'application/json',
-    'accept-bundle': 'false',
-    'content-type': contentType,
-    ...(authToken ? { 'x-odysee-auth-token': authToken } : {}),
-  };
-}
-
-async function writeStoredMessage(nodeUrl, body, contentType, authToken, fetchImpl) {
+async function writeStoredMessage(nodeUrl, body, contentType, headers, fetchImpl) {
+  const payload = bytePayload(new Blob([body], { type: contentType }));
   const maxAttempts = 4;
   let lastError;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      const response = await fetchImpl(`${nodeUrl}//id?committers=all&%21`, {
+      const response = await fetchImpl(`${nodeUrl}${BYTE_WRITE_PATH}`, {
         method: 'POST',
-        headers: requestHeaders(contentType, authToken),
-        body,
+        headers,
+        body: payload,
+        redirect: 'error',
         signal:
           typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
             ? AbortSignal.timeout(30_000)
@@ -254,6 +180,17 @@ export async function publishStaticManifest({
   if (!/^https?:\/\//.test(normalizedNodeUrl)) throw new Error('A valid HyperBEAM node URL is required');
 
   const files = await validateStaticBuild(directory);
+  const wallet = await fetchImpl(normalizedNodeUrl + GATEWAY_WALLET_PATH, {
+    headers: { accept: 'application/json' },
+    redirect: 'error',
+  });
+  if (!wallet.ok) throw new Error('Failed to generate the manifest wallet');
+  const cookie = wallet.headers
+    .getSetCookie()
+    .map((line) => line.split(';', 1)[0])
+    .join('; ');
+  if (!cookie) throw new Error('Missing manifest wallet cookie');
+  const headers = { accept: 'application/json', cookie, ...(authToken ? { 'x-odysee-auth-token': authToken } : {}) };
   const workerCount = Math.max(1, Math.min(Number(concurrency) || 1, files.length));
   const fileIds = new Map();
   let nextIndex = 0;
@@ -263,7 +200,7 @@ export async function publishStaticManifest({
     while (nextIndex < files.length) {
       const file = files[nextIndex++];
       const body = await fs.readFile(file.absolutePath);
-      const id = await writeStoredMessage(normalizedNodeUrl, body, contentTypeForPath(file.path), authToken, fetchImpl);
+      const id = await writeStoredMessage(normalizedNodeUrl, body, contentTypeForPath(file.path), headers, fetchImpl);
       fileIds.set(file.path, id);
       completed += 1;
       onProgress({ completed, total: files.length, path: file.path, id });
@@ -277,7 +214,7 @@ export async function publishStaticManifest({
     normalizedNodeUrl,
     JSON.stringify(manifest),
     MANIFEST_CONTENT_TYPE,
-    authToken,
+    headers,
     fetchImpl
   );
 

@@ -1,5 +1,5 @@
 // Upload edit/delete without any app device: like comments, an upload edit
-// is an append-only revision message written through the generic `/id` path,
+// is an append-only revision message written through the generic `message@1.0/commit` path,
 // and a delete is an empty tombstone revision. The original upload message id
 // stays the claim id, so URLs never change; readers collapse each chain to
 // its tip and hide deleted tips. Chain legality is enforced client-side
@@ -49,8 +49,15 @@ export function normalizeNativeUploadRevision(
   messageId: string,
   owner: string | undefined
 ): NativeUploadRevision | null {
-  if (field(payload, 'schema') !== NATIVE_UPLOAD_SCHEMA || field(payload, 'type') !== 'upload') return null;
+  if (field(payload, 'schema') !== NATIVE_UPLOAD_SCHEMA) return null;
   const revisionOf = stringField(payload, 'revision-of', 'revision_of');
+  // ANS-110 roots use the asset category for Type. Revisions keep the
+  // native upload discriminator so exact ancestry checks apply unchanged.
+  if (
+    payload.type !== 'upload' &&
+    (revisionOf || !['video', 'music', 'image', 'blog-post', 'social-post'].includes(payload.type))
+  )
+    return null;
   return {
     record_id: revisionOf || messageId,
     hyperbeam_message_id: messageId,
@@ -240,6 +247,14 @@ function defined<T extends Record<string, any>>(record: T): Partial<T> {
 function listField(source: Record<string, any>, key: string): Array<string> | undefined {
   const raw = source[key];
   if (raw === undefined) return undefined;
+  if (typeof raw === 'string' && raw.startsWith('[')) {
+    try {
+      const list = JSON.parse(raw);
+      if (Array.isArray(list)) return list.map(String);
+    } catch {
+      // A historical single tag can start with a bracket.
+    }
+  }
   if (Array.isArray(raw)) return raw.map(String);
   if (raw && typeof raw === 'object')
     return Object.keys(raw)

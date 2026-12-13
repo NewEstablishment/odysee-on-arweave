@@ -20,6 +20,12 @@ const payload = {
   timestamp: 100,
 };
 const root = { messageId: rootId, payload, owner: 'owner' };
+const ans110 = { ...root, payload: { ...payload, type: 'video', tags: '["one","two"]', languages: '["en"]' } };
+const [video] = uploadSearchDocuments([ans110]);
+assert.deepEqual(video.tags, ['one', 'two']);
+assert.deepEqual(video.language, ['en']);
+assert.equal(video.id, rootId);
+assert.deepEqual(uploadSearchDocuments([{ ...root, payload: { ...payload, type: 'unknown' } }]), []);
 const normalized = normalizeNativeUploadRevision(payload, rootId, 'owner');
 const editPayload = nativeUploadRevisionMessage(
   normalized,

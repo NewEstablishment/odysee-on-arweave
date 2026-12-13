@@ -2,16 +2,14 @@ import * as Sentry from '@sentry/react';
 import { apiLog } from 'analytics/apiLog';
 import { events } from 'analytics/events';
 import { sentryWrapper } from 'analytics/sentryWrapper';
-import { watchman } from 'analytics/watchman';
 import type { ApiLog } from 'analytics/apiLog';
 import type { Events } from 'analytics/events';
-import type { Watchman } from 'analytics/watchman';
-import { installAnalyticsPageTracker } from 'analytics/hyperbeam';
 const isProduction = process.env.NODE_ENV === 'production';
 let gAnalyticsEnabled = false;
 // ****************************************************************************
 // ****************************************************************************
 export type Analytics = {
+  readonly enabled: boolean;
   init: () => void;
   setState: (enable: boolean) => void;
   // Enables/disables logging.
@@ -20,8 +18,6 @@ export type Analytics = {
   // Legacy logging interface that uses internal-apis.
   event: Events;
   // General event-logging. Currently inactive.
-  video: Watchman;
-  // AV-playback logging through Watchman.
   error: (arg0: string) => Promise<any>;
   // Logging using internal-apis.
   sentryError: (arg0: {} | string, arg1: {}) => Promise<any>;
@@ -40,20 +36,20 @@ export type Analytics = {
 // ****************************************************************************
 // ****************************************************************************
 const analytics: Analytics = {
+  get enabled() {
+    return gAnalyticsEnabled;
+  },
   init: () => {
     sentryWrapper.init();
-    installAnalyticsPageTracker();
   },
   setState: (enable: boolean) => {
     gAnalyticsEnabled = enable;
     analytics.apiLog.setState(gAnalyticsEnabled);
     analytics.event.setState(gAnalyticsEnabled);
-    analytics.video.setState(gAnalyticsEnabled);
     sentryWrapper.setState(gAnalyticsEnabled);
   },
   apiLog: apiLog,
   event: events,
-  video: watchman,
   error: (message) => {
     return analytics.apiLog.desktopError(message);
   },

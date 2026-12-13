@@ -49,8 +49,8 @@ Static manifest browser
 
 - Historical Odysee services are locators or byte sources behind stores.
 - Native uploads, profiles, comments, reactions, playlists, subscriptions,
-  preference snapshots, and revisions are generic committed messages written through the stage-scoped
-  `/id?0.%21=true&committers=all` route and discovered with `query@1.0`.
+  preference snapshots, and revisions are generic committed messages written through the
+  selected wallet signer and discovered with `query@1.0`.
 - Production uses the manifest frontend served by the node. Do not introduce a
   required SSR/proxy product path.
 - Browser product code must not call Commentron, Lbryio, the SDK proxy,
@@ -61,8 +61,8 @@ Static manifest browser
 
 1. **Upstream HyperBEAM is a dependency.** Keep product code in this
    application; do not vendor or casually patch the runtime.
-2. **Reads are stores.** Historical resolution and media reads go through the
-   configured store stack and generic cache/message routes.
+2. **Historical reads use devices.** Ask `odysee-store@1.0` for legacy
+   evidence. Keep the stock store stack for native messages and Arweave IDs.
 3. **Writes are generic committed messages.** Do not add application upload,
    comment, account, reaction, playlist, subscription, preference-persistence,
    or moderation devices when a signed message plus exact query expresses the
@@ -125,7 +125,7 @@ Static manifest browser
     upload metadata updates, deletes, and mutable references create signed new
     state or revisions; they do not mutate immutable messages.
 11. **Native social writes use generic messages.** Comments, reactions, public
-    playlists, and follows/subscriptions are committed through `/id?!` and
+    playlists, and follows/subscriptions are committed through the selected signer and
     discovered with `query@1.0`; do not add product write devices or legacy API
     fallbacks for these flows.
 12. **Compatibility sourcing remains observable.** Weaker player-proxy or
@@ -141,18 +141,23 @@ Use this ownership table before implementing a fix:
 
 | Concern | Correct location |
 | --- | --- |
-| LBRY evidence construction or verification | `src/dev_lbry*.erl` and their supporting modules. |
-| Historical lookup, playback bytes, cache warming, or source normalization | `src/hb_store_*.erl` and `src/hb_odysee_*.erl`. |
+| LBRY evidence construction or verification | `src/dev_lbry.erl` and the shared `src/lib_lbry_*.erl` libraries. |
+| Historical lookup, playback bytes, cache warming, or source normalization | `src/dev_odysee_store*.erl` and `src/lib_odysee_*.erl`. Use stock HyperBEAM. |
 | Node store stack, cookie hook, match index, or manifest publishing | `src/hb_odysee_node.erl`, `src/hb_odysee_ui.erl`, and `config.json`. |
 | Generic local full-text behavior | `src/dev_search.erl` and `src/dev_search_engine.erl`. |
 | Authenticated preference encryption/decryption | `src/dev_odysee_preference.erl`; persistence and reference projection remain generic writes plus frontend hydration. |
-| Private-playlist envelope encryption | Shared WeaveMail client primitives in `odysee-frontend/ui/util/weavemail.ts` (vendored from PermawebOS-Browser), keyed to the owner's hosted wallet via `~secret@1.0/export`; persistence and reference projection remain generic writes plus frontend hydration. Do not add a private-playlist or WeaveMail HTTP device, and do not reimplement the envelope. |
+| Private-playlist envelope encryption | Shared WeaveMail client primitives in `odysee-frontend/ui/util/weavemail.ts` (vendored from PermawebOS-Browser), keyed to the owner's Gateway Wallet via `~secret@1.0/export`; persistence and reference projection remain generic writes plus frontend hydration. Do not add a private-playlist or WeaveMail HTTP device, and do not reimplement the envelope. |
 | Browser routing, hydration, upload/comment messages, and SDK-shaped Redux adaptation | `odysee-frontend/ui/lbry.ts`, `ui/util/hyperbeam.ts`, and related services. |
 | Rendering only | React components. |
 | Global or geographic content-policy evaluation | Upstream `blacklist@1.0`; keep an accepted patch under `patches/` until its merged revision is pinned. |
 
 Do not fix a store or identity defect in a page component. Search for existing
 helpers before creating another transport or normalization path.
+
+The player reports one view at 30 seconds through `odysee-file@1.0/view`.
+Keep distinct viewer markers in the standard store. Batch totals through
+`odysee-file@1.0/view-count` and add the [read-only snapshot](docs/views.md#cutover).
+Never import counts on demand or contact the legacy view service.
 
 ## Native identity and writes
 
@@ -167,13 +172,21 @@ shared projection, and an operator search worker. Public channel/Following
 search uses the shared indexed corpus and server-side filters/pagination.
 Older upload-device/SSR instructions below do not override that decision.
 
-The native browser identity is the node's `secret-*` cookie, minted by
-`cookie@1.0` on the first committed write. Local storage contains display
-metadata only and grants no authority.
+For wallet selection and write transport, follow `decisions/wallet-signers.md`
+and `docs/wallet-validation.md` over older cookie-only route examples below.
+Gateway signup calls `/~secret@1.0/generate?persist=client`. The browser holds the
+Gateway Wallet in Secure, HttpOnly cookies. Write a `payload` subject with
+`message@1.0/commit`, `commitment-device=secret@1.0` and
+`cache-control=no-cache,store`. See [stock writes](decisions/stock-writes.md).
+Browser accounts use the selected wallet's address and signed ANS-104
+items without credentials. Keep selection, signature validation and
+transport in `odysee-frontend/ui/util/walletSigner.ts`. Local profile and
+provider hints grant no authority. Never switch signers on a rejected write.
 
 Uploads:
 
-- Post raw bytes to `/id?0.%21=true&committers=all`.
+- Use the selected signer for bytes first. Gateway uses multipart and a final
+  `/id&committers=all` stage. Browser wallets sign an ANS-104 item.
 - Write a generic `odysee-upload@1.0` index message linking metadata to the
   immutable data ID.
 - Resolve/list uploads through the match index and exact immutable reads.
@@ -217,7 +230,7 @@ Playlists:
   from the init commitment's committer; reject foreign writers, stale or tied
   updates, and snapshots owned by another committer.
 - New and copied playlists default private. The browser exports the verified
-  owner's hosted wallet through `~secret@1.0/export`, holds it in memory only,
+  owner's Gateway Wallet through `~secret@1.0/export`, holds it in memory only,
   and uses the shared WeaveMail primitives in `ui/util/weavemail.ts` to seal
   the AES-256-GCM envelope to that wallet before the generic write. Encryption
   and decryption stay in the browser; no plaintext, content key,
@@ -237,7 +250,7 @@ Playlists:
 User preferences:
 
 - Store only encrypted `odysee-preferences@1.0` immutable snapshots through
-  the generic stage-scoped ID write.
+  the generic message commit.
 - Use the canonical `reference@1.0` init commitment as stable identity and
   strictly newer same-owner set messages as the head. Query references with
   the authenticated owner as an indexed selector, bind that field to the exact
@@ -245,7 +258,7 @@ User preferences:
   stale, tied, or owner-mismatched state. Retain the newest exact-verified state
   per owner while the query index catches up so queued saves advance one chain.
 - `odysee-preference@1.0` is a seal/open/owner crypto boundary only. It must
-  authenticate through the hosted cookie wallet, return `no-store, private`,
+  authenticate through the cookie wallet, return `no-store, private`,
   and never persist plaintext, credentials, or wallet material.
 - Do not let the preference blob shadow native follows, moderation/blocked
   state, or local/private collection drafts. Do not fall back to legacy wallet
@@ -280,7 +293,9 @@ same generic message/event pattern and authority checks.
   Odysee livestream API/signaling/WHIP, and short-URL calls in HyperBEAM mode
   until native contracts exist.
 - Manifest builds use hash routing, relative assets, and node-safe content
-  types.
+  types. Pin the signed plan and Lua IDs at build time. Resolve only the
+  current and previous hours through stock Lua on the serving origin.
+  Verify the signed hashpath and response bytes before showing rows.
 - Bare native `lbry://<name>` resolution uses the upload index and immutable
   hydration.
 - Cookie-sensitive writes must use the same site/origin as the manifest.
@@ -438,8 +453,11 @@ Backend baseline:
 
 ```sh
 rebar3 compile
-HB_PORT=0 rebar3 eunit
-rebar3 device test --with-core
+scripts/kernel-patches.sh status
+rebar3 device package
+rebar3 device verify
+scripts/check-device-packages.escript
+HB_PORT=0 rebar3 device test --with-core
 ```
 
 Frontend baseline:
@@ -457,6 +475,8 @@ pnpm run test:native-playlists
 pnpm run test:native-subscriptions
 pnpm run test:native-preferences
 pnpm run test:static-manifest
+pnpm run test:manifest-homepage
+# Export HOMEPAGE_SCRIPT_ID and HOMEPAGE_PLAN_ID from DEPLOY.md first.
 pnpm run build:manifest
 ```
 

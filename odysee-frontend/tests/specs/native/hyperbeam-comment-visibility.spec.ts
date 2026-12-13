@@ -1,3 +1,6 @@
+import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
+import { nativeWriteId } from '../../../ui/util/nativeMessageVerification';
+import { writeFixture } from './stock-writes';
 import { expect, test } from '@playwright/test';
 import { localManifestAssets } from './local-manifest-assets';
 
@@ -18,17 +21,13 @@ test('creator hides and restores foreign roots and replies without deleting immu
   const signup = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === '/id' &&
-      response.request().headers().type === 'channel'
+      new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
+      response.request().postDataJSON().payload.type === 'channel'
   );
   await page.getByRole('button', { name: 'Create account' }).click();
-  const profile = (await signup).headers()['message-id'];
+  const profile = nativeWriteId(await (await signup).json());
   await expect(page).not.toHaveURL(/#\/\$\/signup/, { timeout: 20000 });
-  const write = async (request, data) => {
-    const response = await request.post(`${origin}//id?committers=all&%21`, { data });
-    expect(response.ok()).toBe(true);
-    return response.headers()['message-id'];
-  };
+  const write = (request, data) => writeFixture(request, origin, data);
   const bytes = await write(page.request, { body: 'non-playable moderation fixture' });
   const video = await write(page.request, {
     schema: 'odysee-upload@1.0',

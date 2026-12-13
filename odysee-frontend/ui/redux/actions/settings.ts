@@ -7,13 +7,14 @@ import * as MODALS from 'constants/modal_types';
 import * as SHARED_PREFERENCES from 'constants/shared_preferences';
 import { doToast } from 'redux/actions/notifications';
 import analytics from 'analytics';
-import { selectClientSetting, selectHomepageDb } from 'redux/selectors/settings';
+import { selectClientSetting } from 'redux/selectors/settings';
 import { doSyncLoop, doSyncUnsubscribe, doSetSyncLock } from 'redux/actions/sync';
 import { doAlertWaitingForSync, doGetAndPopulatePreferences, doOpenModal } from 'redux/actions/app';
 import { selectPrefsReady } from 'redux/selectors/sync';
+import HOMEPAGE_LANGUAGES from 'constants/homepage_languages';
 import { getDefaultLanguage } from 'util/default-languages';
 import { postProcessHomepageDb, updateHomepageDb } from 'util/homepages';
-import { fetchHomepageSnapshot, mergeHomepageSnapshot, withLocalContentCategory } from 'util/homepageSnapshots';
+import { fetchHomepageSnapshots, withLocalContentCategory } from 'util/homepageSnapshots';
 import { isServedFromManifest } from 'util/manifest-prefix';
 import { LocalStorage } from 'util/storage';
 import { hyperbeamPreferencesEnabled } from 'util/hyperbeam';
@@ -22,8 +23,6 @@ import { HOMEPAGE_LOCAL_CONTENT, URL_DEV } from 'config';
 
 const { SDK_SYNC_KEYS } = SHARED_PREFERENCES;
 const UPDATE_IS_NIGHT_INTERVAL = 5 * 60 * 1000;
-const HOMEPAGE_SNAPSHOT_STARTUP_WAIT_MS = 30_000;
-const HOMEPAGE_SNAPSHOT_TIMEOUT = Symbol('homepage-snapshot-timeout');
 export function doFetchDaemonSettings() {
   return (dispatch: Dispatch) => {
     Lbry.settings_get().then((settings) => {
@@ -307,13 +306,10 @@ function populateCategoryTitles(categories: any) {
 
 export function doLoadBuiltInHomepageData() {
   return (dispatch: Dispatch) => {
-    // We always fetch fresh homepages on load, but the baked in data is
-    // required for
-    // (1) some homepages need English as fallback (e.g. empty portals).
-    // (2) perceived faster startup
-    //
-    // As a compromise between the above needs vs. wanting a smaller ui.js,
-    // we'll just bake in the English version.
+    if (isServedFromManifest()) {
+      window.homepages = Object.fromEntries(Object.keys(HOMEPAGE_LANGUAGES).map((code) => [code, undefined]));
+      return;
+    }
     // @if process.env.CUSTOM_HOMEPAGE='true'
     return import('homepages').then((mod) => {
       const builtInHomepages = mod.default || mod;
@@ -349,83 +345,42 @@ export function doOpenAnnouncements() {
   };
 }
 export function doFetchHomepages(hp?: string) {
-  return async (dispatch: Dispatch) => {
-    const language = hp || getDefaultLanguage();
-    if (HOMEPAGE_LOCAL_CONTENT && window.homepages?.[language]) {
-      window.homepages = updateHomepageDb(
-        window.homepages,
-        { [language]: withLocalContentCategory(window.homepages[language]) },
-        language
-      );
-    }
-    let hasRenderableHomepage = Boolean(
-      window.homepages?.[language]?.categories && Object.keys(window.homepages[language].categories).length
-    );
+  return async (dispatch: Dispatch, getState: GetState) => {
+    const requested = hp || selectClientSetting(getState(), SETTINGS.HOMEPAGE) || getDefaultLanguage();
+    const language = Object.hasOwn(HOMEPAGE_LANGUAGES, requested)
+      ? requested
+      : Object.hasOwn(HOMEPAGE_LANGUAGES, requested.slice(0, 2))
+        ? requested.slice(0, 2)
+        : 'en';
 
-    if (!isServedFromManifest()) {
-      try {
-        const response = await fetch(`/$/api/content/v2/get?hp=${encodeURIComponent(language)}`);
-        const json = await response.json();
-        if (json?.status === 'success' && json?.data?.[language]?.categories) {
-          window.homepages = updateHomepageDb(window.homepages, json.data, language);
-          if (HOMEPAGE_LOCAL_CONTENT) {
-            window.homepages = updateHomepageDb(
-              window.homepages,
-              { [language]: withLocalContentCategory(window.homepages?.[language]) },
-              language
-            );
-          }
-          window.homepages = postProcessHomepageDb(window.homepages);
-          hasRenderableHomepage = Object.keys(window.homepages?.[language]?.categories || {}).length > 0;
-        }
-      } catch (e) {
-        console.log('doFetchHomepages fallback:', e); // eslint-disable-line no-console
-      }
+    function present(homepage: Record<string, any>) {
+      const presented = HOMEPAGE_LOCAL_CONTENT ? withLocalContentCategory(homepage) : homepage;
+      window.homepages = updateHomepageDb(window.homepages, { [language]: presented }, language);
+      window.homepages = postProcessHomepageDb(window.homepages);
+      populateCategoryTitles(window.homepages?.en?.categories);
+      dispatch({ type: ACTIONS.FETCH_HOMEPAGES_DONE });
     }
 
     try {
-      const snapshotPromise = fetchHomepageSnapshot(language).catch((e) => {
-        console.log('doFetchHomepages snapshot:', e); // eslint-disable-line no-console
-        return null;
-      });
-      const snapshot = await Promise.race([
-        snapshotPromise,
-        new Promise<typeof HOMEPAGE_SNAPSHOT_TIMEOUT>((resolve) =>
-          setTimeout(() => resolve(HOMEPAGE_SNAPSHOT_TIMEOUT), HOMEPAGE_SNAPSHOT_STARTUP_WAIT_MS)
-        ),
-      ]);
-      if (snapshot !== HOMEPAGE_SNAPSHOT_TIMEOUT && snapshot) {
-        const merged = mergeHomepageSnapshot(window.homepages?.[language], snapshot);
-        const presented = HOMEPAGE_LOCAL_CONTENT ? withLocalContentCategory(merged) : merged;
-        window.homepages = updateHomepageDb(window.homepages, { [language]: presented }, language);
-        window.homepages = postProcessHomepageDb(window.homepages);
-        populateCategoryTitles(window.homepages?.en?.categories);
-        dispatch({
-          type: ACTIONS.FETCH_HOMEPAGES_DONE,
-        });
+      if (isServedFromManifest()) {
+        await fetchHomepageSnapshots(language, present);
+        return;
+      }
+      const response = await fetch(`/$/api/content/v2/get?hp=${encodeURIComponent(language)}`);
+      const json = await response.json();
+      if (json?.status === 'success' && json?.data?.[language]?.categories) {
+        present(json.data[language]);
         return;
       }
     } catch (e) {
-      console.log('doFetchHomepages snapshot:', e); // eslint-disable-line no-console
+      console.log('doFetchHomepages:', e); // eslint-disable-line no-console
     }
 
-    if (hasRenderableHomepage) {
-      populateCategoryTitles(window.homepages?.en?.categories);
-      dispatch({
-        type: ACTIONS.FETCH_HOMEPAGES_DONE,
-      });
-    } else {
-      dispatch({
-        type: ACTIONS.FETCH_HOMEPAGES_FAILED,
-      });
-    }
+    dispatch({ type: window.homepages?.[language] ? ACTIONS.FETCH_HOMEPAGES_DONE : ACTIONS.FETCH_HOMEPAGES_FAILED });
   };
 }
 export function doSetHomepage(code: string) {
-  return async (dispatch: Dispatch, getState: GetState) => {
-    const state = getState();
-    const homepages = selectHomepageDb(state);
-
+  return async (dispatch: Dispatch) => {
     if (code) {
       await dispatch(doFetchHomepages(code));
     }
