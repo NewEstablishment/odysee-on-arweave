@@ -3644,7 +3644,9 @@ function overlayNativeUploadTip(claim: any, tip: NativeUploadRevision): any {
       ...(metadata.license !== undefined ? { license: metadata.license } : {}),
       ...(metadata.license_url !== undefined ? { license_url: metadata.license_url } : {}),
       ...(metadata.release_time !== undefined ? { release_time: metadata.release_time } : {}),
-      ...(metadata.thumbnail_url !== undefined ? { thumbnail: { url: metadata.thumbnail_url } } : {}),
+      ...(metadata.thumbnail_url !== undefined
+        ? { thumbnail: { url: absoluteHyperbeamUrl(metadata.thumbnail_url) } }
+        : {}),
       ...(metadata.tags !== undefined ? { tags: metadata.tags } : {}),
       ...(metadata.languages !== undefined ? { languages: metadata.languages } : {}),
     },
@@ -4678,12 +4680,15 @@ async function fetchNativeMessageCommitmentVerification(messageId: string): Prom
 
   try {
     const encodedId = encodeURIComponent(messageId);
-    const response = await fetch(`${baseUrl}/${encodedId}/verify?commitment-ids=${encodedId}`, {
-      method: 'GET',
-      credentials: hyperbeamFetchCredentials(baseUrl),
-      headers: { accept: 'application/json' },
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    });
+    const response = await fetch(
+      `${baseUrl}/${CACHE_DEVICE}/read/verify?read=${encodedId}&commitment-ids=${encodedId}`,
+      {
+        method: 'GET',
+        credentials: hyperbeamFetchCredentials(baseUrl),
+        headers: { accept: 'application/json' },
+        signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
+      }
+    );
     if (!response.ok) return false;
     const parsed = parseDeviceJson(await response.text());
     const result = isObject(parsed) ? value(parsed, 'body', 'result', 'value') : parsed;
@@ -4708,12 +4713,15 @@ async function fetchNativeMessageCommitter(messageId: string): Promise<string | 
     // path. `/<id>/committers/1` is shorter, but byte-identical messages may
     // be co-signed and share a stored content group; selecting the first
     // group committer could then attribute a record to the wrong owner.
-    const response = await fetch(`${baseUrl}/${encodedId}/commitments/${encodedId}/committer`, {
-      method: 'GET',
-      credentials: hyperbeamFetchCredentials(baseUrl),
-      headers: { accept: 'application/json' },
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    });
+    const response = await fetch(
+      `${baseUrl}/${CACHE_DEVICE}/read/commitments/${encodedId}/committer?read=${encodedId}`,
+      {
+        method: 'GET',
+        credentials: hyperbeamFetchCredentials(baseUrl),
+        headers: { accept: 'application/json' },
+        signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
+      }
+    );
     if (!response.ok) return null;
     const text = await response.text();
     const parsed = parseDeviceJson(text);
@@ -5706,7 +5714,7 @@ const BUNDLE_META_HEADERS = new Set([
 ]);
 
 // Legacy outpoints read the store's immutable stream/outpoint routes; native
-// immutable ids read the bare message store. `accept-bundle` inlines the
+// IDs use the cache device because a name host owns /<ID>. `accept-bundle` inlines the
 // node-decoded native `value` sub-message so the client reads `claim.value.*`
 // the same way for legacy and native content.
 async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
@@ -5716,12 +5724,12 @@ async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
     return fetchStoreJsonOrNull(storePath('odysee/outpoint', id));
   }
   if (!isStandaloneImmutableId(id)) return null;
-  return fetchStoreJsonOrNull(encodeDataPath(id));
+  return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id));
 }
 
 function fetchImmutableBundleOrNull(id: string): Promise<any | null> {
   if (!isStandaloneImmutableId(id)) return Promise.resolve(null);
-  return fetchStoreJsonOrNull(encodeDataPath(id), false);
+  return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id), false);
 }
 
 function fetchCachedImmutableChannelJsonOrNull(id: string): Promise<any | null> {
@@ -5738,7 +5746,7 @@ function fetchCachedImmutableChannelJsonOrNull(id: string): Promise<any | null> 
               : Promise.resolve(null);
           })()
         : isStandaloneImmutableId(id)
-          ? fetchStoreJsonOrNull(encodeDataPath(id))
+          ? fetchStoreJsonOrNull(hyperbeamStoreReadPath(id))
           : fetchStoreJsonOrNull(storePath('odysee/channel', id)),
     HYPERBEAM_READ_CACHE_MS
   );
