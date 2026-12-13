@@ -4792,9 +4792,6 @@ async function fetchStoreJsonOrNull(path: string, preferJson: boolean = true): P
     });
     const parsed = await parseStoreResponse(response);
     if (!response.ok) return normalizeContentRestrictionResponse(parsed, response.status);
-    if (isAoId(path)) {
-      return await verifyLbryOutpoint(parsed, path, replayLbryOutpoint);
-    }
     return parsed;
   } catch {
     return null;
@@ -5357,6 +5354,23 @@ const BUNDLE_META_HEADERS = new Set([
   'signature-input',
 ]);
 
+// A name host serves the page at /<ID>. Read the proof as data and
+// reconstruct only the selected commitment for the same verification.
+function fetchCachedOutpoint(id: string): Promise<any | null> {
+  const path = `~odysee-store@1.0/outpoint?outpoint-id=${id}`;
+  return cachedNativeRead(
+    storeReadCache,
+    path,
+    async () => {
+      const record = await fetchStoreJsonOrNull(path);
+      if (!record || isContentRestriction(record)) return record;
+      const payload = { ...record.output, commitments: { [id]: record.proof } };
+      return verifyLbryOutpoint(payload, id, replayLbryOutpoint).catch(() => null);
+    },
+    HYPERBEAM_READ_CACHE_MS
+  );
+}
+
 // The source locates and stores the output. Use its exact proof for the page,
 // including when the discovery locator was a mutable claim ID or name.
 async function fetchLegacyOutput(kind: string, key: string): Promise<any | null> {
@@ -5377,7 +5391,7 @@ async function fetchLegacyOutput(kind: string, key: string): Promise<any | null>
   if (point && (point.txid.toLowerCase() !== txid || point.nout !== nout)) return null;
   const id = await lbryOutpointCommitmentId(txid, nout);
   if (!id) return null;
-  const result = await fetchCachedStoreJsonOrNull(id);
+  const result = await fetchCachedOutpoint(id);
   if (!hasLbryOutpointCommitment(result, id)) return null;
   if (isClaimId(key) && result['claim-id'] !== key.toLowerCase()) return null;
   if ((kind === 'channel' || kind === 'claim-output') && result.commitments[id].evidence !== 'channel') return null;
@@ -5392,7 +5406,7 @@ async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
   // Discovery can return an AO ID for either a wallet message or an
   // outpoint. The cache device strips the latter's unsigned proof.
   if (isAoId(id) && (record?.['raw-transaction'] || hasLbryOutpointCommitment(record, id))) {
-    return fetchCachedStoreJsonOrNull(id);
+    return fetchCachedOutpoint(id);
   }
   return record;
 }

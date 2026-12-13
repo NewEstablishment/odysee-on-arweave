@@ -1,5 +1,6 @@
 import { THUMBNAIL_QUALITY, MISSING_THUMB_DEFAULT } from 'config';
 import { getImageProxyUrl, getThumbnailCdnUrl } from 'util/thumbnail';
+import { nativeHlsDigest } from 'util/nativeHls';
 import React from 'react';
 import useLiveThumbnailFrame from 'effects/use-live-thumbnail-frame';
 import useVideoPreviewOnHover from 'effects/use-video-preview-on-hover';
@@ -116,6 +117,8 @@ function FileThumbnail(props: Props) {
     videoPreviewsEnabled &&
     hoverPreview &&
     isVideoContent &&
+    // A signed playlist ID requires the verified loader. Neither preview hook uses it.
+    !nativeHlsDigest(claim?.streaming_url || claim?.value?.source?.url) &&
     !isActiveLivestream &&
     !liveThumbnail &&
     videoDuration > 3;
