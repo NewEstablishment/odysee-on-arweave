@@ -4180,7 +4180,7 @@ async function resolveImmutableClaimById(
   name?: string,
   immutableSigningChannelId?: string
 ): Promise<any | null> {
-  const result = await fetchCachedImmutableJsonOrNull(immutableId);
+  let result = await fetchCachedImmutableJsonOrNull(immutableId);
   if (isContentRestriction(result)) {
     return contentRestrictionClaim(immutableUri(immutableId) || `lbry://immutable_${immutableId}`, result, immutableId);
   }
@@ -4257,7 +4257,11 @@ async function resolveImmutableClaimById(
   let signingChannel = !isNativeRecord && !immutableSigningChannelId ? payload['channel-evidence'] : null;
   if (!signingChannel && signingChannelId) {
     signingChannel = await fetchCachedImmutableChannelJsonOrNull(signingChannelId).catch(() => null);
-    if (!isNativeRecord && !lbryEvidenceCommitmentId(signingChannel, 'channel')) signingChannel = null;
+    if (!isNativeRecord && signingChannel) {
+      const attested = await verifySigningChannel(payload, signingChannel);
+      if (attested) result = attested;
+      else signingChannel = null;
+    }
   }
   if (isNativeRecord && nativeSigningChannelId && signingChannel) {
     const profile = await fetchVerifiedNativeMessage(String(nativeSigningChannelId), storePayload(signingChannel));
@@ -4299,6 +4303,27 @@ async function resolveImmutableClaimById(
 
 function lbryClaimCommitmentId(payload: any): string | null {
   return lbryEvidenceCommitmentId(payload, 'claim');
+}
+
+async function replayLbryOutpoint(request: Record<string, any>): Promise<boolean> {
+  const answer = await fetchPublicDeviceJson('~lbry@1.0/verify-outpoint', request);
+  return answer?.body === true || answer?.body === 'true';
+}
+
+// Both outputs have passed individual verification. Include the selected
+// channel in the replay's field list so the codec also checks the signature.
+async function verifySigningChannel(claim: any, channel: any) {
+  const id = lbryClaimCommitmentId(claim);
+  if (!id || !lbryEvidenceCommitmentId(channel, 'channel')) return null;
+  const embedded = claim['channel-evidence'];
+  if (embedded && embedded.txid === channel.txid && embedded.nout === channel.nout) return claim;
+
+  const { commitments, ...output } = claim;
+  const { commitments: _, ...evidence } = channel;
+  output['channel-evidence'] = evidence;
+  const proof = { ...commitments[id], committed: Object.keys(output) };
+  const valid = await replayLbryOutpoint({ 'outpoint-id': id, output, proof }).catch(() => false);
+  return valid ? output : null;
 }
 
 // Pre-2019 claims may have no release time in their verified claim bytes. The
@@ -4774,10 +4799,7 @@ async function fetchStoreJsonOrNull(path: string, preferJson: boolean = true): P
     const parsed = await parseStoreResponse(response);
     if (!response.ok) return normalizeContentRestrictionResponse(parsed, response.status);
     if (isAoId(path)) {
-      return await verifyLbryOutpoint(parsed, path, async (proof) => {
-        const answer = await fetchPublicDeviceJson('~lbry@1.0/verify-outpoint', proof);
-        return answer?.body === true || answer?.body === 'true';
-      });
+      return await verifyLbryOutpoint(parsed, path, replayLbryOutpoint);
     }
     return parsed;
   } catch {
