@@ -66,9 +66,16 @@ prepare_node
 [[ $meili =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || die "Expected local Meilisearch"
 index=$(jq -er 'select(.["search-backend-url"] == "http://127.0.0.1:7700") | .["search-index"]' config.json)
 curl -fsS "$meili/indexes/$index" >/dev/null
-jq --arg bundler "$bundler" --arg meili "$meili" '
+# For a loopback stand-in only, let the relay reach internal hosts and restrict it to that exact host.
+loopback=''
+if [[ $bundler =~ ^https?://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?$ ]]; then
+    loopback=${BASH_REMATCH[1]}
+    [[ $loopback != '[::1]' ]] || loopback=::1
+fi
+jq --arg bundler "$bundler" --arg meili "$meili" --arg loopback "$loopback" '
     .["search-backend-url"] = $meili
     | if $bundler == "default" then del(.["bundler-ans104"]) else .["bundler-ans104"] = $bundler end
+    | if $loopback != "" then .["hosts-allowed"] = [$loopback] | .["hosts-block-internal"] = false end
 ' config.json > "$dir/options.json"
 
 start_node src scripts odysee-frontend

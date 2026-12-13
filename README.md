@@ -174,9 +174,9 @@ This includes HLS playlists, upload records, wallet-signed images and encrypted 
 A 402 refuses the save without retry. The bundler operator pays for the L1
 transaction. Its service policy determines any user allowance.
 
-Stock relay policy blocks loopback destinations. For a private test node
-with a loopback stand-in, set `hosts-allowed` to `["127.0.0.1"]` and
-`hosts-block-internal` to `false` on that test node only.
+Stock relay policy blocks loopback destinations. When `CANDIDATE_BUNDLER_URL`
+names a loopback stand-in, `scripts/candidate.sh` sets `hosts-allowed` to
+that host alone and `hosts-block-internal` to `false` on the test node.
 
 Video pieces, whole videos and thumbnails signed by a disposable key stay
 local. The browser appends `/id&committers=all` to the store request for
