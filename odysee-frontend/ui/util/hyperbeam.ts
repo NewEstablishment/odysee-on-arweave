@@ -311,8 +311,15 @@ export async function fetchHyperbeamResolve(params: any): Promise<any | null> {
 }
 
 async function resolveStoreClaimForUri(uri: string, immutableSigningChannelId?: string): Promise<any | null> {
+  let parsed;
+  try {
+    parsed = parseURI(uri);
+  } catch {}
+  const nativeChannelLink = parsed?.streamName && isNativeMessageId(parsed.channelClaimId);
   const immutableId = immutableRouteIdFromUri(uri);
   const immutableClaim = await fetchHyperbeamImmutableResolve(uri, immutableSigningChannelId).catch(() => null);
+  if (immutableClaim && (nativeChannelLink || immutableClaim.hyperbeam?.commitment_verification === 'verified'))
+    return matchesUploadChannel(immutableClaim, parsed) ? immutableClaim : null;
   if (immutableClaim) return immutableClaim;
 
   // Immutable routes are exact identities. A miss must not be reinterpreted as
@@ -333,8 +340,8 @@ async function resolveStoreClaimForUri(uri: string, immutableSigningChannelId?: 
   // Native uploads own the local product namespace. Resolve them before a
   // historical claim with the same bare name so a newly published native
   // upload remains reachable by its name as well as its immutable route.
-  const nativeUpload = await fetchUploadClaimByName(uri).catch(() => null);
-  if (nativeUpload) return nativeUpload;
+  const nativeUpload = await fetchUploadClaimByName(parsed).catch(() => null);
+  if (nativeUpload || nativeChannelLink) return nativeUpload;
 
   const storeClaim = await fetchStoreClaimForUri(uri);
   if (storeClaim) return storeClaim;
@@ -346,21 +353,29 @@ async function resolveStoreClaimForUri(uri: string, immutableSigningChannelId?: 
   return null;
 }
 
+function matchesUploadChannel(claim: any, parsed?: LbryUrlObj) {
+  if (!parsed?.channelName || !parsed.streamName) return true;
+  const channel = claim.signing_channel;
+  return (
+    claim.hyperbeam?.commitment_verification === 'verified' &&
+    channel?.name === '@' + parsed.channelName &&
+    (!parsed.channelClaimId || channel.claim_id === parsed.channelClaimId)
+  );
+}
+
 // Bridge a bare `lbry://<name>` to a native upload: the upload's index record
 // (`odysee-upload@1.0`) is the name -> record-id link, and the record-id
 // resolves through the immutable-id route.
-async function fetchUploadClaimByName(uri: string): Promise<any | null> {
-  let name;
-  try {
-    const parsed = parseURI(uri);
-    name = parsed.streamName || parsed.claimName;
-  } catch {}
+async function fetchUploadClaimByName(parsed?: LbryUrlObj): Promise<any | null> {
+  const name = parsed?.streamName || parsed?.claimName;
   if (!name) return null;
 
   const request = nativeQueryRequest({ schema: NATIVE_UPLOAD_SCHEMA, name });
   const recordIds = uniquePaths(queryPaths(await fetchPublicQueryJson(request)));
   const tips = (await fetchNativeUploadTips(recordIds)).filter((tip) => tip.name === name && tip.state !== 'deleted');
-  const claims = (await Promise.all(tips.map((tip) => resolveNativeUploadTip(tip)))).filter(Boolean);
+  const claims = (await Promise.all(tips.map((tip) => resolveNativeUploadTip(tip)))).filter(
+    (claim) => claim && matchesUploadChannel(claim, parsed)
+  );
   claims.sort((left, right) => {
     const timestampDelta = toNumber(right?.timestamp, 0) - toNumber(left?.timestamp, 0);
     return timestampDelta || String(right?.immutable_id || '').localeCompare(String(left?.immutable_id || ''));

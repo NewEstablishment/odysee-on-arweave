@@ -398,6 +398,37 @@ describe('native record display', () => {
     expect(claims[urls[1]]).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 
+  it('resolves a shared upload name only under its verified channel', async () => {
+    const other = new ArweaveSigner(generateWallet());
+    const first = await sign({ type: 'channel', name: 'first' });
+    const second = await sign({ type: 'channel', name: 'second' }, '', other);
+    const fields = { schema: 'odysee-upload@1.0', type: 'upload', name: 'movie', 'data-id': piece };
+    const a = await sign({ ...fields, 'channel-id': first.id, timestamp: '1' });
+    const b = await sign({ ...fields, 'channel-id': second.id, timestamp: '3' }, '', other);
+    const foreign = await sign({ ...fields, 'channel-id': first.id, timestamp: '2' }, '', other);
+    serve([first, second, a, b, foreign], [a.id, foreign.id, b.id]);
+    const { fetchHyperbeamResolve } = await import('./hyperbeam');
+    const urls = [
+      `lbry://@first#${first.id}/movie`,
+      `lbry://@second#${second.id}/movie`,
+      'lbry://@first/movie',
+      'lbry://movie',
+      `lbry://@first#${second.id}/movie`,
+      `lbry://@first#${first.id}/movie#${b.id}`,
+      `lbry://@first#${first.id}/movie#${foreign.id}`,
+    ];
+    const result = await fetchHyperbeamResolve({ urls });
+    expect(urls.map((url) => result[url].claim_id || result[url].error.code)).toEqual([
+      a.id,
+      b.id,
+      a.id,
+      b.id,
+      'NOT_FOUND',
+      'NOT_FOUND',
+      'NOT_FOUND',
+    ]);
+  });
+
   const txid = '58636c3ec08c12d55aedda056d602d5bcca72d8df6a69b519b72d32dc2428b4f';
 
   async function resolveLegacy(fields: Record<string, any>, byOutpoint = false) {
