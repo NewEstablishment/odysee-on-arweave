@@ -8,6 +8,7 @@ import {
   FORWARD_ITEM_PATH,
   STORE_VIDEO_PATH,
   bytePayload,
+  flatMessage,
 } from './nativeWrite.mjs';
 import { committerAddress } from './nativeMessageVerification';
 
@@ -230,7 +231,7 @@ async function walletItem(message: Message | Blob, part?: VideoPart): Promise<It
     .filter(([key, value]) => key !== dataKey && value != null)
     .map(([key, value]) => ({
       name: names[key] || key,
-      value: typeof value === 'object' ? JSON.stringify(value) : String(value),
+      value: String(value),
     }));
   const data = new TextEncoder().encode(fields[dataKey] || '');
   // Use the raw data field for profile bios and M3U8 text. Stock verification
@@ -294,6 +295,7 @@ export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner
       return wallet.address;
     },
     async write(message, label, part) {
+      if (!(message instanceof Blob)) message = flatMessage(message);
       if (!wallet && !part) return gateway.write(message, label);
       const { DataItem, ArweaveSigner, SignatureConfig } = await import('warp-arbundles');
       const provider = await activeProvider();

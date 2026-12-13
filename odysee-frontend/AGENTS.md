@@ -119,7 +119,8 @@ updates or modify Google authentication for this feature.
 Read native IDs through `~cache@1.0/read` on plain and named hosts.
 For page-written records, including references, request `application/ans104`.
 Verify the signature, requested ID and owner in `nativeMessageVerification.ts`.
-Use signed fields only. Check each linked list against its signed ID.
+Both signers encode structured fields as JSON text in the item. Use signed
+fields only and omit unresolved AO links.
 Mutable names and claim IDs are locators only. Locate historical records
 with `~odysee-store@1.0`, then fetch the exact output and proof with a bundled
 `GET /~odysee-store@1.0/outpoint?outpoint-id=<ID>`. Replay the committed fields

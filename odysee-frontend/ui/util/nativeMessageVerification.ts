@@ -24,7 +24,6 @@ export type VerifiedNativeMessage<T extends NativeMessagePayload = NativeMessage
 
 export type NativeMessageVerificationDependencies = {
   loadItem: (messageId: string) => Promise<ArrayBuffer | null>;
-  loadPayload?: (messageId: string) => Promise<NativeMessagePayload | null>;
 };
 
 export async function verifyNativeMessage(
@@ -50,20 +49,6 @@ export async function verifyNativeMessage(
 
     const owner = await sha256(new Uint8Array(item.rawOwner).buffer);
     const payload = signedFields(item, DataItem);
-    // Gateway signs list IDs. Only accept a supplied list after rebuilding
-    // that ID from its numbered fields. No other JSON field enters the result.
-    let bundle: NativeMessagePayload | undefined;
-    for (const key of ['tags', 'languages', 'mentioned-channels']) {
-      const link = payload[key];
-      if (typeof link !== 'string' || !/^ao:[\w-]{43}$/.test(link)) continue;
-      let list: string[] = [];
-      if ((await listId(list)) !== link) {
-        bundle ??= await dependencies.loadPayload?.(normalizedId);
-        list = bundle?.[key];
-        if (!Array.isArray(list) || (await listId(list)) !== link) return null;
-      }
-      payload[key] = list.slice();
-    }
     return { messageId: normalizedId, payload, owner, committers: [owner] };
   } catch (_error) {
     return null;
@@ -75,6 +60,8 @@ function signedFields(item: DataItem, Item: typeof DataItem): NativeMessagePaylo
   function add(name: string, value: any) {
     const key = name.toLowerCase();
     if (key in fields || key === 'commitments') throw new Error('Invalid signed field');
+    // A signed pointer does not supply the referenced field.
+    if (typeof value === 'string' && /^ao:[\w-]{43}$/.test(value)) return;
     fields[key] = value;
   }
   if (item.target) add('target', item.target);
@@ -141,27 +128,6 @@ function signedFields(item: DataItem, Item: typeof DataItem): NativeMessagePaylo
 
 function base64Url(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString('base64').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-}
-
-async function listId(list: string[]): Promise<string> {
-  const fields = { 'ao-types': 'list=(".")' };
-  list.forEach((value, index) => {
-    if (typeof value !== 'string' || /[\r\n]/.test(value)) throw new Error('Invalid list entry');
-    fields[index + 1] = value;
-  });
-  return 'ao:' + (await unsignedId(fields, Object.keys(fields).sort()));
-}
-
-// Stock httpsig@1.0 uses a public constant for the unsigned message ID.
-export async function unsignedId(fields: Record<string, string>, keys = Object.keys(fields)) {
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey('raw', encoder.encode('ao'), { name: 'HMAC', hash: 'SHA-256' }, false, [
-    'sign',
-  ]);
-  const names = keys.map((name) => `"${name}"`);
-  const lines = keys.map((key, index) => `${names[index]}: ${fields[key]}`);
-  lines.push(`"@signature-params": (${names.join(' ')});alg="hmac-sha256";keyid="hmac:constant:ao"`);
-  return base64Url(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(lines.join('\n')))));
 }
 
 export function isNativeMessageId(messageId: any): boolean {

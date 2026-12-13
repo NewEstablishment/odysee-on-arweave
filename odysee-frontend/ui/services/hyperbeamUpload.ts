@@ -215,11 +215,7 @@ function uploadRecord(dataId: string, readPath: string, uploadPayload: Record<st
     name: uploadPayload.name,
     filename: uploadPayload.filename,
     'content-type': uploadPayload.content_type,
-    // Also carry the media type under a non-reserved key: when the message
-    // has any list field (tags/languages) the node serializes it as
-    // multipart/form-data, and that HTTP Content-Type header shadows the
-    // message's own `content-type` field, so the resolver would otherwise
-    // never see `video/*` and would render the upload as a plain file.
+    // Keep the media type separate from the transport Content-Type.
     'media-type': uploadPayload.content_type,
     'source-size': String(uploadPayload.size || ''),
     'data-id': dataId,

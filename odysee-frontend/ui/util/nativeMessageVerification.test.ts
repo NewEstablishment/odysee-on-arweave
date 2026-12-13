@@ -1,20 +1,29 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from '@voidzero-dev/vite-plus-test';
-import { DataItem } from 'warp-arbundles';
+import { ArweaveSigner, createData, DataItem } from 'warp-arbundles';
+import { generateWallet } from '../../build/arweave-manifest.mjs';
+import { flatMessage } from './nativeWrite.mjs';
 import { verifyNativeMessage } from './nativeMessageVerification';
 
-// Original ANS-104 responses from the local candidate.
+// Original ANS-104 responses from the local test nodes.
 const comment = '0cSdwT1mSQTNNE1DgWBC8Fib76tG5-R9XTxGThQzU_g';
 const upload = 'C3g0uJdC0uduyhaD9PnWj-daeBlOM0403dUSBP-jChI';
+const signer = new ArweaveSigner(generateWallet());
+
+async function sign(fields: Record<string, string>, data: Uint8Array | string = '') {
+  const tags = Object.entries(fields).map(([name, value]) => ({ name, value }));
+  const item = createData(data, signer, { tags });
+  await item.sign(signer);
+  return { id: await item.id, bytes: item.getRaw() };
+}
 
 function fixture(id: string) {
   return readFileSync(new URL(`../../tests/fixtures/native/${id}.ans104`, import.meta.url));
 }
 
-function verify(bytes: Uint8Array | null, id = comment, payload?: Record<string, any>) {
+function verify(bytes: Uint8Array | null, id = comment) {
   return verifyNativeMessage(id, {
     loadItem: async () => bytes && new Uint8Array(bytes).buffer,
-    loadPayload: async () => payload,
   });
 }
 
@@ -51,45 +60,60 @@ describe('native message verification', () => {
     expect(await verify(fixture(comment), upload)).toBeNull();
   });
 
-  it('ignores a changed title alongside valid Gateway list preimages', async () => {
-    const supplied = { title: 'Changed', tags: [], languages: ['en'] };
-    expect(await verify(fixture(upload), upload, supplied)).toMatchObject({
+  it('keeps signed scalars and omits linked fields', async () => {
+    const verified = await verify(fixture(upload), upload);
+    expect(verified).toMatchObject({
       owner: 'gKaXpEF3RVoG1ylnaDIW1GCk1uEYKDQqRQsotmn73-g',
-      payload: { title: 'Candidate mxlreqty', tags: [], languages: ['en'], timestamp: 1797161262 },
+      payload: { title: 'Candidate mxlreqty', timestamp: 1797161262 },
+    });
+    expect(verified.payload).not.toHaveProperty('tags');
+    expect(verified.payload).not.toHaveProperty('languages');
+  });
+
+  it('omits unknown links instead of displaying their IDs', async () => {
+    const { id, bytes } = await sign({ title: 'Test', items: 'ao:' + comment, meta: 'ao:' + upload });
+    expect((await verify(bytes, id)).payload).toEqual({ title: 'Test' });
+  });
+
+  it('signs structured fields as text without changing their contents', async () => {
+    const tags = ['a\\b', ' a', 'a ', '', '日本語'];
+    const fields = flatMessage({ tags, meta: { a: 1 }, items: ['a', 'b'] });
+    const { id, bytes } = await sign(fields);
+    expect((await verify(bytes, id)).payload).toEqual({
+      tags: JSON.stringify(tags),
+      meta: '{"a":1}',
+      items: '["a","b"]',
     });
   });
 
-  it('rejects a list that does not match its signed link', async () => {
-    expect(await verify(fixture(upload), upload, { languages: ['fr'] })).toBeNull();
-  });
-
-  it('requires the original bytes even when a payload is available', async () => {
-    expect(await verify(null, comment, { body: 'Watching mxlrrqmi' })).toBeNull();
+  it('requires the original bytes', async () => {
+    expect(await verify(null)).toBeNull();
   });
 });
 
 describe('native record display', () => {
   const profile = 'Qa0Au9iRIvRa2MwtxdddcPTv2wSXEmlGLkK9-HQMyfY';
   const target = 'LQ8rZ8vs-t6QM8qwZFTr5O9PrUHCSLHZG3qjNEox7-Q';
+  let record: { id: string; bytes: Uint8Array };
 
   beforeEach(() => {
+    record = { id: comment, bytes: fixture(comment) };
     vi.stubGlobal('window', { location: new URL('http://127.0.0.1:19523') });
     vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
       const { pathname, searchParams } = new URL(url);
       if (pathname === '/~query@1.0/only') {
         const { schema } = JSON.parse(options.body as string);
-        return Response.json(schema === 'odysee-upload@1.0' ? [upload] : [comment]);
+        return Response.json(schema === 'odysee-upload@1.0' ? [upload] : [record.id]);
       }
       const id = searchParams.get('read');
-      if (!id || ![upload, comment, profile].includes(id)) return new Response(null, { status: 404 });
+      if (!id || ![upload, record.id, profile].includes(id)) return new Response(null, { status: 404 });
       return new Headers(options.headers).get('accept') === 'application/ans104'
-        ? new Response(fixture(id))
-        : Response.json({ name: 'wrong-name', languages: ['en'] });
+        ? new Response(id === record.id ? new Uint8Array(record.bytes) : fixture(id))
+        : Response.json({ name: 'wrong-name', title: 'Changed' });
     });
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.resetModules();
   });
@@ -105,30 +129,32 @@ describe('native record display', () => {
   });
 
   it('ignores author-supplied channel fields and reply counts when the profile does not match', async () => {
-    // Exercise the projection with fields a comment author can choose.
-    const verifier = await import('./nativeMessageVerification');
-    const verifyItem = verifier.verifyNativeMessage;
-    vi.spyOn(verifier, 'verifyNativeMessage').mockImplementation(async (id, dependencies) => {
-      const item = await verifyItem(id, dependencies);
-      if (id === comment) {
-        Object.assign(item.payload, {
-          'profile-name': 'different',
-          'channel-name': 'claimed',
-          'channel-id': profile,
-          'channel-url': 'lbry://@claimed#' + profile,
-          replies: 50,
-        });
-      }
-      return item;
-    });
+    record = await sign(
+      {
+        schema: 'odysee-comment@1.0',
+        type: 'comment',
+        'claim-id': target,
+        'profile-id': profile,
+        'profile-name': 'viewer-mxlrrqmi',
+        'channel-name': 'claimed',
+        'channel-id': profile,
+        'channel-url': 'lbry://@claimed#' + profile,
+        'mentioned-channels': JSON.stringify([{ claimId: profile }]),
+        replies: '50',
+        'ao-data-key': 'body',
+      },
+      'Genuine comment'
+    );
     const { fetchHyperbeamCommentList, fetchHyperbeamCommentById } = await import('./hyperbeam');
     const list = await fetchHyperbeamCommentList({ claim_id: target });
     const item = list.items[0];
+    expect(item.comment).toBe('Genuine comment');
+    expect(item.mentioned_channels).toEqual([{ claimId: profile }]);
     expect(item.channel_name).toBeUndefined();
     expect(item.channel_id).toBeUndefined();
     expect(item.channel_url).toBeUndefined();
     expect(item.replies).toBe(0);
-    const direct = await fetchHyperbeamCommentById({ comment_id: comment });
+    const direct = await fetchHyperbeamCommentById({ comment_id: record.id });
     expect(direct.item.replies).toBe(0);
   });
 
@@ -137,6 +163,7 @@ describe('native record display', () => {
     const urls = ['lbry://clip-mxlreqty', 'lbry://wrong-name'];
     const claims = await fetchHyperbeamResolve({ urls });
     expect(claims[urls[0]].name).toBe('clip-mxlreqty');
+    expect(claims[urls[0]].value.title).toBe('Candidate mxlreqty');
     expect(claims[urls[1]]).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 });

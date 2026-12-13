@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { GATEWAY_WALLET_PATH, NATIVE_WRITE_PATH, BYTE_WRITE_PATH, bytePayload } from '../../ui/util/nativeWrite.mjs';
+import {
+  GATEWAY_WALLET_PATH,
+  NATIVE_WRITE_PATH,
+  BYTE_WRITE_PATH,
+  bytePayload,
+  flatMessage,
+} from '../../ui/util/nativeWrite.mjs';
 import { committerAddress, nativeWriteId } from '../../ui/util/nativeMessageVerification.ts';
 
 export async function walletCookie(node) {
@@ -16,6 +22,7 @@ export async function walletCookie(node) {
 export async function writeMessage(node, message, cookie, bridge) {
   cookie ||= await walletCookie(node);
   const bytes = message instanceof Blob;
+  if (!bytes) message = flatMessage(message);
   const body = bytes ? bytePayload(message) : JSON.stringify(bridge ? message : { payload: message });
   const response = await fetch(bridge || node + (bytes ? BYTE_WRITE_PATH : NATIVE_WRITE_PATH), {
     method: 'POST',

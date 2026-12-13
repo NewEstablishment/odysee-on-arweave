@@ -3732,6 +3732,8 @@ function commentFromHyperbeam(comment: any, profile?: { id: string; name: string
   const operation = value(comment, 'operation');
   const state = value(comment, 'state');
   const body = nativeCommentBody(comment);
+  const mentions = value(comment, 'mentioned-channels', 'mentioned_channels');
+  const mentionedChannels = typeof mentions === 'string' ? parseJsonString(mentions) : mentions;
   return compactParams({
     ...comment.source,
     schema: value(comment, 'schema'),
@@ -3767,7 +3769,7 @@ function commentFromHyperbeam(comment: any, profile?: { id: string; name: string
     support_amount: value(comment, 'support-amount', 'support_amount'),
     support_tx_id: value(comment, 'support-tx-id', 'support_tx_id'),
     sticker: toBoolean(value(comment, 'sticker')),
-    mentioned_channels: value(comment, 'mentioned-channels', 'mentioned_channels'),
+    mentioned_channels: Array.isArray(mentionedChannels) ? mentionedChannels : undefined,
     is_protected: toBoolean(value(comment, 'is-protected', 'is_protected')),
     removed: toBoolean(value(comment, 'removed')),
     hidden: toBoolean(value(comment, 'hidden')),
@@ -4328,7 +4330,6 @@ export async function fetchVerifiedNativeMessage(messageId: string): Promise<Ver
       });
       return response.ok ? response.arrayBuffer() : null;
     },
-    loadPayload: fetchCachedImmutableJsonOrNull,
   });
 }
 

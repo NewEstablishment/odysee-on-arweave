@@ -1,10 +1,11 @@
-// Read-only comparison against the local candidate. Run with node --experimental-strip-types.
+// Read-only comparison. Run with HYPERBEAM_BASE_URL and node --experimental-strip-types.
 import { isDeepStrictEqual } from 'node:util';
 import { DataItem } from 'warp-arbundles';
-import { queryPaths } from '../scripts/native-upload-search.mjs';
-import { committerAddress, verifyNativeMessage } from '../ui/util/nativeMessageVerification.ts';
+import { queryPaths } from '../../scripts/native-upload-search.mjs';
+import { committerAddress, verifyNativeMessage } from '../../ui/util/nativeMessageVerification.ts';
 
-const node = 'http://127.0.0.1:19523';
+const node = process.env.HYPERBEAM_BASE_URL?.replace(/\/+$/, '');
+if (!node) throw new Error('Set HYPERBEAM_BASE_URL to the node to check');
 const schemas = [
   'upload',
   'profile-revision',
@@ -62,29 +63,31 @@ function count(kind) {
 }
 
 for (const [kind, selectors] of Object.entries(queries)) {
-  count(kind);
-  if (kind === 'upload') count('upload-revision');
+  if (kind === 'comment-control') {
+    for (const control of ['visibility', 'pin', 'creator-like', 'block']) count('comment-' + control);
+  } else count(kind);
+  if (kind === 'upload' || kind === 'comment') {
+    count(kind + '-edit');
+    count(kind + '-delete');
+  }
   if (kind.endsWith('-reference')) count(kind + '-set');
   for (const id of await list(selectors)) {
-    let row = count(kind);
-    row.listed++;
+    let row;
     try {
       const json = await read(id, 'application/json');
-      if (kind === 'hls-piece' && !json['hls-key']) {
-        row.listed--;
-        continue;
-      }
-      if ((kind === 'upload' && json['revision-of']) || (kind.endsWith('-reference') && json['reference-id'])) {
-        row.listed--;
-        row = count(kind === 'upload' ? 'upload-revision' : kind + '-set');
-        row.listed++;
-      }
+      if (kind === 'hls-piece' && !json['hls-key']) continue;
+      if (kind === 'comment-control') row = count('comment-' + json.control);
+      else if ((kind === 'upload' || kind === 'comment') && json['revision-of'])
+        row = count(kind + '-' + json.operation);
+      else if (kind.endsWith('-reference') && json['reference-id']) row = count(kind + '-set');
+      else row = count(kind);
+      row.listed++;
       const bytes = await read(id, 'application/ans104');
       const item = new DataItem(Buffer.from(bytes));
       if ((await item.id) !== id || !(await item.isValid())) throw new Error('Wrong ID or invalid signature');
       row.signed++;
-      const verified = await verifyNativeMessage(id, { loadItem: async () => bytes, loadPayload: async () => json });
-      if (!verified) throw new Error('Page rejected item or linked fields');
+      const verified = await verifyNativeMessage(id, { loadItem: async () => bytes });
+      if (!verified) throw new Error('Page rejected item');
       const { commitments, hashpath, ...expected } = json;
       for (const field of ['commitments', 'hashpath']) {
         if (Object.hasOwn(json, field)) additions[field] = (additions[field] || 0) + 1;
@@ -108,6 +111,7 @@ for (const [kind, selectors] of Object.entries(queries)) {
       }
       if (equal) row.equal++;
     } catch (error) {
+      if (!row) count(kind).listed++;
       console.error(kind, id, error.message);
     }
   }
