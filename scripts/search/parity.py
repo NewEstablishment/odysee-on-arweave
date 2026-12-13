@@ -79,6 +79,8 @@ def cases():
     listing('L17', 8, type=FILES, language='en', tag=TAGS, not_tag=BLOCK)
     listing('L18', 100, type='stream')
     add('phrase', 'music video', mode='phrase')
+    add('prefix-common', 'the', mode='prefix', nsfw=0, pages=5)
+    add('prefix-channel', 'ma', mode='prefix', type='channel', pages=5)
     add('prefix-words', 'the photosynthesi', mode='prefix')
     add('typo', 'musci')
     add('amount', 'amount')

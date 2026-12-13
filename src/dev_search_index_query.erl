@@ -35,13 +35,13 @@ search(Plan, Cursor, Opts) ->
     length(Stores) =< 16 orelse throw('unavailable'),
     Static = [{S, Budget, Opts} || S <- Stores],
     Live = [{S, Budget, Opts} || S <- dev_search_index_live:stores(Opts)],
-    Query = dev_search_index_plan:expand(Plan, Static ++ Live),
+    Query = dev_search_index_plan:expand(Plan, Static, Live),
     Keys = dev_search_index_plan:keys(Query),
     Frozen = [open(C, Keys) || C <- Static],
     Generations = [ID || {_, ID, _, _} <- Frozen],
     Digest = crypto:hash(sha256, term_to_binary({maps:remove(limit, Plan), Generations})),
     Sort = maps:get(sort, Query),
-    Weights = [{K, weight(K, Sort, Frozen)} || K <- Keys],
+    Weights = blend(Query, [{K, weight(K, Sort, Frozen)} || K <- Keys]),
     P = Query#{cut => cursor(Cursor, Digest), weights => Weights},
     StaticHits = [segment(F, P) || F <- Frozen],
     LiveHits = case lists:member([], maps:get(groups, P)) of
@@ -53,9 +53,9 @@ search(Plan, Cursor, Opts) ->
 
 open(Ctx, Keys) ->
     case required(Ctx, dev_search_index_block:path(<<"s1/state">>)) of
-        <<Format, Count:32, ID:16/binary>> when Format =:= 1; Format =:= 3 ->
+        <<Format, Count:32, ID:16/binary>> when Format =:= 1; Format =:= 4 ->
             Configured = maps:is_key(<<"search-index-fields">>, element(3, Ctx)),
-            (Format =:= 3) =:= Configured orelse throw('unavailable'),
+            (Format =:= 4) =:= Configured orelse throw('unavailable'),
             Roots = maps:from_list([{K, root(Ctx, K)} || K <- Keys]),
             {Count, ID, Ctx, Roots};
         _ -> throw('unavailable')
@@ -66,6 +66,13 @@ root(Ctx, K) ->
         missing -> {0, []};
         Bin -> dev_search_index_block:root(Bin)
     end.
+
+%% @doc A rare spelling must not outweigh every common completion.
+%% The greatest document frequency gives the least inverse weight.
+blend(#{completions := Terms}, Weights) when map_size(Terms) > 0 ->
+    W = lists:min([V || {K, V} <- Weights, is_map_key(K, Terms)]),
+    [{K, case is_map_key(K, Terms) of true -> W; false -> V end} || {K, V} <- Weights];
+blend(_, Weights) -> Weights.
 
 %% @doc Positive, smoothed IDF with one constant reference population.
 weight(<<$w, _/binary>> = K, <<"relevance">>, Frozen) ->

@@ -157,11 +157,17 @@ search(Ctx, P = #{groups := Groups, weights := Weights}) ->
         #{sort := <<"newest">>, cut := {_, T, ID}} -> row(-T, ID);
         _ -> <<>>
     end,
-    Max = lists:sum([4 * W || {_, W} <- Weights]),
+    Max = dev_search_index_plan:score(P, [{K, 4 * W} || {K, W} <- Weights]),
+    Alternatives = maps:get(completions, P, #{}),
     Top = lists:foldl(
         fun(K, A) ->
+            % A disjunction visits every matching word at its own impact.
+            % A required singleton inside it can miss a better alternative.
             case maps:get(K, Weight) of
                 0 -> scan(Ctx, group(K), Start, P, A);
+                _ when length(Driver) =:= 1, map_size(Alternatives) > 1,
+                        is_map_key(K, Alternatives) ->
+                    scan(Ctx, group(K), Start, P, A);
                 W -> scan(Ctx, ranked(K), <<>>, P#{impact => {Max, W}}, A)
             end
         end,
@@ -215,7 +221,9 @@ candidate(Ctx, Row, T, ID, P = #{sort := Sort, weights := Weights}, Top) ->
                 {Duration, Amount, Words} -> {Duration, Amount, Words, none};
                 _ -> Details
             end,
-            Score = dev_search_index_plan:score(Weights, Vector),
+            Score = dev_search_index_plan:score(P, [
+                {K, Q * (1 + I)} || {K, Q} <- Weights, Q > 0, {ok, I} <- [maps:find(K, Vector)]
+            ]),
             Hit = {dev_search_index_plan:order(Sort, Score, T, A), -T, ID},
             dev_search_index_plan:keep(Hit, P, Top, fun() ->
                 dev_search_index_plan:matches(P, Vector) andalso

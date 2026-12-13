@@ -1,7 +1,7 @@
 %%% @doc Parse a bounded query into positive disjunctions, negative terms
 %%% and numeric constraints. No parameter may resolve a link or run a device.
 -module(dev_search_index_plan).
--export([parse/2, keys/1, expand/2, matches/2, score/2, order/4, keep/4, simple/1]).
+-export([parse/2, keys/1, expand/3, matches/2, score/2, order/4, keep/4, simple/1]).
 
 -define(MAX, 281474976710655).
 
@@ -121,18 +121,11 @@ valid(false) -> throw('invalid-query').
 
 keys(#{groups := G, exclude := X}) -> lists:usort(lists:append([X | G])).
 
-%% @doc Dictionary order is byte order. The key encoding is internal to
-%% the store. An overfull prefix is never silently truncated.
-expand(P = #{prefix := Prefix, groups := G}, Stores) ->
-    Terms = lists:usort(lists:append([dictionary(C, Prefix) || C <- Stores])),
-    length(Terms) =< 128 orelse throw('budget-exceeded'),
-    P#{groups := [Terms | G]};
-expand(P, _) -> P.
-
-dictionary(Ctx, Prefix) ->
-    Start = binary:encode_hex(Prefix),
-    Keys = dev_search_index_query:list(Ctx, dev_search_index_block:path(<<"s2/words">>), Start, 129),
-    [<<$w, (binary:decode_hex(K))/binary>> || K <- Keys, string:prefix(K, Start) =/= nomatch].
+%% @doc The cursor is bound to this plan before dictionary expansion.
+expand(P = #{prefix := Stem, groups := G}, Static, Live) ->
+    Terms = dev_search_index_prefix:expand(Stem, Static, Live),
+    P#{groups := [Terms | G], completions => maps:from_keys(Terms, true)};
+expand(P, _, _) -> P.
 
 simple(#{groups := G, exclude := X, sort := S} = P) ->
     (S =:= <<"relevance">> orelse S =:= <<"newest">>) andalso
@@ -144,8 +137,12 @@ matches(#{groups := Groups, exclude := Exclude}, Terms) ->
     Has = fun(K) -> is_map_key(K, Terms) end,
     lists:all(fun(G) -> lists:any(Has, G) end, Groups) andalso not lists:any(Has, Exclude).
 
-score(Weights, Terms) ->
-    lists:sum([Q * (1 + I) || {K, Q} <- Weights, Q > 0, {ok, I} <- [maps:find(K, Terms)]]).
+%% @doc A prefix occupies one scoring position. Use the same reduction
+%% for a candidate and for the upper bound on all unseen candidates.
+score(#{completions := Terms}, Scores) ->
+    {Alternatives, Required} = lists:partition(fun({K, _}) -> is_map_key(K, Terms) end, Scores),
+    lists:max([0 | [S || {_, S} <- Alternatives]]) + lists:sum([S || {_, S} <- Required]);
+score(_, Scores) -> lists:sum([S || {_, S} <- Scores]).
 
 %% @doc One ordering key for cursors, merging and bounded heaps.
 order(<<"oldest">>, _, Time, _) -> Time;

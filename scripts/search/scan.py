@@ -80,6 +80,14 @@ def matching_words(mode, query, selected, parts):
     return set(query) if selected.issuperset(query) else set()
 
 
+def completions(stem, frequency):
+    words = [w for w in frequency if w.startswith(stem)]
+    if len(words) <= 128:
+        return set(words)
+    longer = sorted((w for w in words if w != stem), key=lambda w: (-frequency[w], w))
+    return set(longer[:8]) | ({stem} if stem in frequency else set())
+
+
 def scan():
     specs = cases()
     queries = {k: (tuple(tokens(s['q'])), matcher(s['where'])) for k, s in specs.items()}
@@ -115,16 +123,29 @@ def scan():
                         if not present:
                             continue
                     if accepts(d):
-                        scores = [(w, strength[w]) for w in present] if spec['sort'] == 'relevance' else ()
+                        scores = [(w, strength[w]) for w in present] if spec['sort'] == 'relevance' or spec['mode'] == 'prefix' else ()
                         results[k].append((d.get('release_time') or 0, d['immutable_id'], d['effective_amount'], scores))
     weights = {w: max(1, math.floor(.5 + 256*math.log((n+1)/(df+.5)))) for w, df in frequency.items()}
     for key, spec in specs.items():
+        rows = results.pop(key, [])
+        choices = set()
+        if spec['mode'] == 'prefix':
+            choices = completions(queries[key][0][-1], frequency)
+            rows = [row for row in rows if any(w in choices for w, _ in row[-1])]
+            blended = min((weights[w] for w in choices), default=0)
+
         def order(row):
             t, identifier, amount, scored = row
+            if choices:
+                before = set(queries[key][0][:-1]) - choices
+                score = sum(weights[w]*v for w, v in scored if w in before)
+                score += blended * max(v for w, v in scored if w in choices)
+            else:
+                score = sum(weights[w]*v for w, v in scored)
             main = {'oldest': t, 'newest': 0, 'amount-desc': -amount, 'amount-asc': amount,
-                    'relevance': -sum(weights[w]*impact for w, impact in scored)}
+                    'relevance': -score}
             return main[spec['sort']], -t, identifier
-        found = sorted(results.pop(key, []), key=order)
+        found = sorted(rows, key=order)
         if walk(key):
             with open(os.path.join(os.environ['SEARCH_BENCH'], key + '.ids'), 'w') as out:
                 out.writelines(row[1] + '\n' for row in found)
