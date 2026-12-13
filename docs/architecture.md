@@ -345,7 +345,13 @@ content uses live discovery and can include scheduled releases.
 The [candidate launcher](../scripts/candidate.sh) uses
 [`search-index@1.0`](search-index.md) over an offline image and a
 writable tail. Its cache hook admits committed upload versions and LBRY
-outpoints under [node policy](../scripts/search/odysee.json). It disables
+outpoints under [node policy](../scripts/search/odysee.json). The policy
+names native fields, reference checks and version markers. The writer
+[signs the derived fields](search-index.md#what-the-page-writes).
+After checking the selected outpoint commitment, the hook resolves
+`~odysee-store@1.0/search-document` to flatten the decoded claim. Hook
+reads stay local even with the stock source and match stores enabled.
+The launcher disables
 the old search route and runs without the upload worker. This is the
 device-side cutover only. The [page callers](search-requests.md) still
 use the previous route. See [measured coverage](search-parity.md).

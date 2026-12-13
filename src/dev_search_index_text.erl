@@ -3,6 +3,8 @@
 -module(dev_search_index_text).
 -export([document/2, project/2, split/1, filter/2, time/1, signer/2, sequence/1]).
 
+-export([public/1, linked/2]).
+
 -record(doc, {
     keys = [], title = [], text = [], filters = #{},
     bytes = 65536, nodes = 1024, links = 32
@@ -34,8 +36,7 @@ project(Msg, Opts) ->
     Scored = maps:map(fun(_, TF) -> impact(TF, map_size(Words)) end, Words),
     Terms = lists:foldl(
         fun(Field, Acc) ->
-            Key = case Field of <<"tag">> -> <<"tags">>; _ -> Field end,
-            fold_values(Msg, Key, fun(V, T) -> exact(Field, V, T) end, Acc)
+            fold_values(Msg, Field, fun(V, T) -> exact(Field, V, T) end, Acc)
         end,
         #{<<"*">> => 0}, maps:get(<<"search-index-filters">>, Opts, [])
     ),
@@ -43,12 +44,12 @@ project(Msg, Opts) ->
         undefined -> -1;
         Value -> min((1 bsl 48) - 2, time(Value))
     end,
-    A = time(maps:get(<<"effective-amount">>, Msg, 0)),
+    A = time(maps:get(<<"amount">>, Msg, 0)),
     Text = iolist_to_binary(lists:join(<<1>>, Parts)),
     {maps:merge(Scored, Terms), {D, A, Text}}.
 
 fold_values(Msg, K, Fun, Acc) ->
-    case public(K) andalso not hb_private:is_private(K) of
+    case public(K) of
         false -> Acc;
         true ->
             case maps:get(K, Msg, undefined) of
@@ -142,7 +143,7 @@ fields(Iterator, Depth, Doc = #doc{ nodes = N, keys = Keys }, Opts) ->
         {Key, Value, Rest} ->
             Next = Doc#doc{ nodes = N - 1 },
             case is_binary(Key) andalso byte_size(Key) =< 128 andalso
-                    not hb_private:is_private(Key) andalso public(Key) of
+                    public(Key) of
                 false -> fields(Rest, Depth, Next, Opts);
                 true ->
                     Field = case Depth of 0 -> Key; _ -> none end,
@@ -152,13 +153,14 @@ fields(Iterator, Depth, Doc = #doc{ nodes = N, keys = Keys }, Opts) ->
             end
     end.
 
+public(K) when not is_binary(K) -> false;
 public(<<"commitments">>) -> false;
 public(<<"authorization">>) -> false;
 public(<<"cookie">>) -> false;
 public(<<"set-cookie">>) -> false;
 public(<<"token">>) -> false;
 public(<<"ao-types">>) -> false;
-public(_) -> true.
+public(K) -> not hb_private:is_private(K).
 
 %% @doc Only top-level fields carry exact filters.
 add(<<"title">>, Text, Doc = #doc{ title = Title }) ->

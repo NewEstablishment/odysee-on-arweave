@@ -87,6 +87,49 @@ scripts/candidate.sh stop . "$HB_PORT"
 scripts/candidate-bundler.sh stop . 19401
 ```
 
+### Isolate the hook's cost
+
+Build two ordinary Forge preloads locally. Only the test transaction
+fixture requires `-DTEST`. Prepare the inputs once, then start a fresh VM
+with each matching policy and archive. Leave the stores under
+`SEARCH_BENCH` until all measurements have finished. Use the setup above
+with a local config, a new key and six schedulers.
+
+```sh
+export WORKERS=6
+before="$SEARCH_BENCH/before"
+mkdir -p "$before"
+git archive 9748f08 src scripts/search/odysee.json | tar -xf - -C "$before"
+rebar3 device preload --device-src "$before/src" --output-dir "$SEARCH_BENCH/before-devices"
+rebar3 device preload --output-dir "$SEARCH_BENCH/after-devices"
+erlc -DTEST -o "$SEARCH_BENCH/bin" src/lib_lbry_tx.erl
+export HB_PRELOADED_STORE="$SEARCH_BENCH/after-devices"
+run_search_benchmark -s search_hook prepare -s init stop
+for round in 1 2 3; do
+    order="before after"
+    if [ "$round" = 2 ]; then order="after before"; fi
+    for version in $order; do
+        export HB_PRELOADED_STORE="$SEARCH_BENCH/$version-devices"
+        export POLICY="$PWD/scripts/search/odysee.json"
+        if [ "$version" = before ]; then export POLICY="$before/scripts/search/odysee.json"; fi
+        export RUN_NAME="$version-$round"
+        run_search_benchmark -s search_hook run -s init stop
+    done
+done
+```
+
+The harness compares separate fresh LMDB source and tail pairs. It
+alternates hook-on and hook-off batches of 16 after 64 warmup writes,
+then reports the difference of the means over 1,024 cache writes per
+arm. It checks that on returns the intended documents and off has no
+hits. It excludes signing, shutdown and reading back results. No image
+is attached, so the legacy number excludes membership reads. The
+legacy case replays one genuine transaction output. The native case
+uses distinct signed ANS-104 metadata with an absent channel reference.
+See the [measurements](../../docs/search-parity.md#configured-hook).
+
+### Live ranking
+
 For the live-tail comparison, build the previous reader in a separate
 temporary directory. Only the previous query and live modules are loaded
 so the input text analyzer and source records are identical. Each run

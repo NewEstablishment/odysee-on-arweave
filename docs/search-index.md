@@ -56,7 +56,7 @@ its atom type in a stock JSON configuration.
 
 Use one writer store and up to 16 disjoint frozen segments. The device
 queries them explicitly. Passing them as a single fallback list would
-lose hits in later stores. A missing write store disables the hook.
+lose hits in later stores. A missing or remote write store disables the hook.
 Only the kernel-marked cache hook can call `index`. Each signed locator
 gets its own posting keys and then one document vector. Repeat writes
 to an immutable ID are idempotent. The committer on its selected
@@ -65,42 +65,92 @@ Hydrate and verify each immutable object in returned order.
 
 ### Operator policy
 
+The [complete candidate configuration](../scripts/search/odysee.json)
+is an example. Only the node supplies these options. Keys in a request
+or an indexed message cannot choose a path, a policy or a store.
+
 * `search-index-admit` is a list of alternatives. An empty list denies
-  everything. Each rule can require a signer with `signed: true`, equality
-  on public `fields` and equality on selected commitment fields with
-  `proof`. All conditions apply. The first match wins per commitment.
-  The hook trusts the kernel's verification at
-  `core/resolver/hb_cache.erl:438–461,692–716`. It selects the committed
-  fields of that ID, preventing a second commitment from supplying the
-  admission field. Unsigned IDs are considered only with explicit rules.
-* `search-index-fields` selects literal public top-level field values
-  for text, including lists of strings. Keys contribute **no words**.
-  The candidate selects title, name, channel-name, description and tags.
-  It removes scheme URLs, www addresses and bare domain paths from those
-  values. It does not tokenize thumbnail URLs, opaque IDs or amounts.
-  A writer can still publish the literal word “amount” in a title.
-* `search-index-filters` selects top-level exact scalar or list fields
-  in that projected record. Custom values use literal UTF-8 or unsigned
-  decimal integers. The tag filter reads tags. Tag and type use NFKC
-  and case folding, with surrounding whitespace removed on tags.
-  Channel, claim and signer IDs are case sensitive. The committer supplies
-  the signer independently of any claimed field.
-* The candidate's two optional `project` values live in one packaged
-  application helper. An upload requires a signed `odysee-upload@1.0`
-  root with data-id and type upload or an accepted ANS-110 category.
-  Channel attribution requires a locally available channel commitment
-  from the same signer. Edits use the root claim ID, root media, effective
-  release time, current tags and verified ownership. Native uploads are
-  free streams. A tag of nsfw or mature sets the flag. Separate excluded
-  tags remain explicit query conditions.
-* A live LBRY record needs the `lbry@1.0` claim or channel **outpoint**
-  proof. A signed claim-name alone never qualifies. Only fields decoded
-  and covered by the proof are available. Missing historical fee,
-  language or channel metadata cannot be inferred from the claim name.
-  A point read per configured image prevents a warmed outpoint from
-  becoming another live hit. The offline loader trusts only the selected
-  legacy export with matching immutable ID and outpoint. It does not
-  re-verify historical transactions. Search never authorizes playback.
+  everything. Each rule can require a signer with `signed: true`,
+  match public `fields` and match selected commitment fields with
+  `proof`. A list of allowed literals means any one of them. All keys
+  must match on the same commitment. The hook checks the proof before
+  projection, relying on the kernel's cryptographic verification at
+  `core/resolver/hb_cache.erl:438–461,692–716`. Only fields committed
+  by that ID can contribute. The first matching rule wins. Unsigned
+  IDs are considered only with explicit rules.
+* `search-index-fields` chooses public top-level values of the **output**
+  document for text. Field names contribute no words. The tokenizer
+  removes scheme URLs, www addresses and bare domain paths. It leaves
+  ordinary words in the selected values, including “amount” in a title.
+* `search-index-filters` names exact fields of that same document.
+  Use literal UTF-8 or unsigned decimal integers. Tag and type use NFKC
+  and case folding with surrounding whitespace removed on tags. Channel,
+  signer and other identifiers are case sensitive. The selected committer
+  supplies the signer regardless of any field in the body. `timestamp`,
+  `duration` and `amount` are the three numeric columns.
+
+#### Mapped rules
+
+Use `map` with a field list to name each output's source. A list of
+source names picks the first present field. Only mapped values, constants
+in `values` and the immutable ID under `root-filter` reach the analyzer.
+The latter two override any conflicting source. Numeric columns compare
+decimal tags and integer values equally across versions. `required` names nonempty
+binary inputs. `lists` names sources that can arrive as arrays, numbered
+fields or JSON arrays in signed tags. Only local immutable links are read.
+
+An optional `reference` names a source `field` containing an immutable
+ID. Its exact commitment must verify locally under the same signer and
+cover the required `fields`. A miss or mismatch strips the reference
+and its `dependent` sources before mapping. The document remains
+discoverable. If a reference becomes available later, replay the write.
+
+An optional `versions` map names the `root`, `previous`, `number` and
+optional predecessor `alias` keys. Apply `defaults` to missing markers.
+An initial record has no root, number or previous key and must match
+`initial`. A child must match exactly one of `edit` or `delete`, have
+the next number and point to a published predecessor under the same
+signer and rule. `fixed` fields must be identical, including absence.
+Only `replace` fields may update the effective document. `compare`
+adds fields to the comparison of otherwise equivalent changes. The
+`root-filter` value stays fixed when the result locator advances.
+See [publication and replay](#replacements-withdrawals-and-maintenance).
+
+#### Projected rules
+
+For a nested source, `projection` names a trusted AO-Core path. The hook
+resolves it in raw mode, supplying the selected fields as `body`. The
+device must be installed locally and return a flat document with a
+`locator` of 1–96 bytes, without NUL or slash. The projection must be
+local and free of side effects. A point read in each frozen image
+prevents a second hit when a locator warms. Use local images for this
+hook. It declines to publish a projected record if it cannot check
+membership locally. Reading a remote frozen segment for queries is
+independent of this restriction.
+
+The candidate requires an `lbry@1.0` outpoint proof of a claim or channel.
+A signed claim-name alone never qualifies. The existing
+`~odysee-store@1.0/search-document` key builds the outpoint locator and
+flattens the decoded fields. It cannot infer missing fee, language or
+channel metadata. The offline loader checks that the immutable ID and
+outpoint agree in the trusted legacy export. It does not reverify
+transaction bytes or authorize playback.
+
+### What the page writes
+
+Keep signing the existing `odysee-upload@1.0` metadata. Include these
+two fields in the signed payload. Use text tags on ANS-104 items.
+
+| Field | Value and when to sign |
+| --- | --- |
+| `media` | On the root, the lowercase MIME major type before the slash, such as `video`, `audio`, `image` or `text`. Edits inherit the root's media. |
+| `nsfw` | On the root and each edit, `1` if any effective tag after trimming and case folding equals `nsfw` or `mature`, otherwise `0`. Clearing those tags must explicitly write `0`. |
+
+The node supplies stream type, zero fee and the root filter. Keep the
+existing signed binding fields on edits and deletes. A missing facet
+does not match a positive filter, including `nsfw=0`. A sparse edit
+inherits omitted values. The flag is a publisher assertion. Keep the
+page's explicit tag exclusions. No new fields are required on deletes.
 
 ## Page request contract
 
@@ -285,7 +335,9 @@ cross-store atomicity or automatic recovery worker is assumed.
 
 ### Replacements, withdrawals and maintenance
 
-Use a fresh tail for this format. Ordered word keys, chronological keys
+Use a fresh tail for this format. Replay roots and revisions into a new
+tail when changing the admission rule or migrating from `9748f08`.
+Ordered word keys, chronological keys
 and the dictionary precede the vector. The upload hook writes a bounded
 metadata record and publishes the version entry last. No read-modify-write
 head or periodic reconciler exists. A crash before the last write leaves

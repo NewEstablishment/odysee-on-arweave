@@ -3,18 +3,51 @@
   "search-index-admit": [
     {
       "signed": true,
-      "fields": {"schema": "odysee-upload@1.0"},
-      "project": "odysee-upload"
+      "fields": {
+        "schema": "odysee-upload@1.0",
+        "type": ["upload", "video", "music", "image", "blog-post", "social-post"]
+      },
+      "required": ["data-id"],
+      "map": {
+        "title": "title",
+        "name": "name",
+        "description": "description",
+        "tag": "tags",
+        "language": "languages",
+        "media": "media",
+        "nsfw": "nsfw",
+        "channel": "channel-id",
+        "channel-name": "channel-name",
+        "timestamp": ["release-time", "timestamp"],
+        "duration": ["video-duration", "audio-duration"]
+      },
+      "lists": ["tags", "languages"],
+      "values": {"type": "stream", "fee": 0},
+      "root-filter": "claim-id",
+      "reference": {
+        "field": "channel-id",
+        "fields": {"type": "channel"},
+        "dependent": ["channel-name"]
+      },
+      "versions": {
+        "root": "revision-of",
+        "previous": "previous-version",
+        "number": "revision",
+        "alias": "version-ref",
+        "defaults": {"state": "active"},
+        "initial": {"state": "active"},
+        "edit": {"type": "upload", "operation": "edit", "state": "active"},
+        "delete": {"type": "upload", "operation": "delete", "state": "deleted"},
+        "fixed": ["name", "timestamp", "data-id", "channel-id"],
+        "replace": ["title", "description", "thumbnail-url", "tags", "languages", "license", "license-url", "release-time", "nsfw"],
+        "compare": ["revision-timestamp", "channel-name"]
+      }
     },
     {
-      "proof": {"commitment-device": "lbry@1.0", "native-id-type": "outpoint", "evidence": "claim"},
-      "project": "lbry-claim"
-    },
-    {
-      "proof": {"commitment-device": "lbry@1.0", "native-id-type": "outpoint", "evidence": "channel"},
-      "project": "lbry-claim"
+      "proof": {"commitment-device": "lbry@1.0", "native-id-type": "outpoint", "evidence": ["claim", "channel"]},
+      "projection": "~odysee-store@1.0/search-document"
     }
   ],
-  "search-index-fields": ["title", "name", "channel-name", "description", "tags"],
+  "search-index-fields": ["title", "name", "channel-name", "description", "tag"],
   "search-index-filters": ["channel", "type", "tag", "language", "media", "claim-id", "nsfw", "fee"]
 }

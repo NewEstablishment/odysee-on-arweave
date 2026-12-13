@@ -109,3 +109,54 @@ a live slot.
   version directory is bounded at 128 entries. Replaying missing
   ancestors in order is an operator action until the kernel supplies
   durable hook delivery.
+
+## Make the device reusable (round 3)
+
+Keep the page request and reply contract at `9748f08`. Remove the packaged
+application helper. The operator owns the input schema. A node with no
+admission list keeps the signed, public keys-and-values walk. The browser,
+kernel and other devices are outside this change.
+
+| Rule | Decision and reason |
+| --- | --- |
+| Admission | Match the selected commitment and its own committed fields. Allow a list of literal alternatives for a field and require nonempty root fields. This covers categories and both kinds of outpoint without a device callback. |
+| Native fields | Select source names for text, exact facets and the three existing numeric columns. Allow a destination to read the first present source in order. Restrict list decoding to named list fields. Supply the root ID under a named facet after selection so a signed body cannot choose its identity. |
+| Derived values | Have the writer sign media kind and the mature flag. Stream type and zero fee are fixed for this cohort and can be bound as literal values. Do not add transforms or a predicate language. A signed flag is a publisher assertion. |
+| Revisions | Name the root, predecessor, number and optional predecessor alias. Match edit and delete markers, require equal bound fields, merge only named editable fields and compare only the configured change for equivalence. Keep the immutable directory, owner, fork, gap, publication and work bounds. An edit cannot supply a replacement for the original media. |
+| Attribution | Name the reference, the required facts on its selected commitment and dependent fields to suppress on failure. Check the exact referenced ID and signer locally. A missing profile must never suppress discovery of the rest of the document. |
+| Legacy | A fixed operator AO-Core path takes only the selected message after proof admission. The existing store device can construct an outpoint and flatten nested, media-dependent values. Expressing that in a field map would require concatenation, branching and dynamic paths. Return a locator with the document. The generic writer checks image membership before publishing. |
+| Locality | Restrict the hook at entry, including decoding, link and reference reads, to locally scoped stores. Do not inherit remote match stores. Use an isolated resolution with no result caching for the configured projection. Trust the node operator to select a local, pure device. Never dispatch on a field of the indexed message. |
+
+### Separate review before implementation
+
+A second pass found that the old hook already scopes options after matching
+a rule. Move the boundary earlier and exercise the ordinary default stores.
+A strict list of destinations must exclude a writer's unconfigured aliases
+and numeric fields. Treat a missing root differently from a malformed one.
+Use another schema in tests, including renaming every revision field, so
+that surviving application defaults cannot make the candidate tests pass.
+Retain the real committed transaction test and measure cache writes with
+and without the hook for both implementations. Rebuild the frozen image,
+repeat the independent scan and all HTTP walks, and sample only the serving
+process during writes naming an absent reference. Keep the node-only check
+separate from building a browser manifest.
+
+### Review of the configured writer
+
+Bind a published chain to the signer and the exact admission rule. A
+second policy on the same node could otherwise supply different edit
+semantics for the same key. Explicit initial conditions prevent a deleted
+state or an edit-only kind from being admitted as a root. This changes
+the private metadata format. Start with an empty writable tail and
+replay signed roots and revisions in order when changing the rule.
+An additional test damages a signed reference in an isolated local
+store. The signer field survives but the verified reference must fail.
+
+A mixed-encoding check caught a real difference from the old projection.
+An integer creation time and the same decimal tag compared unequal.
+Canonicalize decimal sources of the three numeric columns before binding
+and comparing versions. The guard first reproduced the rejected edit.
+It now checks both acceptance of an equivalent decimal and rejection of
+an actual timestamp change. The [evidence](../docs/search-parity.md#configured-hook)
+uses the corrected build. Native signed facets and the exact request
+contract are described in the [device guide](../docs/search-index.md).

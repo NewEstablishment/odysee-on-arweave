@@ -26,7 +26,7 @@ index(_Base, Req, Opts) ->
         <<"kernel">> ->
             dev_search_index_live:write(
                 hb_maps:get(<<"signed-ids">>, Req, [], Opts),
-                dev_search_index_live:stores(Opts),
+                hb_store:scope(dev_search_index_live:stores(Opts), local),
                 Req,
                 Opts
             );
@@ -337,7 +337,7 @@ unicode_test() ->
     ?assertEqual([], search(#{ <<"q">> => <<"東京"/utf8>> }, Opts)).
 
 %% @doc Filters are exact, do not split phrases, and derive the signer
-%% from the selected commitment even when the body makes another claim.
+%% from the selected commitment even when the body names another signer.
 filters_test() ->
     Opts = test_opts(),
     Signed = hb_message:commit(
@@ -647,6 +647,169 @@ selection_bounds_test() ->
                 <<"not-tag">> => lists:duplicate(213, <<"b">>)}))]
     ).
 
+%% @doc The default hook indexes public keys and values for every signer.
+default_hook_test() ->
+    Opts = test_opts(),
+    Msg = #{<<"rainfall">> => <<"Highlands">>, <<"cookie">> => <<"sensitive">>},
+    A = write(Msg, Opts),
+    B = write(Msg, Opts#{<<"priv-wallet">> := ar_wallet:new()}),
+    ?assertEqual(lists:sort([A, B]), search(#{<<"q">> => <<"rainfall highlands">>}, Opts)),
+    ?assertEqual([], search(#{<<"q">> => <<"sensitive">>}, Opts)).
+
+%% @doc An independent schema exercises the policy without any shared
+%% field names, operation values, or precomputed source aliases.
+catalogue() ->
+    Rule = #{
+        <<"signed">> => true,
+        <<"fields">> => #{<<"kind">> => [<<"new">>, <<"change">>]},
+        <<"required">> => [<<"serial">>],
+        <<"map">> => #{
+            <<"text">> => <<"label">>, <<"colour">> => <<"dyes">>,
+            <<"timestamp">> => [<<"issued">>, <<"made">>],
+            <<"duration">> => <<"seconds">>, <<"amount">> => <<"price">>,
+            <<"maker">> => <<"badge">>, <<"by">> => <<"author">>
+        },
+        <<"reference">> => #{
+            <<"field">> => <<"badge">>, <<"fields">> => #{<<"kind">> => <<"guild">>},
+            <<"dependent">> => [<<"author">>]
+        },
+        <<"lists">> => [<<"dyes">>],
+        <<"values">> => #{<<"class">> => <<"sample">>},
+        <<"root-filter">> => <<"item">>,
+        <<"versions">> => #{
+            <<"root">> => <<"origin">>, <<"previous">> => <<"parent">>,
+            <<"number">> => <<"step">>, <<"alias">> => <<"token-id">>,
+            <<"initial">> => #{<<"kind">> => <<"new">>},
+            <<"edit">> => #{<<"op">> => <<"rename">>, <<"kind">> => <<"change">>},
+            <<"delete">> => #{<<"op">> => <<"retire">>, <<"kind">> => <<"change">>},
+            <<"fixed">> => [<<"serial">>], <<"replace">> => [<<"label">>],
+            <<"compare">> => [<<"clock">>]
+        }
+    },
+    (test_opts(hb_test_utils:test_store(hb_store_lmdb)))#{
+        <<"search-index-admit">> => [Rule],
+        <<"search-index-fields">> => [<<"text">>, <<"by">>],
+        <<"search-index-filters">> => [<<"maker">>, <<"colour">>, <<"item">>, <<"class">>]
+    }.
+
+catalogue_item() ->
+    #{<<"kind">> => <<"new">>, <<"serial">> => <<"x">>,
+        <<"label">> => <<"Linen">>, <<"dyes">> => <<"[\"gold\",\"aqua\"]">>,
+        <<"made">> => 30, <<"seconds">> => 4, <<"price">> => 8}.
+
+where(Fields) ->
+    #{<<"where">> => iolist_to_binary(json:encode(Fields))}.
+
+mapped_fields_test() ->
+    Opts = catalogue(),
+    Msg = catalogue_item(),
+    write(maps:remove(<<"serial">>, Msg), Opts),
+    write(Msg#{<<"serial">> := <<>>}, Opts),
+    write(Msg#{<<"kind">> := <<"other">>}, Opts),
+    write(Msg#{<<"kind">> := <<"change">>}, Opts),
+    write(Msg#{<<"origin">> => <<>>}, Opts),
+    write(Msg#{<<"step">> => 1}, Opts),
+    A = write(Msg#{<<"text">> => <<"hidden">>, <<"item">> => <<"spoof">>}, Opts),
+    B = write(Msg#{<<"issued">> => 42, <<"price">> := 2, <<"seconds">> := 5}, Opts),
+    Q = where(#{<<"colour">> => <<"aqua">>, <<"class">> => <<"sample">>}),
+    ?assertEqual([B, A], search(Q, Opts)),
+    ?assertEqual([A, B], search(Q#{<<"sort">> => <<"amount-desc">>}, Opts)),
+    ?assertEqual([A], search(where(#{<<"until">> => 30, <<"min-duration">> => 4}), Opts)),
+    ?assertEqual([B], search(where(#{<<"since">> => 42, <<"min-duration">> => 5}), Opts)),
+    ?assertEqual([], search(where(#{<<"item">> => <<"spoof">>}), Opts)),
+    ?assertEqual([], search(#{<<"q">> => <<"hidden">>}, Opts)),
+    ?assertEqual([B, A], search(#{<<"q">> => <<"linen">>}, Opts)).
+
+%% @doc Only the configured fields change. An omitted field is preserved,
+%% a different serial or operation cannot advance the chain, and a
+%% retirement through the predecessor alias removes the last version.
+mapped_versions_test() ->
+    Opts = catalogue(),
+    Root = write(catalogue_item(), Opts),
+    Q = where(#{<<"item">> => Root, <<"colour">> => <<"gold">>}),
+    Edit = #{<<"kind">> => <<"change">>, <<"serial">> => <<"x">>,
+        <<"origin">> => Root, <<"parent">> => Root, <<"step">> => 1,
+        <<"op">> => <<"rename">>, <<"label">> => <<"Cotton">>,
+        <<"clock">> => 4, <<"token-id">> => <<"one">>, <<"dyes">> => []},
+    write(Edit#{<<"serial">> := <<"y">>}, Opts),
+    write(Edit#{<<"op">> := <<"ignore">>}, Opts),
+    [Rule] = maps:get(<<"search-index-admit">>, Opts),
+    Other = Rule#{<<"values">> := #{<<"class">> => <<"other">>}},
+    write(Edit#{<<"label">> := <<"Unrelated">>}, Opts#{<<"search-index-admit">> := [Other]}),
+    write(Edit#{<<"parent">> := <<"missing">>}, Opts),
+    write(Edit#{<<"step">> := 2}, Opts),
+    write(Edit, Opts#{<<"priv-wallet">> := ar_wallet:new()}),
+    ?assertEqual([Root], search(Q, Opts)),
+    V = write(Edit, Opts),
+    ?assertEqual([V], search(Q#{<<"q">> => <<"cotton">>}, Opts)),
+    ?assertEqual([], search(#{<<"q">> => <<"linen">>}, Opts)),
+    write(Edit#{<<"step">> := 2, <<"parent">> := <<"one">>, <<"op">> := <<"retire">>}, Opts),
+    ?assertEqual([], search(Q, Opts)),
+    write(Edit#{<<"clock">> := 5}, Opts),
+    ?assertEqual([Root], search(Q, Opts)).
+
+%% @doc A same-owner signature on another kind of object is insufficient.
+%% A missing or foreign reference also drops its dependent text.
+mapped_reference_test() ->
+    Opts = catalogue(),
+    Badge = #{<<"kind">> => <<"guild">>},
+    Local = write(Badge, Opts),
+    Foreign = write(Badge, Opts#{<<"priv-wallet">> := ar_wallet:new()}),
+    Other = write(#{<<"kind">> => <<"other">>}, Opts),
+    Msg = (catalogue_item())#{<<"author">> => <<"Flaxworks">>},
+    ID = write(Msg#{<<"badge">> => Local}, Opts),
+    ?assertEqual([ID], search(where(#{<<"maker">> => Local}), Opts)),
+    lists:foreach(fun(Key) ->
+        write(Msg#{<<"badge">> => Key}, Opts),
+        ?assertEqual([], search(where(#{<<"maker">> => Key}), Opts))
+    end, [Foreign, Other, hb_util:encode(crypto:strong_rand_bytes(32))]),
+    ?assertEqual([ID], search(#{<<"q">> => <<"flaxworks">>}, Opts)),
+    ?assertEqual(4, length(search(#{<<"q">> => <<"linen">>}, Opts))).
+
+%% @doc Put a real signed record only in the second, remote-scoped
+%% store. An ordinary read finds it. Hook attribution must miss it.
+local_reference_test() ->
+    Local = catalogue(),
+    Extra = hb_test_utils:test_store(hb_store_lmdb),
+    Key = write(#{<<"kind">> => <<"guild">>}, Local#{<<"store">> := [Extra]}),
+    [Store] = maps:get(<<"store">>, Local),
+    Opts = Local#{<<"store">> := [Store, Extra#{<<"scope">> => remote}]},
+    ?assertMatch({ok, _}, hb_cache:read(Key, Opts)),
+    ID = write((catalogue_item())#{<<"badge">> => Key}, Opts),
+    ?assertEqual([ID], search(#{<<"q">> => <<"linen">>}, Opts)),
+    ?assertEqual([], search(where(#{<<"maker">> => Key}), Opts)),
+    Remote = Local#{<<"search-index-store">> := [Extra#{<<"scope">> => remote}]},
+    write(catalogue_item(), Remote),
+    ?assertEqual([], search(#{<<"q">> => <<"linen">>}, Remote)).
+
+%% @doc A stored signer name by itself is insufficient. Damage a local
+%% copy after a verified write and check that the reference fails closed.
+verify_reference_test() ->
+    Opts = catalogue(),
+    [Store] = maps:get(<<"store">>, Opts),
+    Signed = hb_message:commit(#{<<"kind">> => <<"guild">>, <<"n">> => <<"a">>}, Opts),
+    Key = hb_message:id(Signed, all, Opts),
+    {ok, Path} = hb_cache:write(Signed, Opts),
+    ok = hb_store:write(Store, #{<<Path/binary, "/n">> => <<"b">>}, Opts),
+    {ok, Loaded} = hb_cache:read(Key, Opts),
+    ?assertNot(hb_message:verify(Loaded, #{<<"ids">> => [Key]}, Opts)),
+    write((catalogue_item())#{<<"badge">> => Key}, Opts),
+    ?assertEqual([], search(where(#{<<"maker">> => Key}), Opts)).
+
+%% @doc Mapping works independently of chain tracking. No public alias
+%% can turn a credential key into a new text field.
+simple_map_test() ->
+    Opts = (test_opts())#{
+        <<"search-index-fields">> => [<<"caption">>, <<"alias">>],
+        <<"search-index-admit">> => [#{
+            <<"signed">> => true,
+            <<"map">> => #{<<"caption">> => <<"label">>, <<"alias">> => <<"cookie">>}
+        }]
+    },
+    ID = write(#{<<"label">> => <<"Marigold">>, <<"cookie">> => <<"hidden">>}, Opts),
+    ?assertEqual([ID], search(#{<<"q">> => <<"marigold">>}, Opts)),
+    ?assertEqual([], search(#{<<"q">> => <<"hidden">>}, Opts)).
+
 %% @doc The candidate's admission file is exercised through the real
 %% cache hook. Unrelated signatures and field names must not leak.
 candidate() ->
@@ -659,6 +822,7 @@ upload() ->
         <<"timestamp">> => 111, <<"title">> => <<"Botanical">>,
         <<"description">> => <<"Gardens https://fresh.example/unused s.odycdn.com/thumb">>,
         <<"amount">> => <<"invisible">>, <<"languages">> => [<<"en">>],
+        <<"media">> => <<"video">>, <<"nsfw">> => 0,
         <<"content-type">> => <<"video/mp4">>, <<"tags">> => [<<" Green ">>, <<"landscape">>]}.
 
 admission_test_() -> {timeout, 30, fun admission/0}.
@@ -668,6 +832,7 @@ admission() ->
     write(Spoof, Opts),
     write(Spoof#{<<"schema">> => <<"odysee-comment@1.0">>, <<"type">> => <<"upload">>}, Opts),
     write(Spoof#{<<"schema">> => <<"odysee-upload@1.0">>, <<"type">> => <<"comment">>}, Opts),
+    write((upload())#{<<"type">> := <<"comment">>, <<"title">> := <<"privateword">>}, Opts),
     {ok, _} = hb_cache:write((upload())#{<<"title">> => <<"unsignedword">>}, Opts),
     CID = write(#{<<"type">> => <<"channel">>, <<"title">> => <<"privateword">>}, Opts),
     ID = write((upload())#{<<"channel-id">> => CID}, Opts),
@@ -683,6 +848,37 @@ admission() ->
         [<<"privateword">>, <<"unsignedword">>, <<"title">>, <<"amount">>,
             <<"invisible">>, <<"fresh">>, <<"odycdn">>, <<"falseowner">>]
     ).
+
+%% @doc A missing signed facet remains missing. When provided it must
+%% come from the signed field even if the other metadata suggests otherwise.
+signed_facets_test() ->
+    Opts = candidate(),
+    Root = maps:without([<<"media">>, <<"nsfw">>], upload()),
+    A = write(Root, Opts),
+    B = write(Root#{<<"media">> => <<"audio">>, <<"nsfw">> => 1}, Opts),
+    ?assertEqual([B], search(where(#{<<"media">> => <<"audio">>, <<"nsfw">> => 1}), Opts)),
+    ?assertEqual([], search(where(#{<<"media">> => <<"video">>}), Opts)),
+    ?assertEqual([], search(where(#{<<"nsfw">> => 0}), Opts)),
+    ?assertEqual([A], search(where(#{<<"claim-id">> => A, <<"fee">> => 0}), Opts)).
+
+%% @doc Numeric bindings survive the transition from structured integers
+%% to signed decimal tags. A different time cannot rebind a revision.
+numeric_binding_test() ->
+    Opts = candidate(),
+    Root = upload(),
+    ID = write(Root, Opts),
+    Fixed = maps:with([<<"schema">>, <<"name">>, <<"data-id">>], Root),
+    Edit = Fixed#{
+        <<"type">> => <<"upload">>, <<"revision-of">> => ID, <<"previous-version">> => ID,
+        <<"revision">> => <<"1">>, <<"operation">> => <<"edit">>, <<"nsfw">> => <<"1">>,
+        <<"media">> => <<"audio">>, <<"timestamp">> => <<"111">>
+    },
+    Q = where(#{<<"claim-id">> => ID, <<"media">> => <<"video">>}),
+    write(Edit#{<<"timestamp">> := <<"112">>}, Opts),
+    ?assertEqual([ID], search(Q, Opts)),
+    New = write(Edit, Opts),
+    ?assertEqual([New], search(Q, Opts)),
+    ?assertEqual([New], search(where(#{<<"nsfw">> => 1}), Opts)).
 
 %% @doc Exercise an actual outpoint proof, including its unsigned hook
 %% path. A signed lookalike may not stand in for that proof.
@@ -708,9 +904,26 @@ claim_admission_test() ->
     Q = #{<<"where">> => iolist_to_binary(json:encode(
         #{<<"claim-id">> => maps:get(<<"claim-id">>, Msg)}))},
     write(maps:remove(<<"commitments">>, Msg), Opts),
+    {ok, _} = hb_cache:write(Msg#{<<"claim-name">> := <<"forged">>}, Opts),
+    ?assertEqual([], search(Q, Opts)),
+    [Rule] = [R || R <- maps:get(<<"search-index-admit">>, Opts),
+        maps:is_key(<<"projection">>, R)],
+    Wrong = Rule#{<<"proof">> := #{<<"evidence">> => <<"other">>}},
+    {ok, _} = hb_cache:write(Msg, Opts#{<<"search-index-admit">> := [Wrong]}),
+    ?assertEqual([], search(Q, Opts)),
+    ID = <<(maps:get(<<"txid">>, Msg))/binary, ":0">>,
+    Frozen = hb_test_utils:test_store(hb_store_lmdb),
+    Key = dev_search_index_build:sequence(ID),
+    Remote = Frozen#{<<"scope">> => remote},
+    {ok, _} = hb_cache:write(Msg, Opts#{<<"search-index-segments">> => [Remote]}),
+    ?assertEqual([], search(Q, Opts)),
+    ok = hb_store:write(Frozen, #{Key => <<0>>}, Opts),
+    {ok, _} = hb_cache:write(Msg, Opts#{<<"search-index-segments">> => [Frozen]}),
     ?assertEqual([], search(Q, Opts)),
     {ok, _} = hb_cache:write(Msg, Opts),
-    ?assertEqual([<<(maps:get(<<"txid">>, Msg))/binary, ":0">>], search(Q, Opts)).
+    ?assertEqual([ID], search(Q, Opts)),
+    ?assertEqual([ID], search(Q#{<<"q">> => <<"direct">>}, Opts)),
+    ?assertEqual([ID], search(where(#{<<"media">> => <<"video">>}), Opts)).
 
 %% @doc Verify replacement on the cache path, including foreign, gapped
 %% and competing revisions, an old version reference and a deleted tip.

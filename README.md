@@ -76,7 +76,7 @@ The application minimizes custom device surface:
 | `lbry@1.0` | Verifies transactions, claim outputs, channels, streams, descriptors, blobs, and attestations from their native evidence. |
 | `search@1.0` | Generic local full-text indexing and lookup. It is not an Odysee SDK proxy. |
 | `odysee-file@1.0` | Counts [daily viewers](docs/views.md) and adds the read-only historical snapshot. |
-| `search-index@1.0` | [Store-backed search](docs/search-index.md) in the candidate launcher. The page still calls `search@1.0`. See the [parity report](docs/search-parity.md). |
+| `search-index@1.0` | [Store-backed search](docs/search-index.md) in the candidate launcher. [Node policy](scripts/search/odysee.json) binds native fields and selects a legacy store projection. See the [write contract](docs/search-index.md#what-the-page-writes) and [parity report](docs/search-parity.md). |
 | `odysee-auth@1.0` | Compatibility authentication helper where an existing session must be translated. It is not the native account model. |
 | `blacklist@1.0` (upstream) | Checks request IDs against the node's configured blacklist. |
 | `odysee-preference@1.0` | Authenticated seal/open boundary for private preference ciphertext. It stores no state and owns no reference semantics. |

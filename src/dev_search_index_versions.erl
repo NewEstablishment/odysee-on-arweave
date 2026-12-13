@@ -18,6 +18,7 @@ parent(Store, Root, Rev, Previous, Opts)
             is_binary(Previous), byte_size(Previous) > 0 ->
     Req = #{<<"list">> => directory(Root), <<"limit">> => ?MAX + 1},
     maybe
+        true ?= hb_util:is_human_id(Root),
         {ok, Entries} ?= hb_store:list(Store, Req, Opts),
         true ?= length(Entries) =< ?MAX,
         Ref = digest(Previous),
@@ -30,13 +31,12 @@ parent(_, _, _, _, _) -> missing.
 
 %% @doc The last write alone changes discovery. A crash after writing
 %% postings, a vector or even the metadata cannot displace an older tip.
-publish(Store, Root, ID, Rev, Owner, Effective, Change, Opts) ->
-    Deleted = maps:get(<<"state">>, Change, <<"active">>) =:= <<"deleted">>,
-    Ref = digest(maps:get(<<"version-ref">>, Change, undefined)),
+publish(Store, Root, ID, Rev, Binding, Effective, {Change, Deleted, Alias}, Opts) ->
+    Ref = digest(Alias),
     Hash = digest(Change),
     Entry = hb_util:encode(<<Rev, Hash/binary, (flag(Deleted)), ID:43/binary, Ref/binary>>),
     Key = <<(directory(Root))/binary, "/", Entry/binary>>,
-    Meta = term_to_binary({upload, Owner, Effective}),
+    Meta = term_to_binary({Binding, Effective}),
     ok = hb_store:write(Store, #{metadata(ID) => Meta}, Opts),
     ok = hb_store:write(Store, #{Key => <<>>}, Opts).
 
