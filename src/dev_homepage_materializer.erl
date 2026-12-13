@@ -185,7 +185,7 @@ schedule(ModuleID, PlanID, Opts) ->
         <<"device-sandbox">> => [
             <<"cache@1.0">>, <<"json@1.0">>, <<"message@1.0">>,
             <<"httpsig@1.0">>, <<"local-name@1.0">>, <<"meta@1.0">>,
-            <<"search@1.0">>
+            <<"lbry@1.0">>, <<"odysee-store@1.0">>, <<"search@1.0">>
         ],
         <<"path">> => <<"every">>,
         <<"cron-path">> => <<"refresh">>,
@@ -283,7 +283,7 @@ run_refresh(ModuleID, PlanID, Opts, Overrides) ->
         <<"device-sandbox">> => [
             <<"cache@1.0">>, <<"json@1.0">>, <<"message@1.0">>,
             <<"httpsig@1.0">>, <<"local-name@1.0">>, <<"meta@1.0">>,
-            <<"search@1.0">>
+            <<"lbry@1.0">>, <<"odysee-store@1.0">>, <<"search@1.0">>
         ]
     },
     Req = maps:merge(refresh_request(PlanID, Opts), Overrides),
