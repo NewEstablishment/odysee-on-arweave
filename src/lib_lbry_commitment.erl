@@ -318,7 +318,7 @@ with_ancestry_field(Msg, Ancestry) ->
 %% `{Fields, CommittedKeys}' so the caller can both attach the field and extend
 %% its commitment. Empty for non-stream claims (e.g. channels).
 decoded_value_fields(Envelope) when is_map(Envelope) ->
-    case lib_lbry_claim_proto:decode_metadata(maps:get(<<"message">>, Envelope, <<>>)) of
+    case lib_lbry_claim_proto:decode_metadata(Envelope) of
         {ok, Value} when map_size(Value) > 0 -> {#{ <<"value">> => Value }, [<<"value">>]};
         _ -> {#{}, []}
     end;
@@ -399,8 +399,7 @@ stream_claim_message(Raw, Nout, Ancestry) ->
     maybe
         {ok, ClaimMsg} ?= claim_output_message(Raw, Nout, Ancestry),
         Envelope = maps:get(<<"claim-envelope">>, ClaimMsg),
-        {ok, SDHash} ?=
-            lib_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+        {ok, SDHash} ?= lib_lbry_claim_proto:stream_sd_hash(Envelope),
         ClaimID = maps:get(<<"claim-id">>, ClaimMsg),
         ClaimOp = maps:get(<<"claim-op">>, ClaimMsg),
         Type = claim_commitment_type(ClaimMsg),
@@ -597,8 +596,7 @@ stream_output_verification(Base, Req, Opts) ->
         {ok, _OutHex, OutpointBytes} ?=
             native_id_bytes(hb_maps:get(<<"outpoint">>, Req, undefined, Opts)),
         {ok, Envelope} ?= verify_claim_output(Base, Req, OutpointBytes, Opts),
-        {ok, DerivedSDHash} ?=
-            lib_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+        {ok, DerivedSDHash} ?= lib_lbry_claim_proto:stream_sd_hash(Envelope),
         SDHex ?= DerivedSDHash,
         SDHex ?= lower_field(Base, <<"sd-hash">>, Opts),
         {ok, Envelope}
@@ -627,8 +625,7 @@ attestation_verification(Base, Req, Opts) ->
                 OutpointBytes,
                 Opts
             ),
-        {ok, _SDHash} ?=
-            lib_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+        {ok, _SDHash} ?= lib_lbry_claim_proto:stream_sd_hash(Envelope),
         {ok, ChannelMsg} ?=
             channel_signature_verification(Base, Envelope, Opts),
         {ok, Signature} ?=
@@ -868,8 +865,7 @@ vouch_sd_hash(false, _Base, _Envelope, _Opts) ->
     ok;
 vouch_sd_hash(true, Base, Envelope, Opts) ->
     maybe
-        {ok, Derived} ?=
-            lib_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+        {ok, Derived} ?= lib_lbry_claim_proto:stream_sd_hash(Envelope),
         Derived ?= lower_field(Base, <<"sd-hash">>, Opts),
         ok
     else
@@ -1655,6 +1651,121 @@ relabel_evidence(Msg, Evidence) ->
                 maps:get(<<"commitments">>, Msg)
             )
     }.
+
+v1_stream_test() ->
+    {ok, Msg} = stream_claim_message(v1_quicktime_tx(), 0),
+    ?assertEqual(
+        <<"442b00e39c7d0f91a7aadb974146c5b3fb1d7b24">>,
+        maps:get(<<"claim-id">>, Msg)
+    ),
+    ?assertMatch(#{
+        <<"title">> := <<"Dear Superstar - My Ted Talk Fantasy">>,
+        <<"languages">> := [<<"en">>],
+        <<"stream_type">> := <<"video">>,
+        <<"source">> := #{ <<"media_type">> := <<"video/quicktime">> }
+    }, maps:get(<<"value">>, Msg)),
+    {ok, Signed} = stream_claim_message(v1_signed_tx(), 0),
+    Value = maps:get(<<"value">>, Signed),
+    ?assertMatch(#{
+        <<"description">> := <<"I may have switched", _/binary>>,
+        <<"license">> := <<"Copyright 2017", _/binary>>,
+        <<"thumbnail">> := #{ <<"url">> := <<"https://", _/binary>> }
+    }, Value),
+    Hash = maps:get(<<"sd-hash">>, Signed),
+    ?assertEqual(
+        <<"8d20e99a127c90c7b67641fefbe23609346058ab55ed878c"
+          "4f3b66555c120ba65dcfdaf648410d171be6d027d53bc4b1">>,
+        Hash
+    ),
+    ?assertEqual(Hash, maps:get(<<"sd_hash">>, maps:get(<<"source">>, Value))),
+    {ok, Unsigned} = stream_claim_message(v1_unsigned_tx(), 1),
+    ?assertNot(maps:is_key(<<"signing-channel-id">>, Unsigned)),
+    ?assertNot(maps:is_key(<<"channel-evidence">>, Unsigned)),
+    {ok, V2} = stream_claim_message(v2_stream_tx(), 0),
+    ?assertEqual(
+        <<"fb364ef587872515f545a5b4b3182b58073f230f">>,
+        maps:get(<<"signing-channel-id">>, V2)
+    ),
+    All = #{ <<"ids">> => <<"all">> },
+    lists:foreach(
+        fun(Stream) -> ?assert(verify_evidence(Stream, All, #{})) end,
+        [Msg, Signed, Unsigned, V2]
+    ),
+    ?assertNot(verify_evidence(Signed#{ <<"value">> => #{} }, All, #{})),
+    Swapped = Signed#{ <<"sd-hash">> => maps:get(<<"sd-hash">>, V2) },
+    ?assertNot(verify_evidence(Swapped, All, #{})).
+
+v1_quicktime_tx() ->
+    hb_util:decode(<<
+        "AQAAAAF6HXs9EC__tB1iiIQoHYlsA24EsvGig4ndW8JBabPSWwEAAABrSDBFAiEAkLRC3mHn"
+        "_kDJNwCjleqIGj0HOEmTUtQqEqxzY6s8FfcCID_yXvZCdzA_G35jL3ZqpASoQ-K7t0mu7xlv"
+        "9T5bOVJBASECxPpHIjbNXbCBenH8Sf-YnbIuvD5T4JZNQEcQFAsG9SX_____AgDKmjsAAAAA"
+        "_VMBtQptaWNoYWVsYmx1TSkBCAEQARrEAQgBEncIBBABGiREZWFyIFN1cGVyc3RhciAtIE15"
+        "IFRlZCBUYWxrIEZhbnRhc3kiP1N1cGVyc3RhcnMgTGVhZCBIdW1hbml0eSBUbyBBd2FyZW5l"
+        "c3MgVmlhIFRoZWlyIFNlbGYtQXdhcmVuZXNzLioAMgA4AEoAUgBaABpHCAEQARowo65rSmlm"
+        "tlLlHXTUK-PuRR2SHkZ0X6VRhJPk0dc3pLKYhT4SUyhP1zw_nTVSNNKuIg92aWRlby9xdWlj"
+        "a3RpbWUqXAgBEAMaQMIyeKKkPQqmyFWtZs9Xqfa0JEIo8SzOpQrkX74gaY2VVwpFT55ZYClH"
+        "XET_W4v8QYF9QNH1gAYucqSNfFRgUEUiFKBElngE_AJoYO-WokA-B6yDojEIbXV2qRT7IgdV"
+        "fMXi_m59AukdMBHAr8BwlIisdCyxsgAAAAAZdqkUHRN26PzaoQoI1ndcksWIx7RiCpaIrAAA"
+        "AAA"
+    >>).
+
+v1_signed_tx() ->
+    hb_util:decode(<<
+        "AQAAAAFfqPBzcnYAbmrogtoR7lHtBiF2QHOEeZOPtNRsl8z5gAIAAABrSDBFAiEA8rXrhtAP"
+        "G6JNXnb_qO3MJdFZCOJHmjZDgQ1homCZ4UYCIAYVsZnHC8KgTyGka0rTSLvP_wtfS8lxvQsi"
+        "0sUjhNvJASEC5ILuVpxR1fwmZcrUMJ4I6fIvlxUF2wrG_VbJaNfcjin_____AgDh9QUAAAAA"
+        "_SQCtRNjYXN1YWxseS1zdWNjZXNzZnVsTfEBCAEQARqMAwgBEsQCCAQQARpyQ2FzdWFsbHkg"
+        "RXhwbGFpbmVkOiBIb3cgdG8gTWFrZSBhIFPMtsy3zLZ1zLbMt8y2Y8y2zLfMtmPMtsy3zLZl"
+        "zLbMt8y2c8y2zLfMtnPMtsy3zLZmzLbMt8y2dcy2zLfMtmwgWW91VHViZSBDaGFubmVsIj1J"
+        "IG1heSBoYXZlIHN3aXRjaGVkIHRoZSBjaGFyYWN0ZXJzIGluIHRoYXQgZW1haWwgaW50ZXJh"
+        "Y3Rpb24uKhJDYXN1YWxseSBFeHBsYWluZWQyIUNvcHlyaWdodCAyMDE3IENhc3VhbGx5IEV4"
+        "cGxhaW5lZDgASk5odHRwczovL3MzLmFtYXpvbmF3cy5jb20vZmlsZXMubGJyeS5pby90aHVt"
+        "Ym5haWxzL2Nhc3VhbGx5LXlvdXR1YmUtY2hhbm5lbC5qcGdSAFoAGkEIARABGjCNIOmaEnyQ"
+        "x7Z2Qf774jYJNGBYq1Xth4xPO2ZVXBILpl3P2vZIQQ0XG-bQJ9U7xLEiCXZpZGVvL21wNCpc"
+        "CAEQAxpAY1C_CBS1s8dUXp5qSb4iV32Lz58aMsBdyvsq8ZqBIFeYRn6o4kukA5wxWrd2hYgq"
+        "iOI_MCIxFvbwJFzc1ZSaHCIUHzAmdDglcCDwir9FJ0akjlOnGtVtdXapFD7oh-a5tVFL__qG"
+        "Nd8PNYh5GnKPiKxM1_85AgAAABl2qRSfQhsGpsQ3wpz78zUkzL2PfG56woisAAAAAA"
+    >>).
+
+v1_unsigned_tx() ->
+    hb_util:decode(<<
+        "AQAAAAEUMQeFrXkvcJFCg51tLmBfGFsRqYJp8_HbdJT7x_4q-QEAAABrSDBFAiEAwXarPjoy"
+        "3-mrYES6z901yPAr-_hCuMd3eR0s9pWtVVwCIEN2Ky1ARIFtFLwQAY5hr8SXNOEnopOFukwF"
+        "feyGJuJUASEDN4RGT-Ceyof-f8J8eAadmOTAO3CZyPe6gbgQYyoy_Wn_____AhCL9QUAAAAA"
+        "GXapFDkUOBbO3TOM-673dGRhZJY7UIuyiKwA4fUFAAAAAO-1DmJyeWNlc2Nvcml2ZXIxTMII"
+        "ARABGrsBCAESdAgEEAEaFVBsYXlpbmcgd2l0aCBNYXZpY1BybyJHUGxheWluZyB3aXRoIHRo"
+        "ZSBtYXZpYyBwcm8gb3ZlciB0aGUgQ08gcml2ZXIgaW4gdGhlIGJhc3Ryb3AgdGV4YXMgYXJl"
+        "YS4qADIETm9uZTgASgBSAFoAGkEIARABGjA_6Oc_IYw9-WDFoDA1nwUqEIWK7hKiM5-STIG7"
+        "ZngC-0i5uNq6Xw55LEgYPKr-cHkiCXZpZGVvL21wNG11dqkUlxksDHg-nrSDkd0U0xPvjHhO"
+        "B8yIrAAAAAA"
+    >>).
+
+v2_stream_tx() ->
+    hb_util:decode(<<
+        "AQAAAAFDdq3P7KUQVlssXBBE3m3X5CfNIqahCpYpZzhVgO-73wEAAABrSDBFAiEAqY4M1KrU"
+        "T1kbvH8hO9y7vO8x_YUd97s9-12EBcJvsUECIE5fU39AWWJi_UCmsIleaYNj0I-mX783zUv3"
+        "7LPR-TgGASED7CoUNGqCtklvmm32aqTCMkbaB9vqmp-Lf12cQtowezD_____AkANAwAAAAAA"
+        "_agDtSdkb2VzLWFkZGluZy1oZWxpdW0tcmVkdWNlLWEtYmFsbG9vbuKAmXNNYQMBDyM_B1gr"
+        "GLO0pUX1FSWHh_VONvslbLJ-K_0VxKd-isv9OLwfzyBNa4BqaRII0tSa5LFMSgMc2Denohb8"
+        "DB8UeOX_oNs754_VQn0qFsPhGmp7_GFTCskBCpUBCjAg7NGJ5jd_fA4BrlhUmHa9NZVoSyfu"
+        "pLjqiTkZV1vmj4zb6GF8xNwMJYEaFo-Th_YSH2RvZXMtYWRkaW5nLWhlbGl1bS1yZWR1Y2Ut"
+        "YS5tcDQYmP_DAyIJdmlkZW8vbXA0MjA8L6rKS_-r4IeNHTUIy5r-A34N_vtLO8MdgxHG8yTX"
+        "6-qMy7oG5AjGQCGtcNPIpQUaH0NvcHlyaWdodGVkIChjb250YWN0IHB1Ymxpc2hlcikogJv-"
+        "1wZaCAjgAxDWBhhcQi1Eb2VzIGFkZGluZyBoZWxpdW0gcmVkdWNlIGEgYmFsbG9vbuKAmXMg"
+        "bWFzcz9KrAJUaGVzZSBxdWVzdGlvbnMgYXJlIGZyb20gb3VyIHVwY29taW5nIHRhYmxlIHRv"
+        "cCBnYW1lIEVsZW1lbnRzIG9mIFRydXRoLgoKT3JkZXIgeW91cnMgdG9kYXkgaGVyZSAtIGh0"
+        "dHBzOi8vdmU0Mi5jby9lbGVtZW50c29mdHJ1dGhfeXRzcXMKCklmIHlvdSB3YW50IHRvIHRy"
+        "eSBhIGRpZ2l0YWwgdmVyc2lvbiBvZiB0aGUgZ2FtZSB5b3UgY2FuIHBsYXkgaXQgaGVyZSBv"
+        "biBZb3VUdWJlIC0gaHR0cHM6Ly92ZTQyLmNvL1lvdVR1YmVQbGF5YWJsZXMKLi4uCmh0dHBz"
+        "Oi8vd3d3LnlvdXR1YmUuY29tL3dhdGNoP3Y9SFpqUm9LZ0Rub3dSKSonaHR0cHM6Ly90aHVt"
+        "Ym5haWxzLmxicnkuY29tL0haalJvS2dEbm93WghsZWFybmluZ1oHc2NpZW5jZVoHYmFsbG9v"
+        "bloRZWxlbWVudHMgb2YgdHJ1dGhaFmVsZW1lbnRzIG9mIHRydXRoIGdhbWVaBmhlbGl1bVoO"
+        "aGVsaXVtIGJhbGxvb25aAmtnWghraWxvZ3JhbVoEbWFzc1oHcGh5c2ljc1oGcG90YXRvWghx"
+        "dWVzdGlvbloJcXVpY2tzYW5kWgRzYW5kWgp2ZXJpdGFzaXVtWgZ3ZWlnaHRiAggBbXV2qRRs"
+        "I86ML40LjNl1qz6qZ3FpeKpraYisSFqHAAAAAAAZdqkUCS_ctcwdQraaGFGpMoJmTtL_AGuI"
+        "rAAAAAA"
+    >>).
 
 stream_claim_message_carries_both_commitments_test() ->
     Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),

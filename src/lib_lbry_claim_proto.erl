@@ -8,6 +8,13 @@
 %% `{ok, Value}' for a stream claim, or `not_found' for messages without a
 %% stream body (e.g. channel claims). Field numbers mirror the LBRY claim
 %% protobuf schema.
+decode_metadata(#{ <<"encoding">> := <<"v1-protobuf">>, <<"message">> := Claim }) ->
+    case v1_stream(Claim) of
+        {ok, Metadata, Source, Hash} -> {ok, v1_value(Metadata, Source, Hash)};
+        _ -> not_found
+    end;
+decode_metadata(#{ <<"message">> := Message }) ->
+    decode_metadata(Message);
 decode_metadata(Message) when is_binary(Message) ->
     case length_field(Message, 1) of
         {ok, Stream} ->
@@ -17,6 +24,65 @@ decode_metadata(Message) when is_binary(Message) ->
     end;
 decode_metadata(_) ->
     not_found.
+
+%% V1 starts with version and claim type. The source type must be LBRY.
+v1_stream(<<8, 1, 16, 1, Rest/binary>>) ->
+    maybe
+        {ok, Stream} ?= length_field(Rest, 3),
+        1 ?= varint_field(Stream, 1),
+        {ok, Metadata} ?= length_field(Stream, 2),
+        {ok, Source} ?= length_field(Stream, 3),
+        1 ?= varint_field(Source, 1),
+        1 ?= varint_field(Source, 2),
+        {ok, Hash} ?= length_field(Source, 3),
+        ok ?= valid_hash(Hash),
+        {ok, Metadata, Source, hb_util:to_hex(Hash)}
+    else
+        {error, _} = Error -> Error;
+        _ -> {error, invalid_v1_source}
+    end;
+v1_stream(_) ->
+    {error, not_a_stream_claim}.
+
+v1_value(Metadata, Source, Hash) ->
+    MediaType = string_field(Source, 4),
+    Thumbnail =
+        case string_field(Metadata, 9) of
+            <<_, _/binary>> = Url -> #{ <<"url">> => Url };
+            _ -> not_found
+        end,
+    Tags = case varint_field(Metadata, 7) of 1 -> [<<"mature">>]; _ -> [] end,
+    put_if_present(#{
+        <<"title">> => string_field(Metadata, 3),
+        <<"description">> => string_field(Metadata, 4),
+        <<"author">> => string_field(Metadata, 5),
+        <<"license">> => string_field(Metadata, 6),
+        <<"license_url">> => string_field(Metadata, 11),
+        <<"thumbnail">> => Thumbnail,
+        <<"languages">> => v1_languages(varint_field(Metadata, 2)),
+        <<"tags">> => Tags,
+        <<"stream_type">> => stream_type(MediaType),
+        <<"source">> => put_if_present(#{
+            <<"sd_hash">> => Hash, <<"media_type">> => MediaType
+        })
+    }).
+
+%% V1 numbers English first, then the other ISO 639-1 codes in order.
+v1_languages(N) when N >= 1, N =< 184 ->
+    Codes = <<
+        "en aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br "
+        "bs ca ce ch co cr cs cu cv cy da de dv dz ee el eo es et eu fa ff "
+        "fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id "
+        "ie ig ii ik io is it iu ja jv ka kg ki kj kk kl km kn ko kr ks ku "
+        "kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my "
+        "na nb nd ne ng nl nn no nr nv ny oc oj om or os pa pi pl ps pt qu "
+        "rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv "
+        "sw ta te tg th ti tk tl tn to tr ts tt tw ty ug uk ur uz ve vi vo "
+        "wa wo xh yi yo za zh zu"
+    >>,
+    [binary:part(Codes, (N - 1) * 3, 2)];
+v1_languages(_) ->
+    [].
 
 stream_value(Claim, Stream) ->
     Source = optional_field(Stream, 1),
@@ -159,6 +225,13 @@ read_field(Message) ->
         {ok, Number, WireType, Value, Tail}
     end.
 
+stream_sd_hash(#{ <<"encoding">> := <<"v1-protobuf">>, <<"message">> := Claim }) ->
+    maybe
+        {ok, _, _, Hash} ?= v1_stream(Claim),
+        {ok, Hash}
+    end;
+stream_sd_hash(#{ <<"message">> := Message }) ->
+    stream_sd_hash(Message);
 stream_sd_hash(Message) when is_binary(Message) ->
     maybe
         {ok, Stream} ?= length_field(Message, 1),
