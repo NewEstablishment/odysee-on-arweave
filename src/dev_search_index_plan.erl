@@ -24,10 +24,12 @@ parse(Req, Opts) ->
     valid(is_map(Where) andalso map_size(Where) =< 64),
     valid(map_size(maps:with(maps:keys(Flat), Where)) =:= 0),
     Fields = Basic ++ hb_opts:get(<<"search-index-filters">>, [], Opts),
+    Args = maps:merge(Where, Flat),
+    valid(lists:sum([count(K, V) || {K, V} <- maps:to_list(Args)]) =< 512),
     Plan = maps:fold(
         fun(K, V, P) -> predicate(K, V, P, Fields) end,
         #{groups => [], exclude => [], sort => Sort, mode => Mode},
-        maps:merge(Where, Flat)
+        Args
     ),
     Extended = maps:is_key(<<"search-index-fields">>, Opts),
     valid(Extended orelse (
@@ -38,9 +40,12 @@ parse(Req, Opts) ->
     )),
     Timed = maps:is_key(<<"since">>, Plan) orelse maps:is_key(<<"until">>, Plan),
     P = Plan#{timed => Timed, limit => limit(maps:get(<<"limit">>, Req, 20))},
-    valid(length(keys(P)) =< 512),
+
     Terms = [<<$w, W/binary>> || W <- Words],
     Query = case {Q, Terms} of
+        {<<>>, []} when map_size(Args) > 0, map_get(groups, P) =:= [] ->
+            valid(Extended),
+            P#{groups := [[<<"*">>]]};
         {<<>>, []} -> P;
         {_, []} -> P#{groups := []};
         _ -> words(Mode, Terms, P)
@@ -49,6 +54,11 @@ parse(Req, Opts) ->
     valid(Cursor =:= <<>> orelse maps:get(groups, Query) =/= [] orelse
         maps:is_key(prefix, Query)),
     {Query, Cursor}.
+
+count(K, _) when K =:= <<"since">>; K =:= <<"until">>;
+        K =:= <<"min-duration">>; K =:= <<"max-duration">> -> 0;
+count(_, L) when is_list(L) -> length(L);
+count(_, _) -> 1.
 
 words(<<"prefix">>, Terms, P) ->
     {Before, [<<$w, Last/binary>>]} = lists:split(length(Terms) - 1, Terms),
@@ -75,7 +85,7 @@ predicate(K, V, P = #{groups := G}, Fields) ->
 values(K, V, Fields) ->
     valid(lists:member(K, Fields)),
     List = case is_list(V) of true -> V; false -> [V] end,
-    valid(List =/= [] andalso length(List) =< 512),
+    valid(List =/= []),
     lists:usort([exact(K, Item) || Item <- List]).
 
 exact(K, N) when is_integer(N), N >= 0, N =< ?MAX ->
@@ -83,7 +93,6 @@ exact(K, N) when is_integer(N), N >= 0, N =< ?MAX ->
 exact(K, V) ->
     valid(scalar(V, 128) =/= <<>>),
     Key = dev_search_index_text:filter(K, V),
-    valid(byte_size(Key) =< 129 + byte_size(K) * 2),
     valid(byte_size(Key) =< 129 orelse binary:first(Key) =:= $f),
     Key.
 

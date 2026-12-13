@@ -590,6 +590,8 @@ selection() ->
     ?assertEqual([<<"c">>], search(Tags, Opts)),
     Dates = Ask(#{<<"nsfw">> => 0, <<"since">> => 40, <<"until">> => 45}),
     ?assertEqual([<<"d">>, <<"b">>, <<"c">>], search(Dates, Opts)),
+    ?assertEqual([<<"b">>, <<"c">>], search(Ask(#{<<"since">> => 40, <<"until">> => 40}), Opts)),
+    ?assertEqual([<<"a">>, <<"d">>], search(Ask(#{<<"not-channel">> => [<<"B">>, <<"C">>]}), Opts)),
     ?assertEqual([<<"b">>, <<"c">>, <<"d">>], search(Dates#{<<"sort">> => <<"oldest">>}, Opts)),
     Length = Ask(#{<<"nsfw">> => 0, <<"min-duration">> => 30, <<"max-duration">> => 40}),
     ?assertEqual([<<"d">>, <<"b">>], search(Length, Opts)),
@@ -621,7 +623,7 @@ fixture(T, ID, Channel, Title, Tags, D, A) ->
     Words = dev_search_index_text:split(Title),
     Filters = [{<<"channel">>, Channel}, {<<"language">>, <<"en">>}, {<<"nsfw">>, <<"0">>} |
         [{<<"tag">>, Tag} || Tag <- Tags]],
-    Terms = maps:from_keys([<<$w, W/binary>> || W <- Words] ++
+    Terms = maps:from_keys([<<"*">>] ++ [<<$w, W/binary>> || W <- Words] ++
         [dev_search_index_text:filter(K, V) || {K, V} <- Filters], 0),
     {-T, ID, Terms, {D, A, dev_search_index_text:sequence(Words)}}.
 
@@ -640,7 +642,9 @@ selection_bounds_test() ->
         end,
         [<<"[">>, <<"[]">>, <<"{\"tag\":[]}">>, <<"{\"missing\":0}">>,
             <<"{\"since\":-1}">>, <<"{\"until\":1.5}">>,
-            iolist_to_binary(json:encode(#{<<"tag">> => lists:seq(1, 513)}))]
+            iolist_to_binary(json:encode(#{<<"tag">> => lists:seq(1, 513)})),
+            iolist_to_binary(json:encode(#{<<"tag">> => lists:duplicate(300, <<"a">>),
+                <<"not-tag">> => lists:duplicate(213, <<"b">>)}))]
     ).
 
 -endif.
