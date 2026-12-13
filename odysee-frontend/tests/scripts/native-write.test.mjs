@@ -16,13 +16,19 @@ let node = 0;
 
 function setup(
   t,
-  { origin = 'https://bundler.test:443', receipt = new Response(null, { headers: { id } }), failures = [] } = {}
+  {
+    origin = 'https://bundler.test:443',
+    receipt = new Response(null, { headers: { id } }),
+    failures = [],
+    offline,
+  } = {}
 ) {
   const base = 'http://node' + ++node + '.test';
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const path = url.startsWith(base + '/') ? url.slice(base.length) : url;
     requests.push({ path, ...options });
+    if (path === offline) throw new TypeError('Failed to fetch');
     if (path === info) return origin === null ? new Response(null, { status: 404 }) : new Response(origin);
     if (path === SIGN_ITEM_PATH) return new Response(raw);
     if (path === tx) return receipt.clone();
@@ -85,6 +91,26 @@ test('a different bundler ID prevents storage', async (t) => {
   await assert.rejects(write(), /different data item ID/);
   assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx]);
 });
+
+for (const offline of [SIGN_ITEM_PATH, tx]) {
+  test('a lost node connection stops at ' + offline, async (t) => {
+    const { write, paths } = setup(t, { offline });
+    await assert.rejects(write(), { message: 'Could not reach the node. Check your connection and try again.' });
+    assert.deepEqual(paths(), offline === tx ? [info, SIGN_ITEM_PATH, tx] : [info, SIGN_ITEM_PATH]);
+  });
+}
+
+for (const [body, message] of [
+  ['blocked_host', 'This node blocks its configured bundler. Contact the node operator.'],
+  ['', 'The node could not confirm delivery to the bundler. Try again later.'],
+]) {
+  test(message, async (t) => {
+    const receipt = new Response(body, { status: 400, headers: { 'ao-result': 'body' } });
+    const { write, paths } = setup(t, { receipt });
+    await assert.rejects(write(), { message });
+    assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx]);
+  });
+}
 
 for (const [status, message] of [
   [402, 'The free upload allowance is used up.'],

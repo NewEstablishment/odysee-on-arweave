@@ -99,18 +99,27 @@ function bundlerFor(base: string) {
   return bundlers.get(base);
 }
 
+function nodeUnavailable(): never {
+  throw new Error('Could not reach the node. Check your connection and try again.');
+}
+
 async function postItem(base: string, item: DataItem, label: string, bundler: string | undefined) {
   const id = await item.id;
   const raw = item.getRaw();
   if (!(raw.buffer instanceof ArrayBuffer)) throw new Error('Expected an unshared data item.');
   const bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.length);
   const response = bundler
-    ? await post(base + bundleItemPath(bundler), bytes, 'application/octet-stream', false, '*/*').catch(() => {
-        throw new Error('Could not reach the bundler. Check your connection and reload before trying again.');
-      })
+    ? await post(base + bundleItemPath(bundler), bytes, 'application/octet-stream', false, '*/*').catch(nodeUnavailable)
     : await post(base + STORE_VIDEO_PATH, bytes, 'application/octet-stream', false);
   // Payment can fail after acceptance. Never repeat the bundler request.
   if (response.status === 402) throw new Error('The free upload allowance is used up.');
+  if (bundler && response.status === 400 && response.headers.get('ao-result') === 'body') {
+    const reason = await response.text();
+    if (reason === 'blocked_host')
+      throw new Error('This node blocks its configured bundler. Contact the node operator.');
+    // Stock relay returns an empty body on connection failure.
+    if (!reason) throw new Error('The node could not confirm delivery to the bundler. Try again later.');
+  }
   if (!response.ok) throw new Error(`Could not save the ${label} (${response.status}). Try again.`);
   if (!bundler) {
     if ((await response.json()).body !== id) throw new Error('The node returned a different data item ID.');
@@ -154,7 +163,7 @@ function gatewaySigner(base: string) {
         file ? undefined : 'application/json',
         true,
         video ? 'application/json' : 'application/ans104'
-      );
+      ).catch(nodeUnavailable);
       if (!response.ok) throw new Error(`Gateway Wallet ${label} failed (${response.status}).`);
       if (!video) {
         const { DataItem } = await import('warp-arbundles');
