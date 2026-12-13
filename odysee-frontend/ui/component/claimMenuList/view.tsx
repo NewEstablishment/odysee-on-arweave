@@ -1,5 +1,4 @@
 import { URL, SHARE_DOMAIN_URL } from 'config';
-import { NavLink } from 'react-router-dom';
 import { ChannelPageContext } from 'contexts/channel';
 import * as ICONS from 'constants/icons';
 import * as PAGES from 'constants/pages';
@@ -394,11 +393,6 @@ function ClaimMenuListInner(props: Props) {
     }
   }
 
-  function handleReportContent() {
-    const claimId = contentClaim?.claim_id;
-    navigate(`/$/${PAGES.REPORT_CONTENT}?claimId=${claimId}`);
-  }
-
   const AddToCollectionContext = () => {
     const WatchLaterMenuItem = () => {
       return (
@@ -732,22 +726,6 @@ function ClaimMenuListInner(props: Props) {
                     <Icon aria-hidden icon={ICONS.RSS} />
                     {__('Copy RSS URL')}
                   </div>
-                </MenuItem>
-              )}
-
-              {!claimIsMine && !isMyCollection && (
-                <MenuItem
-                  className="comment__menu-option"
-                  onSelect={isEmbed ? (e) => e.preventDefault() : handleReportContent}
-                >
-                  <NavLink
-                    className="menu__link"
-                    to={contentClaim ? `/$/${PAGES.REPORT_CONTENT}?claimId=${contentClaim.claim_id}` : ''}
-                    target={isEmbed && '_blank'}
-                  >
-                    <Icon aria-hidden icon={ICONS.REPORT} />
-                    {__('Report Content')}
-                  </NavLink>
                 </MenuItem>
               )}
             </>

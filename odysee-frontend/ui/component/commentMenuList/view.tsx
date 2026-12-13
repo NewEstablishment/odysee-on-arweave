@@ -1,4 +1,4 @@
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { getChannelFromClaim } from 'util/claim';
 import { MenuList, MenuItem } from 'component/common/menu';
 import { parseURI } from 'util/lbryURI';
@@ -6,7 +6,6 @@ import { URL } from 'config';
 import { LINKED_COMMENT_QUERY_PARAM } from 'constants/comment';
 import * as ICONS from 'constants/icons';
 import * as MODALS from 'constants/modal_types';
-import * as PAGES from 'constants/pages';
 import ChannelThumbnail from 'component/channelThumbnail';
 import Icon from 'component/common/icon';
 import classnames from 'classnames';
@@ -99,7 +98,6 @@ function CommentMenuList(props: Props) {
   const moderationDelegatesById = useAppSelector(selectModerationDelegatesById);
   const isMobile = useIsMobile();
   const { pathname, search } = useLocation();
-  const navigate = useNavigate();
   const contentChannelClaim = getChannelFromClaim(claim);
   const contentChannelPermanentUrl = contentChannelClaim && contentChannelClaim.permanent_url;
   const delegates = moderationDelegatesById[contentChannelClaim?.claim_id];
@@ -375,17 +373,6 @@ function CommentMenuList(props: Props) {
             {activeChannelIsCreator && (
               <span className="comment__menu-help">{__('Hide this channel for you only.')}</span>
             )}
-          </MenuItem>
-          <MenuItem
-            className="comment__menu-option"
-            onSelect={() =>
-              navigate(`/$/${PAGES.REPORT_CONTENT}?claimId=${claim ? claim.claim_id : ''}&commentId=${commentId}`)
-            }
-          >
-            <div className="menu__link">
-              <Icon aria-hidden icon={ICONS.REPORT} />
-              {__('Report Comment')}
-            </div>
           </MenuItem>
         </>
       )}

@@ -44,7 +44,6 @@ const POST = 'post';
 const UPLOADS = 'uploads';
 const GET_CREDITS = 'getcredits';
 const REPORT = 'report';
-const REPORT_CONTENT = 'report_content';
 const REPOST_NEW = 'repost';
 const SEND = 'send';
 const SETTINGS = 'settings';
@@ -188,7 +187,6 @@ const PAGES = {
   RABBIT_HOLE,
   RECEIVE,
   REPORT,
-  REPORT_CONTENT,
   REPOST_NEW,
   SCIENCE,
   SEARCH,

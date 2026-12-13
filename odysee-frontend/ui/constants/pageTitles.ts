@@ -30,7 +30,6 @@ export const PAGE_TITLE = {
   [PAGES.PRIVACY_POLICY]: 'Privacy Policy',
   [PAGES.RECEIVE]: 'Your address',
   [PAGES.REPORT]: 'Report an issue or request a feature',
-  [PAGES.REPORT_CONTENT]: 'Report content',
   [PAGES.REPOST_NEW]: 'Repost',
   [PAGES.SEARCH]: 'Search',
   [PAGES.SEND]: 'Send Credits',

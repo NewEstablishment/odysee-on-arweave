@@ -397,13 +397,6 @@ const PostPage = lazyImport(
       /* webpackChunkName: "post" */
     )
 );
-const ReportContentPage = lazyImport(
-  () =>
-    import(
-      'page/reportContent'
-      /* webpackChunkName: "reportContent" */
-    )
-);
 const ReportPage = lazyImport(
   () =>
     import(
@@ -764,7 +757,6 @@ function AppRouter(props: Props) {
         <Route path={`/$/${PAGES.TOP}`} element={renderLegacyPage(TopPage)} />
         <Route path={`/$/${PAGES.SETTINGS}`} element={renderLegacyPage(SettingsPage)} />
         <Route path={`/$/${PAGES.CHECKOUT}`} element={renderLegacyPage(CheckoutPage)} />
-        <Route path={`/$/${PAGES.REPORT_CONTENT}`} element={renderLegacyPage(ReportContentPage)} />
         <Route path={`/$/${PAGES.LIST}/:collectionId`} element={renderLegacyPage(CollectionPage)} />
         <Route path={`/$/${PAGES.PLAYLIST}/:collectionId`} element={renderLegacyPage(CollectionPage)} />
         <Route

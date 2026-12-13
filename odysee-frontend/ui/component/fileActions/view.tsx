@@ -1,6 +1,5 @@
 import { useIsMobile } from 'effects/use-screensize';
 import { SITE_NAME, ENABLE_FILE_REACTIONS } from 'config';
-import * as PAGES from 'constants/pages';
 import * as MODALS from 'constants/modal_types';
 import * as ICONS from 'constants/icons';
 import React from 'react';
@@ -9,7 +8,7 @@ import * as COLLECTIONS_CONSTS from 'constants/collections';
 import * as RENDER_MODES from 'constants/file_render_modes';
 import ClaimSupportButton from 'component/claimSupportButton';
 import ClaimCollectionAddButton from 'component/claimCollectionAddButton';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import FileReactions from 'component/fileReactions';
 import { Menu, MenuButton, MenuList, MenuItem } from 'component/common/menu';
 import Icon from 'component/common/icon';
@@ -50,7 +49,6 @@ type Props = {
 
 export default function FileActions(props: Props) {
   const { uri, hideRepost } = props;
-  const navigate = useNavigate();
   const { search } = useLocation();
   const isMobile = useIsMobile();
   const dispatch = useAppDispatch();
@@ -245,18 +243,6 @@ export default function FileActions(props: Props) {
                   <Icon aria-hidden icon={ICONS.DOWNLOAD} />
                   {__('Download')}
                   {disableDownloadButton && claimIsMine && ' (' + __('Creator only') + ')'}
-                </div>
-              </MenuItem>
-            )}
-
-            {!claimIsMine && (
-              <MenuItem
-                className="comment__menu-option"
-                onSelect={() => navigate(`/$/${PAGES.REPORT_CONTENT}?claimId=${claimId}`)}
-              >
-                <div className="menu__link">
-                  <Icon aria-hidden icon={ICONS.REPORT} />
-                  {__('Report content')}
                 </div>
               </MenuItem>
             )}
