@@ -1,0 +1,126 @@
+"""Exhaustively evaluate the sampled requests on raw JSON, independent of Erlang."""
+import collections
+import glob
+import json
+import math
+import os
+import re
+import sys
+import unicodedata as uni
+
+from parity import cases, COLUMNS, RANGES
+
+# Compute character classes from the standard Unicode database.
+MARKS = ''.join(chr(i) for i in range(sys.maxunicode+1) if uni.category(chr(i))[0] == 'M')
+RUN = re.compile(r'[\w' + MARKS + '-]+')
+ID = re.compile('[a-z0-9_-]{32,}')
+LONG = re.compile('[a-z0-9]{16}')
+SEPARATOR = re.compile('[-_]')
+URI = re.compile(r'(?:[a-z]+://|www\.|\b(?:[a-z0-9-]{1,63}\.)+[a-z]{2,24}/)\S+', re.I)
+FIELDS = ('title', 'name', 'channel_name', 'description', 'tags')
+
+
+def tokens(text):
+    for token in RUN.findall(uni.normalize('NFKC', URI.sub(' ', text)).casefold()):
+        if ID.fullmatch(token) and (len(token) == 43 or LONG.search(token)):
+            continue
+        for word in SEPARATOR.split(token):
+            if 2 <= len(word.encode()) <= 64:
+                yield word
+
+
+def analyse(doc):
+    counts, parts = {}, []
+    space, items = 65536, 1024
+    for field in FIELDS:
+        raw = doc.get(field)
+        for part in raw if isinstance(raw, list) else [raw]:
+            if not isinstance(part, str) or len(part.encode()) > space or not items:
+                continue
+            items -= 1
+            space -= len(part.encode())
+            words = list(tokens(part))
+            parts.append(' ' + ' '.join(words) + ' ')
+            for word in words:
+                if len(counts) >= 1000 and word not in counts:
+                    break
+                counts[word] = min(8, counts.get(word, 0) + (2 if field == 'title' else 1))
+    return counts, parts
+
+
+def matcher(where):
+    tests = []
+    for k, value in where.items():
+        vs = value if isinstance(value, list) else [value]
+        if k in RANGES:
+            field, op = RANGES[k]
+            if op == '>=':
+                tests.append(lambda d, f=field, n=value: d.get(f) is not None and d[f] >= n)
+            else:
+                tests.append(lambda d, f=field, n=value: d.get(f) is not None and d[f] <= n)
+        elif k == 'all-tag':
+            tests.append(lambda d, v=set(vs): v <= d['tags'])
+        elif k.endswith('tag'):
+            tests.append(lambda d, v=set(vs), neg=k.startswith('not-'): v.isdisjoint(d['tags']) == neg)
+        else:
+            col = COLUMNS[k.removeprefix('not-')]
+            tests.append(lambda d, f=col, v=set(vs), neg=k.startswith('not-'): (d.get(f) in v) != neg)
+    return lambda d: all(test(d) for test in tests)
+
+
+def scan():
+    specs = cases()
+    queries = {k: (set(tokens(s['q'])), matcher(s['where'])) for k, s in specs.items()}
+    words = set.union(*(x[0] for x in queries.values()))
+    prefixes = tuple(s['q'] for s in specs.values() if s['mode'] == 'prefix')
+    frequency = collections.Counter()
+    results = collections.defaultdict(list)
+    n = 0
+    files = sorted(glob.glob(os.environ['SEARCH_BENCH']+'/real/odysee_claims-*.json'))
+    assert files
+    for index, path in enumerate(files):
+        if index % 100 == 0:
+            print(index, n, file=sys.stderr, flush=True)
+        with open(path) as page:
+            for d in json.load(page)['results']:
+                if d.get('source_system') != 'legacy-chainquery':
+                    continue
+                n += 1
+                counts, parts = analyse(d)
+                d['tags'] = {uni.normalize('NFKC', v).casefold().strip() for v in d['tags'] if 0 < len(v.encode()) <= 128}
+                selected = {w for w in counts if w in words or w.startswith(prefixes)}
+                frequency.update(selected)
+                size = len(counts)
+                strength = {}
+                for w in selected:
+                    evidence = counts[w] * 96
+                    strength[w] = 1 + (0 if size < 4 else 4*evidence//(evidence+96+max(96, size)))
+                for k, (terms, accepts) in queries.items():
+                    spec = specs[k]
+                    present = ()
+                    if terms:
+                        if spec['mode'] == 'prefix':
+                            present = [w for w in selected if w.startswith(spec['q'])]
+                        elif spec['mode'] == 'any':
+                            present = selected.intersection(terms)
+                        elif terms <= selected:
+                            if spec['mode'] != 'phrase' or any(' '+spec['q']+' ' in p for p in parts):
+                                present = terms
+                        if not present:
+                            continue
+                    if accepts(d):
+                        scores = [(w, strength[w]) for w in present] if spec['sort'] == 'relevance' else ()
+                        results[k].append((d.get('release_time') or 0, d['immutable_id'], d['effective_amount'], scores))
+    weights = {w: max(1, math.floor(.5 + 256*math.log((n+1)/(df+.5)))) for w, df in frequency.items()}
+    for key, spec in specs.items():
+        def order(row):
+            t, identifier, amount, scored = row
+            main = {'oldest': t, 'newest': 0, 'amount-desc': -amount, 'amount-asc': amount,
+                    'relevance': -sum(weights[w]*impact for w, impact in scored)}
+            return main[spec['sort']], -t, identifier
+        found = sorted(results.pop(key, []), key=order)
+        print(json.dumps(dict(key=key, total=len(found), ids=[r[1] for r in found[:spec['limit']*spec['pages']]])))
+
+
+if __name__ == '__main__':
+    scan()
