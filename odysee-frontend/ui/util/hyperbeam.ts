@@ -4266,12 +4266,14 @@ async function resolveImmutableClaimById(
       };
     }
   }
-  let signingChannel = signingChannelId
-    ? await fetchCachedImmutableChannelJsonOrNull(signingChannelId)
-        .then(responsePayload)
-        .catch(() => null)
-    : null;
-  if (!isNativeRecord && signingChannel && !lbryEvidenceCommitmentId(signingChannel, 'channel')) signingChannel = null;
+  // An attested output already proves its signing channel. Only follow
+  // a separate channel locator when the caller selected a specific version
+  // or the output did not carry the channel.
+  let signingChannel = !isNativeRecord && !immutableSigningChannelId ? payload['channel-evidence'] : null;
+  if (!signingChannel && signingChannelId) {
+    signingChannel = await fetchCachedImmutableChannelJsonOrNull(signingChannelId).catch(() => null);
+    if (!isNativeRecord && !lbryEvidenceCommitmentId(signingChannel, 'channel')) signingChannel = null;
+  }
   if (isNativeRecord && nativeSigningChannelId && signingChannel) {
     const profile = await fetchVerifiedNativeMessage(String(nativeSigningChannelId), storePayload(signingChannel));
     if (

@@ -56,3 +56,11 @@ at lines 373–389. Retrying a failed replay against generic output evidence
 could lose the channel attestation. Select the proof on the exact response
 before generic payload unwrapping so a nested data field cannot select a
 different trust path.
+
+The first keyword run reached replay at 15 seconds under the paced relay
+and then did a fresh mutable channel lookup for each already attested
+stream. The codec had just verified that channel against the signature
+(`lib_lbry_commitment.erl`, lines 821–872). Use the embedded channel when
+there is no independently selected channel version. Honour explicit
+channel outpoints and IDs as before. The candidate test then found the
+Bitcoin result inside its 20-second deadline.
