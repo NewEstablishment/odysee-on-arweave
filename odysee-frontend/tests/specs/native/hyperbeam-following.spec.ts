@@ -1,6 +1,6 @@
 import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
 import { writeFixture } from './stock-writes';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 
 const manifest = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
 
