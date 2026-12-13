@@ -51,3 +51,20 @@ writes, production changes, kernel patches or frontend edits.
   vector generator. The prototype hit two literal values with ao URI
   prefixes. Its comparison rerun prefixes a space before these literals.
 - Repeated git add still fails on the linked checkout index.lock.
+
+## Publication and input checks
+
+- Three ordered 1M trials cut the median closed file from 1,595,981,824
+  to 1,146,175,488 bytes. Adopt ordered 8192-key batches with flush.
+  Each of 256 temporary partitions now has a 256 MiB cap and a checked
+  length. A truncated run leaves the store marked building.
+- Stock Forge reports 23 tests passed. The analyzer compiled its separator
+  pattern once per split and capped normalized filters. Rechecking every
+  real row found identical vectors on all 649,653.
+- 21 scratch mutations each caused test failures. Additional mutations
+  target the new rules. A real 100k bulk image served a three-ID page,
+  then a new signed live write displaced the third ID. The HTTP cursor
+  returned that exact displaced ID first. All three requests returned 200.
+- Continue the ordered builds from raw source, exhaustively compare the
+  fixed query set and report both stage and total times. Remove inspected
+  stores between large trials so even the temporary runs fit the disk cap.

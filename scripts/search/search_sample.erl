@@ -2,7 +2,7 @@
 %%% full empirical vectors for bootstrapping, marking singleton terms so
 %%% only the tail receives new spellings beyond the observed population.
 -module(search_sample).
--export([run/0, load/1, pairs/1, real/1, read/1]).
+-export([run/0, load/1, pairs/1, real/1, real/2, read/1]).
 
 run() ->
     Rows = load(all),
@@ -96,20 +96,30 @@ disjoint(Head, Rows) ->
         maps:get(X, Seen) band maps:get(Y, Bits) =:= 0],
     io:format("disjoint ~p~n", [lists:sublist(lists:reverse(lists:sort(Pairs)), 10)]).
 
-load(all) ->
-    lists:append([search_corpus:read(F) || F <- search_corpus:files()]);
-load(N) ->
+load(Count) -> load(Count, fun search_corpus:read/1).
+
+load(all, Reader) ->
+    lists:append([Reader(F) || F <- search_corpus:files()]);
+load(N, Reader) ->
     Files = lists:sublist(search_corpus:files(), (N + 999) div 1000),
-    lists:sublist(lists:append([search_corpus:read(F) || F <- Files]), N).
+    lists:sublist(lists:append([Reader(F) || F <- Files]), N).
 
 pairs(B) -> [{K, I} || <<Len:16, I, K:Len/binary>> <= B].
 
-real(Which) ->
-    Rows = lists:sort(load(Which)),
+real(Which) -> real(Which, vectors).
+
+real(Which, Input) ->
+    Reader = case Input of
+        raw -> fun search_corpus:raw/1;
+        vectors -> fun search_corpus:read/1
+    end,
+    Rows = lists:sort(load(Which, Reader)),
     T = ets:new(real, [set, {read_concurrency, true}]),
     lists:foreach(fun({I, R}) -> ets:insert(T, {I, R}) end, lists:enumerate(0, Rows)),
     {length(Rows), fun(Offset, Count) ->
         [read(ets:lookup_element(T, I, 2)) || I <- lists:seq(Offset, Offset + Count - 1)]
     end}.
 
+read({T, ID, Msg}) when is_map(Msg) ->
+    {T, ID, dev_search_index_text:document(Msg, #{})};
 read({T, ID, B}) -> {T, ID, pairs(B)}.
