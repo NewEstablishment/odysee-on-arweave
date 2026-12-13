@@ -6,9 +6,6 @@ export const hasLegacyOdyseePremium = (state) => selectState(state).hasLegacyOdy
 export const selectAuthenticationIsPending = (state) => selectState(state).authenticationIsPending;
 export const selectUserIsPending = (state) => selectState(state).userIsPending;
 export const selectUser = createSelector(selectState, (slice) => slice.user);
-export const selectEmailAlreadyExists = (state) => selectState(state).emailAlreadyExists;
-export const selectEmailDoesNotExist = (state) => selectState(state).emailDoesNotExist;
-export const selectResendingVerificationEmail = (state) => selectState(state).resendingVerificationEmail;
 export const selectHomepageFetched = (state) => selectState(state).homepageFetched;
 export const selectUserEmail = createSelector(selectUser, (user) =>
   user ? user.primary_email || user.latest_claimed_email : null
@@ -16,11 +13,6 @@ export const selectUserEmail = createSelector(selectUser, (user) =>
 export const selectUserPhone = createSelector(selectUser, (user) => (user ? user.phone_number : null));
 export const selectUserCreationDate = (state) => selectUser(state)?.created_at || null;
 export const selectUserCountryCode = createSelector(selectUser, (user) => (user ? user.country_code : null));
-export const selectEmailToVerify = createSelector(
-  selectState,
-  selectUserEmail,
-  (state, userEmail) => state.emailToVerify || userEmail
-);
 export const selectPhoneToVerify = createSelector(
   selectState,
   selectUserPhone,
@@ -29,27 +21,7 @@ export const selectPhoneToVerify = createSelector(
 export const selectYoutubeChannels = createSelector(selectUser, (user) => (user ? user.youtube_channels : null));
 export const selectHasYoutubeChannels = (state) => selectYoutubeChannels(state)?.length > 0;
 export const selectUserIsRewardApproved = createSelector(selectUser, (user) => user && user.is_reward_approved);
-export const selectEmailNewIsPending = (state) => selectState(state).emailNewIsPending;
-export const selectEmailNewErrorMessage = createSelector(selectState, (state) => {
-  const error = state.emailNewErrorMessage;
-  return typeof error === 'object' && error !== null ? error.message : error;
-});
-export const selectPasswordExists = (state) => selectState(state).passwordExistsForUser;
-export const selectPasswordResetIsPending = (state) => selectState(state).passwordResetPending;
-export const selectPasswordResetSuccess = (state) => selectState(state).passwordResetSuccess;
-export const selectPasswordResetError = createSelector(selectState, (state) => {
-  const error = state.passwordResetError;
-  return typeof error === 'object' && error !== null ? error.message : error;
-});
-export const selectPasswordSetIsPending = (state) => selectState(state).passwordSetPending;
-export const selectPasswordSetSuccess = (state) => selectState(state).passwordSetSuccess;
-export const selectPasswordSetError = createSelector(selectState, (state) => {
-  const error = state.passwordSetError;
-  return typeof error === 'object' && error !== null ? error.message : error;
-});
 export const selectPhoneNewErrorMessage = (state) => selectState(state).phoneNewErrorMessage;
-export const selectEmailVerifyIsPending = (state) => selectState(state).emailVerifyIsPending;
-export const selectEmailVerifyErrorMessage = (state) => selectState(state).emailVerifyErrorMessage;
 export const selectPhoneNewIsPending = (state) => selectState(state).phoneNewIsPending;
 export const selectPhoneVerifyIsPending = (state) => selectState(state).phoneVerifyIsPending;
 export const selectPhoneVerifyErrorMessage = (state) => selectState(state).phoneVerifyErrorMessage;
@@ -60,7 +32,6 @@ export const selectUserIsNative = createSelector(selectUser, (user) => Boolean(u
 export const selectUserAuthenticated = createSelector(selectUser, (user) =>
   Boolean(user && (user.has_verified_email || user.is_native))
 );
-export const selectUser2FAPending = (state) => selectState(state).user2FAPending;
 export const selectUserIsVerificationCandidate = createSelector(
   selectUser,
   (user) => user && (!user.has_verified_email || !user.is_identity_verified)

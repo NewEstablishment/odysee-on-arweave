@@ -267,7 +267,7 @@ function App() {
   const embedPath = isEmbedPath(pathname);
   const hyperbeamAccountId = getHyperbeamAccount()?.id;
   useNativeNotifications(!embedPath && user?.is_native ? hyperbeamAccountId : undefined);
-  const shouldHideNag = embedPath || pathname.startsWith(`/$/${PAGES.AUTH_VERIFY}`);
+  const shouldHideNag = embedPath;
   const userId = user && user.id;
   const hasMyChannels = myChannelClaimIds && myChannelClaimIds.length > 0;
   const hasNoChannels = myChannelClaimIds && myChannelClaimIds.length === 0;
