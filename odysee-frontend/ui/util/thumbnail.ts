@@ -7,7 +7,6 @@ import {
   THUMBNAIL_WIDTH,
   THUMBNAIL_QUALITY,
 } from 'config';
-import { isServedFromManifest } from 'util/manifest-prefix';
 import { directImageUrl } from 'util/thumbnailProxy';
 type Props = {
   thumbnail: string | null | undefined;
@@ -29,7 +28,6 @@ export function getThumbnailCdnUrl(props: Props) {
     return typeof thumbnail === 'string' ? thumbnail : null;
   }
 
-  if (isServedFromManifest()) return manifestImage(thumbnail);
   const directUrl = directImageUrl(thumbnail, trustedImageBases(), hyperbeamImagesDirect());
   if (directUrl) return directUrl;
   if (!THUMBNAIL_CDN_URL) return thumbnail;
@@ -51,7 +49,6 @@ export function getThumbnailCdnUrl(props: Props) {
   }
 }
 export function getImageProxyUrl(thumbnail: string | null | undefined) {
-  if (isServedFromManifest()) return manifestImage(thumbnail);
   const directUrl =
     typeof thumbnail === 'string' ? directImageUrl(thumbnail, trustedImageBases(), hyperbeamImagesDirect()) : null;
   if (directUrl) return directUrl;
@@ -66,16 +63,6 @@ export function getImageProxyUrl(thumbnail: string | null | undefined) {
   }
 
   return typeof thumbnail === 'string' ? thumbnail : null;
-}
-
-function manifestImage(source?: string | null) {
-  if (!source) return null;
-  try {
-    const url = new URL(source, window.location.href);
-    return url.origin === window.location.origin || url.protocol === 'data:' ? source : null;
-  } catch {
-    return null;
-  }
 }
 
 function hyperbeamImagesDirect() {
