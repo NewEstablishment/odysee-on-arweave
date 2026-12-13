@@ -402,6 +402,12 @@ Watch-page related content is also a generic full-text search: a bounded
 tag-and-title query plus a server-side current-claim exclusion replaces the
 legacy recommendation endpoint, while exact hydration remains unchanged.
 
+The separate [store-backed search candidate](search-index.md) tests
+`search-index@1.0` with immutable store segments and a signed cache-write
+hook. Its conjunctive predicates and cursor protocol have no production
+caller. A switch requires the verified projection and the remaining
+product filters described in that note.
+
 Static manifests embed homepage presentation templates, not node-specific
 claim selections. The node stores its immutable Lua materializer and homepage
 plan, runs the computation against its own configured stores, and publishes

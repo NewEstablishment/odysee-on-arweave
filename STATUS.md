@@ -68,3 +68,22 @@ writes, production changes, kernel patches or frontend edits.
 - Continue the ordered builds from raw source, exhaustively compare the
   fixed query set and report both stage and total times. Remove inspected
   stores between large trials so even the temporary runs fit the disk cap.
+
+## Reproduction and end-to-end evidence
+
+- Stock Forge 24 tests passed after rejecting linked scalar parameters.
+  A JSON-configured node on port 19414 served the 100k ordered image and
+  a signed live write in order. Include ao-types on store-module.
+  Local ARLMDB matched all nine cases on this 156,221,440 byte image too.
+- All 2,748 timed, warm-up and continuation pages in the three 10M
+  vector trials agreed with the exhaustive oracle. Median size 12.907 GB,
+  median build 486.333 s including source load. The initial writer was
+  used at this stage. All 5,490 pages of the new 100k raw comparison
+  agreed as well. The completed 10M and 100k stores were removed.
+- For the raw comparison, real 100k had 13,231,701 postings and the
+  generated sample had 14,845,201. A 100k shuffle of the complete real
+  population had 14,805,734. Both shuffled and generated medians were
+  114 word terms. Timings use 100 interleaved rounds per store.
+- Scratch measure.sh builds one size, checks all answers including
+  scores, samples three live pairs, tests mixed HTTP and removes that
+  store. Continue with 1M, 10M and 44M and the prototype baseline.

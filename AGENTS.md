@@ -145,6 +145,7 @@ Use this ownership table before implementing a fix:
 | Historical lookup, playback bytes, cache warming, or source normalization | `src/hb_store_*.erl` and `src/hb_odysee_*.erl`. |
 | Node store stack, cookie hook, match index, or manifest publishing | `src/hb_odysee_node.erl`, `src/hb_odysee_ui.erl`, and `config.json`. |
 | Generic local full-text behavior | `src/dev_search.erl` and `src/dev_search_engine.erl`. |
+| Store-backed search candidate | `src/dev_search_index*.erl`, [offline measurements](scripts/search/README.md) and [candidate contract](docs/search-index.md). Keep isolated from the production search route. |
 | Authenticated preference encryption/decryption | `src/dev_odysee_preference.erl`; persistence and reference projection remain generic writes plus frontend hydration. |
 | Private-playlist envelope encryption | Shared WeaveMail client primitives in `odysee-frontend/ui/util/weavemail.ts` (vendored from PermawebOS-Browser), keyed to the owner's hosted wallet via `~secret@1.0/export`; persistence and reference projection remain generic writes plus frontend hydration. Do not add a private-playlist or WeaveMail HTTP device, and do not reimplement the envelope. |
 | Browser routing, hydration, upload/comment messages, and SDK-shaped Redux adaptation | `odysee-frontend/ui/lbry.ts`, `ui/util/hyperbeam.ts`, and related services. |
