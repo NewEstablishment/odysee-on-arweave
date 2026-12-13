@@ -236,6 +236,41 @@ than the dense bitmap case.
 | filtered | 300 | 0.515 | 0.763 | 0.950 | 1.480 | 26 | 20 |
 | newest | 300 | 0.454 | 0.754 | 0.854 | 2.540 | 24 | 20 |
 
+## All local documents
+
+The local source grew during the job. These are two distinct snapshots on
+December 12, with index metadata unchanged across each collection. Both
+included every record from both local indexes. No authentication or
+remote bulk download was needed.
+
+| Snapshot | Claims | Other | Postings | Analysis s | Build incl. setup s | File bytes | Live bytes | Pages matched |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | 649,646 | 7 | 96,203,484 | 121.804 | 84.899 | 1,100,922,880 | 524,943,360 | 916/916 |
+| 23:08 EST | 650,595 | 9 | 96,215,327 | 120.393 | 77.726 | 796,131,328 | 530,710,528 | 916/916 |
+
+These were single full-coverage checks. The initial one used the
+unordered writer. The second used ordered batches and also passed the
+mixed HTTP continuation check. The generated population and all
+repeated 100k comparisons use the initial snapshot.
+
+## Analysis on every generated document
+
+The first raw 10M control kept a window of Erlang pairs while analyzing
+the next rows. It took 6,673.249 seconds including setup, produced
+1,485,774,411 postings in 7,403,487,232 bytes and passed all 916 reference
+pages. The HTTP VM segfaulted during exit after logging success on the
+three requests. Repeating just that HTTP test on the same image passed
+and exited normally.
+
+Retaining the intermediate pairs increased garbage collection work.
+On the same 16,384 rows, using one transient binary per row and expanding
+the pairs before inversion took 8.127 / 8.518 / 9.929 seconds versus
+44.901 / 46.417 / 50.131 seconds. The change is confined to the
+offline producer. The terms and impacts matched exactly on 49,152
+generated rows across the start, template wrap and end of the 44M
+population, and on another 2,653 real rows. The serving format and
+inversion logic are unchanged.
+
 ## Prototype comparison at 100k
 
 The `c6469f1` device ran on the same first 100k real rows, freshly signed,

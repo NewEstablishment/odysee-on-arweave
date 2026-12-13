@@ -168,3 +168,15 @@ hashes again when generating the final tables.
   to completion. The current producer runs carry names million31–33,
   ten31–33 and large4–6. Scratch repeat-raw-later.sh sequences larger
   runs after raw-loop.sh and million-raw.log have completed.
+
+## Raw controls
+
+- All three raw 1M images passed the reference (2,748 pages) and mixed
+  HTTP. They used six workers alongside the first 10M control.
+- The 10M control completed in 6,673.249 seconds with 916 matching pages
+  and three verified HTTP requests. The VM exited with signal 11 after
+  HTTP success. The same HTTP test on the same image passed again and
+  exited cleanly. The store has been retired.
+- The packed producer is building the 44M raw images with 12 workers.
+  Interleave fresh 10M trials, validate every page and mixed HTTP before
+  removing each store, then report the whole raw matrix separately.
