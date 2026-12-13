@@ -295,7 +295,7 @@ same generic message/event pattern and authority checks.
   into a page may name another: no build variable or tag in `index.html`.
   The address a page is opened with may name one for that tab
   (`?hb-node=<origin>`, kept in `sessionStorage` only); such a node serves
-  reads, not cookie-signed writes.
+  reads and browser-wallet writes, not Gateway Wallet writes.
   `ODYSEE_HYPERBEAM_NODE_API` tells the dev server and the web server which
   node to forward to; it is never compiled into a bundle and is not a
   Legacy/HyperBEAM mode switch.

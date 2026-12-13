@@ -13,8 +13,10 @@ is the store-first HyperBEAM node; the manifest build is the production shape.
   `?hb-node=<http(s) origin>`. The tab keeps it in `sessionStorage`, never
   in `localStorage`, so it survives navigation and a reload and is no
   default for another tab; `?hb-node=/` forgets it. It is the only input
-  that changes the node. A node on another origin serves reads only: a
-  stock node refuses a cookie-signed write from a page it did not serve.
+  that changes the node. A node on another origin serves reads and
+  browser-wallet writes. The Gateway Wallet needs the node's own origin: it
+  is a cookie, and a browser rejects a stock node's
+  `access-control-allow-origin: *` for a request that carries credentials.
 - `ODYSEE_HYPERBEAM_NODE_API` and `HYPERBEAM_BASE_URL` are read by the dev
   server, the web server and the build scripts only. Those servers forward
   what the page sends to a node (`web/src/hyperbeamNodeForward.js`); the

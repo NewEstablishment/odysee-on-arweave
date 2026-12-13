@@ -78,12 +78,12 @@ it survives navigation and a reload and no other tab inherits it;
 `?hb-node=/` returns the tab to its serving origin. Nothing else a visitor or
 a link supplies changes the node.
 
-A node on another origin serves reads. A Gateway Wallet write uses the node's
-identity cookie, and a stock node does not take one from a page it did not
-serve: it answers every request with `access-control-allow-origin: *`, which
-a browser rejects for a request that carries credentials; its cookie is
-`SameSite=Strict`; and its auth hook answers
-`403 Request is not from the node's origin.`
+A node on another origin serves reads, playback and writes signed by a
+browser wallet. Those requests carry no cookie, and a stock node answers
+them and their preflights with `access-control-allow-origin: *`. The Gateway
+Wallet works only on the node's own origin: it is a cookie, a browser
+rejects `access-control-allow-origin: *` for a request that carries
+credentials, and the cookie is `SameSite=Strict`.
 
 Use HTTPS or loopback for Web Crypto. The browser reads the signing address
 from `~meta@1.0/info` on the node and checks its signature, the hashpath,
