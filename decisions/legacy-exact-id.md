@@ -1,0 +1,45 @@
+# Verify the exact LBRY output selected by discovery
+
+## Task and diagnosis
+
+Home, search, direct links and channel hydration must agree on identity and
+refuse corrupted evidence on stock v0.11.1. Keep the wallet checks for native
+messages. Never turn a legacy output into a node-owned record.
+
+At ab8e9c4 an exact ID went through a cache device invocation. Stock AO-Core
+normalizes unsigned device results. The bare resource still contains the
+selected LBRY proof. An outpoint commitment has no wallet committer. The old
+page recognized the proof by shape and never needed a committer for it.
+On the same channel, adding a resolution step stripped that proof. The
+native branch then asked for an owner and correctly failed. Stock message
+verification selects `ids`. The page's `commitment-ids` selects nothing
+specific and verifying an empty collection succeeds.
+
+## Choice
+
+Use the bare resource for exact AO IDs. Keep discovery and legacy locators
+on the source device. The browser can bind the transaction bytes and output
+number to the requested ID with WebCrypto. Replay the selected fields and
+their proof through the single LBRY codec before using them. Never render
+uncommitted extensions. Native records still require the exact wallet
+commitment and its owner. Replacing the store with a node signature would
+give the signer the wrong authority. Merely restoring the old GET would
+restore an unchecked proof-shape test.
+
+## Separate review
+
+The first design replayed the evidence directly through the existing
+`verify` key. That worked for plain outputs and correctly refused an edited
+claim name. A signed stream failed even unedited. Reading its outpoint
+selected the parent proof but left the embedded channel without its own
+unsigned commitment. Passing a nested commitment through HTTP also strips
+it. Add a pure outpoint entry point on the same codec. Reconstruct only the
+embedded channel's proof from its raw transaction and index, retain its
+supplied fields and run the existing recipe including attestation. Do not
+relax the commitment verifier. The SDK-shaped direct JSON shortcut can
+bypass the common decision, so use the same bundled read for that call too.
+
+The browser checks byte identity locally. The codec executing on the node
+checks the output, protobuf, displayed value and available channel evidence.
+This still depends on the serving node executing the selected codec honestly.
+A valid output alone proves neither a current name nor the canonical chain.
