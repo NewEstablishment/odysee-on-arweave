@@ -69,11 +69,7 @@ export function canDeleteThroughHyperbeam(claim: any) {
 }
 
 // Edits and deletes are signed revisions. See ui/util/nativeUploadRevisions.ts.
-export async function updateThroughHyperbeam(
-  claim: any,
-  publishPayload: PublishParams,
-  myChannels?: Array<ChannelClaim> | null
-): Promise<PublishResponse> {
+export async function updateThroughHyperbeam(claim: any, publishPayload: PublishParams): Promise<PublishResponse> {
   if (
     hasValue(publishPayload.remote_url) ||
     hasValue(publishPayload.fee_amount) ||
@@ -84,7 +80,7 @@ export async function updateThroughHyperbeam(
     throw new Error('Native upload edits support public metadata only.');
   }
   const updated = await fetchHyperbeamUploadUpdate(claim, publishMetadata(publishPayload));
-  return normalizePublishResponse({ outputs: [updated] }, publishPayload, null, myChannels);
+  return normalizePublishResponse(updated);
 }
 
 export async function deleteThroughHyperbeam(claim: any): Promise<void> {
@@ -160,12 +156,7 @@ export async function publishThroughHyperbeam(
   }
 
   if (claim.hyperbeam?.owner !== (await signer.owner())) throw new Error('The upload signer changed.');
-  return normalizePublishResponse(
-    { 'record-id': recordId, 'read-path': readPath, outputs: [claim] },
-    publishPayload,
-    file,
-    myChannels
-  );
+  return normalizePublishResponse(claim);
 }
 
 // A retry can discover a piece even when the first POST lost its reply.
@@ -250,67 +241,23 @@ function publishMetadata(publishPayload: PublishParams): NativeUploadMetadata {
   }, {});
 }
 
-function normalizePublishResponse(
-  json: any,
-  publishPayload: PublishParams,
-  file: Blob | null,
-  myChannels?: Array<ChannelClaim> | null
-): PublishResponse {
-  const response = uploadResponse(json);
-  const result = response?.result?.outputs ? response.result : response;
-  const outputs = Array.isArray(result?.outputs) ? result.outputs : [];
-  if (!outputs.length) throw new Error('HyperBEAM upload response did not include a published claim.');
+function normalizePublishResponse(claim: any): PublishResponse {
+  if (claim?.value_type !== 'stream' || claim.hyperbeam?.commitment_verification !== 'verified')
+    throw new Error('HyperBEAM upload response did not include a published claim.');
 
-  const mediaUrl = mediaUrlFromResponse(response);
-  const source = outputs[0].value?.source || {};
-  const signingChannel = signingChannelFromPayload(publishPayload, myChannels);
-  const recordId = uploadRecordId(response, outputs[0]);
-  const publishedUri = publishedUriFromClaim(outputs[0], publishPayload, signingChannel, recordId);
-  const sourceName = source.name || fileName(file, publishPayload);
-  const sourceSize = source.size || (file ? String(file.size) : '');
-  const claim: any = {
-    ...outputs[0],
-    ...(publishedUri
-      ? {
-          permanent_url: publishedUri,
-          canonical_url: publishedUri,
-          short_url: publishedUri,
-        }
-      : {}),
-    confirmations: outputs[0].confirmations > 0 ? outputs[0].confirmations : 1,
-    is_my_output: true,
-    is_channel_signature_valid: Boolean(outputs[0].is_channel_signature_valid),
-    signing_channel: outputs[0].signing_channel,
-    streaming_url: mediaUrl,
-    download_url: mediaUrl,
-    hyperbeam: {
-      ...outputs[0].hyperbeam,
-      ...(recordId ? { 'record-id': recordId, record_id: recordId } : {}),
-    },
-    value: {
-      ...outputs[0].value,
-      source: {
-        ...source,
-        name: sourceName,
-        size: sourceSize,
-        url: mediaUrl,
+  const recordId = claim.claim_id;
+  const publishedUri = publishedUriFromClaim(claim);
+  return {
+    outputs: [
+      {
+        ...claim,
+        permanent_url: publishedUri,
+        canonical_url: publishedUri,
+        short_url: publishedUri,
+        hyperbeam: { ...claim.hyperbeam, 'record-id': recordId, record_id: recordId },
       },
-    },
+    ],
   };
-
-  return { ...result, outputs: [claim] };
-}
-
-function uploadResponse(json: any) {
-  if (json?.result?.outputs || Array.isArray(json?.outputs)) return json;
-  if (typeof json?.body !== 'string') return json;
-
-  try {
-    const body = JSON.parse(json.body);
-    return body?.result?.outputs || Array.isArray(body?.outputs) ? body : json;
-  } catch {
-    return json;
-  }
 }
 
 function signingChannelFromPayload(publishPayload: PublishParams, myChannels?: Array<ChannelClaim> | null) {
@@ -329,56 +276,11 @@ function channelSummary(channel: ChannelClaim) {
   };
 }
 
-function publishedUriFromClaim(
-  claim: any,
-  publishPayload: PublishParams,
-  signingChannel?: ChannelClaim,
-  recordId?: string
-) {
-  const name = claim.name || publishPayload.name;
-  const claimId = claim.claim_id || claim['claim-id'] || recordId;
-
-  if (signingChannel) {
-    const channelBaseUrl = signingChannel.short_url || signingChannel.canonical_url || signingChannel.permanent_url;
-    if (channelBaseUrl && name) return `${channelBaseUrl}/${name}`;
-  }
-  if (name && claimId) return `lbry://${name}#${claimId}`;
-  if (recordId) return `lbry://${recordId}`;
-
-  return claim.permanent_url || claim.canonical_url || claim.short_url || (name ? `lbry://${name}` : '');
-}
-
-function mediaUrlFromResponse(json: any) {
-  const base = hyperbeamNodeBase();
-  const recordId =
-    json?.['record-id'] ||
-    json?.record_id ||
-    json?.id ||
-    json?.record?.['record-id'] ||
-    json?.record?.record_id ||
-    json?.claim?.hyperbeam?.['record-id'];
-  const responsePath = json?.['read-path'] || json?.read_path || json?.url || json?.['media-path'] || json?.media_path;
-  const path =
-    recordId && String(responsePath || '').includes('/~odysee-upload@1.0/')
-      ? `/${hyperbeamStoreReadPath(recordId)}`
-      : responsePath || (recordId ? `/${hyperbeamStoreReadPath(recordId)}` : '');
-  if (!path) return '';
-  if (/^https?:\/\//.test(path)) return path;
-  return `${base}${path.startsWith('/') ? '' : '/'}${path}`;
-}
-
-function uploadRecordId(json: any, claim: any) {
-  return (
-    json?.['record-id'] ||
-    json?.record_id ||
-    json?.id ||
-    json?.record?.['record-id'] ||
-    json?.record?.record_id ||
-    claim?.hyperbeam?.['record-id'] ||
-    claim?.hyperbeam?.record_id ||
-    claim?.claim_id ||
-    claim?.['claim-id']
-  );
+function publishedUriFromClaim(claim: any) {
+  const channel = claim.signing_channel;
+  const channelBaseUrl = channel?.short_url || channel?.canonical_url || channel?.permanent_url;
+  if (channelBaseUrl) return `${channelBaseUrl}/${claim.name}`;
+  return `lbry://${claim.name}#${claim.claim_id}`;
 }
 
 function hasValue(value: any) {

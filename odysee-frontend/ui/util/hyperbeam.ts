@@ -3234,6 +3234,7 @@ async function fetchNativeChannelClaimSearch(
     )
   )
     .filter((claim): claim is Claim => Boolean(claim && claim.value_type === 'stream'))
+    .filter((claim) => channelIds.includes(claim.signing_channel?.claim_id))
     .filter((claim) => nativeClaimMatchesSearchFilters(claim, params));
   const sorted = sortClaimSearchItems(claims, params);
   const start = (page - 1) * pageSize;
@@ -3609,7 +3610,9 @@ export async function fetchHyperbeamUploads(params: any): Promise<any | null> {
   // carry it. Ownership is still verified per claim below.
   const request = nativeQueryRequest({ schema: NATIVE_UPLOAD_SCHEMA, 'channel-id': account.id });
   const recordIds = uniquePaths(queryPaths(await fetchPublicQueryJson(request)));
-  const tips = (await fetchNativeUploadTips(recordIds)).filter((tip) => tip.state !== 'deleted');
+  const tips = (await fetchNativeUploadTips(recordIds)).filter(
+    (tip) => tip.channel_id === account.id && tip.state !== 'deleted'
+  );
   const claims = (
     await Promise.all(
       tips.map(async (tip) => {
@@ -4132,6 +4135,42 @@ async function fetchHyperbeamImmutableResolve(uri: string, immutableSigningChann
   return resolveImmutableClaimById(immutableId, name, immutableSigningChannelId);
 }
 
+function nativeChannelFields({ type, name, schema }: Record<string, any>) {
+  return type === 'channel' && schema === undefined && typeof name === 'string' && name.trim() ? { type, name } : null;
+}
+
+// Only pass upload fields to the claim mapper. Its legacy input can carry
+// nested claims, JSON bodies, separate identities and channel attestations.
+function nativeUploadFields(payload: Record<string, any>) {
+  const keys = [
+    'schema',
+    'type',
+    'name',
+    'filename',
+    'content-type',
+    'media-type',
+    'source-size',
+    'data-id',
+    'streaming-url',
+    'title',
+    'description',
+    'tags',
+    'languages',
+    'thumbnail-url',
+    'license',
+    'license-url',
+    'release-time',
+    'video-duration',
+    'video-width',
+    'video-height',
+    'audio-duration',
+    'channel-id',
+    'channel-name',
+    'timestamp',
+  ];
+  return Object.fromEntries(keys.filter((key) => key in payload).map((key) => [key, payload[key]]));
+}
+
 // Read a record by its immutable/store id and build a claim. Shared by the
 // immutable-id route and the upload name bridge.
 async function resolveImmutableClaimById(
@@ -4153,18 +4192,15 @@ async function resolveImmutableClaimById(
     if ((await lbryOutpointCommitmentId(payload.txid, payload.nout)) !== immutableId) return null;
   }
   const canonicalImmutableId = isOutpointId(immutableId) ? lbryClaimCommitmentId(payload) || immutableId : immutableId;
-  if (value(payload, 'schema') === NATIVE_PROFILE_SCHEMA) return exactProfileRevision(canonicalImmutableId);
-  const decodedClaim = decodeClaimMetadata(payload);
-  const nativeSigningChannelId = value(payload, 'channel-id', 'channel_id');
-  const signingChannelId = nativeRecord
-    ? nativeSigningChannelId
-    : immutableSigningChannelId || nativeSigningChannelId || decodedClaim?.signedChannelId;
+  if (nativeRecord && payload.schema === NATIVE_PROFILE_SCHEMA) return exactProfileRevision(canonicalImmutableId);
   let version: NativeUploadRevision | null = null;
   // A revision is an exact snapshot. Verify its ancestry, but never query a
   // later head to replace an exact ID (including an old playlist item).
   if (nativeRecord && payload.schema === NATIVE_UPLOAD_SCHEMA) {
     version = normalizeNativeUploadRevision(payload, canonicalImmutableId, nativeRecord.owner);
-    if (version?.revision_of) {
+    if (!version || typeof payload.name !== 'string' || !payload.name.trim() || !isAoId(payload['data-id']))
+      return null;
+    if (version.revision_of) {
       const root = await fetchNativeUploadRevisionItem(version.revision_of);
       if (!root || root.revision_of || root.hyperbeam_owner !== version.hyperbeam_owner) return null;
       const revisions = [version];
@@ -4189,7 +4225,12 @@ async function resolveImmutableClaimById(
         revisions.push(ancestor);
       }
       const tip = latestNativeUploadRevision(root, revisions);
-      if (tip.version_ref !== version.version_ref || tip.revision !== version.revision || tip.state === 'deleted')
+      if (
+        tip.hyperbeam_message_id !== canonicalImmutableId ||
+        tip.version_ref !== version.version_ref ||
+        tip.revision !== version.revision ||
+        tip.state === 'deleted'
+      )
         return null;
       const original = await resolveImmutableClaimById(String(root.record_id));
       if (!original) return null;
@@ -4203,14 +4244,24 @@ async function resolveImmutableClaimById(
         hyperbeam: { ...original.hyperbeam, 'record-id': root.record_id, immutable_id: canonicalImmutableId },
       };
     }
+    if (version.operation || version.previous_version || version.revision || version.state !== 'active') return null;
+    result = nativeUploadFields(payload);
+  } else if (nativeRecord) {
+    result = nativeChannelFields(payload);
+    if (!result) return null;
   }
+  const decodedClaim = nativeRecord ? null : decodeClaimMetadata(payload);
+  const nativeSigningChannelId = nativeRecord ? result['channel-id'] : value(payload, 'channel-id', 'channel_id');
+  const signingChannelId = nativeRecord
+    ? nativeSigningChannelId
+    : immutableSigningChannelId || nativeSigningChannelId || decodedClaim?.signedChannelId;
   // An attested output already proves its signing channel. Only follow
   // a separate channel locator when the caller selected a specific version
   // or the output did not carry the channel.
   let signingChannel = !nativeRecord && !immutableSigningChannelId ? payload['channel-evidence'] : null;
   if (nativeRecord && nativeSigningChannelId) {
     const profile = await fetchVerifiedNativeMessage(String(nativeSigningChannelId));
-    if (profile?.owner === nativeRecord.owner && profile.payload.type === 'channel') signingChannel = profile.payload;
+    if (profile?.owner === nativeRecord.owner) signingChannel = nativeChannelFields(profile.payload);
   } else if (!signingChannel && signingChannelId) {
     signingChannel = await fetchCachedImmutableChannelJsonOrNull(signingChannelId).catch(() => null);
     if (signingChannel) {
@@ -4219,20 +4270,18 @@ async function resolveImmutableClaimById(
       else signingChannel = null;
     }
   }
-  const claim = await withCompatibilityDate(
-    immutableClaimFromHyperbeam(
-      result,
-      canonicalImmutableId,
-      signingChannel,
-      decodedClaim,
-      nativeRecord ? undefined : name,
-      signingChannelId
-    )
+  const claim = immutableClaimFromHyperbeam(
+    result,
+    canonicalImmutableId,
+    signingChannel,
+    decodedClaim,
+    nativeRecord ? undefined : name,
+    signingChannelId
   );
   if (!claim) return null;
 
   if (name && claim.name !== name) return null;
-  if (!nativeRecord) return claim;
+  if (!nativeRecord) return withCompatibilityDate(claim);
   const revisedClaim = version ? overlayNativeUploadTip(claim, version) : claim;
   const activeOwner = await activeHyperbeamAccountOwner();
   return {

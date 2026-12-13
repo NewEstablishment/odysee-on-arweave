@@ -1363,7 +1363,7 @@ export const doPublish =
     }
 
     if (editThroughHyperbeamEnabled) {
-      return updateThroughHyperbeam(myClaimForUri, publishPayload, myChannels).then(success, fail);
+      return updateThroughHyperbeam(myClaimForUri, publishPayload).then(success, fail);
     }
 
     return Promise.reject(new Error('This type of publish is not supported on this node yet.')).catch(fail);
