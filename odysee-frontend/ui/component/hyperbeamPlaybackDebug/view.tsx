@@ -386,11 +386,7 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
       explanation: __(
         'HEAD asks the worker to verify the descriptor and decrypt the final blob for the file size. Playback checks each additional blob before use.'
       ),
-      proofRows: [
-        [__('accept-ranges'), mediaHeaders['accept-ranges']],
-        [__('content-length'), mediaHeaders['content-length']],
-        [__('content-range'), mediaHeaders['content-range']],
-      ],
+      proofRows: [[__('content-length'), mediaHeaders['content-length']]],
       requests: compactRequests([state.requests.media]),
     },
   ];

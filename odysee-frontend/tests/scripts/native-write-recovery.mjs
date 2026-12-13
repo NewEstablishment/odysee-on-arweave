@@ -35,7 +35,8 @@ await assert.rejects(
 
 const source = fs.readFileSync(new URL('../../ui/util/hyperbeam.ts', import.meta.url), 'utf8');
 const start = source.indexOf('async function writeNativePreference(');
-const end = source.indexOf('// Null means the node rejected', start);
+const end = source.indexOf('async function fetchNativePreferenceOwner(', start);
+assert.ok(start >= 0 && end > start);
 for (const foreign of [false, true]) {
   const writes = [];
   let snapshotReads = 0;

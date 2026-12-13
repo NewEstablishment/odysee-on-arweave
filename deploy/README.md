@@ -65,14 +65,14 @@ later commands need only the stage.
 | `config` | writes `/opt/odysee/etc/node.json` from the commit's `config.json`: port, public name, Meilisearch address and key | `sudo jq '."node-host", .port' /opt/odysee/etc/node.json` | under 1 s |
 | `index` | loads the dump into `/opt/odysee/data/meili/data.ms` and creates the two API keys | it prints the document count: 649,090 for the dump above | 85 to 100 s |
 | `services` | starts `odysee-meilisearch`, `odysee-node`, `odysee-search-worker`; enabled at boot, restarted when they fail | `systemctl status 'odysee-*'`; `ss -ltn` shows `0.0.0.0%lo:8734` and `127.0.0.1:7700` | 16 s |
-| `ui` | `pnpm install`, `pnpm run build:manifest` against the node, publishes the result to the node, prints the application's address | `curl -so /dev/null -w '%{http_code}\n' http://127.0.0.1:8734/$(cat /opt/odysee/state/manifest-id)/` prints 200 | 90 to 120 s |
+| `ui` | `pnpm install`, stores the homepage inputs on the node, builds the manifest with their IDs, publishes it to the node, prints the application's address | `curl -so /dev/null -w '%{http_code}\n' http://127.0.0.1:8734/$(cat /opt/odysee/state/manifest-id)/` prints 200 | 90 to 120 s |
 | `caddy` | starts `odysee-caddy` on 80 and 443 for `NAME`; `/` redirects to the application | `curl -I https://NAME/` answers 302 to the application's address | not run |
 | `check` | real requests, listed below | every line says `ok` | up to 10 min |
 
 `check` asks Meilisearch for the document count and makes sure it refuses a
 request with no key; searches for "bitcoin" through the node and reads the
-first hit's claim; fetches the application's index page; waits for the node to
-publish its homepage, which takes up to five minutes after a start; makes one
+first hit's claim; fetches the application's index page; asks for the current hour's
+homepage and checks that it is complete and names the published plan. It makes one
 signed write and looks for the sign-in cookie with its `Secure` flag; lists
 every TCP port the service user listens on and fails if one other than 80 and
 443 is not loopback only; then repeats the index page and the write through

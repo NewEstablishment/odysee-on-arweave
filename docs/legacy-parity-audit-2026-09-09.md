@@ -141,7 +141,7 @@ The same selector requires exactly one candidate without collapsing equivalent c
 
 **Work:** provision/test node policy; pin/publish required devices and runtime patches; verify remote replication with all intended commitment kinds; same-origin HTTPS; backup/restore of public data, private wallets, and indexes; migration rehearsal; quotas/rate limits; search rebuild/failover; monitoring and rollback. Explicitly validate TEE/TLS attestation if that trust claim is part of launch.
 
-**Acceptance:** restore a clean node and recover identical IDs, owners, playlists, preferences, and playback; survive seed/search outages; prove range/policy behavior; measure first-load and large-library/thread performance on the exact release manifest. Dependency/CSP/abuse testing is outstanding, not certified by this report.
+**Acceptance:** restore a clean node and recover identical IDs, owners, playlists, preferences, and playback; survive seed/search outages; prove seek and policy behavior; measure first-load and large-library/thread performance on the exact release manifest. Dependency/CSP/abuse testing is outstanding, not certified by this report.
 
 ## Complete feature-family disposition
 
@@ -154,7 +154,7 @@ The same selector requires exactly one candidate without collapsing equivalent c
 | Basic file upload/thumbnail/listing | Implemented, owner-scoped | Retry/reconciliation, media-size limits, failed-upload cleanup/retention, native edit bugs F1–F5. |
 | Scheduled/unlisted/private/paid uploads | Unsupported by native create eligibility | Explicit product contracts; metadata tags alone must not promise confidentiality/access control. |
 | Remote URL upload/transcoding | Native create requires local Blob and rejects optimization | Optional operator ingest/transcode workers producing committed derivatives and provenance. |
-| Playback/seek | Historical verified bytes and native media paths; single ranges | Cross-browser/mobile codecs, long/large media, outage/range tests. Multipart ranges optional. |
+| Playback/seek | Verified historical bytes and native media paths | Cross-browser/mobile codecs, long/large media, outage/range tests. Multipart ranges optional. |
 | Captions/transcripts/chapters/downloads | Inherited player/UI surfaces are not proof of complete native authoring or migration | Inventory actual media representations and authoring paths; test accessibility, downloads, subtitles, external artwork. |
 | Native comments/replies/edit/delete | Implemented; revision suite passes | Index-lag/large-thread/browser acceptance; historical parity F6. |
 | Comment hide/pin/heart/creator block | Native append-only controls implemented | Creator ownership migration, delegates, blocked words, durable user mute/block state. |
@@ -172,8 +172,8 @@ The same selector requires exactly one candidate without collapsing equivalent c
 | Personalized FYP/recommendations/related videos | Legacy recommendation transport blocked | Optional privacy-aware materialization from native signals; explicit cold-start behavior. |
 | Watch history/resume | Local/inherited surfaces | Define encrypted cross-device snapshot/event model, retention and clear-history semantics. |
 | Posts/articles and reposts | Screens retained; native publishing contract missing | Generic committed post/repost messages, immutable targets, revisions, indexing and rendering. |
-| Public view counts | Generic qualified analytics implemented | Abuse/aggregation/migration baseline validation; not “unimplemented.” |
-| Creator analytics/dashboard | Public counts do not provide legacy dashboard parity | Authenticated product adapter over generic analytics if selected; gate old dashboard. |
+| Public view counts | Distinct daily viewers plus static snapshot | Abuse/aggregation/migration baseline validation; not “unimplemented.” |
+| Creator analytics/dashboard | Public counts do not provide legacy dashboard parity | Gate old dashboard. |
 | Livestream ingest/view/chat/replay | Legacy signing/signaling/WHIP/status paths disabled | Separate media infrastructure project plus signed metadata/chat/control events. |
 | YouTube sync/bulk transfer | Native sidebar now hidden; no native importer | Optional operator import workers, creator authorization, resumability and provenance. |
 | Wallet/tips/support/purchases/rentals | Legacy economy not natively ported | Choose payment/entitlement/settlement contract before implementation; do not restore SDK proxy. |
@@ -183,7 +183,7 @@ The same selector requires exactly one candidate without collapsing equivalent c
 | Static UI assets/creator artwork/localization | Manifest templates/assets exist; historical remote images allowed | Own asset availability, mobile/keyboard/screen-reader/RTL acceptance; document external thumbnail availability/privacy. |
 | Operational/admin tools | Local demo, patches, importer and analytics tools exist | F10; deployment/backup/reindex/runbook evidence, administration authority and report triage. |
 
-Legacy evidence anchors: [frontend route inventory](../../odysee/odysee-frontend/ui/page), [legacy web routes](../../odysee/odysee-frontend/web/src/routes.js), [legacy notification events](../../odysee/internal-apis/app/notifications), [legacy reports](../../odysee/internal-apis/app/reports/content.go). Current anchors: [SDK boundary](../odysee-frontend/ui/lbry.ts), [legacy guard](../odysee-frontend/ui/util/hyperbeamLegacyBoundary.ts), [channel actions](../odysee-frontend/ui/redux/actions/claims.ts), [notification actions](../odysee-frontend/ui/redux/actions/notifications.ts), [Following page](../odysee-frontend/ui/page/channelsFollowing/view.tsx), [analytics contract](odysee-analytics.md).
+Legacy evidence anchors: [frontend route inventory](../../odysee/odysee-frontend/ui/page), [legacy web routes](../../odysee/odysee-frontend/web/src/routes.js), [legacy notification events](../../odysee/internal-apis/app/notifications), [legacy reports](../../odysee/internal-apis/app/reports/content.go). Current anchors: [SDK boundary](../odysee-frontend/ui/lbry.ts), [legacy guard](../odysee-frontend/ui/util/hyperbeamLegacyBoundary.ts), [channel actions](../odysee-frontend/ui/redux/actions/claims.ts), [notification actions](../odysee-frontend/ui/redux/actions/notifications.ts), [Following page](../odysee-frontend/ui/page/channelsFollowing/view.tsx), [playback views](views.md).
 
 ## Work packages you can present today
 

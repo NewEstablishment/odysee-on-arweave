@@ -39,7 +39,6 @@ export type Events = {
   emailVerified: () => void;
   openUrl: (arg0: string) => void;
   playerLoaded: (arg0: string, arg1: boolean | null | undefined) => void;
-  playerVideoStarted: (arg0: boolean | null | undefined) => void;
   purchase: (arg0: number) => void;
   rewardEligible: () => void;
   startup: (time: number) => void;
@@ -116,12 +115,6 @@ export const events: Events = {
 
     sendGaEvent('player', {
       [GA_DIMENSIONS.ACTION]: RENDER_MODE_TO_EVENT(renderMode),
-      [GA_DIMENSIONS.TYPE]: embedded ? 'embedded' : 'onsite',
-    });
-  },
-  playerVideoStarted: (embedded) => {
-    sendGaEvent('player', {
-      [GA_DIMENSIONS.ACTION]: 'started_video',
       [GA_DIMENSIONS.TYPE]: embedded ? 'embedded' : 'onsite',
     });
   },

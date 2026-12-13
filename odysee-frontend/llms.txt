@@ -591,7 +591,7 @@ The Odysee Internal APIs repository includes these main endpoint families:
 
 ### Reactions and engagement
 - `/reaction/list`, `/reaction/react`
-- watch/activity endpoints including `/file/view`, `/file/view_count`, `/file/last_positions`
+- watch/activity endpoints including `/file/view`, `/file/last_positions`
 
 ### Sync and linking
 - `/sync/get`, `/sync/set`

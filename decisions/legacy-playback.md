@@ -4,20 +4,6 @@ A stock v0.11.1 node serves whole objects. A manifest can also live on
 a different origin from that node. Keep the video element's single-range
 interface inside the browser and give the data node only whole GETs.
 
-## Previous path
-
-The page hydrated an immutable claim (an outpoint read tried
-`~cache@1.0/read?read=odysee/stream-id/<txid>:<nout>` first) or resolved
-a name through the claim store. The Redux file action could use a URL
-already on the claim. Otherwise it called the SDK-shaped get and tried
-a second resolver using `odysee/stream/<uri>` or an external URL. The
-viewer also fetched stream evidence into unused state. The direct player
-skipped its HEAD probe for node media and requested byte ranges from
-`~cache@1.0/read?read=odysee/media/stream-id/<txid>:<nout>`. The node
-reassembled plaintext. Forwarding and serving ranges required two kernel
-patches. Downloads put the same source on an anchor. The debug panel
-could separately HEAD the reassembled media.
-
 ## Decision
 
 Use one worker in the manifest. The static sw.js handles push notifications
@@ -27,8 +13,10 @@ push registration and the Arweave publisher excludes sw.js. Leave those
 non-manifest integrations alone. Build the playback worker at the manifest
 root and register it with that directory as scope, including / on a name
 host. Wait for control and explicitly request a claim after a hard reload.
-Refuse legacy playback without worker control. Buffering a gigabyte before
-first frame would make seeking impractical on memory-constrained devices.
+Refuse legacy playback without worker control. The player shows
+“Verified playback requires a secure connection and service workers.”
+Buffering a gigabyte before the first frame would make seeking impractical
+on memory-constrained devices.
 
 The page supplies its runtime node origin and the selected immutable
 outpoint. The worker reads the stream record by outpoint, verifies the
@@ -46,10 +34,12 @@ update ancestry or a channel signature. A data node can withhold bytes.
 It cannot change what plays at that outpoint. A compromised app host can
 replace the verifier itself.
 
-Keep the three playback reads together. On this branch they use the cache
-device. The store-device branch moves them to `~odysee-store@1.0/read`,
-`descriptor?hash=…` and `blob?hash=…`. Use one contract per build.
-Keep the native upload path independent.
+Use `~odysee-store@1.0` for all three reads. Request the bundled record
+with `read?read=odysee/stream-id/<txid>:<nout>&accept-bundle=true`, then
+`descriptor?hash=…` and `blob?hash=…`. Keep decryption and slicing in one
+place in the worker. No production reader needs the server to assemble
+a stream. The native upload smoke test compares the whole file with the
+bytes written.
 
 ## Integration and checks
 
@@ -68,11 +58,11 @@ uploads still use the existing immutable data source. Both share Redux
 selection, the source hook and download action. Skip legacy hover players
 and generated scrub sprites so they cannot race control of the page.
 
-Use a stock node with an isolated store, a fresh local wallet, the read-only
-`cache-mainnet/http` entry and the read-only search proxy. Run
-`rebar3 device local` directly, omitting the candidate patch step and upload
-indexer. For these runs a loopback source supplied public raw transactions,
-descriptors and encrypted blobs from the local corpus to the normal stores.
+Run `scripts/candidate.sh` on stock v0.11.1 with a fresh local wallet, its
+bundler hold and a read-only search proxy. In the local test configuration
+a loopback source supplied public transactions, descriptors and encrypted
+blobs from the corpus to the normal device.
+
 The browser driver blocked all off-node requests before transport. A recording
 proxy in front of the node preserved request headers and response CORS. The
 cross-origin run set the page's existing node meta tag to the second origin.
@@ -87,8 +77,8 @@ No Range header reached the node.
 
 | Outpoint | Bytes | Navigation | Player | 10% | 50% | 90% |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `0431edb6278dd3b839c772e2057027f4d69ad61b76f85ed420275f15d0ce4f22:0` | 2,594,461 | 1,984 | 152 | 44 | 88 | 128 |
-| `3acaea994fe445ff61185c0ad3dad5ed579aa3bf38826a8ca31887bcb046363a:0` | 84,652,323 | 2,396 | 163 | 177 | 275 | 152 |
+| `0431edb6278dd3b839c772e2057027f4d69ad61b76f85ed420275f15d0ce4f22:0` | 2,594,461 | 1,214 | 118 | 29 | 44 | 81 |
+| `3acaea994fe445ff61185c0ad3dad5ed579aa3bf38826a8ca31887bcb046363a:0` | 84,652,323 | 1,202 | 112 | 114 | 166 | 91 |
 
 First visit, forced reload, second tab, name host and separate origin all
 played. The small download matched the claim's plaintext SHA-384. A changed
@@ -97,12 +87,10 @@ worker each produced an in-player error. Delaying a damaged third blob
 until playback had started also stopped the player.
 
 The isolated candidate step used the second outpoint above and passed
-three times. The full run selected a Bitcoin result whose descriptor was
-absent from the corpus. The worker refused its 404. A temporary build
-changing only the three read URLs played and sought successfully against
-the stock store-device branch at `0a0cfb0`.
+three times. In the full check, search produced no playable result. Step 10
+used the direct outpoint. Its descriptor was absent from the local corpus.
+The worker refused the 404.
 
 The 972,203,130-byte HEVC stream advanced audio and sought, with zero video
 frames in this Chromium shell. FFmpeg decoded four worker-returned keyframes
-separately. Firefox and WebKit aborted in macOS application registration
-before navigation. These runs provide no evidence of video rendering there.
+separately. Firefox and WebKit aborted before navigation on macOS.

@@ -159,9 +159,9 @@ the difference).
 Decryption: per blob, AES-128-CBC with the descriptor `key` and the blob's
 `iv`, then PKCS7 unpad; concatenate plaintexts in `blob_num` order.
 
-Byte-range mapping: plaintext offset `O` lives in blob
-`N = O div 2097151` at intra-blob offset `O rem 2097151`; a range fetch
-decrypts only the covered blob window. Exact stream size =
+The browser worker maps plaintext offset `O` to blob `N = O div 2097151`
+at intra-blob offset `O rem 2097151`. It fetches and verifies whole blobs
+before decrypting the requested window. Exact stream size =
 `2097151 × (num_data_blobs − 1) + plaintext_size(last_blob)` — computable by
 fetching only the final blob.
 
@@ -240,11 +240,10 @@ Verification enforces four structural rules beyond the byte recipes:
    keys its commitment may cover. A commitment claiming coverage of a foreign
    key fails verification — a node cannot smuggle an unverified key under a
    valid commitment.
-2. **Co-evidence vouching.** Derived keys such as `sd-hash` (from the claim
-   protobuf) or nested channel evidence are accepted only when the commitment
-   that *derives* them is present on the same message and replays
-   successfully. A bare `sd-hash` key with no deriving stream commitment is
-   uncommitted data.
+2. **Co-evidence vouching.** Each claim-family commitment independently
+   re-derives any `sd-hash` it covers from the claim protobuf and checks
+   any embedded channel evidence it covers. A claim carrying `sd-hash`
+   must also carry the stream commitment.
 3. **Shared committed lists.** Sibling commitments on one message commit the
    union of the message's committed keys. Committed-key queries intersect
    across selected commitments, so without sharing, cache narrowing
@@ -256,10 +255,11 @@ Verification enforces four structural rules beyond the byte recipes:
    from the decoded message plus the transported commitment fields, not raw
    wire bytes.
 
-Verifiers select these commitments explicitly:
-`hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, Opts)` —
-default and committer-based selections skip committer-less commitments
-entirely (see [architecture.md](architecture.md#trust-model)).
+The source store calls
+`lib_lbry_commitment:verify_evidence(Msg, #{ <<"ids">> => <<"all">> }, Opts)`.
+This verifies the selected commitments through `hb_message:verify/3` and
+checks for the stream commitment on the whole message. HyperBEAM passes
+each recipe only the commitment under verification.
 
 ## Known gaps
 

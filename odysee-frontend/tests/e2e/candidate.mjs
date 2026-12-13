@@ -1,6 +1,7 @@
 // node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh>
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -49,6 +50,15 @@ function capture(promise, record) {
       record.error = error.message;
     })
     .finally(() => pending.delete(promise));
+}
+
+// A Gateway Wallet write replies with the signed message's commitments. The
+// ID is the hash of its one signature, as the page derives it.
+function messageId(reply) {
+  if (reply['message-id']) return reply['message-id'];
+  const signed = Object.values(reply).filter((commitment) => commitment?.committer && commitment.signature);
+  assert.equal(signed.length, 1, 'Expected one signature in the write reply');
+  return createHash('sha256').update(Buffer.from(signed[0].signature, 'base64')).digest('base64url');
 }
 
 // Fetch exact committed evidence without a browser cookie. Keep the binary
@@ -128,17 +138,7 @@ context.on('response', (res) => {
   entry.status = res.status();
   const url = new URL(res.url());
   if (url.origin !== origin) return;
-  if (res.headers()['content-range']) entry.contentRange = res.headers()['content-range'];
-  if (url.pathname === '/~analytics@1.0/script') {
-    entry.contentType = res.headers()['content-type'];
-    capture(
-      res.text().then((text) => {
-        entry.prefix = text.slice(0, 140);
-      }),
-      entry
-    );
-  }
-  if (req.method() === 'POST' && /^\/+id$/.test(url.pathname)) {
+  if (req.method() === 'POST' && /^\/+(id|commitments)$/.test(url.pathname)) {
     const write = { type: req.headers()['content-type'] || req.headers().type };
     step.writes.push(write);
     capture(
@@ -149,7 +149,7 @@ context.on('response', (res) => {
         // verified upload record also commits the full ID of the video.
         if (!write.id) {
           try {
-            write.id = (await res.json())['message-id'];
+            write.id = messageId(await res.json());
           } catch (error) {
             if (!write.type?.startsWith('video/')) throw error;
             await expect.poll(() => step.evidence.media, { timeout: 30000 }).toBeTruthy();
@@ -288,7 +288,7 @@ async function play(evidence, expected) {
   assert.equal(new URL(src).origin, origin);
   assert(decodeURIComponent(src).includes(expected), 'Unexpected media ' + src);
   evidence.bytes = current.media
-    .filter((r) => r.url === src && [200, 206].includes(r.status))
+    .filter((r) => r.url === src && (r.status === 200 || (r.worker && r.status === 206)))
     .reduce((sum, r) => sum + r.bytes, 0);
   assert(evidence.bytes > 0 && buffered > 0, 'No media bytes from the node');
 }
@@ -507,6 +507,7 @@ try {
   await step('legacy-play', async (evidence) => {
     // Also exercise playback if the keyword search failed.
     const outpoint = legacy?.outpoint || '6b63ac30e740324581a588142e32029a2f269cb8e54adf54b26f992a9ff864a7:0';
+    evidence.route = legacy?.href ? 'search' : 'direct-outpoint';
     await page.goto(legacy?.href || home + '#/$/id/' + outpoint, { waitUntil: 'domcontentloaded' });
     await play(evidence, outpoint);
     const src = evidence.after.src;
@@ -547,15 +548,17 @@ try {
       .first()
       .evaluate((v) => v.currentTime);
     await screenshot('11-watched');
-    const url = origin + '/~analytics@1.0/count?key=odysee&subject-id=' + upload.id;
+    const url = origin + '/~odysee-file@1.0/view-count';
     await attempt('aggregate', async () => {
       const aggregate = await fetch(url, {
-        headers: { accept: 'application/json' },
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify({ 'claim-ids': [upload.id] }),
         redirect: 'error',
         signal: AbortSignal.timeout(10000),
       });
       current.network.push({
-        method: 'GET',
+        method: 'POST',
         url,
         status: aggregate.status,
         source: 'readback',

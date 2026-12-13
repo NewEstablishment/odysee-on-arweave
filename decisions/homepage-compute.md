@@ -1,0 +1,82 @@
+# On-demand homepage by immutable ID
+
+## Plan
+
+Move the Lua and editorial JSON into the frontend publisher. Sign the plan first
+and put its ID on the signed Lua item. Use the same two ANS-104 messages locally
+and in the operator's explicit Arweave publish step. Pin both IDs in the bundle.
+A new selection policy or editorial plan requires a new build. There is no
+mutable authority to advance between builds.
+
+Resolve the script with stock Lua on the serving node. The request contains
+only language and typed epoch hour inside parentheses so browser headers do
+not split the computation. Join concurrent executions and allow the result
+to request storage. This affects the whole node. Check actual cache writes,
+signed writes and freshness on the old and new settings.
+
+Request the two eligible hours concurrently. A cache-only probe would change
+the request identity. Render each verified complete result only if newer.
+Show loading until one arrives and offer retry if both fail. Keep partial
+results out of the cache. Prefer the last complete hour over an incomplete
+selection. Verify the signed response and bind it to the expected execution
+and plan before parsing the selected rows.
+
+## Survey pass
+
+The manifest generator baked only a demo Local content row into an ignored
+module and required live search at build time. The selection already includes
+category presentation fields. Keep the independent Local content row through
+the application's normal discovery path. Remove the generated selection,
+unused server copies, device, schedule and previous discovery machinery
+together. The old native verifier delegates to an immutable message's verify
+route. A computed HTTP response needs verification against its actual bytes.
+
+## Review pass
+
+The review changed two parts of the plan.
+
+1. Verifying only the signature over the supplied hashpath would leave a
+   substituted response body unchecked. Request the HTTP signature codec,
+   which keeps the JSON as bytes and exposes the complete atom as the header
+   `complete: true`. Reconstruct the entire hashpath before checking the
+   RSA-PSS signature. Its base is the unsigned ID of the local Lua bytes
+   with the device, pool size and pinned plan set. Its second part is the
+   typed request ID and its last part is the result ID, including a fresh
+   SHA-256 of the body. Use the public constant in stock `httpsig@1.0` for
+   unsigned IDs. The signature key's address must agree with the key ID and
+   the serving node's advertised address. The browser trusts the origin
+   serving the bundle and the address. A receipt binds the answer to that
+   node. It cannot prove that the node executed the selection honestly.
+2. Reading signed items through the stock ANS-104 decoder showed that the
+   JS publisher's bytes have the key `data`. Committing them under `body`
+   locally changed the unsigned ID and the plan lookup. Use `data` in both
+   places and include the resulting `ao-body-key` field in the build's base
+   calculation. Both publishers now agree with the stock Lua ID route.
+
+## Operation
+
+```text
+GET /(<ScriptID>~lua@5.3a/homepage&language=en&hour+integer=<epoch-hour>)
+Accept: application/x.ao.httpsig
+```
+
+The page requests both hours once per load. The request paths are isolated
+from cookies and browser headers. A cache-only directive would name a
+different computation. Only the current and preceding integer hours of a
+plan language can start work. A previously stored result can still be read
+later. Its HTTP max-age does not evict it from the node. One page load on
+an empty node can start two different computations.
+
+The complete selection grants storage. A missing required source leaves
+any selected rows marked incomplete with `no-store`. No usable rows gives
+an error. A transport failure can instead raise a stock Lua codec error
+when the store returns an Erlang tuple. Neither failure advances the
+page or fills the lookup entry. A later visit retries. The browser allows
+five minutes per request and offers retry if both hours fail.
+
+The HTTP options apply to every device. Equal computations can share work.
+The default store decision is false, but a result or eligible request
+can grant storage. A caller can create distinct stored computations beyond
+this program. The script's guards bound its ordinary inputs only. Operators
+need to account for general compute storage separately from signed message
+storage and evidence warming.

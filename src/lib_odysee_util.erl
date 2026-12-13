@@ -1,4 +1,4 @@
-%%% @doc Shared helpers for the Odysee source stores and bridge: fixed-length
+%%% @doc Shared helpers for the Odysee source device. Fixed-length
 %%% hex validation and raw-transaction hex extraction from a `transaction_show'
 %%% result.
 -module(lib_odysee_util).

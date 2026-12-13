@@ -164,10 +164,9 @@ adjust attribution.
   evaluated. Other content is not blocked by that failure.
 - Policy data can identify content, but must never contain viewer IPs,
   credentials, cookies, or other request-private values.
-- Historical media must be requested by stream/outpoint. The direct
-  descriptor-hash routes are intentionally unavailable when policy providers
-  are configured because a hash-only request cannot prove which claim or
-  channel authorized the media.
+- The player starts from a stream record by outpoint. A rule on the claim
+  or signing channel can apply to that record. The subsequent whole-object
+  reads identify only a descriptor or blob hash.
 - Native uploads can be restricted by their generic HyperBEAM immutable ID.
 - Frontend rendering reflects the node result; it is not a second enforcement
   layer. A different node may deliberately select another policy.

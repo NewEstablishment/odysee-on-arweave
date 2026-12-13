@@ -27,8 +27,6 @@ const AUTH_REQUIRED_DEVICE_PATHS = new Set([
   '/~odysee-account@1.0/user-signin',
   '/~odysee-account@1.0/user-me',
   '/~odysee-account@1.0/user-email-resend-token',
-  '/~odysee-file@1.0/view-count',
-  '/~odysee-file@1.0/view_count',
   '/~odysee-file-reaction@1.0/list',
   '/~odysee-account@1.0/sub-count',
   '/~odysee-account@1.0/sub_count',
@@ -360,13 +358,6 @@ async function responseSummary(
     nativeSource: nativeSourceKind(url),
     contentType: response.headers.get('content-type'),
     contentLength: response.headers.get('content-length'),
-    contentRange: response.headers.get('content-range'),
-    acceptRanges: response.headers.get('accept-ranges'),
-    mediaSource: response.headers.get('x-odysee-media-source'),
-    mediaVerification: response.headers.get('x-odysee-media-verification'),
-    mediaVerificationLimitations: response.headers.get('x-odysee-media-verification-limitations'),
-    mediaMs: response.headers.get('x-odysee-media-ms'),
-    mediaBlobs: response.headers.get('x-odysee-media-blobs'),
     responseDevice: response.headers.get('device'),
     sourceLayer: response.headers.get('x-odysee-source-layer') || fallbackSourceLayer,
     sourceReason: redactSensitive(response.headers.get('x-odysee-source-reason') || undefined),
@@ -750,7 +741,6 @@ function isSensitiveFieldName(name: string) {
 
 const NON_SENSITIVE_DEBUG_FIELDS = new Set(
   [
-    'acceptRanges',
     'authRequired',
     'authenticated',
     'authorizationRequired',

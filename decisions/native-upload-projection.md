@@ -67,9 +67,8 @@ history. Set `HYPERBEAM_MANIFEST_URL` to an isolated published manifest.
 357 device/core tests passed. The live upload/search lifecycle and cookie
 comments/reactions/playlists/subscriptions/preferences checks passed. Chromium
 confirmed title edit, description clear, tag/language preservation, refresh,
-and exact original history. The separate EUnit run timed out in
-`dev_analytics:register_requires_auth_test` while initializing the volatile
-store; it did not complete and must not be counted as passing.
+and exact original history. The separate EUnit run timed out while
+initializing the volatile store and must not be counted as passing.
 
 ## Acceptance limits
 

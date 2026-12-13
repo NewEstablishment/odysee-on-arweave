@@ -43,7 +43,7 @@ const GRAPH_PRODUCT_DEVICE_ROWS = [
 ] as const;
 const GRAPH_NATIVE_DEVICE_ROWS = ['~query@1.0', '~search@1.0'] as const;
 const GRAPH_DEVICE_ROWS = [...GRAPH_PRODUCT_DEVICE_ROWS, ...GRAPH_NATIVE_DEVICE_ROWS] as const;
-const GRAPH_STORE_ROWS = ['cache@1.0', 'hb_store_odysee', 'hb_store_lbry_blob'] as const;
+const GRAPH_STORE_ROWS = ['cache@1.0', 'hb_store_odysee'] as const;
 const GRAPH_LEGACY_ROWS = ['Odysee API', 'Chainquery', 'Blobcache'] as const;
 const ARCH_NODE_MIN_W = 150;
 const ARCH_NODE_MAX_W = 220;
@@ -865,10 +865,10 @@ function ArchitecturePanel({
     : [];
   const latestTraceMediaEventIndex = activeTraceGraphEvents.reduce((latest, event) => {
     const index = events.indexOf(event);
-    return isMediaRangeGraphEvent(event) && index > latest ? index : latest;
+    return isMediaGraphEvent(event) && index > latest ? index : latest;
   }, -1);
   const selectedShouldYieldToMedia =
-    selectedEvent && activeTrace && latestTraceMediaEventIndex >= 0 && !isMediaRangeGraphEvent(selectedEvent);
+    selectedEvent && activeTrace && latestTraceMediaEventIndex >= 0 && !isMediaGraphEvent(selectedEvent);
   const latestTraceMediaEvents = selectedShouldYieldToMedia
     ? lifecycleEventsForSelection(events[latestTraceMediaEventIndex], latestTraceMediaEventIndex, events)
     : [];
@@ -894,12 +894,12 @@ function ArchitecturePanel({
     (displayGraph.deviceEvents > 0 ||
       displayGraph.cacheEvents > 0 ||
       displayGraph.legacyEvents > 0 ||
-      displayGraph.rangeEvents > 0);
+      displayGraph.mediaEvents > 0);
   const showClaimPath = hasClaimRead;
   const showAuthPath = displayGraph.authEvents > 0;
   const showSearchIndexPath = displayGraph.searchIndexEvents > 0;
   const showLegacyPath = showClaimPath && displayGraph.legacyEvents > 0;
-  const showMediaPath = showClaimPath && displayGraph.rangeEvents > 0;
+  const showMediaPath = showClaimPath && displayGraph.mediaEvents > 0;
   const deviceRows: Array<string> = [
     ...GRAPH_PRODUCT_DEVICE_ROWS,
     ...displayGraph.deviceNames.filter((device) => !GRAPH_DEVICE_ROWS.includes(device as any)),
@@ -1140,8 +1140,8 @@ function ArchitecturePanel({
             ))}
             <ArchitectureNode
               {...architectureRects.media}
-              title="Media store"
-              detail="chunks/range bytes"
+              title="Media"
+              detail="audio / video"
               color={MEDIA_COLOR}
               active={nodeActive('media', showMediaPath)}
               faded={nodeFaded('media', !showClaimPath)}
@@ -1263,16 +1263,6 @@ function ArchitecturePanel({
                   color={ODYSEE_COLOR}
                 />
               ))}
-            {showStaticBackendEdges && (!hasGraphFocus || showMediaPath) && (
-              <ArchitectureNodeEdge
-                rects={architectureRects}
-                from="store:hb_store_lbry_blob"
-                to="media"
-                active={showMediaPath}
-                faded={!showClaimPath}
-                color={MEDIA_COLOR}
-              />
-            )}
             {selectedPath?.flows.map((flow, index) => (
               <ArchitectureSelectedFlow key={`${flow.label}-${index}`} {...flow} />
             ))}
@@ -1345,13 +1335,6 @@ function mergedRequestDetailData(event: HyperbeamDebugEvent, eventIndex: number,
     bodyCapture: data.bodyCapture || peerData.bodyCapture,
     contentType: data.contentType || peerData.contentType,
     contentLength: data.contentLength || peerData.contentLength,
-    contentRange: data.contentRange || peerData.contentRange,
-    acceptRanges: data.acceptRanges || peerData.acceptRanges,
-    mediaSource: data.mediaSource || peerData.mediaSource,
-    mediaVerification: data.mediaVerification || peerData.mediaVerification,
-    mediaVerificationLimitations: data.mediaVerificationLimitations || peerData.mediaVerificationLimitations,
-    mediaMs: data.mediaMs || peerData.mediaMs,
-    mediaBlobs: data.mediaBlobs || peerData.mediaBlobs,
     detailMergedFrom: peer ? peer.label : undefined,
   });
 }
@@ -1676,16 +1659,12 @@ function architectureTracePath(
     addFlow('store:hb_store_odysee', 'legacy:Odysee API', ODYSEE_COLOR, 'legacy store');
   }
 
-  if (graph.rangeEvents > 0) {
-    nodes.add('ssr');
-    nodes.add('store:hb_store_lbry_blob');
+  if (graph.mediaEvents > 0) {
     nodes.add('media');
-    addFlow('ui', 'ssr', '#0ea5e9', 'request');
-    addFlow('ssr', 'store:hb_store_lbry_blob', MEDIA_COLOR, 'media bytes');
-    addFlow('store:hb_store_lbry_blob', 'media', MEDIA_COLOR, 'media bytes');
+    addFlow('ui', 'media', MEDIA_COLOR, 'media bytes');
   }
 
-  if (graph.legacyEvents === 0 && graph.fallbackEvents === 0 && graph.rangeEvents === 0 && graph.cacheEvents > 0) {
+  if (graph.legacyEvents === 0 && graph.fallbackEvents === 0 && graph.mediaEvents === 0 && graph.cacheEvents > 0) {
     nodes.add('store:cache@1.0');
     addFlow(device ? `device:${device}` : 'hyperbeam', 'store:cache@1.0', '#facc15', 'cache');
   }
@@ -1732,7 +1711,7 @@ function architectureSelectedPath(
   const isAuth = !isUploadRead && Boolean(selectedData.authRequired || sourceLayer.includes('auth'));
   const isSsr = path.includes('/$/api/');
   const frontend = isSsr || isAuth ? 'ssr' : 'sdk';
-  const mediaRange = isMediaRangeEvent(selectedData, path, selectedDevice);
+  const isMedia = isMediaEvent(selectedData, path, selectedDevice);
   const isSearch = isSearchGraphDevice(selectedDevice) || isSearchGraphPath(path);
   const hasRequest = selectedEvents.some((event) => event.label === 'request' || event.label === 'request failed');
   const hasResponse = selectedEvents.some(isResponseLikeEvent);
@@ -1740,10 +1719,10 @@ function architectureSelectedPath(
   const isCache = path.includes('~cache@1.0') || nativeSource === 'cache';
   const isLegacy =
     !isSearch &&
-    !mediaRange &&
+    !isMedia &&
     (selectedData.deviceLayer === 'compat-device' || sourceLayer === 'original' || sourceLayer.startsWith('fallback'));
   const selectedFailed = selectedEvents.some(isFailedEvent);
-  const legacyBackend = legacyBackendName(selectedData, selectedDevices, mediaRange) || (isLegacy ? 'Odysee API' : '');
+  const legacyBackend = legacyBackendName(selectedData, selectedDevices, isMedia) || (isLegacy ? 'Odysee API' : '');
   const backendFlows: Array<{ color: string; label: string; node: string; source?: string; viaStore?: boolean }> = [];
   const sourceNode = selectedDeviceNode || (isAuth ? 'auth' : !isUploadRead ? 'hyperbeam' : frontend);
   const addFlow = (from: string, to: string, color: string, label: string, via?: Array<ArchitecturePoint>) => {
@@ -1776,13 +1755,13 @@ function architectureSelectedPath(
     const eventDevices = devicesFromEventData(data);
     const eventDevice = eventDevices[0] || String(data.device || data.responseDevice || '');
     const eventPath = String(data.devicePath || data.nativePath || data.urlParts?.path || '');
-    const eventMediaRange = isMediaRangeEvent(data, eventPath, eventDevice);
-    const eventStoreBackend = storeBackendName(data, eventPath, eventDevice, eventMediaRange);
-    const eventLegacyBackend = legacyBackendName(data, eventDevices, eventMediaRange);
+    const eventIsMedia = isMediaEvent(data, eventPath, eventDevice);
+    const eventStoreBackend = storeBackendName(data, eventPath, eventDevice, eventIsMedia);
+    const eventLegacyBackend = legacyBackendName(data, eventDevices, eventIsMedia);
     const eventSearch = isSearchGraphDevice(eventDevice) || isSearchGraphPath(eventPath);
 
-    if (eventMediaRange) {
-      addBackendFlow({ color: MEDIA_COLOR, label: 'media bytes', node: 'media', viaStore: true });
+    if (eventIsMedia) {
+      addBackendFlow({ color: MEDIA_COLOR, label: 'media bytes', node: 'media' });
     }
     if (eventStoreBackend) {
       addBackendFlow({ color: '#facc15', label: eventStoreBackend, node: `store:${eventStoreBackend}` });
@@ -1812,12 +1791,11 @@ function architectureSelectedPath(
       source: genericSearchDeviceNode,
     });
   }
-  if (mediaRange) {
+  if (isMedia) {
     addBackendFlow({
       color: MEDIA_COLOR,
       label: 'media bytes',
       node: 'media',
-      viaStore: true,
     });
   }
   if (isLegacy && legacyBackend) {
@@ -2034,9 +2012,6 @@ function routeSummary(data: any) {
     sourceLayer: data.sourceLayer,
     sourceReason: data.sourceReason,
     sourceAlg: data.sourceAlg,
-    mediaSource: data.mediaSource,
-    mediaVerification: data.mediaVerification,
-    mediaVerificationLimitations: data.mediaVerificationLimitations,
     responseDevice: data.responseDevice,
     requestKey: data.requestKey,
     claimKeys: data.claimKeys,
@@ -2066,7 +2041,7 @@ function architectureGraph(events: Array<HyperbeamDebugEvent>) {
     searchEvents: 0,
     searchIndexEvents: 0,
     uploadEvents: 0,
-    rangeEvents: 0,
+    mediaEvents: 0,
   };
 
   events.forEach((event) => {
@@ -2079,16 +2054,16 @@ function architectureGraph(events: Array<HyperbeamDebugEvent>) {
     const deviceLayer = String(data.deviceLayer || '');
     const nativeSource = String(data.nativeSource || '');
     const authEvent = Boolean(data.authRequired || sourceLayer.includes('auth'));
-    const mediaRange = isMediaRangeEvent(data, path, device);
-    const storeBackend = storeBackendName(data, path, device, mediaRange);
-    const legacyBackend = legacyBackendName(data, eventDevices, mediaRange);
+    const isMedia = isMediaEvent(data, path, device);
+    const storeBackend = storeBackendName(data, path, device, isMedia);
+    const legacyBackend = legacyBackendName(data, eventDevices, isMedia);
 
-    if (!mediaRange && (url.includes('127.0.0.1') || url.includes('localhost') || device)) {
+    if (!isMedia && (url.includes('127.0.0.1') || url.includes('localhost') || device)) {
       counters.hyperbeamEvents += 1;
     }
     if (authEvent) counters.authEvents += 1;
     if (sourceLayer.startsWith('fallback')) counters.fallbackEvents += 1;
-    if (sourceLayer === 'original' || isLegacyBackedEvent(data, eventDevices, mediaRange)) counters.legacyEvents += 1;
+    if (sourceLayer === 'original' || isLegacyBackedEvent(data, eventDevices, isMedia)) counters.legacyEvents += 1;
     if (path.includes('/$/api/') || authEvent) counters.ssrEvents += 1;
     if (
       path.includes('~cache@1.0') ||
@@ -2113,7 +2088,7 @@ function architectureGraph(events: Array<HyperbeamDebugEvent>) {
     ) {
       counters.uploadEvents += 1;
     }
-    if (mediaRange) counters.rangeEvents += 1;
+    if (isMedia) counters.mediaEvents += 1;
     if (storeBackend) storeBackends[storeBackend] = Number(storeBackends[storeBackend] || 0) + 1;
     if (legacyBackend) legacyBackends[legacyBackend] = Number(legacyBackends[legacyBackend] || 0) + 1;
     if (device && storeBackend) incrementGraphPair(deviceStoreBackends, device, storeBackend);
@@ -2169,12 +2144,12 @@ function graphPairEntries(pairs: ArchitecturePairCounts) {
   );
 }
 
-function storeBackendName(data: Record<string, any>, path: string, device: string, mediaRange: boolean) {
+function storeBackendName(data: Record<string, any>, path: string, device: string, isMedia: boolean) {
   const sourceLayer = String(data.sourceLayer || '');
   const deviceLayer = String(data.deviceLayer || '');
   const nativeSource = String(data.nativeSource || '');
 
-  if (mediaRange) return 'hb_store_lbry_blob';
+  if (isMedia) return '';
   if (device === '~query@1.0' || path.includes('/~query@1.0/')) return 'cache@1.0';
   if (path.includes('~cache@1.0') || nativeSource === 'cache') return 'cache@1.0';
   if (path.includes('~arweave') || device.includes('arweave') || sourceLayer.includes('arweave')) return '';
@@ -2184,8 +2159,8 @@ function storeBackendName(data: Record<string, any>, path: string, device: strin
   return '';
 }
 
-function legacyBackendName(data: Record<string, any>, devices: Array<string>, mediaRange: boolean) {
-  if (mediaRange) return '';
+function legacyBackendName(data: Record<string, any>, devices: Array<string>, isMedia: boolean) {
+  if (isMedia) return '';
   const path = String(data.devicePath || data.nativePath || data.urlParts?.path || data.url || '').toLowerCase();
   const deviceText = devices.join(' ').toLowerCase();
   const sourceLayer = String(data.sourceLayer || '');
@@ -2222,8 +2197,8 @@ function normalizeGraphDevice(device: any) {
   return value.startsWith('~') ? value : `~${value}`;
 }
 
-function isLegacyBackedEvent(data: Record<string, any>, devices: Array<string>, mediaRange: boolean) {
-  if (mediaRange) return false;
+function isLegacyBackedEvent(data: Record<string, any>, devices: Array<string>, isMedia: boolean) {
+  if (isMedia) return false;
   if (isSearchDeviceEventData(data)) return false;
   const legacyDevices = devices.filter(isLegacyStoreBackedDevice);
   if (legacyDevices.length > 0) return true;
@@ -2234,26 +2209,23 @@ function isLegacyStoreBackedDevice(device: string) {
   return device.startsWith('~odysee-') && !device.includes('upload') && !device.includes('search');
 }
 
-function isMediaRangeEvent(data: Record<string, any>, path: string, device: string) {
+function isMediaEvent(data: Record<string, any>, path: string, device: string) {
   const contentType = String(data.contentType || '').toLowerCase();
   return (
-    Boolean(data.contentRange) ||
     contentType.startsWith('video/') ||
     contentType.startsWith('audio/') ||
     contentType === 'application/octet-stream' ||
     isHyperbeamUploadReadPath(path) ||
-    path.includes('/media') ||
-    path.includes('/playback') ||
-    path.includes('~odysee-blob@1.0') ||
+    data.nativeSource === 'media' ||
     device.includes('blob')
   );
 }
 
-function isMediaRangeGraphEvent(event: HyperbeamDebugEvent) {
+function isMediaGraphEvent(event: HyperbeamDebugEvent) {
   const data = event.data || {};
   const path = String(data.devicePath || data.nativePath || data.urlParts?.path || '');
   const device = devicesFromEventData(data)[0] || String(data.device || data.responseDevice || '');
-  return isMediaRangeEvent(data, path, device);
+  return isMediaEvent(data, path, device);
 }
 
 function isHyperbeamUploadReadPath(path: string) {
@@ -2394,7 +2366,6 @@ function eventSummary(event: HyperbeamDebugEvent) {
     data.nativeSource,
     data.sourceLayer,
     data.sourceAlg,
-    data.mediaVerification,
     data.elapsedMs !== undefined ? `${data.elapsedMs}ms` : undefined,
     path,
     data.requestKey,
@@ -2596,7 +2567,6 @@ function eventClaimFocusText(event: HyperbeamDebugEvent) {
       devicePath: data.devicePath,
       nativePath: data.nativePath,
       nativeSource: data.nativeSource,
-      mediaSource: data.mediaSource,
       requestKey: data.requestKey,
       claimKeys: data.claimKeys,
       requestBody: data.requestBody,

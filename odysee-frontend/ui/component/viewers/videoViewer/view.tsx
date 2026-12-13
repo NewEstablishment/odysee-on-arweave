@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useContext, useCallback } from 'react';
 import VideoJs from './internal/videojs';
-import analytics from 'analytics';
 import { EmbedContext } from 'contexts/embed';
 import classnames from 'classnames';
 import { FORCE_CONTENT_TYPE_PLAYER } from 'constants/claim';
@@ -18,7 +17,6 @@ import { isEmbedPath } from 'util/embed';
 import { fullscreenElement as getFullscreenElement, requestFullscreen } from 'util/full-screen';
 
 const PLAY_POSITION_SAVE_INTERVAL_MS = 15000;
-const POSITION_SYNC_INTERVAL_MS = 30000;
 const IS_IOS = platform.isIOS();
 const DQ_SETTING_PROMOTED_KEY = 'initial-quality-change';
 const PLAYLIST_FULLSCREEN_KEY = 'playlist-preserve-fullscreen';
@@ -50,8 +48,6 @@ type Props = {
   volume: number;
   autoplayNext?: boolean;
   autoplayIfEmbedded?: boolean;
-  doAnalyticsBuffer?: (...args: any[]) => void;
-  doAnalyticsViewForUri?: (...args: any[]) => void;
   claimRewards?: (...args: any[]) => void;
   savePosition?: (uri: string, position: number) => void;
   clearPosition: (uri: string) => void;
@@ -81,7 +77,6 @@ type Props = {
   isDownloadDisabled?: boolean;
   doSetShowAutoplayCountdownForUri: (params: { uri: string; show: boolean }) => void;
   doSetVideoSourceLoaded: (uri: string) => void;
-  doSyncLastPosition?: (uri: string, position: number) => void;
   autoPlayNextShort?: boolean;
   isFloating?: boolean;
   playNextUri?: string | null;
@@ -107,8 +102,6 @@ function VideoViewer(props: Props) {
     volume,
     autoplayNext,
     autoplayIfEmbedded,
-    doAnalyticsBuffer,
-    doAnalyticsViewForUri,
     claimRewards,
     savePosition,
     clearPosition,
@@ -138,7 +131,6 @@ function VideoViewer(props: Props) {
     isDownloadDisabled,
     doSetShowAutoplayCountdownForUri,
     doSetVideoSourceLoaded,
-    doSyncLastPosition,
     autoPlayNextShort,
     isFloating,
   } = props;
@@ -258,7 +250,6 @@ function VideoViewer(props: Props) {
     }
 
     videoEnded.current = true;
-    analytics.video.videoIsPlaying(false, window.player);
 
     const isShorts = !!document.querySelector('.shorts-page__container');
     if (isShorts) {
@@ -283,21 +274,11 @@ function VideoViewer(props: Props) {
     onVideoEndedRef.current = onVideoEnded;
   }, [onVideoEnded]);
 
-  const lastSyncTimeRef = React.useRef(0);
-
-  function handlePosition(node: HTMLVideoElement, forceSync = false) {
+  function handlePosition(node: HTMLVideoElement) {
     try {
       if (!isLivestreamClaim && uri && savePosition && node) {
         const currentTime = node.currentTime;
         savePosition(uri, currentTime);
-
-        if (doSyncLastPosition && currentTime > 0) {
-          const now = Date.now();
-          if (forceSync || now - lastSyncTimeRef.current > POSITION_SYNC_INTERVAL_MS) {
-            lastSyncTimeRef.current = now;
-            doSyncLastPosition(uri, currentTime);
-          }
-        }
       }
     } catch (error) {}
   }
@@ -350,7 +331,7 @@ function VideoViewer(props: Props) {
       };
       const handlePause = () => {
         setIsPlaying(false);
-        handlePosition(node, true);
+        handlePosition(node);
       };
       const handleVolumeChange = () => {
         updateVolumeState(node.volume, node.muted);
@@ -440,8 +421,6 @@ function VideoViewer(props: Props) {
           externalEmbed={isExternalEmbed}
           embeddedInternal={isMarkdownOrComment}
           claimValues={claim.value}
-          doAnalyticsViewForUri={doAnalyticsViewForUri}
-          doAnalyticsBuffer={doAnalyticsBuffer}
           claimRewards={claimRewards}
           uri={uri}
           userClaimId={channelClaimId}

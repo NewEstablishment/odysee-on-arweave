@@ -7,7 +7,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 D=_build/default/lib/hb
-PATCHES="hb-http-single-range dev-cache-forward-range secret-default-persist reference-message-operations"
+PATCHES="secret-default-persist reference-message-operations"
 
 [ -d "$D/src/core" ] || {
     echo "no HyperBEAM dependency at $D: run 'rebar3 compile' first" >&2
@@ -16,16 +16,6 @@ PATCHES="hb-http-single-range dev-cache-forward-range secret-default-persist ref
 
 applied() {
     git -C "$D" apply --reverse --check "$PWD/patches/$1.patch" >/dev/null 2>&1
-}
-
-# rebar3 rebuilds a dependency only when a module's beam is missing, so drop
-# the beam of each core module a patch touches. Devices under src/preloaded
-# are compiled from source by Forge on every `rebar3 device` run.
-drop_beams() {
-    grep -h '^+++ b/src/core/.*\.erl$' "patches/$1.patch" |
-        while read -r _ F; do
-            rm -f "$D/ebin/$(basename "$F" .erl).beam"
-        done
 }
 
 case "${1:-status}" in
@@ -37,14 +27,12 @@ case "${1:-status}" in
         for N in $PATCHES; do
             applied "$N" && continue
             git -C "$D" apply "$PWD/patches/$N.patch"
-            drop_beams "$N"
             echo "applied  $N"
         done ;;
     revert)
         for N in $(echo "$PATCHES" | tr ' ' '\n' | sed '1!G;h;$!d'); do
             applied "$N" || continue
             git -C "$D" apply --reverse "$PWD/patches/$N.patch"
-            drop_beams "$N"
             echo "stock    $N"
         done ;;
     *)
