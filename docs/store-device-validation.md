@@ -1,4 +1,148 @@
-# Legacy read comparison against 38daba5
+# Stock v0.11.1 read validation
+
+Both stock nodes matched the captured 38daba5 status codes in **44/44**
+requests and the response bodies in **40/44**. The two stock nodes
+matched each other in all 44 bodies and all headers except for `Date`.
+Every field outside the four commitment and receipt differences below
+matched the baseline. Native LBRY proofs on the wire differ.
+
+## What ran
+
+OTP 28.5, HyperBEAM `acb90b1419a427543cd46a1f4c05dd45a20b6801`.
+`scripts/kernel-patches.sh status` reported stock in the base, branch and
+isolated dependency builds. Each dependency checkout was clean. The HTTP
+baseline is the original capture recorded below. The new test runs on
+38daba5 used a stock kernel.
+
+The application build preloaded all nine devices. A separate build had
+only the pinned kernel, the Forge plugin and build dependencies. It ran
+`rebar3 device preload --device-src "$SOURCE" --devices dev_odysee_store,dev_lbry --output-dir "$PRELOAD"`
+with this repository's `src` as `SOURCE`. The generated preload store
+held 74 kernel devices and two application devices. Both nodes booted
+with `HB_PRELOADED_STORE`, without the application ebin directory. Before
+boot the source and verifier modules were absent. After the reads the
+two VMs reported identical Forge module names. No remote signer was tested.
+
+Both inherited the kernel store and match index. Each had a fresh data
+directory and key. The homepage job was off, search and view totals
+pointed to a closed local port, and the minimal node omitted the search
+and reply-ID hooks. A loopback server supplied the same transaction bytes,
+locator rows and CDN files as in the original comparison. The public SDK
+requires POST, so this tests the client and verification against captured
+data without sending a public POST. No check of live locator freshness
+or of an Arweave-only ID was included.
+
+## HTTP results
+
+Use the [fixed inputs](#fixed-inputs) in order, once per node.
+For 1–41 use `/~odysee-store@1.0/read?read=<encoded-key>`.
+For 42–44 use `/~cache@1.0/read?read=<encoded-key>`. Append
+`&accept-bundle=true` and send `Accept: application/json` except for
+38–39, which omit that parameter and send `Accept: */*`.
+Both stock nodes had response signing off for this matrix.
+
+| Inputs | Read | Status | Branch bodies equal | Kernel bodies equal |
+| --- | --- | --- | --- | --- |
+| 1–6 | Outpoint, including a channel | 200 | 5/6 | 5/6 |
+| 7–11 | Claim ID | 200 | 5/5 | 5/5 |
+| 12–13 | Channel by ID, both forms | 200 | 2/2 | 2/2 |
+| 14–18 | Stream by outpoint | 200 | 5/5 | 5/5 |
+| 19–25 | Transaction | 200 | 7/7 | 7/7 |
+| 26–30 | Descriptor | 200 | 5/5 | 5/5 |
+| 31–32 | Blob | 200 | 2/2 | 2/2 |
+| 33–35 | Claim output, metadata, discovery | 200 | 3/3 | 3/3 |
+| 36–37 | LBRY descriptor and blob paths | 200 | 2/2 | 2/2 |
+| 38–39 | Transaction and descriptor as headers | 200 | 2/2 | 2/2 |
+| 40 | Missing | 404 | 1/1 | 1/1 |
+| 41 | Malformed | 400 | 1/1 | 1/1 |
+| 42–44 | Warmed commitment IDs via cache device | 200 | 0/3 | 0/3 |
+
+- Input 1 in the old capture included a signed hashpath. Removing the
+  hashpath and its RSA-PSS commitment leaves identical fields, including
+  the HMAC commitment. The browser node kept its normal signing settings.
+- The old bare-ID controls 42–44 returned LBRY transaction, stream and blob
+  commitments. The cache device returns the same data with an
+  `httpsig@1.0` HMAC. Stock `src/core/resolver/hb_ao.erl` lines 936–955
+  and 1019–1051 normalize unsigned results. A client requiring a native
+  commitment must check for it. A successful GET alone cannot establish it.
+- Only `Content-Length` on those four responses, plus `Date`, differed.
+  Content types, signature headers, multipart boundaries and byte-carrying
+  headers matched. Stream and descriptor evidence can share the ID derived
+  from the SD hash. A later descriptor read changed what a subsequent bare
+  lookup of ID 43 returned. Use the explicit evidence key to specify kind.
+
+Both nodes separately served five entire descriptors and two entire
+encrypted blobs, HTTP 200 with `application/octet-stream`, no Range.
+The bodies matched the corresponding files byte for byte and their
+recomputed SHA-384 values matched the requested hex hashes.
+
+```text
+/~odysee-store@1.0/descriptor?hash=<96-hex-sd-hash>
+/~odysee-store@1.0/blob?hash=<96-hex-blob-hash>
+```
+
+The development web helper also read a two-item channel list and hydrated
+both outpoints. A legacy discovery query with a 4,729-character encoded
+key returned HTTP 200 via POST. The homepage Lua refresh using a stored
+plan with a single search category consumed real outpoints and registered
+a local snapshot. The full scheduled multilingual job was outside this test.
+
+## Browser
+
+Headless Chromium loaded the local manifest under its ID and on a
+`name@1.0` host. The named build used the existing
+`HYPERBEAM_MANIFEST_NODE` setting. The root homepage links also navigated
+to both immutable outpoints on the name host. The channel About tab
+showed the title, banner, image and description. The video showed the
+title, channel handle, cover and description. Autoplay was switched off
+from the player menu to see the cover. Playback was excluded.
+
+| Page | Claim ID | Outpoint |
+| --- | --- | --- |
+| Fireship | `6f3940e512a40f2ac8068103bd9195fa07107043` | `285da920dd46ddac46e43f88e090f0bf2cbd7c3a835df028956336360908dcd1:0` |
+| Jensen Huang just pulled out of Nvidia... | `520812ce040f85ea047fe58395cd409d3926ae56` | `cbd880e2abf85d1d5fed92f6416ca1eab7235fd01e9c3270d39d25a56108f71e:0` |
+
+Legacy metadata came through `~odysee-store@1.0/read` on both hosts.
+The browser fetched the linked images from the thumbnail CDN. An isolated
+read-only search endpoint supplied four public rows because the sandbox
+denied the Meilisearch database lock. Empty native queries, missing local
+snapshots and unavailable view totals produced unrelated 404/502 responses.
+Pasting the nested channel/video slug directly at the name root returned
+500 before the app loaded. The bare root channel slug also lacked some
+metadata. Manifest hash routes and navigation from the homepage worked.
+
+## Stock checks
+
+EUnit summaries using the [module selections](#device-tests) below and
+a separate `-m dev_homepage_materializer` run. All had zero skips.
+
+| Selection | Base pass / fail | Branch pass / fail |
+| --- | --- | --- |
+| Sources and bridge | 54 / 1 | 55 / 1 |
+| Wider selection, including archive copies | 238 / 10 | 378 / 11 |
+| Homepage materializer | 1 / 0 | 1 / 0 |
+
+The descriptor HTTP test got a 404 on base. On the branch it reached
+200 but lacked the native SHA-384 signature input. The extra focused test
+checks whole bytes and rejects tampering. The wider run has six distinct
+branch failures. The descriptor test runs twice. Both negative codec tests
+listed below run three times each and still return true. The node tests
+for native blob commitments, upload signer identity and channel listing
+also fail. The transaction test now uses the existing test proxy to keep
+raw evidence out of the node options. The tamper assertion now requires
+HTTP 502 and `hash_mismatch`. Stock `hb_http_client.erl` lines 33–39
+classifies a 5xx as `failure`.
+
+Compile, package, Forge verification and archive inspection passed.
+All nine fresh archives were self-contained. Base and branch both passed
+`pnpm run check` (six warnings), `typecheck:tsc` and `test:static-manifest`
+(15 tests plus routing and boundary checks). The branch also passed the
+homepage tests and built the manifest.
+
+# Historical adapter comparison at 1bfb7d7
+
+The following records the previous experiment. The current build uses
+neither its adapter nor any other kernel patch.
 
 The branch and the isolated kernel each matched **43 of 44** raw bodies
 and **44 of 44** status codes and content header sets. The first response
@@ -9,7 +153,7 @@ on both revisions. Two of those failures concern native verification.
 
 OTP 28.5, HyperBEAM v0.11.1 (`acb90b1419a427543cd46a1f4c05dd45a20b6801`).
 The base used its four existing kernel proposals. The candidate added
-the [adapter](../patches/hb-store-device.patch). Both ran with private
+the proposed adapter. Both ran with private
 local stores, separate generated node identities and the usual Forge preload.
 The candidate omitted the application ebin directory.
 
