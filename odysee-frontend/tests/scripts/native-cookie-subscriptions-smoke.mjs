@@ -1,6 +1,6 @@
+import * as stock from './stock-writes.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { gatewayWriter } from './native-gateway.mjs';
 
 import {
   NATIVE_SUBSCRIPTION_SCHEMA,
@@ -13,7 +13,9 @@ import {
 } from '../../ui/util/nativeSubscriptions.ts';
 
 const nodeBase = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18801').replace(/\/+$/, '');
-const write = gatewayWriter(nodeBase);
+const write = stock.writeMessage.bind(null, nodeBase);
+const verified = stock.verified.bind(null, nodeBase);
+const committer = stock.committer.bind(null, nodeBase);
 const channelId = randomUUID().replace(/-/g, '').padEnd(40, '0').slice(0, 40);
 const channelRef = nativeSubscriptionChannelRef(channelId);
 const channelUri = `lbry://@subscription-smoke#${channelId}`;
@@ -104,7 +106,7 @@ const hydrated = await Promise.all(
     const payload = unwrap(await read(id));
     return normalizeNativeSubscription({
       ...payload,
-      'message-id': id,
+      message_id: id,
       'hyperbeam-owner': await committer(id),
     });
   })
@@ -167,7 +169,7 @@ function subscriptionMessage({
 }
 
 async function read(id) {
-  const response = await fetch(`${nodeBase}/${encodeURIComponent(id)}?accept-bundle=true`, {
+  const response = await fetch(`${nodeBase}/~cache@1.0/read?read=${encodeURIComponent(id)}&accept-bundle=true`, {
     headers: { accept: 'application/json' },
   });
   const text = await response.text();
@@ -176,19 +178,6 @@ async function read(id) {
   return parsed && typeof parsed === 'object'
     ? { ...Object.fromEntries(response.headers.entries()), ...parsed }
     : { ...Object.fromEntries(response.headers.entries()), body: parsed };
-}
-
-async function verified(id) {
-  const response = await fetch(`${nodeBase}/${id}/verify?commitment-ids=${id}`);
-  return response.ok && String(scalar(await response.text())).toLowerCase() === 'true';
-}
-
-async function committer(id) {
-  const response = await fetch(`${nodeBase}/${id}/commitments/${id}/committer`);
-  assert.equal(response.ok, true, `committer lookup failed for ${id}`);
-  return String(scalar(await response.text()))
-    .replace(/^"|"$/g, '')
-    .trim();
 }
 
 async function query(selectors) {
@@ -221,10 +210,4 @@ function unwrap(value) {
     return unwrap(value.body);
   }
   return typeof value === 'string' ? parse(value) : value;
-}
-
-function scalar(text) {
-  const value = unwrap(parse(text));
-  if (value && typeof value === 'object') return value['message-id'] ?? value.body ?? value.result ?? value.value ?? '';
-  return value;
 }

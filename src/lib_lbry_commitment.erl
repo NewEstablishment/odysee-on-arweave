@@ -20,6 +20,7 @@
 -export([channel_output_message/2, channel_output_message/3]).
 -export([stream_claim_message/2, stream_claim_message/3]).
 -export([with_attestation_commitment/2]).
+-export([verify_evidence/3]).
 -export([claim_output_verification/3, channel_output_verification/3]).
 -export([stream_output_verification/3, attestation_verification/3]).
 -export([committed_subset/3]).
@@ -556,6 +557,18 @@ with_attestation_commitment(StreamMsg, ChannelMsg) ->
         {error, _} = Error -> Error;
         _ -> {error, invalid_attestation_input}
     end.
+
+%% @doc Verify the selected commitments and the structure of the whole
+%% evidence message. HyperBEAM gives each recipe only its own commitment.
+%% A claim carrying a descriptor hash must also carry its stream commitment,
+%% even when the caller selects just the claim or the attestation.
+verify_evidence(Msg, Req, Opts) ->
+    hb_message:verify(Msg, Req, Opts) andalso
+        case Msg of
+            #{ <<"claim">> := _, <<"sd-hash">> := _ } ->
+                has_evidence_commitment(Msg, <<"stream">>, Opts);
+            _ -> true
+        end.
 
 %% @doc Verify a claim-output commitment against its message. Re-parses the
 %% committed raw transaction, requires the recomputed txid to match the
@@ -1749,12 +1762,11 @@ committed_key_stuffing_fails_verification_test() ->
     ).
 
 dropped_stream_commitment_fails_claim_verification_test() ->
-    % A stream evidence message whose stream commitment was dropped must not
-    % verify through the remaining claim commitment alone: its shared
-    % committed list names `sd-hash', which only a stream commitment vouches
-    % for.
+    % The claim re-derives the hash, but the evidence must also carry
+    % the commitment addressed by that hash.
     Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, Msg} = stream_claim_message(Raw, 0),
+    ?assertEqual(true, verify_evidence(Msg, #{ <<"ids">> => <<"all">> }, #{})),
     Commitments = maps:get(<<"commitments">>, Msg),
     [{ClaimID, _}] =
         [
@@ -1768,8 +1780,12 @@ dropped_stream_commitment_fails_claim_verification_test() ->
     },
     ?assertEqual(
         false,
-        hb_message:verify(Dropped, #{ <<"ids">> => <<"all">> }, #{})
-    ).
+        verify_evidence(Dropped, #{ <<"ids">> => <<"all">> }, #{})
+    ),
+    Tampered = Dropped#{
+        <<"sd-hash">> => hb_util:to_hex(crypto:hash(sha384, <<"other">>))
+    },
+    ?assertEqual(false, hb_message:verify(Tampered, #{ <<"ids">> => <<"all">> }, #{})).
 
 single_commitment_verification_vouches_co_evidence_test() ->
     % A caller verifying only the claim commitment must not accept
@@ -1946,9 +1962,9 @@ attestation_commitment_rejects_tampered_channel_params_test() ->
         end,
         Forgeries
     ),
-    % The attestation recipe pins its base to stream evidence: relabel the
-    % sibling stream commitment and verify only the attestation commitment,
-    % so the failure cannot come from the claim or stream commitments.
+    % Select only the attestation so the relabelled sibling cannot fail
+    % through its own verification.
+    ?assertEqual(true, verify_evidence(Committed, #{ <<"ids">> => [AttID] }, #{})),
     [{StreamID, StreamCommitment}] =
         [
             {ID, Commitment}
@@ -1958,7 +1974,7 @@ attestation_commitment_rejects_tampered_channel_params_test() ->
         ],
     ?assertEqual(
         false,
-        hb_message:verify(
+        verify_evidence(
             Committed#{
                 <<"commitments">> =>
                     Commitments#{

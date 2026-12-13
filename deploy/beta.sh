@@ -882,17 +882,17 @@ stage_caddy() {
 FAILED=0
 ok() { log "  ok    $*"; }
 bad() { log "  FAIL  $*"; FAILED=$((FAILED + 1)); }
-# A write, as a browser makes it: the node signs the message with a new hosted
-# wallet and sets that wallet's cookie. Stores one small message.
+# Ask for a client wallet, then sign and store one small test message.
 write_probe() { # BASE-URL [CURL-OPTIONS]
-    local base=$1 headers
+    local base=$1 headers cookie
     shift
-    headers=$(curl -s -m 30 -o /dev/null -D - "$@" -X POST "$base//id?committers=all&%21" \
-        -H 'accept: application/json' -H 'accept-bundle: false' -H 'content-type: text/plain' \
-        --data-binary 'deploy/beta.sh check' | tr -d '\r') || return 1
-    grep -qi '^set-cookie: secret-.*; *secure' <<EOF
-$headers
-EOF
+    headers=$(curl -fsS -m 30 -o /dev/null -D - "$@" "$base/~secret@1.0/generate?persist=client") || return 1
+    grep -qi '^set-cookie: wallet-.*; *secure' <<<"$headers" || return 1
+    cookie=$(awk 'tolower($1)=="set-cookie:" {sub(/;.*/, "", $2); printf "%s%s",sep,$2; sep="; "}' <<<"$headers")
+    curl -fsS -m 30 "$@" -H @- -H 'accept: application/json' -H 'content-type: application/json' \
+        --data '{"payload":{"body":"deploy/beta.sh check"}}' \
+        "$base/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store/id&committers=all" \
+        <<<"cookie: $cookie" | jq -e '.body | test("^[A-Za-z0-9_-]{43}$")' >/dev/null
 }
 
 check_homepage() {
@@ -952,8 +952,8 @@ stage_check() {
     if check_homepage; then ok "homepage: complete for the current hour"
     else bad "homepage: no complete answer for the published inputs"; fi
 
-    if write_probe "$NODE_URL"; then ok "write: signed by the node, sign-in cookie set with Secure"
-    else bad "write: no Secure sign-in cookie in the node's answer"; fi
+    if write_probe "$NODE_URL"; then ok "write: signed by the cookie wallet, Secure cookie set"
+    else bad "write: wallet setup or signed write failed"; fi
 
     for s in meilisearch node worker; do
         if svc_active "$s"; then ok "$s is running"; else bad "$s is not running"; fi
@@ -998,7 +998,7 @@ EOF
         if [ "$code" = "302 https://$NAME/$id/" ]; then ok "https://$NAME/ redirects to the application"
         else bad "https://$NAME/ gave $code"; fi
         if write_probe "https://$NAME" "${via[@]}"; then ok "write through Caddy: signed, sign-in cookie set"
-        else bad "write through Caddy: no Secure sign-in cookie in the answer"; fi
+        else bad "write through Caddy: wallet setup or signed write failed"; fi
         code=$(curl -s "${via[@]}" -o /dev/null -m 20 -w '%{http_code}' "http://$NAME/" || true)
         case "$code" in
             301|302|308) ok "http://$NAME/ redirects to HTTPS" ;;

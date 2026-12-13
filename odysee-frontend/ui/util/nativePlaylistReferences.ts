@@ -24,7 +24,7 @@ export type NativePlaylistReference = {
  */
 export function normalizeNativePlaylistReference(source: any): NativePlaylistReference | null {
   const explicitReferenceId = optionalString(field(source, 'reference-id', 'reference_id'));
-  const messageId = String(field(source, 'message-id', 'message_id', 'hyperbeam_message_id') || '').replace(/^\/+/, '');
+  const messageId = String(field(source, 'message_id', 'hyperbeam_message_id') || '').replace(/^\/+/, '');
   const owner = String(field(source, 'hyperbeam-owner', 'hyperbeam_owner', 'owner') || '');
   const authority = optionalString(field(source, 'authority'));
   const normalized: NativePlaylistReference = {

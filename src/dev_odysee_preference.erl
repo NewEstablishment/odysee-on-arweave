@@ -3,9 +3,8 @@
 %%% Preference snapshots are ordinary signed messages and their mutable head is
 %%% a generic `reference@1.0' record. This device does not store either object.
 %%% It only seals plaintext with key material derived from the authenticated
-%%% hosted wallet and opens ciphertext for that same wallet. The request body
-%%% is excluded from the auth verification commitment by the pinned
-%%% `secret@1.0' compatibility patch, and every response is marked no-store.
+%%% cookie wallet and opens ciphertext for that same wallet. Every response
+%%% is marked no-store.
 -module(dev_odysee_preference).
 -implements(<<"odysee-preference@1.0">>).
 -export([info/1, owner/3, seal/3, open/3]).

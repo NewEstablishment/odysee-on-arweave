@@ -68,8 +68,7 @@ export function canDeleteThroughHyperbeam(claim: any) {
   return Boolean(hyperbeamNodeBase() && hyperbeamClaimRecordId(claim));
 }
 
-// Edit and delete are append-only revision messages through the generic
-// `/id` write path (no app device): see ui/util/nativeUploadRevisions.ts.
+// Edits and deletes are signed revisions. See ui/util/nativeUploadRevisions.ts.
 export async function updateThroughHyperbeam(
   claim: any,
   publishPayload: PublishParams,
@@ -139,7 +138,10 @@ export async function publishThroughHyperbeam(
     );
   }
   const dataId = playlist ? await storePlaylist(playlist.message, signer) : await signer.write(file, 'media');
-  const readPath = playlist ? `/${dataId}#sha256=${playlist.digest}` : `/${dataId}`;
+  // Single-file reads select the byte field. HLS pins the whole playlist.
+  const readPath = playlist
+    ? `/${dataId}#sha256=${playlist.digest}`
+    : `/${hyperbeamStoreReadPath(dataId, account.wallet ? 'data' : 'body')}`;
   const recordId = await signer.write(uploadRecord(dataId, readPath, uploadPayload), 'upload');
 
   // Read the record back through the verified resolver so the claim carries
@@ -214,7 +216,7 @@ function uploadRecord(dataId: string, readPath: string, uploadPayload: Record<st
   const base = hyperbeamNodeBase();
   const metadata = uploadPayload.metadata || {};
   const thumbnail = metadata.thumbnail_url;
-  const localId = thumbnail?.startsWith(base + '/') && thumbnail.slice(base.length + 1);
+  const localThumbnail = thumbnail?.startsWith(base + '/') ? thumbnail.slice(base.length) : thumbnail;
   const channel = metadata.channel || {};
   const message: Record<string, any> = {
     schema: 'odysee-upload@1.0',
@@ -235,7 +237,7 @@ function uploadRecord(dataId: string, readPath: string, uploadPayload: Record<st
     description: metadata.description,
     tags: metadata.tags,
     languages: metadata.languages,
-    'thumbnail-url': localId && /^[\w-]{43}$/.test(localId) ? `/${hyperbeamStoreReadPath(localId)}` : thumbnail,
+    'thumbnail-url': localThumbnail,
     license: metadata.license,
     'license-url': metadata.license_url,
     'release-time': metadata.release_time,
@@ -371,8 +373,8 @@ function mediaUrlFromResponse(json: any) {
   const responsePath = json?.['read-path'] || json?.read_path || json?.url || json?.['media-path'] || json?.media_path;
   const path =
     recordId && String(responsePath || '').includes('/~odysee-upload@1.0/')
-      ? `/${recordId}`
-      : responsePath || (recordId ? `/${recordId}` : '');
+      ? `/${hyperbeamStoreReadPath(recordId)}`
+      : responsePath || (recordId ? `/${hyperbeamStoreReadPath(recordId)}` : '');
   if (!path) return '';
   if (/^https?:\/\//.test(path)) return path;
   return `${base}${path.startsWith('/') ? '' : '/'}${path}`;

@@ -32,7 +32,7 @@ const envelope = {
 const snapshotMessage = nativePreferenceSnapshotMessage(envelope, 100);
 const snapshot = normalizeNativePreferenceSnapshot({
   ...snapshotMessage,
-  'message-id': snapshotId,
+  message_id: snapshotId,
   'hyperbeam-owner': owner,
 });
 assert.ok(snapshot);
@@ -40,7 +40,7 @@ assert.equal(snapshot.encrypted_for, owner);
 assert.equal(JSON.stringify(snapshotMessage).includes('theme'), false, 'public snapshots carry ciphertext only');
 assert.throws(() => nativePreferenceSnapshotMessage({ ...envelope, tag: 'invalid' }, 100), /envelope is invalid/);
 assert.equal(
-  normalizeNativePreferenceSnapshot({ ...snapshotMessage, 'message-id': snapshotId, 'hyperbeam-owner': id('x') }),
+  normalizeNativePreferenceSnapshot({ ...snapshotMessage, message_id: snapshotId, 'hyperbeam-owner': id('x') }),
   null,
   'the encrypted recipient must be the verified committer'
 );
@@ -121,7 +121,7 @@ assert.equal(
   'the oldest same-owner init is the deterministic canonical preference reference'
 );
 assert.equal(
-  normalizeNativePreferenceReference({ ...initMessage, 'message-id': id('q'), 'hyperbeam-owner': id('x') }),
+  normalizeNativePreferenceReference({ ...initMessage, message_id: id('q'), 'hyperbeam-owner': id('x') }),
   null,
   'the queryable preference owner must match the verified committer'
 );
@@ -148,7 +148,7 @@ console.log('native preference contract tests passed');
 function reference(message, messageId, messageOwner) {
   const normalized = normalizeNativePreferenceReference({
     ...message,
-    'message-id': messageId,
+    message_id: messageId,
     'hyperbeam-owner': messageOwner,
   });
   assert.ok(normalized);

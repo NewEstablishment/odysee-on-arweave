@@ -1,7 +1,9 @@
 // node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh> [--video]
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { GATEWAY_WALLET_PATH, NATIVE_WRITE_PATH, BYTE_WRITE_PATH } from '../../ui/util/nativeWrite.mjs';
+import { nativeWriteId, committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,7 +13,10 @@ import { expect } from '@playwright/test';
 const base = new URL(process.argv[2]);
 const { origin } = base;
 assert(
-  base.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(base.hostname) && !base.username && !base.password,
+  base.protocol === 'http:' &&
+    (base.hostname === '127.0.0.1' || /(^|\.)localhost$/.test(base.hostname)) &&
+    !base.username &&
+    !base.password,
   'Pass the local candidate URL'
 );
 const home = origin + base.pathname.replace(/\/*$/, '/');
@@ -57,22 +62,16 @@ function capture(promise, record) {
     .finally(() => pending.delete(promise));
 }
 
-// A Gateway Wallet write replies with the signed message's commitments. The
-// ID is the hash of its one signature, as the page derives it.
-function messageId(reply) {
-  if (reply['message-id']) return reply['message-id'];
-  const signed = Object.values(reply).filter((commitment) => commitment?.committer && commitment.signature);
-  assert.equal(signed.length, 1, 'Expected one signature in the write reply');
-  return createHash('sha256').update(Buffer.from(signed[0].signature, 'base64')).digest('base64url');
-}
-
 // Fetch exact committed evidence without a browser cookie. Keep the binary
 // itself for each video item. Never dump browser headers or session storage.
 async function readBack(write, step) {
   const { id, type } = write;
   assert.match(id || '', idPattern, 'Write did not return a message ID');
   async function get(suffix) {
-    const url = origin + '/' + id + suffix;
+    const url =
+      origin +
+      '/~cache@1.0/read' +
+      (suffix === '/verify' ? '/verify?read=' + id + '&ids=' + id : '?read=' + id + suffix);
     const response = await fetch(url, {
       redirect: 'error',
       signal: AbortSignal.timeout(20000),
@@ -80,7 +79,10 @@ async function readBack(write, step) {
     });
     step.network.push({ method: 'GET', url, status: response.status, source: 'readback' });
     assert(response.ok, url + ' returned ' + response.status);
-    if (!suffix) return Buffer.from(await response.arrayBuffer());
+    if (!suffix) {
+      write.type = response.headers.get('content-type');
+      return Buffer.from(await response.arrayBuffer());
+    }
     const text = await response.text();
     try {
       return JSON.parse(text);
@@ -88,12 +90,25 @@ async function readBack(write, step) {
       return text;
     }
   }
-  const binary = /^(video|image)\//.test(type);
-  const [payload, verified, signer] = await Promise.all([
-    get(binary ? '' : '/serialize~json@1.0'),
-    get('/verify?commitment-ids=' + id),
-    get('/commitments/' + id + '/committer'),
+  const binary = write.binary;
+  let [payload, verified, signer] = await Promise.all([
+    get(binary ? '' : '&accept-bundle=true'),
+    write.reference ? null : get('/verify'),
+    write.reference ? null : get('/commitments/' + id + '/committer'),
   ]);
+  if (write.reference) {
+    const commitment = payload.commitments[id];
+    signer = commitment.committer;
+    const record = { ...payload, commitments: { [id]: commitment } };
+    const response = await fetch(origin + '/~message@1.0/verify', {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify({ 'message-subject': 'record', record, ids: id }),
+    });
+    step.network.push({ method: 'POST', url: response.url, status: response.status, source: 'readback' });
+    assert(response.ok);
+    verified = await response.json();
+  }
   write.signer = signer.body ?? signer;
   write.verified = String(verified.body ?? verified) === 'true';
   if (binary) {
@@ -154,14 +169,19 @@ context.on('response', (res) => {
       entry
     );
   }
-  if (req.method() === 'POST' && /^\/+(id|commitments)$/.test(url.pathname)) {
-    const write = { type: req.headers()['content-type'] || req.headers().type };
+  if (req.method() === 'POST' && [NATIVE_WRITE_PATH, BYTE_WRITE_PATH].includes(url.pathname)) {
+    const binary = url.pathname === BYTE_WRITE_PATH;
+    const write = {
+      binary,
+      type: binary ? '*/*' : 'application/json',
+      reference: !binary && req.postDataJSON().payload.device === 'reference@1.0',
+    };
     step.writes.push(write);
     capture(
       (async () => {
         assert(res.ok(), 'Write returned HTTP ' + res.status());
-        write.id = res.headers()['message-id'];
-        if (!write.id) write.id = messageId(await res.json());
+        const signed = await res.json();
+        write.id = binary ? signed.body : nativeWriteId(signed);
         entry.id = write.id;
         await readBack(write, step);
       })(),
@@ -360,9 +380,15 @@ try {
   await step('signup', async (evidence) => {
     await goto('$/signup');
     await page.locator('input[name="hyperbeam_name"]').fill(handle);
-    await button('Create account').click();
+    const [generated] = await Promise.all([
+      page.waitForResponse(origin + GATEWAY_WALLET_PATH).then((res) => res.json()),
+      button('Create account').click(),
+    ]);
     account = await stored('channel');
     assert.equal(account.data.name, handle);
+    evidence.owner = generated['wallet-address'];
+    assert.match(evidence.owner, idPattern);
+    assert.equal(committerAddress(account.signer), evidence.owner);
     await profile.waitFor({ timeout: 60000 });
     await reload();
     await profile.click();
@@ -447,6 +473,7 @@ try {
     assert.equal(upload.data['streaming-url'], '/' + video.id + '#sha256=' + digest(playlist));
     pieces = [...playlist.matchAll(/^(?:#EXT-X-MAP:URI=")?\/([\w-]{43})"?$/gm)].map((match) => match[1]);
     assert(pieces.length >= 7, 'Expected initialization and at least six media segments');
+    await Promise.allSettled(pending);
     assert.deepEqual(
       pieces,
       current.writes.filter((w) => w.type === 'video/mp4').map((w) => w.id)

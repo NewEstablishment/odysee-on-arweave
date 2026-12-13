@@ -1,3 +1,5 @@
+import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
+import { nativeWriteId } from '../../../ui/util/nativeMessageVerification';
 import { expect, test } from '@playwright/test';
 import { localManifestAssets } from './local-manifest-assets';
 
@@ -15,10 +17,10 @@ test('preference saves recover from temporary exact-read unavailability without 
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== new URL(manifest).origin) return route.fallback();
-    if (request.method() === 'POST' && url.pathname === '/id') {
+    if (request.method() === 'POST' && url.pathname === NATIVE_WRITE_PATH) {
       let body;
       try {
-        body = request.postDataJSON();
+        body = request.postDataJSON().payload;
       } catch {
         return route.fallback();
       }
@@ -26,14 +28,14 @@ test('preference saves recover from temporary exact-read unavailability without 
         return route.fallback();
       const response = await route.fetch();
       if (response.ok())
-        records.set(response.headers()['message-id'], {
+        records.set(nativeWriteId(await response.json()), {
           schema: body.schema || 'reference',
           failedReads: 0,
           successfulReads: 0,
         });
       return route.fulfill({ response });
     }
-    const record = records.get(url.pathname.slice(1));
+    const record = records.get(url.searchParams.get('read') || '');
     if (request.method() === 'GET' && record) {
       if (record.failedReads < 2) {
         record.failedReads++;

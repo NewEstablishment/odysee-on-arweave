@@ -74,7 +74,7 @@ export function normalizeNativePlaylist(source: any): NativePlaylist | null {
     created_at: createdAt,
     updated_at: updatedAt,
     signature_scope: String(field(source, 'signature-scope', 'signature_scope') || ''),
-    message_id: normalizeMessageId(field(source, 'message-id', 'message_id', 'hyperbeam_message_id')),
+    message_id: normalizeMessageId(field(source, 'message_id', 'hyperbeam_message_id')),
     owner: String(field(source, 'hyperbeam-owner', 'hyperbeam_owner', 'owner') || ''),
   } as NativePlaylist;
 

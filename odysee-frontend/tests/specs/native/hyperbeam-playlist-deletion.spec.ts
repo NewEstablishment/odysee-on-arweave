@@ -1,3 +1,5 @@
+import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
+import { nativeWriteId } from '../../../ui/util/nativeMessageVerification';
 import { expect, test } from '@playwright/test';
 
 const manifest = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
@@ -26,7 +28,7 @@ for (const visibility of ['private', 'public']) {
       const body = response.request().postData() || '';
       return (
         response.request().method() === 'POST' &&
-        new URL(response.url()).pathname === '/id' &&
+        new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
         body.includes('"reference-type":"odysee-playlist"') &&
         !body.includes('"reference-id"')
       );
@@ -34,8 +36,8 @@ for (const visibility of ['private', 'public']) {
     await page.getByRole('button', { name: 'Confirm', exact: true }).click();
     const created = await initResponse;
     expect(created.ok()).toBe(true);
-    const referenceId = created.headers()['message-id'];
-    const snapshotId = created.request().postDataJSON()['reference-value'];
+    const referenceId = nativeWriteId(await created.json());
+    const snapshotId = created.request().postDataJSON().payload['reference-value'];
     await expect(page.getByText(title, { exact: true }).first()).toBeVisible({ timeout: 20000 });
     const stableUrl = `${manifest}/#/$/playlist/${referenceId}`;
     await page.goto(stableUrl);
@@ -49,7 +51,7 @@ for (const visibility of ['private', 'public']) {
     await page.waitForTimeout(31000);
     let offlineWrites = 0;
     const countWrites = (request) => {
-      if (request.method() === 'POST' && new URL(request.url()).pathname === '/id') offlineWrites++;
+      if (request.method() === 'POST' && new URL(request.url()).pathname === NATIVE_WRITE_PATH) offlineWrites++;
     };
     page.on('request', countWrites);
     await context.setOffline(true);
@@ -73,7 +75,7 @@ for (const visibility of ['private', 'public']) {
     const onlineAt = Date.now();
     if (visibility === 'public') {
       let failOnce = true;
-      await page.route('**/id?*', async (route) => {
+      await page.route('**' + NATIVE_WRITE_PATH, async (route) => {
         if (failOnce && (route.request().postData() || '').includes('"playlist-state":"deleted"')) {
           failOnce = false;
           await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"test unavailable"}' });
@@ -87,7 +89,7 @@ for (const visibility of ['private', 'public']) {
     const deletionResponse = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
-        new URL(response.url()).pathname === '/id' &&
+        new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
         (response.request().postData() || '').includes('"playlist-state":"deleted"')
     );
     await page.getByRole('button', { name: 'Delete', exact: true }).click();

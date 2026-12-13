@@ -79,9 +79,9 @@ maps and no legacy-browser fallback bundle. Ordinary builds keep all of them.
 node build/static-manifest.mjs --node http://127.0.0.1:10000
 ```
 
-Each file is posted to the node's `//id?committers=all&%21` route, where the
-node's `auth-hook@1.0` signs it with a hosted wallet (the publisher holds no
-key); the path manifest is posted last. Prints the manifest ID. Open
+The publisher requests one temporary client wallet from that node and
+posts each file as a multipart subject of `message@1.0/commit`. The last
+write stores the path manifest. The publisher prints its ID. Open
 `<node>/<ManifestID>/`. `pnpm run publish:manifest` builds first.
 
 ## Publish to Arweave

@@ -4,17 +4,20 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { ArweaveVerifier } from 'arweave-wallet-connector';
-import { createData, ArweaveSigner } from 'warp-arbundles';
+import { createData, ArweaveSigner, DataItem } from 'warp-arbundles';
 import { chromium } from '@playwright/test';
 import { collectUploads, uploadSearchDocuments } from '../../scripts/native-upload-search.mjs';
 import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
+import { GATEWAY_WALLET_PATH } from '../../ui/util/nativeWrite.mjs';
 import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 
-const node = new URL(process.env.HYPERBEAM_MANIFEST_URL).origin;
+const home = new URL(process.env.HYPERBEAM_MANIFEST_URL);
+const node = home.origin;
 const vite = new URL(process.env.WALLET_VITE_URL).origin;
 const video = await readFile(process.env.WALLET_TEST_WEBM);
+const localItemPath = '/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all';
 const local = (url) => assert.equal(new URL(url).hostname, '127.0.0.1', 'Expected a private loopback test service');
-local(node);
+if (!/(^|\.)localhost$/.test(home.hostname)) local(node);
 local(vite);
 async function setting(name) {
   const r = await fetch(node + '/~meta@1.0/info/' + name, { redirect: 'error' });
@@ -41,11 +44,11 @@ async function read(path, body) {
 }
 
 async function check(id, owner, selectors) {
-  const payload = await read(id);
+  const payload = await read('~cache@1.0/read?read=' + id);
   const commitment = payload.commitments[id];
   assert.ok(commitment);
   assert.equal(committerAddress(commitment.committer), owner);
-  assert.equal(String((await read(id + '/verify?commitment-ids=' + id)).body), 'true');
+  assert.equal(String((await read('~cache@1.0/read/verify?read=' + id + '&ids=' + id)).body), 'true');
   if (selectors) {
     const paths = await read('~query@1.0/only', { ...selectors, only: Object.keys(selectors), return: 'paths' });
     assert.ok(Object.values(paths).includes(id), 'Index omitted ' + id);
@@ -163,24 +166,30 @@ async function run(mode) {
         const response = await route.fetch({ url: vite + url.pathname + url.search, maxRedirects: 0 });
         return route.fulfill({ response });
       }
-      if (req.method() === 'POST' && req.headers()['content-type'] === 'application/ans104') {
+      if (
+        req.method() === 'POST' &&
+        (url.pathname === localItemPath || req.headers()['content-type'] === 'application/ans104')
+      ) {
         const raw = req.postDataBuffer();
         const id = createHash('sha256').update(raw.subarray(2, 514)).digest('base64url');
         assert.equal((await req.allHeaders()).cookie, undefined);
         sent.set(id, { path: url.pathname + url.search, raw });
       }
-      if (external) assert.ok(!url.pathname.startsWith('//commitments') && !url.pathname.startsWith('/~secret'));
+      if (external) assert.ok(!url.pathname.startsWith('/~message@1.0/commit') && !url.pathname.startsWith('/~secret'));
       return route.continue();
     });
 
     const name = mode + Date.now();
-    await page.goto(node + '/#/$/signup');
+    await page.goto(home.href + '#/$/signup');
     const picker = page.locator('#signing_wallet');
     assert.equal(await picker.inputValue(), 'gateway');
     if (external) await picker.selectOption(mode);
     if (web) await page.locator('input[name=wallet_url]').fill(walletUrl);
     await page.locator('input[name=hyperbeam_name]').fill(name);
-    await Promise.all([
+    const [owner] = await Promise.all([
+      external
+        ? address
+        : page.waitForResponse(node + GATEWAY_WALLET_PATH).then(async (res) => (await res.json())['wallet-address']),
       page.waitForEvent('domcontentloaded'),
       page.getByRole('button', { name: 'Create account' }).click(),
     ]);
@@ -188,8 +197,7 @@ async function run(mode) {
     await page.waitForURL((url) => !url.hash.includes('/signup'), { waitUntil: 'domcontentloaded' });
     const account = await page.evaluate(() => JSON.parse(localStorage.getItem('hyperbeam-account')));
     assert.equal(account.name, name);
-    const root = await read(account.id);
-    const owner = address || committerAddress(root.commitments[account.id].committer);
+    assert.match(owner, /^[\w-]{43}$/);
     await check(account.id, owner, { type: 'channel', name });
     const cookie = (await page.context().cookies()).some((c) => c.name.startsWith('secret-'));
     assert.equal(cookie, !external);
@@ -237,7 +245,7 @@ async function run(mode) {
           upload: target,
           channel: claim.signing_channel?.claim_id,
           comment: comment.hyperbeam_message_id,
-          reaction: reaction['message-id'],
+          reaction: reaction.message_id,
           likes: reaction.my_reactions[target].like,
           following: following.length,
           edit: profile.hyperbeam.profile_version,
@@ -252,11 +260,13 @@ async function run(mode) {
     const upload = await check(result.upload, owner, { schema: 'odysee-upload@1.0', name });
     assert.equal(upload.title, 'Wallet video');
     const media = upload['data-id'];
-    const bytes = await fetch(node + '/' + media);
+    const bytes = await fetch(node + '/~cache@1.0/read?read=' + media);
     assert.ok(bytes.ok);
     assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), video);
-    assert.equal(String((await read(media + '/verify?commitment-ids=' + media)).body), 'true');
-    const mediaOwner = committerAddress((await read(media + '/commitments/' + media + '/committer')).body);
+    assert.equal(String((await read('~cache@1.0/read/verify?read=' + media + '&ids=' + media)).body), 'true');
+    const mediaOwner = committerAddress(
+      (await read('~cache@1.0/read?read=' + media + '/commitments/' + media + '/committer')).body
+    );
     if (web) assert.notEqual(mediaOwner, owner);
     else assert.equal(mediaOwner, owner);
     const comment = await check(result.comment, owner, { schema: 'odysee-comment@1.0', target: result.upload });
@@ -277,9 +287,13 @@ async function run(mode) {
       assert.ok(tags.some((t) => t.name === 'Type' && t.value === 'video'));
       assert.ok(tags.some((t) => t.name === 'Title' && t.value === 'Wallet video'));
       for (const id of [account.id, result.comment, result.upload, media, result.reaction, follow, result.edit]) {
-        assert.equal(sent.get(id)?.path, '/~bundler@1.0/item');
-        const raw = await fetch(node + '/' + id, { headers: { accept: 'application/ans104' } });
-        assert.ok(Buffer.from(await raw.arrayBuffer()).equals(sent.get(id).raw), 'Data item changed on readback');
+        assert.equal(sent.get(id)?.path, id === media ? localItemPath : '/~bundler@1.0/item');
+        const raw = await fetch(node + '/~cache@1.0/read?read=' + id, { headers: { accept: 'application/ans104' } });
+        const bytes = Buffer.from(await raw.arrayBuffer());
+        assert.ok(bytes.equals(sent.get(id).raw), 'Data item changed on readback');
+        const item = new DataItem(bytes);
+        assert.equal(createHash('sha256').update(item.rawOwner).digest('base64url'), id === media ? mediaOwner : owner);
+        assert.ok(await ArweaveSigner.verify(item.owner, await item.getSignatureData(), item.rawSignature));
       }
     } else assert.equal(sent.size, 0);
     if (external && !web) {
@@ -312,7 +326,7 @@ async function run(mode) {
     await page.evaluate(async () => (await import('/public/ui/util/hyperbeamAccount.ts')).signOutHyperbeam());
     // A full navigation restores the stand-in's original address and consent.
     await page.goto('about:blank');
-    await page.goto(node + '/#/$/signin');
+    await page.goto(home.href + '#/$/signin');
     if (external) await picker.selectOption(mode);
     if (web) await page.locator('input[name=wallet_url]').fill(walletUrl);
     const restored = page.waitForEvent('domcontentloaded').then(() =>
@@ -321,7 +335,7 @@ async function run(mode) {
         return (
           url.pathname === '/~cache@1.0/read/verify' &&
           url.searchParams.get('read') === account.id &&
-          url.searchParams.get('commitment-ids') === account.id &&
+          url.searchParams.get('ids') === account.id &&
           response.ok()
         );
       })

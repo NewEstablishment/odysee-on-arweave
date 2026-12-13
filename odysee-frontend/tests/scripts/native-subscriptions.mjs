@@ -163,7 +163,7 @@ function subscription({
     'created-at': 100,
     'updated-at': updatedAt,
     'signature-scope': NATIVE_SUBSCRIPTION_SIGNATURE_SCOPE,
-    'message-id': messageId,
+    message_id: messageId,
     'hyperbeam-owner': messageOwner,
   });
   if (!allowInvalid) assert.ok(normalized);

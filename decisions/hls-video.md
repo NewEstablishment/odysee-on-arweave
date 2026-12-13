@@ -69,20 +69,41 @@ the playlist and record that bind these IDs. Prompting on every fragment
 would provide no extra binding of the bytes. After reload a fresh key can
 sign any missing pieces.
 
-Gateway Wallet keeps its existing hosted signer for every write, including
-the pieces. This costs no prompts and no key export. The stock
-`//commitments?%21` response identifies an `httpsig@1.0` commitment.
-Gateway items remain local. Producing ANS-104 with this identity would
-require changing the hosted signing contract.
+### Where the signed items go
 
-All browser-signed items go through the node's stock
-`/~bundler@1.0/item` without credentials. On the merged candidate
-`//id?committers=all` returned an empty map for signed WebM. Even with an
-ID the subsequent exact read failed. The old probe included the inbound
-HTTP store in the read stack. The candidate uses the bundler's local
-store. Its receipt and the original signed bytes both checked out there.
-This route queues even single-file videos for dispatch on a live node.
-The test node held dispatch and used only loopback destinations.
+A piece signed by a one-time key must never be sent to a public bundler.
+A free allowance belongs to each signer. Generating a new key for each
+upload would draw a fresh allowance every time. Keep all video bytes on
+the serving node until the owner chooses their destination. Holding a
+queue during tests is insufficient because a live node can dispatch it.
+
+Keep both posting decisions in `walletSigner.ts`. `postVideoPiece` handles
+init, media and original single-file videos. `postMetadata` handles the
+playlist, record, thumbnail and other signed application messages.
+A disposable thumbnail must also stay local. Only wallet-signed metadata
+can enter the browser's bundler route. Changing metadata publication must
+not change the video route.
+
+Gateway Wallet uses the existing [explicit subject commit](stock-writes.md).
+This costs no prompts or key export. The node signs the JSON or multipart
+payload with HTTPSig. Include the retry fields under payload alongside
+the multipart file. The final ID stage avoids echoing binary data.
+
+For browser video, submit the exact signed ANS-104 item as an opaque
+octet stream to the stock codec on the serving node. Request storage of
+the decoded result and resolve its signed ID in the same sequence.
+
+```text
+POST /~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all
+```
+
+On stock v0.11.1 the codec returned the local signature hash in `body`,
+indexed both retry fields and reproduced the entire signed WebM item on
+an exact read. Reject a mismatched receipt. The earlier `//id` probe
+depended on an inbound HTTP store absent from the default read stack.
+The [bundler probe](stock-writes.md#default-stores-on-the-merged-candidate)
+stored and queued the video. Only wallet-signed metadata still uses that
+route. Check its `id` against the same signature hash calculation.
 
 ## Format and recovery
 
@@ -164,6 +185,13 @@ one-byte media corruption tests. A changed piece on Download yielded a
 visible error and no file. WebM, MOV, AV1 and fragmented MP4 played from
 their original items. HEVC round-tripped intact, but this Chromium showed
 zero video frames even when playing the input locally.
+
+With the stock subject commit and default stores, Gateway and Wander
+again passed MP4 playback, both seeks, Download, WebM, interrupted upload,
+lost playlist reply and tamper checks. For a fresh Wander upload the
+codec received one thumbnail, one init and seven segments. Only the
+playlist and record reached the node's held bundler. The seven-second
+download matched all 18,814,114 bytes of the concatenated pieces.
 
 Run `node tests/e2e/candidate.mjs <local-manifest-URL> --video` from the
 frontend for signup and steps 5 and 6. The check compares ffmpeg streamhash

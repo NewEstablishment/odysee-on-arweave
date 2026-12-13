@@ -1,3 +1,5 @@
+import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
+import { writeFixture } from './stock-writes';
 import { expect, test } from '@playwright/test';
 
 const manifest = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
@@ -13,11 +15,7 @@ test('Following paginates past unavailable locators and persists unfollow after 
   const requests: any[] = [];
   let emptyFirstPage = false;
   try {
-    const write = async (data: any) => {
-      const response = await creator.request.post(`${origin}//id?committers=all&%21`, { data });
-      expect(response.ok()).toBe(true);
-      return response.headers()['message-id'];
-    };
+    const write = (data: any) => writeFixture(creator.request, origin, data);
     for (const suffix of ['a', 'b']) {
       const name = `feed-${suffix}-${stamp}`;
       profiles.push({ id: await write({ type: 'channel', name }), name });
@@ -68,7 +66,7 @@ test('Following paginates past unavailable locators and persists unfollow after 
       const followed = page.waitForResponse(
         (response) =>
           response.request().method() === 'POST' &&
-          new URL(response.url()).pathname === '/id' &&
+          new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
           (response.request().postData() || '').includes('odysee-subscription@1.0')
       );
       await page.getByTitle('Follow this channel', { exact: true }).first().click();
@@ -118,7 +116,7 @@ test('Following paginates past unavailable locators and persists unfollow after 
     const unfollowed = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
-        new URL(response.url()).pathname === '/id' &&
+        new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
         (response.request().postData() || '').includes('"operation":"unfollow"')
     );
     await page.getByRole('button', { name: 'Unfollow', exact: true }).click();

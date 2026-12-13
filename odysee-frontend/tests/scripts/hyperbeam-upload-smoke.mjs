@@ -1,9 +1,10 @@
+import { writeMessage } from './stock-writes.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const baseUrl = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18801').replace(/\/+$/, '');
 const chromiumPath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || firstExisting(['/usr/bin/chromium', '/usr/bin/brave']);
-const writeUrl = `${baseUrl}//id?committers=all&%21`;
+const writeJson = writeMessage.bind(null, baseUrl);
 const name = `hb-smoke-${Date.now()}`;
 const svg =
   '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="#111827"/><circle cx="64" cy="60" r="32" fill="#22c55e"/><text x="112" y="68" font-family="Arial" font-size="22" fill="white">HB upload</text></svg>';
@@ -11,18 +12,7 @@ const svg =
 const profile = await writeJson({ type: 'channel', name });
 assert.ok(profile.cookie, 'the profile write must mint an identity cookie');
 
-const uploadResponse = await fetch(writeUrl, {
-  method: 'POST',
-  headers: {
-    accept: 'application/json',
-    cookie: profile.cookie,
-    'content-type': 'image/svg+xml',
-  },
-  body: svg,
-});
-const uploadText = await uploadResponse.text();
-assert.equal(uploadResponse.ok, true, `upload failed: ${uploadResponse.status} ${uploadText.slice(0, 500)}`);
-const dataId = responseId(uploadResponse, uploadText);
+const { id: dataId } = await writeJson(new Blob([svg], { type: 'image/svg+xml' }), profile.cookie);
 assert.match(dataId, /^[0-9A-Za-z_-]{43}$/);
 
 const readUrl = `${baseUrl}/${dataId}`;
@@ -117,43 +107,6 @@ console.log(
     2
   )
 );
-
-async function writeJson(message, cookie) {
-  const response = await fetch(writeUrl, {
-    method: 'POST',
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-      ...(cookie ? { cookie } : {}),
-    },
-    body: JSON.stringify(message),
-  });
-  const body = await response.text();
-  assert.equal(response.ok, true, `message write failed: ${response.status} ${body.slice(0, 500)}`);
-  const id = responseId(response, body);
-  assert.match(id, /^[0-9A-Za-z_-]{43}$/);
-  return { id, cookie: cookie || cookiePair(response.headers.get('set-cookie')) };
-}
-
-function responseId(response, body) {
-  const fromHeader = response.headers.get('message-id') || response.headers.get('id');
-  if (fromHeader) return fromHeader.replace(/^\/+|^"|"$/g, '').trim();
-  try {
-    const parsed = JSON.parse(body);
-    return String(parsed['message-id'] || parsed.id || parsed.body || '')
-      .replace(/^\/+|^"|"$/g, '')
-      .trim();
-  } catch {
-    return body.replace(/^\/+|^"|"$/g, '').trim();
-  }
-}
-
-function cookiePair(setCookie) {
-  return String(setCookie || '')
-    .split(/,(?=[^;,]+=)/)[0]
-    .split(';')[0]
-    .trim();
-}
 
 function firstExisting(paths) {
   return paths.find((path) => fs.existsSync(path)) || '';
