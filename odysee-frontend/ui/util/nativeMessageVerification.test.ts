@@ -1,17 +1,20 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from '@voidzero-dev/vite-plus-test';
 import { ArweaveSigner, createData, DataItem } from 'warp-arbundles';
-import { generateWallet } from '../../build/arweave-manifest.mjs';
+import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
+import { uploadHls } from '../services/hlsUpload';
 import { lbryOutpointCommitmentId } from './lbryCommitment';
 import { flatMessage } from './nativeWrite.mjs';
 import { verifyNativeMessage } from './nativeMessageVerification';
+import { walletSigner } from './walletSigner';
 
 // Original ANS-104 responses from the local test nodes.
 const comment = '0cSdwT1mSQTNNE1DgWBC8Fib76tG5-R9XTxGThQzU_g';
 const upload = 'L8mX72xQstkZzKo8z_nSB9avvXeBzyPQny1HeQ2nvVI';
 const linked = 'C3g0uJdC0uduyhaD9PnWj-daeBlOM0403dUSBP-jChI';
 const piece = 'VPj0W7xQBDFe_mgjOFZxY4XYhHFFFhdtlK8kj0kS7y0';
-const signer = new ArweaveSigner(generateWallet());
+const wallet = generateWallet();
+const signer = new ArweaveSigner(wallet);
 
 async function sign(fields: Record<string, string>, data: Uint8Array | string = '', key = signer) {
   const tags = Object.entries(fields).map(([name, value]) => ({ name, value }));
@@ -116,6 +119,56 @@ describe('native message verification', () => {
 
   it('requires the original bytes', async () => {
     expect(await verify(null)).toBeNull();
+  });
+});
+
+describe('native message writes', () => {
+  const base = 'http://127.0.0.1:19524';
+  const address = walletAddress(wallet);
+  const browser = walletSigner(base, { provider: 'wander', address });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('refuses exact links before asking either wallet to sign', async () => {
+    const link = 'ao:' + upload;
+    const request = vi.fn(() => {
+      throw new Error('Unexpected wallet request');
+    });
+    vi.stubGlobal('fetch', request);
+    vi.stubGlobal('window', { arweaveWallet: { connect: vi.fn(), getActiveAddress: request, signDataItem: request } });
+    for (const writer of [walletSigner(base), browser]) {
+      for (const key of ['body', 'title', 'description', 'Topic:tag']) {
+        await expect.soft(writer.write({ [key]: link }, 'message')).rejects.toThrow('AO link');
+      }
+    }
+    expect(request).not.toHaveBeenCalled();
+    expect(flatMessage({ body: 'See ' + link })).toEqual({ body: 'See ' + link });
+  });
+
+  it('signs one playlist topic for News and news with a browser wallet', async () => {
+    const file = readFileSync(new URL('../../tests/fixtures/native/frame.mp4', import.meta.url));
+    const { message } = await uploadHls(new Blob([file]), { tags: ['News', 'news'] }, async () => piece);
+    vi.stubGlobal('window', {
+      arweaveWallet: {
+        connect: vi.fn(),
+        getActiveAddress: () => address,
+        async signDataItem({ data, tags }) {
+          const item = createData(data, signer, { tags });
+          await item.sign(signer);
+          return item.getRaw();
+        },
+      },
+    });
+    let bytes: Buffer;
+    vi.stubGlobal('fetch', async (_url: string, options: RequestInit) => {
+      bytes = Buffer.from(options.body as Uint8Array);
+      return Response.json({ id: await new DataItem(bytes).id });
+    });
+    const id = await browser.write(message, 'playlist');
+    expect.soft(new DataItem(bytes).tags.filter(({ name }) => /^topic:/i.test(name))).toHaveLength(1);
+    expect(await verify(bytes, id)).toMatchObject({ payload: { 'topic:news': 'News' } });
   });
 });
 

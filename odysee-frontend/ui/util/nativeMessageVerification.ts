@@ -1,6 +1,7 @@
 import { Buffer } from 'buffer';
 import type { DataItem } from 'warp-arbundles';
 import { sha256 } from './nativeHls.ts';
+import { isMessageLink } from './nativeWrite.mjs';
 
 // The node may also sign the response hashpath. Only the wallet signs
 // the subject. Its single commitment key is the signed message ID.
@@ -62,7 +63,7 @@ function signedFields(item: DataItem, Item: typeof DataItem, onLink?: (field: st
   function add(name: string, value: any) {
     const key = name.toLowerCase();
     if (key in fields || key === 'commitments') throw new Error('Invalid signed field');
-    if (typeof value === 'string' && /^ao:[\w-]{43}$/.test(value)) {
+    if (isMessageLink(value)) {
       onLink?.(key);
       throw new Error('Linked signed field');
     }
