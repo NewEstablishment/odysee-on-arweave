@@ -21,14 +21,18 @@ run() ->
     Base = #{
         <<"schema">> => <<"odysee-upload@1.0">>, <<"name">> => <<"wiringcheck">>,
         <<"data-id">> => hb_util:encode(crypto:strong_rand_bytes(32)),
+        <<"channel-id">> => hb_util:encode(crypto:strong_rand_bytes(32)),
         <<"timestamp">> => <<"1794815736">>
     },
     ID = Sign("root", Base#{
         <<"type">> => <<"video">>, <<"content-type">> => <<"video/mp4">>,
+        <<"channel-name">> => <<"unverifiedirisprofile">>,
+        <<"media">> => <<"video">>, <<"nsfw">> => <<"0">>,
         <<"title">> => <<"winteririsoriginal">>, <<"tags">> => <<"[\"irischeck\"]">>
     }),
     Common = Base#{<<"type">> => <<"upload">>, <<"revision-of">> => ID},
     V1 = Sign("edit", Common#{
+        <<"nsfw">> => <<"0">>,
         <<"title">> => <<"winteririsedited">>, <<"state">> => <<"active">>,
         <<"revision">> => <<"1">>, <<"previous-version">> => ID, <<"operation">> => <<"edit">>
     }),

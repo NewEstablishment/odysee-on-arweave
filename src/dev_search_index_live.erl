@@ -47,7 +47,8 @@ admit(Store, ID, Msg, Proof, [Rule | Rest], Opts) ->
     Fields = maps:get(<<"fields">>, Rule, #{}),
     Match = map_size(Proof) > 0 andalso
         (not Signed orelse (is_binary(Owner) andalso Owner =/= <<>>)) andalso
-        subset(maps:get(<<"proof">>, Rule, #{}), Proof) andalso subset(Fields, Msg),
+        dev_search_index_document:matches(maps:get(<<"proof">>, Rule, #{}), Proof) andalso
+        dev_search_index_document:matches(Fields, Msg),
     case Match of
         false -> admit(Store, ID, Msg, Proof, Rest, Opts);
         true ->
@@ -55,13 +56,13 @@ admit(Store, ID, Msg, Proof, [Rule | Rest], Opts) ->
                 false -> {ok, Msg};
                 true -> hb_message:with_only_committed(Msg, #{<<"ids">> => [ID]}, Opts)
             end,
-            case subset(Fields, Selected) of
+            case dev_search_index_document:matches(Fields, Selected) of
                 true ->
                     case Rule of
                         #{<<"projection">> := Path} ->
                             project(Path, Store, Owner, Selected, Opts);
-                        #{<<"project">> := Name} ->
-                            dev_search_index_odysee:project(Name, Store, ID, Owner, Selected, Opts);
+                        #{<<"map">> := _} ->
+                            dev_search_index_document:write(Rule, Store, ID, Owner, Selected, Opts);
                         _ -> index(Store, ID, Owner, Selected, Opts)
                     end;
                 false -> admit(Store, ID, Msg, Proof, Rest, Opts)
@@ -78,16 +79,6 @@ local(Opts) ->
         <<"match-index">> => false,
         <<"access-remote-cache-for-client">> => false
     }.
-
-%% @doc The operator may allow several literal values for one field.
-subset(Expected, Map) ->
-    lists:all(fun({K, V}) ->
-        case maps:find(K, Map) of
-            {ok, Actual} when is_list(V) -> lists:member(Actual, V);
-            {ok, V} -> true;
-            _ -> false
-        end
-    end, maps:to_list(Expected)).
 
 %% @doc Only the operator chooses the path. Resolve it as a pure function
 %% of the fields covered by the admitted commitment, without cache writes.
