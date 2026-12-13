@@ -67,3 +67,52 @@ parsed before reassembly. Media bytes are derived from these inputs.
 Discovery, display metadata and name currentness remain source assertions.
 A canonical header chain, inclusion and ClaimTrie proofs would be needed to
 establish currentness independently. This change adds no verification.
+
+## Stock v0.11.1 supersedes the adapter deployment
+
+The node must run without kernel changes. Keep the same Forge devices and
+the same evidence constructors. Remove the proposed patch from this build
+and inherit HyperBEAM's store and match index. This restores native and
+Arweave ID reads. A seed now runs the same kernel as a serving node.
+
+Use `/~odysee-store@1.0/read?read=<encoded-key>` for legacy evidence and
+`/~odysee-store@1.0/list?list=<encoded-key>` for channel listings. Both use
+the facade by default. Retaining the existing key grammar keeps URI escaping,
+bare-key classification, discovery POSTs and error handling in one place.
+Separate per-kind evidence keys would duplicate that dispatcher. Keep
+`lbry@1.0` a verifier. For whole encrypted blobs and descriptor JSON expose
+the existing checked bytes directly via `blob` and `descriptor` with a
+`hash` argument. The bridge remains until browser decryption replaces it.
+
+The caller survey found legacy reads in browser hydration, playback and
+debug URLs, the manifest materializer, development web helpers and the
+homepage Lua computation. A second pass separated native IDs and linked
+messages from source lookups. Use stock `cache@1.0/read` for those exact
+IDs, including warmed commitment IDs. Search reads linked submessages,
+analytics reads its own records and the file view importer queries totals
+through its own client. None of those three fetches claim evidence through
+the store stack.
+
+### If the adapter lands upstream
+
+An operator could append these five bases to the stock stores. Each would
+use the upstream `hb_store_device` module. This is a future option only.
+The path trust described above applies only to that configuration.
+
+```erlang
+[
+    #{
+        <<"store-module">> => Adapter,
+        <<"device">> => <<"odysee-store@1.0">>,
+        <<"source">> => Source,
+        <<"scope">> => remote,
+        <<"access">> => [<<"read">>],
+        <<"trusted">> => true
+    }
+ ||
+    Source <- [
+        <<"odysee">>, <<"claim-output">>, <<"transaction">>,
+        <<"descriptor">>, <<"blob">>
+    ]
+].
+```
