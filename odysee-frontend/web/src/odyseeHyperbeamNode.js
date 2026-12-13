@@ -8,9 +8,11 @@ const HYPERBEAM_DEVICE_UPLOAD = '~odysee-upload@1.0';
 const HYPERBEAM_DEVICE_ACCOUNT = '~odysee-account@1.0';
 const HYPERBEAM_DEVICE_SEARCH = '~search@1.0';
 const HYPERBEAM_DEVICE_CACHE = '~cache@1.0';
+const HYPERBEAM_DEVICE_STORE = '~odysee-store@1.0';
 const HYPERBEAM_DEVICES = new Set([
   HYPERBEAM_DEVICE_ACCOUNT,
   HYPERBEAM_DEVICE_CACHE,
+  HYPERBEAM_DEVICE_STORE,
   HYPERBEAM_DEVICE_CLAIM,
   HYPERBEAM_DEVICE_SEARCH,
   HYPERBEAM_DEVICE_STREAM,
@@ -95,7 +97,7 @@ async function hyperbeamNodeResolveEntries(urls, extraHeaders) {
       const claimId = claimIdFromUri(uri);
       if (claimId) {
         try {
-          const cacheResult = await hyperbeamNodeFetchJson(hyperbeamCacheReadPath(claimId), extraHeaders);
+          const cacheResult = await hyperbeamNodeFetchJson(hyperbeamLegacyReadUrl(claimId), extraHeaders);
           const cacheClaim = sdkClaimFromHyperbeam(cacheReadClaim(cacheResult));
           if (cacheClaim) return [uri, cacheClaim];
         } catch (e) {
@@ -449,7 +451,7 @@ async function hyperbeamNodeFetchStoreJson(path, timeoutMs, extraHeaders) {
   const read = String(path).replace(/^\/+/, '');
   return hyperbeamNodeFetchJson(
     {
-      ...hyperbeamNodeJsonPath(HYPERBEAM_DEVICE_CACHE, 'read', { read }),
+      ...hyperbeamNodeJsonPath(HYPERBEAM_DEVICE_STORE, 'read', { read }),
       timeoutMs,
     },
     extraHeaders
@@ -478,14 +480,7 @@ async function hyperbeamNodeFetchStorePath(path, preferJson = true) {
 
 async function hyperbeamNodeFetchImmutableJson(id) {
   if (!isOutpointId(id) && !isStandaloneImmutableId(id)) return null;
-  // `accept-bundle` inlines the node-decoded native `value` sub-message so
-  // legacy and native content parse through one shape. Legacy outpoints enter
-  // through the generic cache read so the store stack can verify the evidence
-  // and link its native immutable ID; native IDs use their exact root route.
-  const path = isOutpointId(id)
-    ? `~cache@1.0/read?read=${encodeURIComponent(id)}&accept-bundle=true`
-    : `${encodeDataPath(id)}?accept-bundle=true`;
-  return hyperbeamNodeFetchStorePath(path, false);
+  return hyperbeamNodeFetchStorePath(`${readPath(id)}&accept-bundle=true`, false);
 }
 
 function unwrapJsonRpcResult(json) {
@@ -1087,9 +1082,7 @@ function immutableClaimFromHyperbeam(result, immutableId, fallbackName) {
       value(valueSource, 'url')
   );
   const directMediaUrl =
-    !String(storeId).includes(':') && isMediaContentType(mediaType)
-      ? `${hyperbeamNodeBase()}/${encodeDataPath(storeId)}`
-      : '';
+    isAoId(storeId) && isMediaContentType(mediaType) ? `${hyperbeamNodeBase()}/${encodeDataPath(storeId)}` : '';
   const claimMediaUrl =
     name && isClaimId(sourceClaimId)
       ? `${hyperbeamNodeBase()}/${HYPERBEAM_DEVICE_STREAM}/media?claim-name=${encodeURIComponent(name)}&claim-id=${encodeURIComponent(String(sourceClaimId))}`
@@ -1179,7 +1172,7 @@ function immutableClaimFromHyperbeam(result, immutableId, fallbackName) {
       ...(isObject(value(claim, 'hyperbeam')) ? value(claim, 'hyperbeam') : {}),
       immutable_id: String(storeId),
       'immutable-id': String(storeId),
-      'store-path': `/${encodeDataPath(String(storeId))}`,
+      'store-path': `/${readPath(String(storeId))}`,
       'source-claim-id': sourceClaimId,
       txid,
       nout,
@@ -1494,10 +1487,10 @@ async function hyperbeamNodeChannelClaimSearch(params, extraHeaders) {
       await Promise.all(
         channelIds.map(async (channelId) => {
           const result = await hyperbeamNodeFetchJson(
-            hyperbeamCacheListPath(`${channelId}/claim-outputs`, { page, page_size: pageSize }),
+            hyperbeamLegacyListUrl(`${channelId}/claim-outputs`, { page, 'page-size': pageSize }),
             extraHeaders
           );
-          return Array.isArray(result?.items) ? result.items : [];
+          return indexedValues(result);
         })
       )
     ).flat();
@@ -1506,10 +1499,10 @@ async function hyperbeamNodeChannelClaimSearch(params, extraHeaders) {
         await Promise.all(
           channelIds.map(async (channelId) => {
             const result = await hyperbeamNodeFetchJson(
-              hyperbeamCacheListPath(`${channelId}/claims`, { page, page_size: pageSize }),
+              hyperbeamLegacyListUrl(`${channelId}/claims`, { page, 'page-size': pageSize }),
               extraHeaders
             );
-            return Array.isArray(result?.items) ? result.items : [];
+            return indexedValues(result);
           })
         )
       ).flat();
@@ -1519,7 +1512,7 @@ async function hyperbeamNodeChannelClaimSearch(params, extraHeaders) {
     const items = (
       await Promise.all(
         storeIds.slice(0, pageSize).map(async (storeId) => {
-          const result = await hyperbeamNodeFetchJson(hyperbeamCacheReadPath(storeId), extraHeaders);
+          const result = await hyperbeamNodeFetchJson(hyperbeamLegacyReadUrl(storeId), extraHeaders);
           return sdkClaimFromHyperbeam(cacheReadClaim(result));
         })
       )
@@ -1575,26 +1568,27 @@ function claimIdFromUri(uri) {
   return match ? match[1] : null;
 }
 
-function hyperbeamCacheReadPath(id) {
+function hyperbeamLegacyReadUrl(id) {
   const base = hyperbeamNodeBase();
-  return `${base}/${hyperbeamDirectPath(id)}`;
+  return `${base}/${readPath(id)}`;
 }
 
-function hyperbeamCacheListPath(path, params = {}) {
+function hyperbeamLegacyListUrl(path, params = {}) {
   const base = hyperbeamNodeBase();
   const urlParams = new URLSearchParams({ list: String(path).replace(/^\//, '') });
   Object.entries(params).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') urlParams.set(key, String(value));
   });
-  return `${base}/~cache@1.0/list?${urlParams.toString()}`;
+  return `${base}/${HYPERBEAM_DEVICE_STORE}/list?${urlParams.toString()}`;
 }
 
-function hyperbeamDirectPath(id) {
-  return String(id)
-    .replace(/^\/+/, '')
-    .split('/')
-    .map((part) => encodeURIComponent(part))
-    .join('/');
+function isAoId(id) {
+  return /^[A-Za-z0-9_-]{43}$/.test(id);
+}
+
+function readPath(id) {
+  const device = isAoId(id) ? HYPERBEAM_DEVICE_CACHE : HYPERBEAM_DEVICE_STORE;
+  return `${device}/read?read=${encodeURIComponent(id)}`;
 }
 
 module.exports = {

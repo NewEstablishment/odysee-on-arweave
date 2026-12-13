@@ -2,7 +2,7 @@
 %%% encrypted blob streams. Blobs are fetched through the content-addressed
 %%% blob store and every hash is verified on read; the descriptor's blob
 %%% list drives decryption and slicing.
--module(hb_odysee_bridge).
+-module(dev_odysee_store_bridge).
 -export([reassemble_stream/2, stream_range/4, stream_window/4]).
 
 reassemble_stream(SDHash, Opts) ->
@@ -12,7 +12,7 @@ reassemble_stream(SDHash, Opts) ->
             fun(Hash) ->
                 read_blob(Hash, Opts)
             end,
-        {ok, Bytes} ?= dev_lbry_stream_descriptor:reassemble(Descriptor, Fetch),
+        {ok, Bytes} ?= lib_lbry_stream_descriptor:reassemble(Descriptor, Fetch),
         {ok, #{
             <<"sd-hash">> => hb_util:to_lower(SDHash),
             <<"byte-size">> => byte_size(Bytes),
@@ -89,7 +89,7 @@ range_blobs(Descriptor, Start, End, Stride) ->
 descriptor(SDHash, Opts) ->
     case read_blob(SDHash, Opts) of
         {ok, RawDescriptor} ->
-            dev_lbry_stream_descriptor:parse(RawDescriptor, SDHash);
+            lib_lbry_stream_descriptor:parse(RawDescriptor, SDHash);
         Error ->
             Error
     end.
@@ -102,16 +102,8 @@ read_blob(Hash, Opts) ->
     end.
 
 blob_message(Hash, Opts) ->
-    Store = blob_store(Opts),
-    hb_store_lbry_blob:read(Store, #{ <<"read">> => Hash }, Opts).
-
-blob_store(Opts) ->
-    Base = #{ <<"store-module">> => hb_store_lbry_blob },
-    hb_maps:merge(
-        Base,
-        hb_maps:get(<<"lbry-blob-store">>, Opts, #{}, Opts),
-        Opts
-    ).
+    Store = hb_maps:get(<<"lbry-blob-store">>, Opts, #{}, Opts),
+    dev_odysee_store_blob:read(Store, #{ <<"read">> => Hash }, Opts).
 
 data_blobs(Descriptor) ->
     lists:filter(
@@ -139,7 +131,7 @@ read_decrypted_blob(Blob, KeyHex, Opts) ->
         {ok, Ciphertext} ->
             case byte_size(Ciphertext) of
                 ExpectedLength ->
-                    dev_lbry_stream_descriptor:decrypt_blob(KeyHex, Blob, Ciphertext);
+                    lib_lbry_stream_descriptor:decrypt_blob(KeyHex, Blob, Ciphertext);
                 ActualLength ->
                     {error, {length_mismatch, Hash, ExpectedLength, ActualLength}}
             end;
@@ -167,7 +159,7 @@ non_empty_range(_) ->
 
 stream_range_fetches_requested_slice_test() ->
     {RawDescriptor, DescriptorHash, BlobHash, BlobBytes} =
-        hb_lbry_test_fixtures:sample_descriptor(),
+        dev_odysee_store_fixtures:sample_descriptor(),
     {ok, Server, Handle} = hb_mock_server:start([
         {"/blob", blob, fun(Req) ->
             case maps:get(<<"qs">>, Req) of
@@ -190,7 +182,7 @@ stream_range_fetches_requested_slice_test() ->
 
 stream_range_rejects_empty_slice_test() ->
     {RawDescriptor, DescriptorHash, BlobHash, BlobBytes} =
-        hb_lbry_test_fixtures:sample_descriptor(),
+        dev_odysee_store_fixtures:sample_descriptor(),
     {ok, Server, Handle} = hb_mock_server:start([
         {"/blob", blob, fun(Req) ->
             case maps:get(<<"qs">>, Req) of
@@ -251,7 +243,7 @@ unaligned_window_stays_bounded_and_aligns_where_possible_test() ->
 
 stream_window_fetches_descriptor_once_and_keeps_verification_test() ->
     {RawDescriptor, DescriptorHash, BlobHash, BlobBytes} =
-        hb_lbry_test_fixtures:sample_descriptor(),
+        dev_odysee_store_fixtures:sample_descriptor(),
     {ok, Server, Handle} = hb_mock_server:start([
         {"/blob", blob, fun(Req) ->
             case maps:get(<<"qs">>, Req) of
@@ -284,7 +276,7 @@ stream_window_fetches_descriptor_once_and_keeps_verification_test() ->
 
 stream_window_fails_closed_on_blob_hash_mismatch_test() ->
     {RawDescriptor, DescriptorHash, BlobHash, _BlobBytes} =
-        hb_lbry_test_fixtures:sample_descriptor(),
+        dev_odysee_store_fixtures:sample_descriptor(),
     CorruptBlob = <<"corrupt encrypted blob">>,
     {ok, Server, Handle} = hb_mock_server:start([
         {"/blob", blob, fun(Req) ->

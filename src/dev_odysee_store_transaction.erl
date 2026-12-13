@@ -3,22 +3,8 @@
 %%% re-hashed locally, and only returned when the recomputed txid matches the
 %%% requested key. The result is a HyperBEAM message carrying the raw bytes
 %%% and a native `lbry@1.0' commitment with `transaction' evidence.
--module(hb_store_lbry_transaction).
--export([scope/1, type/3, read/3, resolve/3]).
-
-scope(_) -> remote.
-
-resolve(_StoreOpts, #{ <<"resolve">> := TxID }, _NodeOpts) ->
-    case valid_txid(TxID) of
-        true -> {ok, hb_util:to_lower(TxID)};
-        false -> {error, not_found}
-    end.
-
-type(StoreOpts, #{ <<"type">> := TxID }, NodeOpts) ->
-    case read(StoreOpts, #{ <<"read">> => TxID }, NodeOpts) of
-        {ok, _} -> {ok, simple};
-        Error -> Error
-    end.
+-module(dev_odysee_store_transaction).
+-export([read/3]).
 
 read(StoreOpts, #{ <<"read">> := TxID }, NodeOpts) ->
     case valid_txid(TxID) of
@@ -33,7 +19,7 @@ read(StoreOpts, #{ <<"read">> := TxID }, NodeOpts) ->
     end.
 
 %% The SDK proxy intermittently fails single requests, exactly as the ancestry
-%% walk in `hb_store_lbry_claim_output' already documents. A transient failure
+%% walk in `dev_odysee_store_claim_output' already documents. A transient failure
 %% here is worse than a slow read: callers that degrade to a weaker claim kind
 %% turn it into evidence with no `sd-hash', and the media read then fails with
 %% `missing_sd_hash' for a claim that is perfectly readable a moment later.
@@ -54,7 +40,7 @@ do_fetch_transaction(StoreOpts, TxID, NodeOpts) ->
             lib_odysee_client:transaction_show(TxID, proxy_opts(StoreOpts, NodeOpts)),
         {ok, Hex} ?= lib_odysee_util:raw_tx_hex(TxResult),
         {ok, Raw} ?= decode_tx_hex(Hex),
-        {ok, Msg} ?= dev_lbry_commitment:transaction_message(Raw),
+        {ok, Msg} ?= lib_lbry_commitment:transaction_message(Raw),
         ok ?= matching_txid(TxID, Msg),
         lib_odysee_util:cache_linked(StoreOpts, Msg, [TxID]),
         {ok, Msg}
@@ -98,7 +84,7 @@ valid_txid(TxID) ->
 read_returns_committed_transaction_message_test() ->
     application:ensure_all_started(inets),
     TxID = <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
-    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(dev_lbry_tx:task0_tx_hex()),
+    {ok, Server, Handle} = dev_odysee_store_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
     try
         Store = store(Server),
         {ok, Msg} =
@@ -108,7 +94,7 @@ read_returns_committed_transaction_message_test() ->
         ?assertEqual(<<"lbry@1.0">>, maps:get(<<"commitment-device">>, Commitment)),
         ?assertEqual(<<"transaction">>, maps:get(<<"evidence">>, Commitment)),
         ?assertEqual(
-            hb_util:encode(binary:decode_hex(dev_lbry_tx:task0_tx_hex())),
+            hb_util:encode(binary:decode_hex(lib_lbry_tx:task0_tx_hex())),
             maps:get(<<"raw">>, Msg)
         ),
         ?assert(verify_lbry_message(Msg))
@@ -122,7 +108,7 @@ read_rejects_txid_mismatch_test() ->
         <<"0000000000000000000000000000000000000000000000000000000000000000">>,
     ActualTxID =
         <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
-    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(dev_lbry_tx:task0_tx_hex()),
+    {ok, Server, Handle} = dev_odysee_store_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
     try
         Store = store(Server),
         ?assertEqual(
@@ -136,7 +122,7 @@ read_rejects_txid_mismatch_test() ->
 read_rejects_malformed_raw_transaction_test() ->
     application:ensure_all_started(inets),
     TxID = <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
-    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(<<"deadbeef">>),
+    {ok, Server, Handle} = dev_odysee_store_fixtures:proxy_server(<<"deadbeef">>),
     try
         Store = store(Server),
         ?assertMatch(
@@ -155,14 +141,16 @@ read_rejects_invalid_txid_test() ->
 
 store(Server) ->
     #{
-        <<"store-module">> => ?MODULE,
         <<"lbry-proxy-node">> => Server,
         <<"http-client">> => httpc
     }.
 
 verify_lbry_message(Msg) ->
     lists:all(
-        fun(Commitment) -> dev_lbry:verify(Msg, Commitment, #{}) =:= {ok, true} end,
+        fun(Commitment) ->
+            hb_ao:raw(<<"lbry@1.0">>, <<"verify">>, Msg, Commitment, #{})
+                =:= {ok, true}
+        end,
         maps:values(maps:get(<<"commitments">>, Msg))
     ).
 

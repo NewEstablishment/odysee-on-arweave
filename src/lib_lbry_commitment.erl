@@ -10,7 +10,7 @@
 %%% in `dev_message'; every recipe re-derives its facts from the committed
 %%% raw bytes, so a forged `evidence' value can only select a recipe that
 %%% fails, never one that accepts.
--module(dev_lbry_commitment).
+-module(lib_lbry_commitment).
 -export([commitment_id/1, commitment/5, with_commitment/6]).
 -export([content_digest_sha384/1]).
 -export([native_id/2, native_id_bytes/1, outpoint_bytes/2]).
@@ -173,7 +173,7 @@ content_digest_sha384_hash(Hash) when is_binary(Hash), byte_size(Hash) == 48 ->
 %% bytes. The native identifier is the display-order txid, which is recomputed
 %% from the raw bytes, so the commitment cannot disagree with the content.
 transaction_message(Raw) when is_binary(Raw) ->
-    case dev_lbry_tx:parse(Raw) of
+    case lib_lbry_tx:parse(Raw) of
         {ok, Tx} ->
             TxIDHex = maps:get(<<"txid">>, Tx),
             {ok,
@@ -193,7 +193,7 @@ transaction_message(Raw) when is_binary(Raw) ->
 %% bytes and their expected `sd_hash'. The parse enforces the hash match and
 %% the full descriptor structure rules.
 descriptor_message(Raw, SDHash) ->
-    case dev_lbry_stream_descriptor:parse(Raw, SDHash) of
+    case lib_lbry_stream_descriptor:parse(Raw, SDHash) of
         {ok, Descriptor} ->
             Normalized = hb_util:to_lower(SDHash),
             {ok,
@@ -223,7 +223,7 @@ claim_output_message(Raw, Nout) ->
 
 claim_output_message(Raw, Nout, Ancestry) when is_binary(Raw), is_integer(Nout) ->
     maybe
-        {ok, Tx} ?= dev_lbry_tx:parse(Raw),
+        {ok, Tx} ?= lib_lbry_tx:parse(Raw),
         {ok, Output} ?= claim_output(Tx, Nout),
         TxIDHex = maps:get(<<"txid">>, Tx),
         ClaimOp = maps:get(<<"claim-op">>, Output),
@@ -276,11 +276,11 @@ ancestry_claim_type(ClaimOp, _Raw, _Nout, undefined) ->
 ancestry_claim_type(<<"update">>, Raw, Nout, Ancestry)
         when is_list(Ancestry), Ancestry =/= [] ->
     case
-        dev_lbry_ancestry:verify_walk(
+        lib_lbry_ancestry:verify_walk(
             Raw,
             Nout,
             Ancestry,
-            dev_lbry_ancestry:default_depth_limit()
+            lib_lbry_ancestry:default_depth_limit()
         )
     of
         {ok, _CreateTxID} -> {ok, <<"ancestor-hash160-outpoint">>};
@@ -317,7 +317,7 @@ with_ancestry_field(Msg, Ancestry) ->
 %% `{Fields, CommittedKeys}' so the caller can both attach the field and extend
 %% its commitment. Empty for non-stream claims (e.g. channels).
 decoded_value_fields(Envelope) when is_map(Envelope) ->
-    case dev_lbry_claim_proto:decode_metadata(maps:get(<<"message">>, Envelope, <<>>)) of
+    case lib_lbry_claim_proto:decode_metadata(maps:get(<<"message">>, Envelope, <<>>)) of
         {ok, Value} when map_size(Value) > 0 -> {#{ <<"value">> => Value }, [<<"value">>]};
         _ -> {#{}, []}
     end;
@@ -349,10 +349,10 @@ channel_output_message(Raw, Nout, Ancestry) ->
         {ok, ClaimMsg} ?= claim_output_message(Raw, Nout, Ancestry),
         Envelope = maps:get(<<"claim-envelope">>, ClaimMsg),
         {ok, RawPublicKey} ?=
-            dev_lbry_claim_proto:channel_public_key(
+            lib_lbry_claim_proto:channel_public_key(
                 maps:get(<<"message">>, Envelope)
             ),
-        {ok, PublicKey} ?= dev_lbry_attestation:normalize_public_key(RawPublicKey),
+        {ok, PublicKey} ?= lib_lbry_attestation:normalize_public_key(RawPublicKey),
         PublicKeyHex = hb_util:to_hex(PublicKey),
         ClaimID = maps:get(<<"claim-id">>, ClaimMsg),
         ClaimOp = maps:get(<<"claim-op">>, ClaimMsg),
@@ -399,7 +399,7 @@ stream_claim_message(Raw, Nout, Ancestry) ->
         {ok, ClaimMsg} ?= claim_output_message(Raw, Nout, Ancestry),
         Envelope = maps:get(<<"claim-envelope">>, ClaimMsg),
         {ok, SDHash} ?=
-            dev_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+            lib_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
         ClaimID = maps:get(<<"claim-id">>, ClaimMsg),
         ClaimOp = maps:get(<<"claim-op">>, ClaimMsg),
         Type = claim_commitment_type(ClaimMsg),
@@ -501,13 +501,13 @@ with_attestation_commitment(StreamMsg, ChannelMsg) ->
                 orelse {error, {channel_binding_mismatch, ChannelID, SigningChannelID}},
         PublicKeyHex = maps:get(<<"public-key">>, ChannelMsg),
         {ok, Raw} ?= evidence_decode(maps:get(<<"raw-transaction">>, StreamMsg)),
-        {ok, Tx} ?= dev_lbry_tx:parse(Raw),
+        {ok, Tx} ?= lib_lbry_tx:parse(Raw),
         [FirstInput | _] = maps:get(<<"inputs">>, Tx),
-        Digest = dev_lbry_attestation:signature_digest(FirstInput, Envelope),
+        Digest = lib_lbry_attestation:signature_digest(FirstInput, Envelope),
         Signature = maps:get(<<"claim-signature">>, Envelope),
         {ok, true} ?=
             valid_or_error(
-                dev_lbry_attestation:verify_signature(
+                lib_lbry_attestation:verify_signature(
                     Signature,
                     Digest,
                     binary:decode_hex(PublicKeyHex)
@@ -585,7 +585,7 @@ stream_output_verification(Base, Req, Opts) ->
             native_id_bytes(hb_maps:get(<<"outpoint">>, Req, undefined, Opts)),
         {ok, Envelope} ?= verify_claim_output(Base, Req, OutpointBytes, Opts),
         {ok, DerivedSDHash} ?=
-            dev_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+            lib_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
         SDHex ?= DerivedSDHash,
         SDHex ?= lower_field(Base, <<"sd-hash">>, Opts),
         {ok, Envelope}
@@ -615,7 +615,7 @@ attestation_verification(Base, Req, Opts) ->
                 Opts
             ),
         {ok, _SDHash} ?=
-            dev_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+            lib_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
         {ok, ChannelMsg} ?=
             channel_signature_verification(Base, Envelope, Opts),
         {ok, Signature} ?=
@@ -670,12 +670,12 @@ channel_signature_verification(Base, Envelope, Opts) ->
             evidence_decode(
                 hb_maps:get(<<"raw-transaction">>, Base, undefined, Opts)
             ),
-        {ok, Tx} ?= dev_lbry_tx:parse(Raw),
+        {ok, Tx} ?= lib_lbry_tx:parse(Raw),
         [FirstInput | _] ?= maps:get(<<"inputs">>, Tx),
-        Digest = dev_lbry_attestation:signature_digest(FirstInput, Envelope),
+        Digest = lib_lbry_attestation:signature_digest(FirstInput, Envelope),
         {ok, true} ?=
             valid_or_error(
-                dev_lbry_attestation:verify_signature(
+                lib_lbry_attestation:verify_signature(
                     maps:get(<<"claim-signature">>, Envelope),
                     Digest,
                     PublicKey
@@ -856,7 +856,7 @@ vouch_sd_hash(false, _Base, _Envelope, _Opts) ->
 vouch_sd_hash(true, Base, Envelope, Opts) ->
     maybe
         {ok, Derived} ?=
-            dev_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+            lib_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
         Derived ?= lower_field(Base, <<"sd-hash">>, Opts),
         ok
     else
@@ -953,7 +953,7 @@ output_evidence(Base, OutpointBytes, Opts) ->
     maybe
         {ok, TxIDHex, Nout} ?= split_outpoint(OutpointBytes),
         {ok, Raw} ?= evidence_decode(hb_maps:get(<<"raw-transaction">>, Base, undefined, Opts)),
-        {ok, Tx} ?= dev_lbry_tx:parse(Raw),
+        {ok, Tx} ?= lib_lbry_tx:parse(Raw),
         TxIDHex ?= maps:get(<<"txid">>, Tx),
         TxIDHex ?= lower_field(Base, <<"txid">>, Opts),
         Nout ?= integer_field(Base, <<"nout">>, Opts),
@@ -987,10 +987,10 @@ channel_output_verification(Base, Req, Opts) ->
     maybe
         {ok, Envelope} ?= claim_output_verification(Base, Req, Opts),
         {ok, RawPublicKey} ?=
-            dev_lbry_claim_proto:channel_public_key(
+            lib_lbry_claim_proto:channel_public_key(
                 maps:get(<<"message">>, Envelope)
             ),
-        {ok, PublicKey} ?= dev_lbry_attestation:normalize_public_key(RawPublicKey),
+        {ok, PublicKey} ?= lib_lbry_attestation:normalize_public_key(RawPublicKey),
         PublicKeyHex = hb_util:to_hex(PublicKey),
         PublicKeyHex ?= lower_field(Base, <<"public-key">>, Opts),
         PublicKeyHex ?= lower_field(Req, <<"public-key">>, Opts),
@@ -1059,7 +1059,7 @@ replay_ancestry(<<"ancestor-hash160-outpoint">>, Base, Ancestry, Opts) ->
         {ok, Raw} ?= evidence_decode(hb_maps:get(<<"raw-transaction">>, Base, undefined, Opts)),
         Nout = integer_field(Base, <<"nout">>, Opts),
         case
-            dev_lbry_ancestry:verify_walk(Raw, Nout, Ancestry, ancestry_depth_limit(Opts))
+            lib_lbry_ancestry:verify_walk(Raw, Nout, Ancestry, ancestry_depth_limit(Opts))
         of
             {ok, _CreateTxID} -> ok;
             {error, Reason} -> {error, {invalid_ancestry, Reason}}
@@ -1071,7 +1071,7 @@ replay_ancestry(_Type, _Base, _Ancestry, _Opts) ->
 %% The depth limit is a resource bound, not a verification fact: lowering it
 %% can only deny verification of deep proofs, never accept an invalid one.
 ancestry_depth_limit(Opts) ->
-    dev_lbry_ancestry:depth_limit(
+    lib_lbry_ancestry:depth_limit(
         hb_opts:get(ancestry_depth_limit, undefined, Opts)
     ).
 
@@ -1252,7 +1252,7 @@ native_id_requires_signature_match_test() ->
 
 blob_message_verifies_test() ->
     Bytes = <<"encrypted blob bytes">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
     Msg = blob_message(Hash, Bytes),
     ?assertEqual(
         content_digest_sha384(Bytes),
@@ -1271,7 +1271,7 @@ blob_message_verifies_test() ->
 
 blob_message_rejects_tampered_data_test() ->
     Bytes = <<"encrypted blob bytes">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
     Msg = blob_message(Hash, Bytes),
     Tampered = Msg#{ <<"data">> => <<"tampered blob bytes!">> },
     ?assertEqual(
@@ -1280,7 +1280,7 @@ blob_message_rejects_tampered_data_test() ->
     ).
 
 transaction_message_verifies_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, Msg} = transaction_message(Raw),
     ?assertEqual(
         <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
@@ -1292,7 +1292,7 @@ transaction_message_verifies_test() ->
     ).
 
 transaction_message_rejects_tampered_raw_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, Msg} = transaction_message(Raw),
     <<First, Rest/binary>> = Raw,
     Tampered = Msg#{ <<"raw">> => <<(First bxor 1), Rest/binary>> },
@@ -1302,7 +1302,7 @@ transaction_message_rejects_tampered_raw_test() ->
     ).
 
 transaction_message_uses_display_order_txid_key_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, Msg} = transaction_message(Raw),
     [CommitmentID] = maps:keys(maps:get(<<"commitments">>, Msg)),
     DisplayTxIDBytes =
@@ -1313,13 +1313,13 @@ transaction_message_uses_display_order_txid_key_test() ->
 
 blob_message_id_calculation_is_safe_test() ->
     Bytes = <<"encrypted blob bytes">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
     Msg = blob_message(Hash, Bytes),
     ?assertEqual(43, byte_size(hb_message:id(Msg))),
     ?assertEqual(43, byte_size(hb_message:id(Msg, all))).
 
 claim_output_message_from_create_verifies_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, Msg} = claim_output_message(Raw, 0),
     ?assertEqual(
         <<"9cc7f0e3de8db3b2ffd6dc0b4f1a0f0ca48a6b49">>,
@@ -1336,7 +1336,7 @@ claim_output_message_from_create_verifies_test() ->
     ).
 
 claim_output_message_rejects_tampering_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, Msg} = claim_output_message(Raw, 0),
     <<First, Rest/binary>> = Raw,
     Tampers = [
@@ -1375,8 +1375,8 @@ claim_output_message_labels_updates_as_asserted_test() ->
     ).
 
 ancestry_chain_message() ->
-    {CreateRaw, [UpdateRaw], ClaimID} = dev_lbry_ancestry:test_chain(1),
-    CreateTxID = dev_lbry_tx:txid(CreateRaw),
+    {CreateRaw, [UpdateRaw], ClaimID} = lib_lbry_ancestry:test_chain(1),
+    CreateTxID = lib_lbry_tx:txid(CreateRaw),
     Fetch =
         fun(TxID) ->
             case TxID of
@@ -1385,11 +1385,11 @@ ancestry_chain_message() ->
             end
         end,
     {ok, Entries} =
-        dev_lbry_ancestry:build(
+        lib_lbry_ancestry:build(
             UpdateRaw,
             0,
             Fetch,
-            dev_lbry_ancestry:default_depth_limit()
+            lib_lbry_ancestry:default_depth_limit()
         ),
     {ok, Msg} = claim_output_message(UpdateRaw, 0, Entries),
     {Msg, CreateRaw, ClaimID}.
@@ -1418,18 +1418,18 @@ ancestry_with_input_parents_verifies_through_dispatch_test() ->
     % Sibling input parents travel inside the committed entries; the
     % verification dispatch must decode them from the transported TABM form
     % and replay the candidate-uniqueness rule.
-    {CreateRaw, _Updates, ClaimID} = dev_lbry_ancestry:test_chain(1),
-    OtherCreate = dev_lbry_ancestry:test_create_tx(<<"other">>),
+    {CreateRaw, _Updates, ClaimID} = lib_lbry_ancestry:test_chain(1),
+    OtherCreate = lib_lbry_ancestry:test_create_tx(<<"other">>),
     Child =
-        dev_lbry_ancestry:test_update_tx(
+        lib_lbry_ancestry:test_update_tx(
             <<"chain">>,
             ClaimID,
             [{CreateRaw, 0}, {OtherCreate, 1}],
             #{}
         ),
     Raws = #{
-        dev_lbry_tx:txid(CreateRaw) => CreateRaw,
-        dev_lbry_tx:txid(OtherCreate) => OtherCreate
+        lib_lbry_tx:txid(CreateRaw) => CreateRaw,
+        lib_lbry_tx:txid(OtherCreate) => OtherCreate
     },
     Fetch =
         fun(TxID) ->
@@ -1439,11 +1439,11 @@ ancestry_with_input_parents_verifies_through_dispatch_test() ->
             end
         end,
     {ok, Entries} =
-        dev_lbry_ancestry:build(
+        lib_lbry_ancestry:build(
             Child,
             0,
             Fetch,
-            dev_lbry_ancestry:default_depth_limit()
+            lib_lbry_ancestry:default_depth_limit()
         ),
     ?assertMatch([#{ <<"input-parents">> := [_] }], Entries),
     {ok, Msg} = claim_output_message(Child, 0, Entries),
@@ -1453,10 +1453,10 @@ ancestry_with_input_parents_verifies_through_dispatch_test() ->
     ).
 
 claim_output_message_rejects_invalid_ancestry_test() ->
-    {CreateRaw, [UpdateRaw], ClaimID} = dev_lbry_ancestry:test_chain(1),
+    {CreateRaw, [UpdateRaw], ClaimID} = lib_lbry_ancestry:test_chain(1),
     % Ancestry on a create output is meaningless and fails closed.
     BogusEntry = #{
-        <<"txid">> => dev_lbry_tx:txid(CreateRaw),
+        <<"txid">> => lib_lbry_tx:txid(CreateRaw),
         <<"nout">> => 0,
         <<"claim-op">> => <<"create">>,
         <<"claim-id">> => ClaimID,
@@ -1589,7 +1589,7 @@ channel_output_message_rejects_tampered_public_key_test() ->
     ).
 
 channel_output_message_rejects_stream_claims_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     ?assertEqual({error, {missing_field, 2}}, channel_output_message(Raw, 0)).
 
 evidence_tampering_fails_verification_test() ->
@@ -1597,8 +1597,8 @@ evidence_tampering_fails_verification_test() ->
     % relabeled kind must dispatch to a recipe that fails closed, never one
     % that accepts.
     Bytes = <<"encrypted blob bytes">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, TxMsg} = transaction_message(Raw),
     {ok, ClaimMsg} = claim_output_message(Raw, 0),
     {ok, StreamMsg} = stream_claim_message(Raw, 0),
@@ -1608,7 +1608,7 @@ evidence_tampering_fails_verification_test() ->
     {ok, DescriptorMsg} =
         descriptor_message(
             DescriptorRaw,
-            dev_lbry_stream_descriptor:descriptor_hash(DescriptorRaw)
+            lib_lbry_stream_descriptor:descriptor_hash(DescriptorRaw)
         ),
     Tampered = [
         relabel_evidence(blob_message(Hash, Bytes), <<"claim">>),
@@ -1644,7 +1644,7 @@ relabel_evidence(Msg, Evidence) ->
     }.
 
 stream_claim_message_carries_both_commitments_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, Msg} = stream_claim_message(Raw, 0),
     Envelope = maps:get(<<"claim-envelope">>, Msg),
     ?assertEqual(
@@ -1681,7 +1681,7 @@ stream_claim_message_carries_both_commitments_test() ->
     ).
 
 stream_claim_message_rejects_tampered_sd_hash_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, Msg} = stream_claim_message(Raw, 0),
     Tampered = Msg#{
         <<"sd-hash">> => hb_util:to_hex(crypto:hash(sha384, <<"other">>))
@@ -1700,7 +1700,7 @@ stream_claim_message_shares_committed_keys_test() ->
     % Cache writes narrow a message to the intersection of its commitments'
     % committed keys: co-resident commitments must share one list, or keys
     % bound by only one of them (like `sd-hash') get stripped.
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, Msg} = stream_claim_message(Raw, 0),
     [KeysA, KeysB] =
         [
@@ -1712,7 +1712,7 @@ stream_claim_message_shares_committed_keys_test() ->
     ?assert(lists:member(<<"sd-hash">>, KeysA)).
 
 stream_claim_message_rejects_tampered_signing_channel_id_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, Msg} = stream_claim_message(Raw, 0),
     Tampered = Msg#{
         <<"signing-channel-id">> =>
@@ -1726,7 +1726,7 @@ stream_claim_message_rejects_tampered_signing_channel_id_test() ->
 committed_key_stuffing_fails_verification_test() ->
     % The committed list is not bound by the commitment ID, so a forged list
     % must not be able to smuggle extra keys through the committed view.
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, Msg} = claim_output_message(Raw, 0),
     [{ID, Commitment}] = maps:to_list(maps:get(<<"commitments">>, Msg)),
     Stuffed = Msg#{
@@ -1753,7 +1753,7 @@ dropped_stream_commitment_fails_claim_verification_test() ->
     % verify through the remaining claim commitment alone: its shared
     % committed list names `sd-hash', which only a stream commitment vouches
     % for.
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, Msg} = stream_claim_message(Raw, 0),
     Commitments = maps:get(<<"commitments">>, Msg),
     [{ClaimID, _}] =
@@ -1881,7 +1881,7 @@ attestation_embeds_committed_channel_view_test() ->
     ).
 
 attestation_commitment_requires_channel_evidence_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
     {ok, StreamMsg} = stream_claim_message(Raw, 0),
     ChannelMsg = #{
         <<"claim-id">> => <<"585d54c7b82fd92043ed583c5aea18a9547028aa">>,
@@ -2021,13 +2021,13 @@ sample_descriptor_json() ->
         <<"stream_name">> => hb_util:to_hex(<<"sample.mp4">>),
         <<"key">> => hb_util:to_hex(Key),
         <<"suggested_file_name">> => hb_util:to_hex(<<"sample.mp4">>),
-        <<"stream_hash">> => dev_lbry_stream_descriptor:blob_hash(<<"stream">>),
+        <<"stream_hash">> => lib_lbry_stream_descriptor:blob_hash(<<"stream">>),
         <<"blobs">> => [
             #{
                 <<"length">> => byte_size(Cipher),
                 <<"blob_num">> => 0,
                 <<"iv">> => hb_util:to_hex(IV),
-                <<"blob_hash">> => dev_lbry_stream_descriptor:blob_hash(Cipher)
+                <<"blob_hash">> => lib_lbry_stream_descriptor:blob_hash(Cipher)
             },
             #{
                 <<"length">> => 0,

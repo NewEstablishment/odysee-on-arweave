@@ -146,9 +146,12 @@ local function percent_encode(value)
 end
 
 local function store_read(path)
+    -- Search may return a bare txid:nout as well as an exact AO ID.
+    local native = #path == 43 and string.match(path, "^[%w_-]+$")
+    local device = native and "/~cache@1.0/read" or "/~odysee-store@1.0/read"
     for _ = 1, STORE_READ_ATTEMPTS do
         local status, result = ao.resolve({
-            path = "/~cache@1.0/read",
+            path = device,
             read = path,
             ["cache-control"] = { "no-store", "no-cache" }
         })
@@ -359,7 +362,7 @@ local function base64url(bytes)
 end
 
 -- The ID of the `lbry@1.0' outpoint commitment on claim-output evidence, as
--- `dev_lbry_commitment:commitment_id/1' derives it: the SHA-256 of the txid
+-- `lib_lbry_commitment:commitment_id/1' derives it: the SHA-256 of the txid
 -- bytes followed by the output index as 32 big-endian bits. Lua is given only
 -- the signed commitments of a message, and native commitments have no
 -- committer, so the ID cannot be read from the evidence.

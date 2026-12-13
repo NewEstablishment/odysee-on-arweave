@@ -40,12 +40,15 @@ Do this before the audience arrives. The checked-in demo configuration allows
 10,000 requests/minute per IP so the roughly 1,000-asset cold manifest load does
 not exhaust the stock bucket. Avoid unnecessary refresh loops all the same.
 
-Package the runtime once after a pull or any device change. Playlists use the
-external reference device; private-playlist cryptography stays in the browser:
+Package the runtime after a pull or device change. The preload includes the
+legacy store and LBRY verifier. Use stock v0.11.1. Verify every entry reports
+`stock`. Range playback and wallet recovery after restart are unproven.
 
 ```sh
+rebar3 compile
+scripts/kernel-patches.sh status
 HB_PORT=18734 rebar3 device preload \
-  --device-src src,_build/default/lib/reference_1_0/src \
+  --device-src src \
   --output-dir _build/device-local-store \
   --verbose
 ```
@@ -56,8 +59,8 @@ HB_PORT=18734 rebar3 device preload \
   --http-addr 127.0.0.1:7700 \
   --db-path /tmp/odysee-meili-data
 
-# Terminal 2: HyperBEAM. Keep the persistent store so the demo identity,
-# uploads, comments, preferences, and published manifest survive restarts.
+# Terminal 2: HyperBEAM. Keep the persistent store so the demo
+# uploads, comments, preferences and local manifest survive restarts.
 HB_CONFIG=config.json \
 HB_PRELOADED_STORE=_build/device-local-store \
 rebar3 shell
@@ -107,10 +110,9 @@ Point out the displayed view total. If you want to demonstrate a new qualified
 view, use media longer than 30 seconds and keep it actively playing beyond the
 configured threshold before refreshing the count.
 
-What to say: immutable native media and verified historical media support
-single HTTP byte ranges, so browser seeking receives `206 Partial Content`.
-The partial response is a delivery representation; the whole immutable object
-remains the commitment-verification surface. The view total combines an
+Use full-object reads to demonstrate descriptor and blob integrity.
+Do not promise a `206` response or working seeks on stock v0.11.1.
+The view total combines an
 owner-imported historical baseline with qualified, deduplicated native
 `analytics@1.0` engagement.
 
@@ -244,14 +246,14 @@ HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:hyperbeam-upload-smoke
   recoverable on another deployment.
 - Private-playlist recovery follows the account: the recipient key is the
   owner's hosted wallet, so it is exactly as portable as the identity itself.
-- Single HTTP ranges work; multipart byte ranges are not implemented.
+- The legacy range bridge is unverified on stock HyperBEAM.
 - Production deployments must tune the per-IP rate-limit bucket together with
   their static asset delivery and abuse controls; the demo uses 10,000
   requests/minute specifically to accommodate cold manifest loads.
 - Homepage/category selections are node-signed HyperBEAM messages. The Odysee
   OTP application publishes an initial snapshot at node startup and installs
   the all-language hourly refresh through stock `cron@1.0`. Keep Meilisearch
-  and the configured source stores available when a refresh runs; the previous
+  and the source and verification devices available when a refresh runs; the previous
   valid snapshot remains readable if a refresh fails.
 
 For the detailed trust and data model, read `README.md`,

@@ -168,7 +168,7 @@ async function fetchCompatibilityTimestamp(fetchImpl, nodeUrl, payload) {
   const claimId = displayed?.['claim-id'] || displayed?.claim_id;
   if (!claimId) return undefined;
 
-  const url = new URL(`${nodeUrl}/~cache@1.0/read`);
+  const url = new URL(`${nodeUrl}/~odysee-store@1.0/read`);
   url.searchParams.set('read', `odysee/claim-meta/${claimId}`);
   url.searchParams.set('accept-bundle', 'true');
   try {
@@ -186,9 +186,9 @@ async function fetchCompatibilityTimestamp(fetchImpl, nodeUrl, payload) {
 
 function immutableHydrationUrl(nodeUrl, locator) {
   const outpoint = String(locator).match(/^([0-9a-f]{64}):(\d+)$/i);
-  if (!outpoint) return `${nodeUrl}/${encodeURIComponent(locator)}?accept-bundle=true`;
+  if (!outpoint) return `${nodeUrl}/~cache@1.0/read?read=${encodeURIComponent(locator)}&accept-bundle=true`;
 
-  const url = new URL(`${nodeUrl}/~cache@1.0/read`);
+  const url = new URL(`${nodeUrl}/~odysee-store@1.0/read`);
   url.searchParams.set('read', `odysee/outpoint/${outpoint[1]}/${outpoint[2]}`);
   url.searchParams.set('accept-bundle', 'true');
   return url.href;

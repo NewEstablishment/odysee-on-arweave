@@ -14,7 +14,7 @@
 %%% or unsupported evidence, ambiguity, depth) degrade to the existing
 %%% `asserted' label; evidence that is internally inconsistent fails hard in
 %%% both modes.
--module(dev_lbry_ancestry).
+-module(lib_lbry_ancestry).
 -export([verify_walk/4, build/4, verify_spend/3]).
 -export([default_depth_limit/0, depth_limit/1]).
 -ifdef(TEST).
@@ -55,7 +55,7 @@ depth_limit(_) ->
 %% upgraded commitment means the proof does not hold.
 verify_walk(ChildRaw, ChildNout, Entries, DepthLimit) ->
     maybe
-        {ok, Tx} ?= dev_lbry_tx:parse(ChildRaw),
+        {ok, Tx} ?= lib_lbry_tx:parse(ChildRaw),
         {ok, Output} ?= claim_output(Tx, ChildNout),
         <<"update">> ?= maps:get(<<"claim-op">>, Output),
         ClaimID = maps:get(<<"claim-id">>, Output),
@@ -116,7 +116,7 @@ entry_evidence(Entry) when is_map(Entry) ->
         true ?= is_binary(Raw) orelse {error, missing_ancestor_transaction},
         Nout = maps:get(<<"nout">>, Entry, undefined),
         true ?= is_integer(Nout) orelse {error, invalid_ancestor_nout},
-        {ok, ParentTx} ?= dev_lbry_tx:parse(Raw),
+        {ok, ParentTx} ?= lib_lbry_tx:parse(Raw),
         TxID = maps:get(<<"txid">>, ParentTx),
         TxID ?= lower_entry_field(Entry, <<"txid">>),
         {ok, ParentOutput} ?= claim_output(ParentTx, Nout),
@@ -138,7 +138,7 @@ sibling_transactions(_) ->
 sibling_transactions([], Acc) ->
     {ok, lists:reverse(Acc)};
 sibling_transactions([Raw | Rest], Acc) when is_binary(Raw) ->
-    case dev_lbry_tx:parse(Raw) of
+    case lib_lbry_tx:parse(Raw) of
         {ok, Tx} -> sibling_transactions(Rest, [Tx | Acc]);
         _ -> {error, malformed_input_parent}
     end;
@@ -197,7 +197,7 @@ claim_candidates([Input | Rest], Index, ClaimID, Position, Acc) ->
 %% inconsistent.
 build(ChildRaw, ChildNout, FetchFun, DepthLimit) ->
     maybe
-        {ok, Tx} ?= dev_lbry_tx:parse(ChildRaw),
+        {ok, Tx} ?= lib_lbry_tx:parse(ChildRaw),
         {ok, Output} ?= claim_output(Tx, ChildNout),
         <<"update">> ?= maps:get(<<"claim-op">>, Output),
         ClaimID = maps:get(<<"claim-id">>, Output),
@@ -335,7 +335,7 @@ fetch_result({ok, Raw}, _PrevTxID) when is_binary(Raw) -> {ok, Raw};
 fetch_result(_, PrevTxID) -> {degrade, {missing_parent, PrevTxID}}.
 
 parse_parent(Raw) ->
-    case dev_lbry_tx:parse(Raw) of
+    case lib_lbry_tx:parse(Raw) of
         {ok, ParentTx} -> {ok, ParentTx};
         _ -> {error, malformed_parent}
     end.
@@ -375,12 +375,12 @@ verify_spend(ChildTx, InputIndex, ParentOutput) ->
                 maps:get(<<"payment-script">>, ParentOutput, undefined)
             ),
         true ?=
-            dev_lbry_tx:hash160(PublicKey) == PubKeyHash
+            lib_lbry_tx:hash160(PublicKey) == PubKeyHash
                 orelse {error, spend_public_key_mismatch},
         {ok, Uncompressed} ?=
-            dev_lbry_attestation:public_key_to_uncompressed(PublicKey),
+            lib_lbry_attestation:public_key_to_uncompressed(PublicKey),
         Digest =
-            dev_lbry_tx:signature_hash(
+            lib_lbry_tx:signature_hash(
                 ChildTx,
                 InputIndex,
                 maps:get(<<"script">>, ParentOutput)
@@ -473,7 +473,7 @@ test_key() ->
     PrivateKey = <<1:256>>,
     {Uncompressed, _} = crypto:generate_key(ecdh, secp256k1, PrivateKey),
     Compressed = ar_wallet:compress_ecdsa_pubkey(Uncompressed),
-    {PrivateKey, Compressed, dev_lbry_tx:hash160(Compressed)}.
+    {PrivateKey, Compressed, lib_lbry_tx:hash160(Compressed)}.
 
 test_p2pkh(PubKeyHash) ->
     <<16#76, 16#a9, 16#14, PubKeyHash/binary, 16#88, 16#ac>>.
@@ -521,7 +521,7 @@ test_update_tx(Name, ClaimID, Spends, SignOpts) ->
     UnsignedInputs =
         [
             serialized_input(
-                dev_lbry_tx:double_sha256(ParentRaw),
+                lib_lbry_tx:double_sha256(ParentRaw),
                 ParentNout,
                 <<>>
             )
@@ -530,13 +530,13 @@ test_update_tx(Name, ClaimID, Spends, SignOpts) ->
         ],
     Outputs = [serialized_output(100000, ClaimScript)],
     Unsigned = serialized_tx(UnsignedInputs, Outputs),
-    {ok, UnsignedTx} = dev_lbry_tx:parse(Unsigned),
+    {ok, UnsignedTx} = lib_lbry_tx:parse(Unsigned),
     [{ClaimParentRaw, ClaimParentNout} | RestSpends] = Spends,
-    {ok, ParentTx} = dev_lbry_tx:parse(ClaimParentRaw),
+    {ok, ParentTx} = lib_lbry_tx:parse(ClaimParentRaw),
     ParentOutput =
         lists:nth(ClaimParentNout + 1, maps:get(<<"outputs">>, ParentTx)),
     Digest =
-        dev_lbry_tx:signature_hash(
+        lib_lbry_tx:signature_hash(
             UnsignedTx,
             0,
             maps:get(<<"script">>, ParentOutput)
@@ -551,13 +551,13 @@ test_update_tx(Name, ClaimID, Spends, SignOpts) ->
     >>,
     SignedInputs = [
         serialized_input(
-            dev_lbry_tx:double_sha256(ClaimParentRaw),
+            lib_lbry_tx:double_sha256(ClaimParentRaw),
             ClaimParentNout,
             ScriptSig
         )
     |
         [
-            serialized_input(dev_lbry_tx:double_sha256(ParentRaw), ParentNout, <<>>)
+            serialized_input(lib_lbry_tx:double_sha256(ParentRaw), ParentNout, <<>>)
          ||
             {ParentRaw, ParentNout} <- RestSpends
         ]
@@ -568,7 +568,7 @@ test_update_tx(Name, ClaimID, Spends, SignOpts) ->
 %% `{CreateRaw, UpdateRaws, ClaimID}' with the updates ordered oldest first.
 test_chain(Updates) ->
     CreateRaw = test_create_tx(<<"chain">>),
-    {ok, CreateTx} = dev_lbry_tx:parse(CreateRaw),
+    {ok, CreateTx} = lib_lbry_tx:parse(CreateRaw),
     [CreateOutput | _] = maps:get(<<"outputs">>, CreateTx),
     ClaimID = maps:get(<<"claim-id">>, CreateOutput),
     UpdateRaws =
@@ -614,7 +614,7 @@ reverse(Bin) ->
 fixture_fetch(Raws) ->
     Index =
         maps:from_list(
-            [{dev_lbry_tx:txid(Raw), Raw} || Raw <- Raws]
+            [{lib_lbry_tx:txid(Raw), Raw} || Raw <- Raws]
         ),
     fun(TxID) ->
         case maps:get(TxID, Index, undefined) of
@@ -633,8 +633,8 @@ fixture_fetch(Raws) ->
 real_claim_spend_signature_verifies_test() ->
     Update = binary:decode_hex(channel_update_tx_hex()),
     Parent = binary:decode_hex(channel_update_parent_tx_hex()),
-    {ok, Tx} = dev_lbry_tx:parse(Update),
-    {ok, ParentTx} = dev_lbry_tx:parse(Parent),
+    {ok, Tx} = lib_lbry_tx:parse(Update),
+    {ok, ParentTx} = lib_lbry_tx:parse(Parent),
     ?assertEqual(
         <<"fd8f4b898288c6e42f0652dd05d0829200cda1d9526d950104ddc8ba187a8fad">>,
         maps:get(<<"txid">>, ParentTx)
@@ -646,7 +646,7 @@ real_claim_spend_signature_verifies_test() ->
         maps:get(<<"claim-id">>, ParentOutput)
     ),
     Digest =
-        dev_lbry_tx:signature_hash(
+        lib_lbry_tx:signature_hash(
             Tx,
             0,
             maps:get(<<"script">>, ParentOutput)
@@ -668,9 +668,9 @@ real_claim_spend_signature_verifies_test() ->
 
 real_claim_spend_rejects_tampered_signature_test() ->
     Update = binary:decode_hex(channel_update_tx_hex()),
-    {ok, Tx} = dev_lbry_tx:parse(Update),
+    {ok, Tx} = lib_lbry_tx:parse(Update),
     Parent = binary:decode_hex(channel_update_parent_tx_hex()),
-    {ok, ParentTx} = dev_lbry_tx:parse(Parent),
+    {ok, ParentTx} = lib_lbry_tx:parse(Parent),
     {ok, ParentOutput} = claim_output(ParentTx, 0),
     [Input | RestInputs] = maps:get(<<"inputs">>, Tx),
     % Flip a byte inside the DER signature body.
@@ -701,7 +701,7 @@ build_and_verify_single_hop_test() ->
     ?assertEqual(ClaimID, maps:get(<<"claim-id">>, Entry)),
     ?assertEqual(CreateRaw, maps:get(<<"raw-transaction">>, Entry)),
     ?assertEqual(
-        {ok, dev_lbry_tx:txid(CreateRaw)},
+        {ok, lib_lbry_tx:txid(CreateRaw)},
         verify_walk(UpdateRaw, 0, Entries, ?DEFAULT_DEPTH_LIMIT)
     ).
 
@@ -715,7 +715,7 @@ build_and_verify_multi_hop_test() ->
         [maps:get(<<"claim-op">>, Entry) || Entry <- Entries]
     ),
     ?assertEqual(
-        {ok, dev_lbry_tx:txid(CreateRaw)},
+        {ok, lib_lbry_tx:txid(CreateRaw)},
         verify_walk(Update3, 0, Entries, ?DEFAULT_DEPTH_LIMIT)
     ).
 
@@ -782,7 +782,7 @@ build_embeds_input_parents_for_verify_replay_test() ->
     {ok, [Entry]} = build(Child, 0, Fetch, ?DEFAULT_DEPTH_LIMIT),
     ?assertEqual([OtherCreate], maps:get(<<"input-parents">>, Entry)),
     ?assertEqual(
-        {ok, dev_lbry_tx:txid(CreateRaw)},
+        {ok, lib_lbry_tx:txid(CreateRaw)},
         verify_walk(Child, 0, [Entry], ?DEFAULT_DEPTH_LIMIT)
     ),
     % Stripping the sibling evidence leaves an input whose previous output
@@ -807,7 +807,7 @@ verify_walk_fails_on_committed_ambiguity_test() ->
             #{}
         ),
     Entry = #{
-        <<"txid">> => dev_lbry_tx:txid(CreateRaw),
+        <<"txid">> => lib_lbry_tx:txid(CreateRaw),
         <<"nout">> => 0,
         <<"claim-op">> => <<"create">>,
         <<"claim-id">> => ClaimID,
@@ -887,7 +887,7 @@ verify_walk_fails_on_trailing_entries_test() ->
     {ok, Entries} =
         build(UpdateRaw, 0, fixture_fetch([CreateRaw]), ?DEFAULT_DEPTH_LIMIT),
     Trailing = Entries ++ [#{
-        <<"txid">> => dev_lbry_tx:txid(CreateRaw),
+        <<"txid">> => lib_lbry_tx:txid(CreateRaw),
         <<"nout">> => 0,
         <<"claim-op">> => <<"create">>,
         <<"claim-id">> => ClaimID,
@@ -913,7 +913,7 @@ verify_walk_fails_on_unrelated_parent_test() ->
     % A valid create for a different claim id cannot terminate the walk.
     {_CreateRaw, [UpdateRaw], _ClaimID} = test_chain(1),
     OtherCreate = test_create_tx(<<"other">>),
-    {ok, OtherTx} = dev_lbry_tx:parse(OtherCreate),
+    {ok, OtherTx} = lib_lbry_tx:parse(OtherCreate),
     {ok, OtherOutput} = claim_output(OtherTx, 0),
     Unrelated = #{
         <<"txid">> => maps:get(<<"txid">>, OtherTx),
@@ -928,7 +928,7 @@ verify_walk_fails_on_unrelated_parent_test() ->
     ),
     % Relabeling the unrelated entry with the child's claim id fails on the
     % freshly parsed parent output instead.
-    {ok, Tx} = dev_lbry_tx:parse(UpdateRaw),
+    {ok, Tx} = lib_lbry_tx:parse(UpdateRaw),
     {ok, Output} = claim_output(Tx, 0),
     Relabeled = Unrelated#{ <<"claim-id">> => maps:get(<<"claim-id">>, Output) },
     ?assertMatch(

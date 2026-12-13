@@ -94,61 +94,6 @@
       "no-store"
     ]
   },
-  "store": [
-    {
-      "store-module": "hb_store_fs",
-      "name": "ui-store",
-      "ao-types": "atom=(\"store-module\")",
-      "access": [
-        "read"
-      ]
-    },
-    {
-      "store-module": "hb_store_lmdb",
-      "name": "cache-odysee-demo",
-      "ao-types": "atom=(\"store-module\")",
-      "capacity": 34359738368
-    },
-    {
-      "store-module": "hb_store_lmdb",
-      "name": "cache-http",
-      "ao-types": "atom=(\"store-module\")",
-      "capacity": 1073741824
-    },
-    {
-      "store-module": "hb_store_odysee",
-      "name": "cache-odysee",
-      "ao-types": "atom=(\"store-module\")"
-    },
-    {
-      "store-module": "hb_store_lbry_claim_output",
-      "name": "cache-lbry-claim-output",
-      "ao-types": "atom=(\"store-module\")"
-    },
-    {
-      "store-module": "hb_store_lbry_transaction",
-      "name": "cache-lbry-transaction",
-      "ao-types": "atom=(\"store-module\")"
-    },
-    {
-      "store-module": "hb_store_lbry_stream_descriptor",
-      "name": "cache-lbry-stream-descriptor",
-      "ao-types": "atom=(\"store-module\")"
-    },
-    {
-      "store-module": "hb_store_lbry_blob",
-      "name": "cache-lbry-blob",
-      "ao-types": "atom=(\"store-module\")"
-    }
-  ],
-  "match-index": [
-    {
-      "store-module": "hb_store_lmdb",
-      "name": "cache-odysee-demo",
-      "ao-types": "atom=(\"store-module\")",
-      "capacity": 34359738368
-    }
-  ],
   "on": {
     "start": [
       {

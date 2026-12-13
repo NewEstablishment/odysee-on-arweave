@@ -131,7 +131,7 @@ jq --arg dir "$dir" --argjson port "$port" '
     | .["priv-key-location"] = env.HB_KEY
     | .["priv-store"] = [{"store-module":"hb_store_fs", "ao-types":"atom=(\"store-module\")", "name":($dir + "/priv")}]
     | .["attested-store"] = {"store-module":"hb_store_lmdb", "ao-types":"atom=(\"store-module\")", "name":($dir + "/attested")}
-    | (.store[], .["match-index"][]) |= (.name = ($dir + "/" + .name))
+    | (.store[]?, .["match-index"][]?) |= (.name = ($dir + "/" + .name))
 ' config.json > "$HB_CONFIG"
 
 rebar3 compile

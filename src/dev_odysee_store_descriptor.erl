@@ -1,24 +1,10 @@
 %%% @doc A read-only store sourcing LBRY stream descriptors by `sd_hash'.
 %%% Stream descriptors are stored as encrypted LBRY blobs, so this store first
-%%% verifies the requested SHA-384 bytes through `hb_store_lbry_blob', then
+%%% verifies the requested SHA-384 bytes through `dev_odysee_store_blob', then
 %%% parses them as a descriptor and returns a message committed under a
 %%% native `lbry@1.0' commitment with `descriptor' evidence.
--module(hb_store_lbry_stream_descriptor).
--export([scope/1, type/3, read/3, resolve/3]).
-
-scope(_) -> remote.
-
-resolve(_StoreOpts, #{ <<"resolve">> := Key }, _NodeOpts) ->
-    case normalize_key(Key) of
-        {ok, Hash, _Mode} -> {ok, Hash};
-        error -> {error, not_found}
-    end.
-
-type(StoreOpts, #{ <<"type">> := Key }, NodeOpts) ->
-    case read(StoreOpts, #{ <<"read">> => Key }, NodeOpts) of
-        {ok, _} -> {ok, simple};
-        Error -> Error
-    end.
+-module(dev_odysee_store_descriptor).
+-export([read/3]).
 
 read(StoreOpts, #{ <<"read">> := Key }, NodeOpts) ->
     case normalize_key(Key) of
@@ -32,7 +18,7 @@ read(StoreOpts, #{ <<"read">> := Key }, NodeOpts) ->
     end.
 
 descriptor_message(Hash, Bytes, Mode) ->
-    case dev_lbry_commitment:descriptor_message(Bytes, Hash) of
+    case lib_lbry_commitment:descriptor_message(Bytes, Hash) of
         {ok, Msg} ->
             {ok, Msg};
         {error, _} = Error ->
@@ -92,8 +78,7 @@ descriptor_bytes_from_fixture(Msg, Opts) ->
     end.
 
 blob_store_bytes(StoreOpts, Hash, Opts) ->
-    BlobStore = StoreOpts#{ <<"store-module">> => hb_store_lbry_blob },
-    case hb_store_lbry_blob:read(BlobStore, #{ <<"read">> => Hash }, Opts) of
+    case dev_odysee_store_blob:read(StoreOpts, #{ <<"read">> => Hash }, Opts) of
         {ok, Msg0} ->
             Msg = hb_cache:ensure_all_loaded(Msg0, Opts),
             case hb_maps:get(<<"data">>, Msg, not_found, Opts) of
@@ -145,8 +130,7 @@ strip_slash(Key) ->
 
 read_returns_committed_descriptor_message_test() ->
     {Raw, SDHash} = sample_descriptor(),
-    Store = #{
-        <<"store-module">> => ?MODULE,
+    Store = (dev_odysee_store_fixtures:store(<<"descriptor">>))#{
         <<"fixtures">> => #{
             <<"lbry/descriptor/", SDHash/binary>> => Raw
         }
@@ -164,14 +148,17 @@ read_returns_committed_descriptor_message_test() ->
 direct_hash_http_get_exposes_native_signature_input_test() ->
     application:ensure_all_started(inets),
     {Raw, SDHash} = sample_descriptor(),
-    Store = #{
-        <<"store-module">> => ?MODULE,
+    Store = (dev_odysee_store_fixtures:store(<<"descriptor">>))#{
         <<"fixtures">> => #{ SDHash => Raw }
     },
-    Node = hb_http_server:start_node(#{ <<"store">> => [Store], <<"port">> => 0 }),
+    Node = hb_http_server:start_node(#{
+        <<"store">> => [hb_test_utils:test_store()],
+        <<"odysee-store">> => Store,
+        <<"port">> => 0
+    }),
     URL =
         binary_to_list(
-            <<Node/binary, "~cache@1.0/read?read=", SDHash/binary>>
+            <<Node/binary, "~odysee-store@1.0/read?read=odysee/descriptor/", SDHash/binary>>
         ),
     {ok, {{_, 200, _}, Headers, _Body}} =
         httpc:request(get, {URL, []}, [], [{body_format, binary}]),
@@ -191,18 +178,16 @@ direct_hash_http_get_exposes_native_signature_input_test() ->
 
 bare_non_descriptor_hash_returns_not_found_test() ->
     Bytes = <<"encrypted blob, not descriptor json">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
-    Store = #{
-        <<"store-module">> => ?MODULE,
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
+    Store = (dev_odysee_store_fixtures:store(<<"descriptor">>))#{
         <<"fixtures">> => #{ Hash => Bytes }
     },
     ?assertEqual({error, not_found}, read(Store, #{ <<"read">> => Hash }, #{})).
 
 explicit_non_descriptor_hash_fails_test() ->
     Bytes = <<"encrypted blob, not descriptor json">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
-    Store = #{
-        <<"store-module">> => ?MODULE,
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
+    Store = (dev_odysee_store_fixtures:store(<<"descriptor">>))#{
         <<"fixtures">> => #{ <<"lbry/descriptor/", Hash/binary>> => Bytes }
     },
     ?assertMatch(
@@ -210,27 +195,24 @@ explicit_non_descriptor_hash_fails_test() ->
         read(Store, #{ <<"read">> => <<"lbry/descriptor/", Hash/binary>> }, #{})
     ).
 
-store_stack_falls_back_to_blob_for_non_descriptor_hash_test() ->
+device_reads_non_descriptor_hash_as_blob_test() ->
     Bytes = <<"encrypted blob, not descriptor json">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
-    Store = [
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
+    {ok, Msg} = hb_ao:resolve(
+        #{ <<"device">> => <<"odysee-store@1.0">> },
+        #{ <<"path">> => <<"read">>, <<"read">> => Hash },
         #{
-            <<"store-module">> => ?MODULE,
-            <<"fixtures">> => #{ Hash => Bytes }
-        },
-        #{
-            <<"store-module">> => hb_store_lbry_blob,
-            <<"fixtures">> => #{ Hash => Bytes }
+            <<"hashpath">> => ignore,
+            <<"odysee-store">> => #{ <<"fixtures">> => #{ Hash => Bytes } }
         }
-    ],
-    {ok, Msg} = hb_store:read(Store, Hash, #{}),
+    ),
     ?assertEqual(Hash, maps:get(<<"blob-hash">>, Msg)),
     [Commitment] = maps:values(maps:get(<<"commitments">>, Msg)),
     ?assertEqual(<<"blob">>, maps:get(<<"evidence">>, Commitment)).
 
 sample_descriptor() ->
     {Raw, SDHash, _BlobHash, _Ciphertext} =
-        hb_lbry_test_fixtures:sample_descriptor(<<"hello verified legacy stream">>),
+        dev_odysee_store_fixtures:sample_descriptor(<<"hello verified legacy stream">>),
     {Raw, SDHash}.
 
 http_header(Name, Headers) ->
