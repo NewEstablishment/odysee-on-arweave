@@ -39,3 +39,39 @@ list only scans one live list. The last request forces the reader to
 visit numeric columns throughout a dense result. All three attempts
 stopped at the existing call cap with no IDs. The new parser limits
 do not buy a larger work budget.
+
+### Fixed format on the legacy export
+
+The rebuilt store admitted **649,090 records**, with 2,685,552 terms,
+55,874,788 postings, 753,369,088 bytes of live pages and 1,074,495,488
+bytes in the closed file. Repeated the reader measurements above with
+the same seed and page schedule. One-minute load was 13.76–14.08 while
+a separate bulk merge ran. Every successful selection returned the same
+288 distinct IDs across the three walks.
+
+| Request | Reader p50 ms | p95 ms | LMDB calls | Status |
+| --- | ---: | ---: | ---: | ---: |
+| 500 channels | 13.34 | 19.37 | 1043–1065 | 200 |
+| 1,024 channels | 27.31 | 37.23 | 2083–2107 | 200 |
+| 2,048 channels | 52.45 | 68.92 | 4125–4146 | 200 |
+| 500 channels and 23 exclusions | 13.75 | 18.24 | 1069–1083 | 200 |
+| 2,025 channels and 23 exclusions | 53.83 | 63.77 | 4104–4128 | 200 |
+| 2,048 channels and 23 exclusions | 1.21 | 1.37 | 0 | 400 |
+| Music tag excluding 2,047 channels | 9.20 | 11.72 | 2098–2116 | 200 |
+| Either text word inside 2,048 channels | 166.71 | 183.81 | 4404–4589 | 200 |
+| All streams by decreasing amount | 288.37 | 293.97 | 16384 | 422 |
+
+The candidate node served 45 ordered comparisons four times, including
+a two-word final-prefix request. All 180 matched a raw JSON scan.
+The 24 complete list walks matched **1,499,056 locators** in order
+including repeated membership across lists. No duplicates within a walk.
+During the walks 84 socket samples of the node found no connection to
+the build source. The test used the launcher through its image check,
+without building the frontend or loading the homepage.
+
+The first 100k real image also matched the stock read-only ARLMDB store
+on all 12 core cases, a phrase and a prefix, including cursors and scores.
+The image was 230,113,280 bytes. The local offset responder and populated
+chunk store used no public transaction. A port-zero HTTP test inserted
+a signed record between a frozen read and a mixed two-page walk.
+See [review checks and removal audit](search-verification.md).
