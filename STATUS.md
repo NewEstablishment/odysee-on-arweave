@@ -4,6 +4,33 @@ Branch `feat/search-engine` starts at `c6469f1`. Only the candidate
 device, offline tooling, tests and documentation are in scope. No public
 writes, production changes, kernel patches or frontend edits.
 
+## Final result
+
+The [candidate](docs/search-index.md) met the
+[decision targets](decisions/search-engine.md) on stock HyperBEAM
+v0.11.1. See [measurements](docs/search-index-results.md) for all
+trials, load, guard mutations, VM shutdown faults and the prototype
+comparison. The [harness](scripts/search/README.md) is reproducible
+from a fresh local snapshot.
+
+- Three raw 44M builds and three vector 44M builds passed. Median raw
+  time including setup was 4,796.378 s and median file size 29.776 GB.
+  The corpus is generated from the local distribution. Both full local
+  snapshots were also checked separately.
+- Rechecked all 21,978 benchmark pages against the exhaustive reference.
+  Every 44M mixed-store HTTP test passed. Local ARLMDB matched LMDB
+  on both small images. Forge passed 24 tests, final exit zero.
+- Removed the stores, source copies, temporary keys and mutation builds.
+  All workers stopped. No listeners remained on the test range or
+  recorded dynamic HTTP ports. The stock build and small scratch logs,
+  scripts, alternate index and verified Git bundle remain.
+- The branch contains the candidate. This runner cannot create the
+  original linked Git index lock. The linked index still matches
+  c6469f1, so review the committed range against that base. The
+  alternate index matches the committed tree and working files.
+
+## Chronological build log
+
 - Baseline Forge tests passed 14/14 on stock acb90b14, port 19400.
 - Both local GET snapshots completed with unchanged update timestamps.
   There are 649,646 claim records and seven other messages.

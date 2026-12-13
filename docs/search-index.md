@@ -224,3 +224,7 @@ discard constraints or post-filter a ranked page in React.
 * `core/resolver/hb_link.erl:104` needs a documented literal-string
   representation for public data beginning with a link prefix. The
   prototype replay encountered two such strings in the first 100k.
+* `core/lib/ar_wallet.erl:103–149` starts a pool that spawns background
+  key generators. Investigate draining outstanding workers at shutdown.
+  The raw 10M HTTP VM faulted in OpenSSL RSA generation after the final
+  response. The trace alone does not establish a pool lifecycle bug.

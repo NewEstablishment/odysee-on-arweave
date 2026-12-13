@@ -1,21 +1,31 @@
 # Search-index measurements
 
-All three 44,000,000-row stores met the [predeclared targets](../decisions/search-engine.md)
-from sorted term vectors. The median file was **29.898 GB**. Median time
-including vector source setup was **2,158.137 seconds**. The real sources
-are much smaller than 44M. The scale run measures a generated workload.
-It does not establish retrieval quality on a human-labelled query set.
+All six full-size images met the [predeclared targets](../decisions/search-engine.md).
+Each contains **44,000,000 generated documents**, 68,009,017 terms and
+6,537,738,458 postings. With Unicode analysis repeated on every row the
+median build took **4,796.378 seconds** and the median closed file was
+**29.776 GB**. Starting with sorted term vectors took 2,158.137 seconds.
+Both totals include source setup. The local real corpus is smaller.
+Retrieval quality on human-labelled queries remains unmeasured.
 
-| Target at 44M | Limit | Measured |
-| --- | ---: | ---: |
-| Closed file | 50 GB | 29.736–29.931 GB |
-| Bulk builder from generated vectors | 6 hours | 2,094.325–2,569.097 s |
-| Very common word p95 | 20 ms | 0.667 ms |
-| Two common words p95 | 150 ms | 31.448 ms |
-| Rare plus common p95 | 50 ms | 7.603 ms |
-| Disjoint pair p95 | 500 ms | 101.182 ms natural, 42.793 ms dense |
-| Newest filtered p95 | 10 ms | 0.609 ms channel, 0.565 ms tag |
-| Mean added hook cost | 2 ms | 0.140 ms |
+| Target at 44M | Limit | From raw text | From vectors |
+| --- | ---: | ---: | ---: |
+| Closed file | 50 GB | 29.773–29.814 GB | 29.736–29.931 GB |
+| Build including setup | 6 hours | 4,702.122–4,930.969 s | 2,094.325–2,569.097 s |
+| Very common word p95 | 20 ms | 0.473 ms | 0.667 ms |
+| Two common words p95 | 150 ms | 27.328 ms | 31.448 ms |
+| Rare plus common p95 | 50 ms | 5.299 ms | 7.603 ms |
+| Natural disjoint pair p95 | 500 ms | 85.172 ms | 101.182 ms |
+| Dense disjoint pair p95 | 500 ms | 37.302 ms | 42.793 ms |
+| Newest channel p95 | 10 ms | 0.377 ms | 0.609 ms |
+| Newest tag p95 | 10 ms | 0.331 ms | 0.565 ms |
+| Mean added hook cost | 2 ms | 0.123 ms | 0.140 ms |
+
+The two series serve the same format with the same code. Their query
+time differences include changes in machine load. The [first tables](#closed-images-and-build-costs)
+include the 100k raw comparisons and the three larger vector builds at
+each size. The [raw analysis tables](#raw-build-sizes-and-times) cover
+the three larger sizes from text.
 
 See the [contract and limits](search-index.md) and
 [reproduction steps](../scripts/search/README.md). This was a shared
@@ -271,6 +281,93 @@ generated rows across the start, template wrap and end of the 44M
 population, and on another 2,653 real rows. The serving format and
 inversion logic are unchanged.
 
+The following fresh images used that packed producer. Each generated
+occurrence reran the complete analyzer over the original text before
+the alias and stress-term step. This measures the offline pipeline with
+calibrated templates already available. Collecting those templates,
+sampling vocabulary growth and preparing the time distribution are
+one-time inputs. No public corpus download or upload is part of a build.
+
+The 1M trials used six workers alongside the original 10M control. Then
+the 44M and 10M trials alternated with twelve workers. Sampled total
+benchmark disk usage peaked at 34,154,995,712 bytes in this series.
+Every image passed the mixed HTTP check. All 8,244 pages agreed with
+the independent scan. Together with the first series this gives 21,978
+checked pages, including 5,496 at 44M. The sample counts include
+repeated queries and warm-up pages. They are not distinct search terms.
+
+### Raw build sizes and times
+
+| Corpus | Terms | Postings | File GB | Live GB | File B/post | File B/doc | Live B/post | Live B/doc |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1M raw | 4,284,833 | 148,639,612 | 1.1519 | 0.8183 | 7.75 | 1151.9 | 5.51 | 818.3 |
+| 10M raw | 23,117,183 | 1,485,774,411 | 7.5080 | 7.1535 | 5.05 | 750.8 | 4.81 | 715.4 |
+| 44M raw | 68,009,017 | 6,537,738,458 | 29.7763 | 29.4940 | 4.55 | 676.7 | 4.51 | 670.3 |
+
+| Corpus | File bytes per run | Build seconds per run | Total seconds per run | Load | BEAM GB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1M raw | 1162870784 / 1151942656 / 1110310912 | 301.413 / 279.72 / 344.051 | 353.908 / 330.506 / 396.802 | 18.7–44.5 | 10.14 |
+| 10M raw | 7537459200 / 7435075584 / 7508049920 | 1136.934 / 1141.044 / 1145.045 | 1169.092 / 1173.777 / 1177.603 | 3.6–17.0 | 18.43 |
+| 44M raw | 29776330752 / 29814325248 / 29773398016 | 4893.435 / 4763.509 / 4669.122 | 4930.969 / 4796.378 / 4702.122 | 3.6–36.5 | 18.43 |
+
+### Raw build hook costs
+
+| Corpus | Pairs | Mean off µs | Mean on µs | Added µs | Added per build µs | Load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1M raw | 9 | 440 | 772 | 332 | 230 / 337 / 429 | 23.4–28.6 |
+| 10M raw | 9 | 282 | 411 | 130 | 126 / 121 / 142 | 3.5–4.9 |
+| 44M raw | 9 | 281 | 404 | 123 | 123 / 121 / 126 | 3.7–4.7 |
+
+### Raw build query timings
+
+#### 1M raw
+
+2,748 checked pages. One-minute load 23.2–26.2.
+
+| Case | N | p50 ms | p95 ms | p99 ms | Max ms | Calls | Hits |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| common | 300 | 0.592 | 1.310 | 2.270 | 7.407 | 26 | 20 |
+| pair | 300 | 1.455 | 2.544 | 4.402 | 7.012 | 148 | 20 |
+| rare | 300 | 0.718 | 1.339 | 2.721 | 5.120 | 76 | 20 |
+| disjoint | 300 | 2.901 | 4.463 | 7.012 | 17.626 | 21 | 0 |
+| dense | 300 | 1.536 | 2.935 | 7.058 | 11.577 | 128 | 0 |
+| channel | 300 | 0.510 | 1.223 | 4.053 | 4.720 | 24 | 20 |
+| tag | 300 | 0.498 | 1.292 | 2.734 | 3.353 | 24 | 20 |
+| filtered | 300 | 0.592 | 1.074 | 2.533 | 4.953 | 26 | 20 |
+| newest | 300 | 0.514 | 1.359 | 2.304 | 3.916 | 24 | 20 |
+
+#### 10M raw
+
+2,748 checked pages. One-minute load 3.6–4.6.
+
+| Case | N | p50 ms | p95 ms | p99 ms | Max ms | Calls | Hits |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| common | 300 | 0.329 | 0.384 | 0.410 | 0.443 | 26 | 20 |
+| pair | 300 | 4.786 | 5.939 | 6.136 | 6.481 | 1246 | 20 |
+| rare | 300 | 1.101 | 1.293 | 1.359 | 1.556 | 524 | 20 |
+| disjoint | 300 | 18.007 | 22.180 | 23.084 | 23.693 | 168 | 0 |
+| dense | 300 | 6.884 | 8.386 | 8.588 | 9.055 | 1226 | 0 |
+| channel | 300 | 0.270 | 0.315 | 0.336 | 0.389 | 24 | 20 |
+| tag | 300 | 0.251 | 0.298 | 0.308 | 0.359 | 24 | 20 |
+| filtered | 300 | 0.338 | 0.397 | 0.419 | 0.445 | 26 | 20 |
+| newest | 300 | 0.296 | 0.350 | 0.366 | 0.415 | 24 | 20 |
+
+#### 44M raw
+
+2,748 checked pages. One-minute load 3.4–4.2.
+
+| Case | N | p50 ms | p95 ms | p99 ms | Max ms | Calls | Hits |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| common | 300 | 0.390 | 0.473 | 0.489 | 0.651 | 26 | 20 |
+| pair | 300 | 22.477 | 27.328 | 27.956 | 30.958 | 5396 | 20 |
+| rare | 300 | 4.480 | 5.299 | 5.872 | 6.422 | 2210 | 20 |
+| disjoint | 300 | 74.616 | 85.172 | 92.309 | 95.317 | 721 | 0 |
+| dense | 300 | 31.836 | 37.302 | 38.640 | 39.022 | 5376 | 0 |
+| channel | 300 | 0.315 | 0.377 | 0.441 | 0.494 | 24 | 20 |
+| tag | 300 | 0.280 | 0.331 | 0.369 | 0.500 | 24 | 20 |
+| filtered | 300 | 0.482 | 0.587 | 0.609 | 0.756 | 26 | 20 |
+| newest | 300 | 0.421 | 0.493 | 0.559 | 0.612 | 24 | 20 |
+
 ## Prototype comparison at 100k
 
 The `c6469f1` device ran on the same first 100k real rows, freshly signed,
@@ -331,7 +428,13 @@ availability, gateway verification or WAN latency. Nothing was uploaded.
 ## Guard mutations
 
 The stock Forge run went from 14 baseline tests to 24 passing candidate
-tests. Each change below was built in an isolated copy, one change per
+tests. All three 24-test invocations printed a passing EUnit summary.
+Two of these VMs segfaulted at exit. The final rerun exited zero.
+The separate 10M HTTP crash report showed a dirty scheduler in
+`crypto.so:rsa_generate_key` and a fault at `pthread_rwlock_wrlock`
+via OpenSSL. That trace does not establish the cause of the Forge exits.
+
+Each change below was built in an isolated copy, one change per
 run. Each listed test actually failed. There were 34 distinct mutations
 and a repeat of the byte guard after switching to one million distinct
 tokens. The first set used the 22-test version, with the spill and scalar
