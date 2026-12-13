@@ -119,8 +119,15 @@ curl -fsS "$meili/indexes/$index" >/dev/null
 mkdir -p "$dir"
 rm -f "$dir/url"
 export HB_CONFIG="$dir/config.json" HB_PORT="$port" HB_KEY="$dir/hyperbeam-key.json"
+# Hold the stock bundler: an item a browser wallet posts is stored and queued,
+# and no bundle is sent to Arweave. Remove the four limits once the node has a
+# funded wallet and a budget.
 jq --arg dir "$dir" --argjson port "$port" '
     .port = $port
+    | .["bundler-max-items"] = 100000000
+    | .["bundler-max-size"] = 1000000000000000
+    | .["bundler-max-idle-time"] = 4000000000
+    | .["bundler-max-bundle-dispatch-delay"] = 4000000000
     | .["priv-key-location"] = env.HB_KEY
     | .["priv-store"] = [{"store-module":"hb_store_fs", "ao-types":"atom=(\"store-module\")", "name":($dir + "/priv")}]
     | .["attested-store"] = {"store-module":"hb_store_lmdb", "ao-types":"atom=(\"store-module\")", "name":($dir + "/attested")}
