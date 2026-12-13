@@ -1,4 +1,5 @@
 import { isLegacyPlaybackUrl } from 'util/hyperbeam-playback';
+import { nativeHlsDigest } from 'util/nativeHls';
 import React from 'react';
 import Lbry from 'lbry';
 import { loadHlsConstructor, HLS_EVENT_MANIFEST_PARSED } from 'component/viewers/videoViewer/internal/hls';
@@ -26,7 +27,8 @@ function resolveStreamingUrl(streamingUrl: string | null | undefined, uri: strin
 }
 
 function resolveManifestUrl(streamingUrl: string): Promise<{ manifestUrl: string; basePath: string } | null> {
-  if (isLegacyPlaybackUrl(streamingUrl)) return Promise.resolve(null);
+  // Signed playlists go straight to the frame sampler's verified loader.
+  if (isLegacyPlaybackUrl(streamingUrl) || nativeHlsDigest(streamingUrl)) return Promise.resolve(null);
   if (manifestCache.has(streamingUrl)) {
     return Promise.resolve(manifestCache.get(streamingUrl) ?? null);
   }

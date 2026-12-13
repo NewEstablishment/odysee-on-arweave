@@ -1,6 +1,10 @@
+import type HlsInstance from 'hls.js';
 import { isLegacyPlaybackUrl } from 'util/hyperbeam-playback';
+import { nativeHlsDigest } from 'util/nativeHls';
 import React from 'react';
 import Lbry from 'lbry';
+import { loadHlsConstructor } from 'component/viewers/videoViewer/internal/hls';
+import { verifiedHlsLoader, verifiedVideoBlob } from 'services/hlsPlayback';
 
 const PREVIEW_POSITIONS = [0.08, 0.18, 0.28, 0.38, 0.48, 0.58, 0.68, 0.78, 0.88, 0.95];
 const FRAME_CYCLE_MS = 1000;
@@ -20,7 +24,6 @@ export default function useVideoPreviewOnHover(
   const [frameIndex, setFrameIndex] = React.useState(0);
   const framesRef = React.useRef<string[]>([]);
   const cycleTimerRef = React.useRef<number | null>(null);
-  const extractingRef = React.useRef(false);
   const resolvedUrlRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
@@ -29,15 +32,14 @@ export default function useVideoPreviewOnHover(
       return;
     }
 
-    if (framesRef.current.length > 0) {
+    if (framesRef.current.length === PREVIEW_POSITIONS.length) {
       setFrameUrl(framesRef.current[0]);
       startCycling();
       return () => stopCycling();
     }
 
-    if (extractingRef.current) return;
-
-    let canceled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
 
     async function resolveAndExtract() {
       let url = streamingUrl || resolvedUrlRef.current;
@@ -49,7 +51,7 @@ export default function useVideoPreviewOnHover(
         } else {
           try {
             const response = await Lbry.get({ uri });
-            if (canceled) return;
+            if (signal.aborted) return;
             url = response?.streaming_url;
             if (url) {
               streamingUrlCache.set(uri, url);
@@ -61,19 +63,23 @@ export default function useVideoPreviewOnHover(
         }
       }
 
-      if (!url || canceled || isLegacyPlaybackUrl(url)) return;
-      extractingRef.current = true;
-      await extractFrames(url, duration, () => canceled);
-      extractingRef.current = false;
+      if (!url || signal.aborted || isLegacyPlaybackUrl(url)) return;
+      await extractFrames(url, duration, signal);
     }
 
-    resolveAndExtract();
+    resolveAndExtract().catch(() => stopCycling());
     return () => {
+      controller.abort();
       stopCycling();
     };
   }, [enabled, streamingUrl, uri, duration]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function extractFrames(url: string, dur: number, isCanceled: () => boolean) {
+  async function extractFrames(url: string, dur: number, signal: AbortSignal) {
+    const digest = nativeHlsDigest(url);
+    const Hls = digest && (await loadHlsConstructor());
+    const blob = digest && !Hls.isSupported() ? await verifiedVideoBlob(url, digest, signal) : null;
+    if (signal.aborted) return;
+
     const video = document.createElement('video');
     video.crossOrigin = 'anonymous';
     video.preload = 'auto';
@@ -85,13 +91,12 @@ export default function useVideoPreviewOnHover(
     if (!ctx) return;
 
     await new Promise<void>((resolve) => {
-      let posIndex = 0;
+      let posIndex = framesRef.current.length;
+      let hls: HlsInstance | undefined;
+      let frameRequest = 0;
+      if (posIndex >= 2) startCycling();
 
       function captureFrame() {
-        if (isCanceled()) {
-          finish();
-          return;
-        }
         canvas.width = Math.min(video.videoWidth, 480);
         canvas.height = Math.round(canvas.width * (video.videoHeight / video.videoWidth));
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -112,7 +117,7 @@ export default function useVideoPreviewOnHover(
       }
 
       function seekNext() {
-        if (isCanceled() || posIndex >= PREVIEW_POSITIONS.length) {
+        if (posIndex >= PREVIEW_POSITIONS.length) {
           finish();
           return;
         }
@@ -121,34 +126,49 @@ export default function useVideoPreviewOnHover(
       }
 
       function finish() {
+        cancelAnimationFrame(frameRequest);
+        signal.removeEventListener('abort', finish);
         video.removeEventListener('seeked', onSeeked);
-        video.removeEventListener('error', onError);
-        video.src = '';
+        video.removeEventListener('error', finish);
+        video.removeEventListener('loadedmetadata', seekNext);
+        hls?.destroy();
+        if (blob) URL.revokeObjectURL(video.src);
+        video.removeAttribute('src');
         video.load();
         resolve();
       }
 
       function onSeeked() {
+        // With MediaSource, seeked can fire while the canvas still sees the previous frame.
+        if (hls) frameRequest = requestAnimationFrame(sample);
+        else sample();
+      }
+
+      function sample() {
         captureFrame();
         seekNext();
       }
 
-      function onError() {
-        finish();
-      }
-
+      signal.addEventListener('abort', finish);
       video.addEventListener('seeked', onSeeked);
-      video.addEventListener('error', onError);
-      video.addEventListener(
-        'loadedmetadata',
-        () => {
-          if (!isCanceled()) seekNext();
-          else finish();
-        },
-        { once: true }
-      );
+      video.addEventListener('error', finish);
+      video.addEventListener('loadedmetadata', seekNext, { once: true });
 
-      video.src = url;
+      if (blob) {
+        video.src = URL.createObjectURL(blob);
+      } else if (digest) {
+        hls = new Hls({
+          loader: verifiedHlsLoader(Hls, url, digest, finish),
+          // Each sample seeks again. Limit read-ahead between positions.
+          maxBufferLength: 1,
+          maxMaxBufferLength: 1,
+          enableWorker: false,
+        });
+        hls.loadSource(url);
+        hls.attachMedia(video);
+      } else {
+        video.src = url;
+      }
     });
   }
 
