@@ -3,7 +3,8 @@
 Odysee uses the reusable `analytics@1.0` device for page analytics and media
 engagement. There is no Odysee-specific analytics device. Product identity,
 playback lifecycle handling, and Redux adaptation remain in the frontend
-integration layer.
+integration layer. See [capacity measurements](analytics-capacity.md) before
+enabling collection on a busy site.
 
 ## Deployment contract
 
@@ -19,8 +20,7 @@ The node provisions the public tracking key in `config.json`:
       "origins": ["https://example.invalid"],
       "visitor-id-mode": "persistent",
       "engagement-threshold-ms": 30000,
-      "engagement-dedupe-window-ms": 86400000,
-      "node-baseline-writer": true
+      "engagement-dedupe-window-ms": 86400000
     }
   ]
 }
@@ -35,10 +35,6 @@ The analytics device does not package or serve a dashboard. The configured
 Site flow for it. Reports remain wallet-authenticated through the generic
 `report` API and can be viewed with an independently hosted analytics
 dashboard. The Odysee application does not expose an analytics report UI.
-
-Set an explicit `owner` before importing a historical baseline. If omitted, the
-device uses the node wallet, which is unsuitable as a stable migration identity
-unless that wallet is deliberately persisted and available to the operator.
 
 ## Browser behavior
 
@@ -80,91 +76,59 @@ total watch minutes and completion metrics later; no such UI is part of the
 current view-counter work.
 
 Claim tiles and media pages request public totals through the Odysee file
-adapter's batched `view-count` endpoint. It reads generic `analytics@1.0`
-counts first. For a legacy claim with no baseline marker, the node obtains its
-historical value from the legacy view-count API, signs the baseline itself, and
-stores it through generic `analytics@1.0/baseline` before returning the total.
-The anonymous legacy service token exists only in node memory. The browser
-never receives it and never calls the legacy API.
+adapter's batched `POST /~odysee-file@1.0/view-count`. For up to 100 distinct
+IDs in request order, the adapter adds each static count to the corresponding
+`qualified` value from one `analytics@1.0/counts` request. Only a 40-digit hex
+claim ID gets a historical lookup. A missing key contributes zero. Invalid
+counts or unavailable storage fail the request. Native message IDs keep their
+case. The response exposes `baseline` and `total` in `counts` and ordered
+`view_counts`. Generic analytics counts and reports cover native activity only.
 
-The displayed value is:
+## Cutover
 
-```text
-total = imported baseline + qualified native engagements
-```
+Freeze the old counters at the boundary where native counting starts. Use
+a fresh analytics root if the node collected overlapping test traffic.
+Export one headerless `claim_id,count` row per claim, with 40 hex digits
+and a nonnegative decimal integer. Verify known nonzero totals at source.
+The search index can contain zero placeholders for every claim.
 
-These aggregate endpoints are public and require no Odysee account, cookie, or
-wallet. Detailed site reports remain wallet-authenticated. Baseline writes
-remain signature-authenticated: the configured site owner is always allowed,
-and `node-baseline-writer: true` additionally allows only that node's signer.
-It does not authorize unsigned requests or arbitrary wallets.
-
-The browser never calls legacy Watchman or the legacy view-count API after the
-cutover.
-
-## Legacy baseline import
-
-Lazy import covers claims as the product hydrates their view counts and writes
-an immutable zero baseline marker as well, preventing repeated legacy lookups.
-Before the legacy backend is retired, operators should still bulk-import the
-remaining inventory so every historical count survives independently of that
-backend.
-
-Generate a cutover export from the legacy media IDs in Meilisearch. The
-exporter creates a transient anonymous legacy service token and refreshes the
-authoritative view totals; no Odysee viewer account or login is required:
+From a compiled checkout run
 
 ```sh
-node scripts/export-legacy-analytics-baseline.mjs \
-  --meili-url http://127.0.0.1:7700 \
-  --index odysee_claims \
-  --output /secure/path/legacy-view-counts.json
+scripts/build-view-counts.escript views.csv view-counts
 ```
 
-Stop legacy ingestion at the chosen cutover before exporting so counts cannot
-be lost between export and native activation. An explicit
-`ODYSEE_API_AUTH_TOKEN` or `--odysee-api-token` may be supplied by operators who
-already have one. Pass `--use-index-counts` only when indexed `view_count`
-values were refreshed at cutover and should be used without API requests. Both
-paths stream bounded batches and atomically write the same baseline format.
-
-The importer also accepts an independently produced JSON object:
+The builder sorts in bounded runs, rejects duplicates and invalid rows, and
+renames the staging directory after flushing. Use a new output directory.
+Insert this store after writable local caches and before remote sources in
+the node's `store` list. Use an absolute directory path on the serving host.
 
 ```json
 {
-  "stable-subject-id-1": 123,
-  "stable-subject-id-2": 456
+  "store-module": "hb_store_lmdb",
+  "ao-types": "atom=(\"store-module\")",
+  "name": "/srv/odysee/view-counts",
+  "access": ["read"],
+  "read-only": true
 }
 ```
 
-or an array:
+Verify a known row with
+`GET /~cache@1.0/read?read=~odysee-file@1.0/views/<lowercase-claim-id>`.
+Check this before serving traffic because an omitted mount also looks empty.
+The file is an operator snapshot. It carries no proof of the original counts.
+
+For remote reads the artifact is the closed `data.mdb` alone. Once available
+as the data of a mined Arweave transaction, use the following entry instead.
+The node needs offset and chunk routes. No key conversion is needed.
 
 ```json
-[
-  { "subject-id": "stable-subject-id-1", "value": 123 }
-]
+{
+  "store-module": "hb_store_arlmdb",
+  "ao-types": "atom=(\"store-module\")",
+  "root": "<transaction-id>"
+}
 ```
-
-Then run:
-
-```sh
-node scripts/import-analytics-baseline.mjs \
-  --node http://127.0.0.1:18801 \
-  --key odysee \
-  --wallet /secure/path/analytics-owner.json \
-  --input /secure/path/legacy-view-counts.json \
-  --version legacy-watchman-2026-08-20 \
-  --cutover-at 1787234400 \
-  --source legacy-watchman
-```
-
-The wallet must match the configured site's `owner`. The importer obtains a
-single-use nonce and signs each baseline write. Use `--dry-run` to validate the
-input and `--start-at N` to resume after an interrupted import. Accepted values
-are immutable per subject; replaying the same value and metadata is idempotent,
-while a conflicting replacement is rejected.
-
-Never commit the wallet, baseline export, or generated node data.
 
 ## Legacy analytics dashboard data contract
 
@@ -185,10 +149,10 @@ Generic `analytics@1.0` reports provide the source data for:
 - country/region/city and coarse device/browser/OS/language active-user
   breakdowns;
 - current active tabs/pages and retention cohorts;
-- public subject totals (`baseline + qualified`) for media views;
+- qualified subject counts for media views;
 - authenticated subject enumeration for the Events dashboard, including raw
-  plays, qualified/native views, imported baselines, active time, completions,
-  suspicious transitions, event totals, and baseline audit metadata.
+  plays, qualified views, active time, completions, suspicious transitions and
+  event totals.
 
 The following remain authoritative product data and must be read from verified
 native messages, generic indexes, or an explicit migration snapshot:
@@ -198,7 +162,7 @@ native messages, generic indexes, or an explicit migration snapshot:
 - subscriptions/followers;
 - synced/imported channel and media inventory;
 - creator/category operational rankings;
-- historical media views, imported once as the immutable baseline.
+- historical media views from the read-only snapshot.
 
 Product state may emit generic events for operational monitoring, but those
 events do not replace authoritative message-derived totals. The future legacy

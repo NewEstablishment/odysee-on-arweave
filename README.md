@@ -74,7 +74,8 @@ The application minimizes custom device surface:
 | --- | --- |
 | `lbry@1.0` | Verifies transactions, claim outputs, channels, streams, descriptors, blobs, and attestations from their native evidence. |
 | `search@1.0` | Generic local full-text indexing and lookup. It is not an Odysee SDK proxy. |
-| `analytics@1.0` | Generic page analytics, qualified engagement counters, and authenticated baseline import. |
+| `analytics@1.0` | Generic page analytics and qualified engagement counters. |
+| `odysee-file@1.0` | Adds [historical view counts](docs/odysee-analytics.md#cutover) from a read-only LMDB to qualified engagements. |
 | `reply-id@1.0` | Adds the committed message ID to cookie-auth write replies. |
 | `odysee-auth@1.0` | Compatibility authentication helper where an existing session must be translated. It is not the native account model. |
 | `blacklist@1.0` (upstream) | Enforces node-selected global and geographic content policy on request and response hooks. |
@@ -521,7 +522,7 @@ sequence.
 
 ## Current limitations
 
-- Native view/subscriber counts, moderation delegates, and blocked-word
+- Native subscriber counts, moderation delegates, and blocked-word
   settings are not implemented.
 - Mutable-name currentness still depends on an external locator; the evidence
   proves content integrity, not canonical-chain freshness.

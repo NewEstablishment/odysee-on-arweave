@@ -70,9 +70,7 @@ lawfully configure persistent tracking for their deployment.
 Sites may be provisioned without registration through the `analytics-sites`
 node option. Each entry accepts `key`, `name`, optional `owner`, `origins`,
 `users`, `enabled`, `visitor-id-mode`, `engagement-threshold-ms`, and
-`engagement-dedupe-window-ms`. `node-baseline-writer` defaults to false and,
-when true, permits only the node's own signer to import immutable baselines in
-addition to the site owner. An omitted owner defaults to the node wallet.
+`engagement-dedupe-window-ms`. An omitted owner defaults to the node wallet.
 
 ### `nonce`
 
@@ -241,8 +239,7 @@ Content-Type: application/json
 ```
 
 Each result contains `subject-id`, `raw`, `qualified`, `suspicious`, cumulative
-`active-ms`, `completions`, `baseline`, and `total`, where
-`total = baseline + qualified`.
+`active-ms`, `completions`, and `total`. The total counts qualified engagements.
 
 ### `subjects`
 
@@ -256,33 +253,9 @@ GET /~analytics@1.0/subjects?key=<tracking-key>&page=1&page-size=100
 
 `page-size` is capped at 100. The response includes `subjects`, `page`,
 `page-size`, and `total`. Each subject preserves the public count fields from
-`count`, including the custom-event map and immutable baseline audit metadata.
+`count`, including the custom-event map.
 This endpoint provides dashboard enumeration without weakening the public
 known-subject `count` and `counts` contract.
-
-### `baseline`
-
-Imports a one-time aggregate baseline for a subject. The request must carry a
-valid message signature. The site owner may always import it. The node's signer
-may also import when that configured site explicitly sets
-`node-baseline-writer` to true; no other wallet is authorized.
-
-```http
-POST /~analytics@1.0/baseline
-Content-Type: application/json
-
-{
-  "key": "public-site-key",
-  "subject-id": "subject-1",
-  "value": 123,
-  "version": "migration-version",
-  "cutover-at": 1787234400,
-  "source": "source-label"
-}
-```
-
-The accepted baseline and its audit metadata are immutable. Replaying the same
-record is idempotent; a conflicting value or version is rejected.
 
 ### `sites`
 
@@ -387,8 +360,7 @@ layout is:
   arrive, not by re-reading this record later — it's overwritten once a new
   session opens for the same visitor later the same day)
 - `analytics/nonces/<owner>/<nonce>` — short-lived dashboard auth nonces
-- `analytics/subjects/<key>/<subject>` — public engagement aggregate and
-  imported baseline for one subject
+- `analytics/subjects/<key>/<subject>` — public engagement aggregate for one subject
 - `analytics/engagements/<key>/<subject>/<interaction>` — validated interaction
   state used for idempotency and qualification, including cumulative active
   watch time, playback position, and lifecycle timestamps

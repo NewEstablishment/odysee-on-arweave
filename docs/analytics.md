@@ -24,7 +24,7 @@ metrics.
 - active visits seen recently
 - page pathname breakdowns
 - generic events and an explicit action projection
-- qualified subject engagement and imported aggregate baselines
+- qualified subject engagement
 - coarse device, browser, operating-system, and language breakdowns
 - IP address breakdowns
 - location breakdowns from CDN/proxy geo headers when available
@@ -52,8 +52,7 @@ registration flow:
       "origins": ["https://example.com"],
       "visitor-id-mode": "persistent",
       "engagement-threshold-ms": 30000,
-      "engagement-dedupe-window-ms": 86400000,
-      "node-baseline-writer": false
+      "engagement-dedupe-window-ms": 86400000
     }
   ]
 }
@@ -103,9 +102,6 @@ headers), and a ready-to-paste `snippet`.
 - `counts`: ordered public aggregates for up to 100 subjects
 - `subjects`: owner/viewer-authenticated paginated subject aggregates used by
   the Events dashboard
-- `baseline`: signature-authenticated immutable baseline import; the owner is
-  always allowed, and a configured node signer is allowed only when
-  `node-baseline-writer` is true for that site
 - `sites`: authenticated site list
 - `report`: authenticated daily report
 
