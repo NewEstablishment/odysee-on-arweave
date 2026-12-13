@@ -168,6 +168,16 @@ does not match a positive filter, including `nsfw=0`. A sparse edit
 inherits omitted values. The flag is a publisher assertion. Keep the
 page's explicit tag exclusions. No new fields are required on deletes.
 
+### Current behavior for callers
+
+The next section preserves the frozen wire contract at `1f50ba5`.
+The [prefix selection rule](#prefix-suggestions) supersedes its T5
+and 422 notes about excessive prefix expansion. **Breadth alone never
+causes a refusal.** A date-ordered phrase can return a short page with
+a cursor. See [bounds and failures](#bounds-and-failures) for when to
+continue. L18 describes an optional caller on the earlier page. The
+[migrated inventory](search-requests.md) records its current source.
+
 ## Page request contract
 
 The [request inventory](search-requests.md) is the baseline. Call
@@ -203,7 +213,8 @@ transport commitments when decoding those fields.
 
 A 400 means invalid input, including unsupported predicates inside
 `where`, old filter expressions or offsets. A 422 means the exact result
-exceeded a shared work budget. Narrow the request. A 503 means unavailable index data. None is an empty page.
+exceeded a budget, including excessive prefix expansion. Narrow the
+request. A 503 means unavailable index data. None is an empty page.
 A caller must surface failures and never retry without a constraint.
 All time comparisons use integer seconds. Unfiltered blank requests
 return no results. Use an explicit predicate for lists.
@@ -221,7 +232,7 @@ looser backend is a separate measurement. Nothing below changes the page.
 | T2 | Different | Any words with type, media, fee, nsfw, language and not-claim-id. A partial match can score even when the first tag is absent. |
 | T3 | Different | Same with stream and max-duration 180. No aspect or creator deboost reached the old index. |
 | T4 | Different | Channel plus media, nsfw, duration and release bounds. Numeric sorts are primary. Relevance uses the new scorer. |
-| T5 | Different | Prefix mode, 5 or 20. No typo fallback. Broad stems select frequent completions. |
+| T5 | Different | Prefix mode, 5 or 20. No typo fallback. Excessively broad prefixes are refused. |
 | T6 | Different | Prefix mode, 10, with the same restrictions. |
 | T7 | Different | Prefix mode, 15. Add type=channel if the caller wants only channels. |
 | T8 | Different | Text and channel, 20. Filtering before selection can recover hits the global picker missed. |
@@ -242,7 +253,7 @@ looser backend is a separate measurement. Nothing below changes the page.
 | L15 | Exact | nsfw and optional media, limit 20. Resolve the channel URI separately to actually scope the request. |
 | L16 | Exact | One channel and stream, limit 20. Establishing source absence would require authoritative data. |
 | L17 | Exact | Type, languages, channels, media, tags and optional nsfw. |
-| L18 | Exact | Stream and nsfw=0, newest. The device can answer this shape. The migrated Lua path uses source discovery. |
+| L18 | Exact | Stream and nsfw=0, newest. Lua would have to use the new path and unwrap ids if this optional branch is selected. |
 
 No user control requires a wholly unavailable request shape. Features
 outside the old wire contract such as per-channel quotas, source
@@ -340,6 +351,37 @@ an existing cursor. Continuations are positions, not snapshots.
   before visibility checks. Deep cursors, long intersections, excluded
   hits and competing versions can still exhaust the budget. Dictionary
   breadth alone never triggers a refusal. No additional cache is used.
+
+### Reproducing remaining refusals
+
+On the measured 44 million generated rows with an empty live store,
+these requests return 422 `query-budget-exceeded`. Each needs more than
+16,384 reads to establish the first page. The device returns no IDs.
+A caller must show the failure and retain the requested filters.
+
+* The [T4 channel search](search-requests.md) below needs duration
+  and amount values spread over too many groups of 64 rows. A later
+  group might still change the winners. With the same filters, newest,
+  oldest and relevance each returned 24. Amount order also returned 24
+  after setting `since` to 1792223736.
+* Amount ordering across all streams with no date range is a deliberate
+  stress case. It also reaches the cap on the legacy image.
+* The unfiltered phrase `in go` at **100 by relevance** needs too many
+  position groups to fill the ranked page. With 20 and `nsfw=0`, ten
+  relevance pages answered. Both date orders at 100 walked to the end
+  using short pages. A date checkpoint cannot establish relevance.
+
+```json
+{"q":"music","mode":"all","limit":24,"sort":"amount-desc","where":"{\"channel\":\"4ee9cc3161a008336aca63df9c70d36b557d7f54\",\"media\":\"video\",\"nsfw\":0,\"min-duration\":5,\"max-duration\":180,\"since\":1763279736}"}
+```
+
+```json
+{"limit":24,"where":"{\"type\":\"stream\"}","sort":"amount-desc"}
+```
+
+```json
+{"q":"in go","mode":"phrase","sort":"relevance","limit":100}
+```
 
 ## Building, recovery and rotation
 
