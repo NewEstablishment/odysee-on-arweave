@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { ArweaveVerifier } from 'arweave-wallet-connector';
 import { createData, ArweaveSigner, DataItem } from 'warp-arbundles';
 import { chromium } from '@playwright/test';
-import { collectUploads, uploadSearchDocuments } from '../../scripts/native-upload-search.mjs';
+import { normalizeNativeUploadRevision } from '../../ui/util/nativeUploadRevisions.ts';
 import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
 import { checkBundler } from './stock-bundler.mjs';
 import { GATEWAY_WALLET_PATH, FORWARD_ITEM_PATH, STORE_VIDEO_PATH } from '../../ui/util/nativeWrite.mjs';
@@ -271,8 +271,17 @@ async function run(mode) {
     assert.equal(result.following, 1);
     const upload = await check(result.upload, owner, { schema: 'odysee-upload@1.0', name });
     await check(result.upload, owner, { schema: 'odysee-upload@1.0', 'channel-id': account.id });
+    const root = normalizeNativeUploadRevision(upload, result.upload, owner);
+    assert.ok(root);
+    assert.equal(root.channel_id, result.channel);
+    assert.equal(root.description, 'Signed upload'.repeat(220));
+    assert.deepEqual(root.tags, ['one', 'two']);
+    assert.deepEqual(root.languages, ['en']);
     assert.equal(upload.title, 'Wallet video');
+    assert.equal(upload.media, 'video');
+    assert.equal(String(upload.nsfw), '0');
     const media = upload['data-id'];
+    assert.equal(root.data_id, media);
     const bytes = await fetch(node + '/~cache@1.0/read?read=' + media);
     assert.ok(bytes.ok);
     assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), video);
@@ -301,6 +310,8 @@ async function run(mode) {
       assert.ok(tags.some((t) => t.name === 'Title' && t.value === 'Wallet video'));
     }
     const hls = await check(result.hls, owner, { schema: 'odysee-upload@1.0', 'channel-id': account.id });
+    assert.equal(hls.media, 'video');
+    assert.equal(String(hls.nsfw), '0');
     assert.equal(new URL(hls['thumbnail-url'], node).searchParams.get('read'), result.thumbnail);
     const playlist = hls['data-id'];
     const list = await check(playlist, owner, { title: 'Wallet playlist', type: 'video' });
@@ -400,25 +411,12 @@ async function run(mode) {
     await page.goto('about:blank');
     await page.unrouteAll({ behavior: 'wait' });
     await page.context().unrouteAll({ behavior: 'wait' });
-    const row = { mode, owner, ...result, media, mediaOwner, follow, playlist, pieces, forwarded, local };
-    console.log(JSON.stringify(row));
-    return row;
+    console.log(
+      JSON.stringify({ mode, owner, ...result, media, mediaOwner, follow, playlist, pieces, forwarded, local })
+    );
   } finally {
     await browser.close();
   }
 }
 
-const records = [];
-for (const mode of ['gateway', 'wander', 'permaweb', 'web']) records.push(await run(mode));
-
-const documents = uploadSearchDocuments(await collectUploads(node));
-for (const row of records) {
-  const doc = documents.find((entry) => entry.id === row.upload);
-  assert.ok(doc);
-  assert.equal(doc.data_id, row.media);
-  assert.equal(doc.channel_claim_id, row.channel);
-  assert.equal(doc.title, 'Wallet video');
-  assert.equal(doc.description, 'Signed upload'.repeat(220));
-  assert.deepEqual(doc.tags, ['one', 'two']);
-  assert.deepEqual(doc.language, ['en']);
-}
+for (const mode of ['gateway', 'wander', 'permaweb', 'web']) await run(mode);

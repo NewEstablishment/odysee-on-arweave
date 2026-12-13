@@ -154,7 +154,6 @@ local function percent_encode(value)
 end
 
 local function store_read(path)
-    -- Search may return a bare txid:nout as well as an exact AO ID.
     local native = #path == 43 and string.match(path, "^[%w_-]+$")
     local device = native and "/~cache@1.0/read" or "/~odysee-store@1.0/read"
     for _ = 1, STORE_READ_ATTEMPTS do
@@ -420,35 +419,6 @@ local function exact_homepage_id(id, now)
     return id
 end
 
-local function local_search(category, pool_size, now)
-    local status, result = ao.resolve({
-        path = "/~search@1.0/query",
-        q = "",
-        limit = math.min(100, pool_size),
-        filter = { 'claim_type IN ["stream"]', "nsfw = 0" },
-        sort = { "release_time:desc" },
-        ["cache-control"] = { "no-store", "no-cache" }
-    })
-    if status ~= "ok" or type(result) ~= "table" then return nil end
-
-    local ids = {}
-    local seen = {}
-    for _, raw_id in ipairs(array(result)) do
-        local candidate_id = tostring(raw_id)
-        local candidate = store_read(candidate_id)
-        local id = candidate ~= nil and candidate_id or nil
-        if id ~= nil and is_homepage_eligible(candidate, now) and not seen[id] then
-            seen[id] = true
-            table.insert(ids, id)
-        end
-    end
-    local page_size = positive(category.pageSize, DEFAULT_PAGE_SIZE)
-    if #ids < page_size then return nil end
-    local visible = {}
-    for index = 1, math.min(page_size, #ids) do visible[index] = ids[index] end
-    return { immutableIds = visible, immutablePoolIds = ids, immutableSigningChannelIds = {} }
-end
-
 local function category_query(category, now, page, page_size, relaxed)
     local order = category.order
     local order_by = { "trending_group", "trending_mixed" }
@@ -598,7 +568,6 @@ local function insert_pinned(state, pinned_claim_ids, pinned_items)
 end
 
 local function collect_category(category, now, pool_size, verified)
-    if category.source == "search" then return local_search(category, pool_size, now) end
     local page_size = positive(category.pageSize, DEFAULT_PAGE_SIZE)
     local target = math.max(page_size, pool_size)
     local allowed_channels = nil
@@ -667,7 +636,7 @@ local function category_delta(category, selection)
     local result = {}
     local keys = {
         "name", "sortOrder", "icon", "label", "description", "image", "pageSize",
-        "order", "claimType", "tags", "searchLanguages", "duration", "exclude_shorts", "source",
+        "order", "claimType", "tags", "searchLanguages", "duration", "exclude_shorts",
         "channelIds", "excludedChannelIds", "daysOfContent", "pinnedClaimIds", "pinnedUrls",
         "excludeFuture", "includeFuture", "optional", "hideByDefault", "hideSort"
     }
