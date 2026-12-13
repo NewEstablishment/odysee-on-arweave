@@ -21,7 +21,9 @@ matches(Expected, Msg) ->
 write(Rule = #{<<"map">> := Map}, Store, ID, Owner, Selected, Opts) ->
     Versions = maps:get(<<"versions">>, Rule, #{}),
     Required = maps:get(<<"required">>, Rule, []),
-    Keys = Required ++ lists:flatten(maps:values(Map)) ++ keys(Versions),
+    Reference = maps:get(<<"reference">>, Rule, #{}),
+    Keys = [maps:get(<<"field">>, Reference, undefined) | Required] ++
+        lists:flatten(maps:values(Map)) ++ keys(Versions),
     Lists = maps:get(<<"lists">>, Rule, []),
     Msg = maps:map(
         fun(K, V) ->
@@ -118,18 +120,23 @@ owned(_, _, _, _) -> false.
 keys(#{<<"root">> := Root, <<"previous">> := Prev, <<"number">> := N,
         <<"edit">> := Edit, <<"delete">> := Delete} = V) ->
     [Root, Prev, N, maps:get(<<"alias">>, V, undefined) |
-        maps:keys(Edit) ++ maps:keys(Delete) ++ maps:get(<<"fixed">>, V, []) ++
+        maps:keys(maps:get(<<"initial">>, V, #{})) ++ maps:keys(Edit) ++
+        maps:keys(Delete) ++ maps:get(<<"fixed">>, V, []) ++
         maps:get(<<"replace">>, V) ++ maps:get(<<"compare">>, V, [])];
 keys(_) -> [].
 
 %% @doc A missing root starts a chain. A malformed root cannot start one.
 version(#{<<"versions">> := V} = Rule, Store, ID, Owner, Msg, Opts) ->
     #{<<"root">> := RootKey, <<"number">> := N, <<"previous">> := Prev} = V,
+    Change = maps:merge(maps:get(<<"defaults">>, V, #{}), Msg),
+    Binding = {Owner, crypto:hash(sha256, term_to_binary(Rule, [deterministic]))},
     case maps:find(RootKey, Msg) of
         error when not is_map_key(Prev, Msg), not is_map_key(N, Msg) ->
-            publish(Rule, Store, ID, ID, Owner, 0, Msg, Msg, false, Opts);
+            maybe
+                true ?= matches(maps:get(<<"initial">>, V, #{}), Change),
+                publish(Rule, Store, ID, ID, Binding, 0, Msg, Msg, false, Opts)
+            end;
         {ok, Root} ->
-            Change = maps:merge(maps:get(<<"defaults">>, V, #{}), Msg),
             Delete = matches(maps:get(<<"delete">>, V), Change),
             Rev = number(maps:get(N, Msg, undefined)),
             Previous = maps:get(Prev, Msg, undefined),
@@ -137,13 +144,13 @@ version(#{<<"versions">> := V} = Rule, Store, ID, Owner, Msg, Opts) ->
             Replace = maps:get(<<"replace">>, V),
             maybe
                 true ?= Delete xor matches(maps:get(<<"edit">>, V), Change),
-                {Owner, Parent} ?= dev_search_index_versions:parent(
+                {Binding, Parent} ?= dev_search_index_versions:parent(
                     Store, Root, Rev, Previous, Opts
                 ),
                 true ?= maps:with(Fixed, Msg) =:= maps:with(Fixed, Parent),
                 Effective = maps:merge(Parent, maps:with(Replace, Msg)),
                 Delta = maps:with(keys(V), Change#{N => Rev}),
-                publish(Rule, Store, Root, ID, Owner, Rev, Effective, Delta, Delete, Opts)
+                publish(Rule, Store, Root, ID, Binding, Rev, Effective, Delta, Delete, Opts)
             end;
         _ -> ok
     end.
@@ -154,7 +161,7 @@ number(B) when is_binary(B), byte_size(B) =< 3 ->
 number(_) -> 0.
 
 %% @doc Publish the vector first. A deletion only needs a directory entry.
-publish(Rule, Store, Root, ID, Owner, Rev, Effective, Change, Delete, Opts) ->
+publish(Rule, Store, Root, ID, {Owner, _} = Binding, Rev, Effective, Change, Delete, Opts) ->
     case Delete of
         true -> ok;
         false ->
@@ -166,4 +173,4 @@ publish(Rule, Store, Root, ID, Owner, Rev, Effective, Change, Delete, Opts) ->
     end,
     Alias = maps:get(<<"alias">>, maps:get(<<"versions">>, Rule), undefined),
     Entry = {Change, Delete, maps:get(Alias, Change, undefined)},
-    dev_search_index_versions:publish(Store, Root, ID, Rev, Owner, Effective, Entry, Opts).
+    dev_search_index_versions:publish(Store, Root, ID, Rev, Binding, Effective, Entry, Opts).

@@ -7,8 +7,12 @@ Move native field, reference and revision choices into the operator policy.
 Serve legacy projection through the existing store device. Verify the
 default signed walker and hook locality on stock stores. Rebuild the image,
 run the independent scan and HTTP comparisons, measure the added write
-cost and run the complete device suite plus removal guards. The local
-export is in progress under the isolated benchmark root.
+cost and run the complete device suite plus removal guards. The first
+rebuilt image passed 44 comparisons and 24 HTTP walks. The node held
+its default remote stores. Unknown reference writes produced zero
+outbound calls. The revised policy now binds a chain to its rule, and
+44 packaged search tests pass. Repeat the integration check with the
+final policy and finish the mutation checks and measurements.
 
 # Store search wiring
 

@@ -26,7 +26,7 @@ index(_Base, Req, Opts) ->
         <<"kernel">> ->
             dev_search_index_live:write(
                 hb_maps:get(<<"signed-ids">>, Req, [], Opts),
-                dev_search_index_live:stores(Opts),
+                hb_store:scope(dev_search_index_live:stores(Opts), local),
                 Req,
                 Opts
             );
@@ -679,6 +679,7 @@ catalogue() ->
         <<"versions">> => #{
             <<"root">> => <<"origin">>, <<"previous">> => <<"parent">>,
             <<"number">> => <<"step">>, <<"alias">> => <<"token-id">>,
+            <<"initial">> => #{<<"kind">> => <<"new">>},
             <<"edit">> => #{<<"op">> => <<"rename">>, <<"kind">> => <<"change">>},
             <<"delete">> => #{<<"op">> => <<"retire">>, <<"kind">> => <<"change">>},
             <<"fixed">> => [<<"serial">>], <<"replace">> => [<<"label">>],
@@ -705,6 +706,7 @@ mapped_fields_test() ->
     write(maps:remove(<<"serial">>, Msg), Opts),
     write(Msg#{<<"serial">> := <<>>}, Opts),
     write(Msg#{<<"kind">> := <<"other">>}, Opts),
+    write(Msg#{<<"kind">> := <<"change">>}, Opts),
     write(Msg#{<<"origin">> => <<>>}, Opts),
     write(Msg#{<<"step">> => 1}, Opts),
     A = write(Msg#{<<"text">> => <<"hidden">>, <<"item">> => <<"spoof">>}, Opts),
@@ -731,6 +733,9 @@ mapped_versions_test() ->
         <<"clock">> => 4, <<"token-id">> => <<"one">>, <<"dyes">> => []},
     write(Edit#{<<"serial">> := <<"y">>}, Opts),
     write(Edit#{<<"op">> := <<"ignore">>}, Opts),
+    [Rule] = maps:get(<<"search-index-admit">>, Opts),
+    Other = Rule#{<<"values">> := #{<<"class">> => <<"other">>}},
+    write(Edit#{<<"label">> := <<"Unrelated">>}, Opts#{<<"search-index-admit">> := [Other]}),
     write(Edit#{<<"parent">> := <<"missing">>}, Opts),
     write(Edit#{<<"step">> := 2}, Opts),
     write(Edit, Opts#{<<"priv-wallet">> := ar_wallet:new()}),
@@ -774,6 +779,34 @@ local_reference_test() ->
     ?assertEqual([ID], search(#{<<"q">> => <<"linen">>}, Opts)),
     ?assertEqual([], search(where(#{<<"maker">> => Key}), Opts)).
 
+%% @doc A stored signer name by itself is insufficient. Damage a local
+%% copy after a verified write and check that the reference fails closed.
+verify_reference_test() ->
+    Opts = catalogue(),
+    [Store] = maps:get(<<"store">>, Opts),
+    Signed = hb_message:commit(#{<<"kind">> => <<"guild">>, <<"n">> => <<"a">>}, Opts),
+    Key = hb_message:id(Signed, all, Opts),
+    {ok, Path} = hb_cache:write(Signed, Opts),
+    ok = hb_store:write(Store, #{<<Path/binary, "/n">> => <<"b">>}, Opts),
+    {ok, Loaded} = hb_cache:read(Key, Opts),
+    ?assertNot(hb_message:verify(Loaded, #{<<"ids">> => [Key]}, Opts)),
+    write((catalogue_item())#{<<"badge">> => Key}, Opts),
+    ?assertEqual([], search(where(#{<<"maker">> => Key}), Opts)).
+
+%% @doc Mapping works independently of chain tracking. No public alias
+%% can turn a credential key into a new text field.
+simple_map_test() ->
+    Opts = (test_opts())#{
+        <<"search-index-fields">> => [<<"caption">>, <<"alias">>],
+        <<"search-index-admit">> => [#{
+            <<"signed">> => true,
+            <<"map">> => #{<<"caption">> => <<"label">>, <<"alias">> => <<"cookie">>}
+        }]
+    },
+    ID = write(#{<<"label">> => <<"Marigold">>, <<"cookie">> => <<"hidden">>}, Opts),
+    ?assertEqual([ID], search(#{<<"q">> => <<"marigold">>}, Opts)),
+    ?assertEqual([], search(#{<<"q">> => <<"hidden">>}, Opts)).
+
 %% @doc The candidate's admission file is exercised through the real
 %% cache hook. Unrelated signatures and field names must not leak.
 candidate() ->
@@ -811,6 +844,18 @@ admission() ->
         [<<"privateword">>, <<"unsignedword">>, <<"title">>, <<"amount">>,
             <<"invisible">>, <<"fresh">>, <<"odycdn">>, <<"falseowner">>]
     ).
+
+%% @doc A missing signed facet remains missing. When provided it must
+%% come from the signed field even if the other metadata suggests otherwise.
+signed_facets_test() ->
+    Opts = candidate(),
+    Root = maps:without([<<"media">>, <<"nsfw">>], upload()),
+    A = write(Root, Opts),
+    B = write(Root#{<<"media">> => <<"audio">>, <<"nsfw">> => 1}, Opts),
+    ?assertEqual([B], search(where(#{<<"media">> => <<"audio">>, <<"nsfw">> => 1}), Opts)),
+    ?assertEqual([], search(where(#{<<"media">> => <<"video">>}), Opts)),
+    ?assertEqual([], search(where(#{<<"nsfw">> => 0}), Opts)),
+    ?assertEqual([A], search(where(#{<<"claim-id">> => A, <<"fee">> => 0}), Opts)).
 
 %% @doc Exercise an actual outpoint proof, including its unsigned hook
 %% path. A signed lookalike may not stand in for that proof.
@@ -850,7 +895,8 @@ claim_admission_test() ->
     ?assertEqual([], search(Q, Opts)),
     {ok, _} = hb_cache:write(Msg, Opts),
     ?assertEqual([ID], search(Q, Opts)),
-    ?assertEqual([ID], search(Q#{<<"q">> => <<"brigitte">>}, Opts)).
+    ?assertEqual([ID], search(Q#{<<"q">> => <<"direct">>}, Opts)),
+    ?assertEqual([ID], search(where(#{<<"media">> => <<"video">>}), Opts)).
 
 %% @doc Verify replacement on the cache path, including foreign, gapped
 %% and competing revisions, an old version reference and a deleted tip.

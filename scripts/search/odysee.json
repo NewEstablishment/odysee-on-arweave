@@ -35,6 +35,7 @@
         "number": "revision",
         "alias": "version-ref",
         "defaults": {"state": "active"},
+        "initial": {"state": "active"},
         "edit": {"type": "upload", "operation": "edit", "state": "active"},
         "delete": {"type": "upload", "operation": "delete", "state": "deleted"},
         "fixed": ["name", "timestamp", "data-id", "channel-id"],

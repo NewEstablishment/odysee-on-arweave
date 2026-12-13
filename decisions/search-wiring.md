@@ -140,3 +140,14 @@ and without the hook for both implementations. Rebuild the frozen image,
 repeat the independent scan and all HTTP walks, and sample only the serving
 process during writes naming an absent reference. Keep the node-only check
 separate from building a browser manifest.
+
+### Review of the configured writer
+
+Bind a published chain to the signer and the exact admission rule. A
+second policy on the same node could otherwise supply different edit
+semantics for the same key. Explicit initial conditions prevent a deleted
+state or an edit-only kind from being admitted as a root. This changes
+the private metadata format. Start with an empty writable tail and
+replay signed roots and revisions in order when changing the rule.
+An additional test damages a signed reference in an isolated local
+store. The signer field survives but the verified reference must fail.
