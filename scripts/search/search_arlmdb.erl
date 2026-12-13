@@ -30,8 +30,10 @@ run() ->
     },
     try
         ok = hb_store:start(Remote),
-        Across = #{ <<"search-index-segments">> => [Remote] },
-        Local = search_bench:stores(Name),
+        Empty = #{<<"store-module">> => hb_store_volatile, <<"name">> => <<"empty-tail">>},
+        Local = (search_bench:stores(Name))#{<<"search-index-store">> => Empty},
+        Across = Local#{<<"search-index-segments">> := [Remote]},
+        ok = hb_store:start([Empty | maps:get(<<"search-index-segments">>, Local)]),
         lists:foreach(
             fun({Label, Q}) ->
                 {ok, Expected} = search_bench:query(Q, Local),
@@ -40,8 +42,12 @@ run() ->
                     =:= maps:with([<<"ids">>, <<"scores">>, <<"cursor">>], Actual),
                 io:format("arlmdb|~p|~p|~p~n", [Size, Label, length(maps:get(<<"ids">>, Actual))])
             end,
-            search_bench:cases()
-        )
+            search_bench:cases() ++ [
+                {phrase, #{<<"q">> => <<"music video">>, <<"mode">> => <<"phrase">>}},
+                {prefix, #{<<"q">> => <<"photosynthesi">>, <<"mode">> => <<"prefix">>}}
+            ]
+        ),
+        ok = hb_store:stop([Empty | maps:get(<<"search-index-segments">>, Local)])
     after
         unlink(Pid),
         gen_tcp:close(Listener),

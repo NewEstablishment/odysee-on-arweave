@@ -32,3 +32,15 @@ if __name__ == '__main__':
     channels = random.Random(59033).sample(sorted(count), 2048)
     with open(base+'/selections.json', 'w') as out:
         json.dump(list(cases(channels)), out)
+    with open(base+'/requests.json', 'w') as out:
+        import parity
+        selections = list(cases(channels))
+        for name, spec in parity.cases().items():
+            if name.startswith(('L', 'T')) or name == 'phrase':
+                req = {key: value for key, value in spec.items() if key not in ('where', 'pages')}
+                req['where'] = json.dumps(spec['where'], separators=(',', ':'))
+                selections.append((name, req))
+        for mode in ('all', 'any'):
+            selections.append((mode, dict(q='music video', mode=mode)))
+        selections.append(('prefix', dict(q='photosynthesi', mode='prefix')))
+        json.dump(selections, out)

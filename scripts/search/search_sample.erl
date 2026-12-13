@@ -101,8 +101,14 @@ load(Count) -> load(Count, fun search_corpus:read/1).
 load(all, Reader) ->
     lists:append([Reader(F) || F <- search_corpus:files()]);
 load(N, Reader) ->
-    Files = search_corpus:files(),
-    lists:sublist(lists:append([Reader(F) || F <- Files]), N).
+    first(search_corpus:files(), N, Reader).
+
+first([F | Files], N, Reader) ->
+    Rows = Reader(F),
+    case length(Rows) >= N of
+        true -> lists:sublist(Rows, N);
+        false -> Rows ++ first(Files, N - length(Rows), Reader)
+    end.
 
 pairs(B) -> [{K, I} || <<Len:16, I, K:Len/binary>> <= B].
 
