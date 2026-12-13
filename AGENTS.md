@@ -187,8 +187,11 @@ provider hints grant no authority. Never switch signers on a rejected write.
 
 Uploads:
 
-- Use the selected signer for bytes first. Gateway uses multipart and a final
-  `/id&committers=all` stage. Browser wallets sign an ANS-104 item.
+- Write bytes first. Gateway uses multipart and a final `/id&committers=all`
+  stage. Browser accounts use signed ANS-104 items.
+- Keep video on the serving node. Never enqueue items signed with a disposable
+  key. For compatible MP4, the selected wallet signs an HLS playlist binding
+  the pieces. See `decisions/hls-video.md`.
 - Write a generic `odysee-upload@1.0` index message linking metadata to the
   immutable data ID.
 - Resolve/list uploads through the match index and exact immutable reads.

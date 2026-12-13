@@ -16,7 +16,6 @@ import Icon from 'component/common/icon';
 import Paginate from 'component/common/paginate';
 import { PAGE_PARAM, PAGE_SIZE_PARAM, MY_CLAIMS_PAGE_SIZE } from 'constants/claim';
 import { SCHEDULED_TAGS, VISIBILITY_TAGS, PURCHASE_TAG, RENTAL_TAG } from 'constants/tags';
-import WebUploadList from 'component/webUploadList';
 import Spinner from 'component/spinner';
 import Yrbl from 'component/yrbl';
 import ClaimListHeader from './internal/fileListHeader/index';
@@ -38,7 +37,6 @@ import {
   selectMyPaidClaims,
   selectMyPaidClaimsLegacy,
 } from 'redux/selectors/claims';
-import { selectUploadCount } from 'redux/selectors/publish';
 import { doFetchClaimListMine, doCheckPendingClaims, doClearClaimSearch } from 'redux/actions/claims';
 import { doBeginPublish } from 'redux/actions/publish';
 import { selectUploadsFilteringSetting } from 'redux/selectors/settings';
@@ -81,7 +79,6 @@ function FileListPublished() {
   const myScheduledClaims = useAppSelector(selectMyScheduledClaims);
   const myPaidClaims = useAppSelector(selectMyPaidClaims);
   const myPaidClaimsLegacy = useAppSelector(selectMyPaidClaimsLegacy);
-  const uploadCount = useAppSelector(selectUploadCount);
   const myChannelIds = useAppSelector(selectMyChannelClaimIds);
   const isFilteringEnabled = filteringSettings.isFilteringEnabled;
   const sortOption = filteringSettings.sortOption;
@@ -423,7 +420,7 @@ function FileListPublished() {
     } else {
       dispatch(doClearClaimSearch());
     }
-  }, [uploadCount, params, filterType, dispatch, method, isFilteringEnabled, channelIdsClaimList]);
+  }, [params, filterType, dispatch, method, isFilteringEnabled, channelIdsClaimList]);
   useEffect(() => {
     if (!isFilteringEnabled || isAllMyClaimsFetched) {
       return;
@@ -461,7 +458,6 @@ function FileListPublished() {
             onChannelSelect={() => setIsAllSelected(false)}
           />
         )}
-        <WebUploadList />
         <FileListContext.Provider
           value={{
             searchText,

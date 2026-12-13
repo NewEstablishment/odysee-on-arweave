@@ -1,4 +1,5 @@
 import { Buffer } from 'buffer';
+import { HLS_TYPE } from './nativeHls';
 import { GATEWAY_WALLET_PATH, NATIVE_WRITE_PATH, BYTE_WRITE_PATH, bytePayload } from './nativeWrite.mjs';
 import { committerAddress, nativeWriteId } from './nativeMessageVerification';
 
@@ -6,6 +7,7 @@ export type WalletChoice = { provider: 'gateway' | 'wander' | 'permaweb' | 'web'
 export type BrowserWallet = WalletChoice & { address: string };
 
 type Message = Record<string, any>;
+type VideoPart = { 'channel-id': string; 'hls-key': string };
 type Item = { data: Uint8Array; tags: Array<{ name: string; value: string }> };
 type Provider = {
   getActiveAddress(): Promise<string> | string | undefined;
@@ -14,7 +16,7 @@ type Provider = {
 
 export type WalletSigner = {
   owner(): Promise<string | null>;
-  write(message: Message | Blob, label: string): Promise<string>;
+  write(message: Message | Blob, label: string, part?: VideoPart): Promise<string>;
 };
 
 const addressPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -48,6 +50,64 @@ export async function createGatewayWallet(base: string) {
   if (!response.ok) throw new Error(`Sign up failed (${response.status}).`);
 }
 
+type GatewayWrite = { message: Message | Blob; part?: VideoPart };
+type SignedItem = { raw: Uint8Array<ArrayBuffer>; id: string; disposable: boolean };
+type Write = GatewayWrite | SignedItem;
+
+async function commitGateway(base: string, label: string, { message, part }: GatewayWrite) {
+  // Sign only the payload. Resolve the signed ID in the same sequence for
+  // files so the node doesn't echo the bytes back to the browser.
+  const file = message instanceof Blob;
+  const body = file ? bytePayload(message) : JSON.stringify({ payload: message });
+  if (body instanceof FormData && part) {
+    for (const [key, value] of Object.entries(part)) body.append(`payload/${key}`, value);
+  }
+  const response = await post(
+    base + (file ? BYTE_WRITE_PATH : NATIVE_WRITE_PATH),
+    body,
+    file ? undefined : 'application/json',
+    true
+  );
+  if (!response.ok) throw new Error(`Gateway Wallet ${label} failed (${response.status}).`);
+  const signed = await response.json();
+  if (!file) return nativeWriteId(signed);
+  if (!addressPattern.test(signed.body)) throw new Error('Gateway Wallet did not return a file ID.');
+  return signed.body;
+}
+
+// Store the decoded signed item in the node's cache without enqueuing it.
+// Even a held bundler queue can eventually dispatch a disposable signature.
+async function storeLocalItem(base: string, label: string, { raw, id }: SignedItem) {
+  const path = '/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all';
+  const response = await post(base + path, raw, 'application/octet-stream', false);
+  if (!response.ok) throw new Error(`Signed ${label} failed (${response.status}).`);
+  if ((await response.json()).body !== id) throw new Error('The node returned a different data item ID.');
+  return id;
+}
+
+function postVideoPiece(base: string, label: string, write: Write) {
+  if ('message' in write) return commitGateway(base, label, write);
+  return storeLocalItem(base, label, write);
+}
+
+async function postMetadata(base: string, label: string, write: Write) {
+  if ('message' in write) return commitGateway(base, label, write);
+  // The video picker signs its thumbnail with a disposable key too.
+  if (write.disposable) return storeLocalItem(base, label, write);
+  const response = await post(base + '/~bundler@1.0/item', write.raw, 'application/ans104', false);
+  if (!response.ok) throw new Error(`Signed ${label} failed (${response.status}).`);
+  if ((await response.json()).id !== write.id) throw new Error('The node returned a different data item ID.');
+  return write.id;
+}
+
+function writerFor(message: Message | Blob) {
+  // The picker can supply no MIME type for a movie. Keep opaque files local.
+  return message instanceof Blob &&
+    (!message.type || message.type === 'application/octet-stream' || message.type.startsWith('video/'))
+    ? postVideoPiece
+    : postMetadata;
+}
+
 function gatewaySigner(base: string): WalletSigner {
   return {
     async owner() {
@@ -61,21 +121,8 @@ function gatewaySigner(base: string): WalletSigner {
       }
       return owner;
     },
-    async write(message, label) {
-      // Sign just the subject. Resolve the ID in the same sequence for files
-      // so the node doesn't echo the bytes back to the browser.
-      const file = message instanceof Blob;
-      const response = await post(
-        base + (file ? BYTE_WRITE_PATH : NATIVE_WRITE_PATH),
-        file ? bytePayload(message) : JSON.stringify({ payload: message }),
-        file ? undefined : 'application/json',
-        true
-      );
-      if (!response.ok) throw new Error(`Gateway Wallet ${label} failed (${response.status}).`);
-      const signed = await response.json();
-      if (!file) return nativeWriteId(signed);
-      if (!addressPattern.test(signed.body)) throw new Error('Gateway Wallet did not return a file ID.');
-      return signed.body;
+    write(message, label, part) {
+      return writerFor(message)(base, label, { message, part });
     },
   };
 }
@@ -158,11 +205,14 @@ function uploadTags(message: Message): Message {
   return { ...message, type, title };
 }
 
-async function walletItem(message: Message | Blob): Promise<Item> {
+async function walletItem(message: Message | Blob, part?: VideoPart): Promise<Item> {
   if (message instanceof Blob) {
     return {
       data: new Uint8Array(await message.arrayBuffer()),
-      tags: [{ name: 'Content-Type', value: message.type || 'application/octet-stream' }],
+      tags: [
+        { name: 'Content-Type', value: message.type || 'application/octet-stream' },
+        ...Object.entries(part || {}).map(([name, value]) => ({ name, value })),
+      ],
     };
   }
   const fields = message.schema === 'odysee-upload@1.0' && !message['revision-of'] ? uploadTags(message) : message;
@@ -181,18 +231,20 @@ async function walletItem(message: Message | Blob): Promise<Item> {
       value: typeof value === 'object' ? JSON.stringify(value) : String(value),
     }));
   const data = new TextEncoder().encode(fields[dataKey] || '');
-  // Stock verification re-encodes a renamed data field above 3072 bytes
-  // as a bundle. Profile revisions can carry a longer bio in the raw body.
-  if (data.length && fields.schema !== 'odysee-profile-revision@1.0') {
+  // Use the raw data field for profile bios and M3U8 text. Stock verification
+  // re-encodes a renamed data field above 3072 bytes as a bundle.
+  const rawBody =
+    fields.schema === 'odysee-profile-revision@1.0' || (dataKey === 'body' && fields['content-type'] === HLS_TYPE);
+  if (data.length && !rawBody) {
     if (data.length > 3072) throw new Error(`Wallet-signed ${dataKey} exceeds 3072 UTF-8 bytes.`);
     tags.push({ name: 'ao-data-key', value: dataKey });
   }
   return { tags, data };
 }
 
-// The web wallet only signs text. A disposable key can commit local bytes
-// to the signed-only store. The user's descriptor commits to their exact ID.
-async function localVideoItem({ data, tags }: Item) {
+// Keep a nonextractable key only for this upload. The user's signed
+// playlist or single-file descriptor commits to the exact media IDs.
+async function localVideoSigner() {
   const { createData, SignatureConfig } = await import('warp-arbundles');
   const keys = await crypto.subtle.generateKey(
     { name: 'RSA-PSS', modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
@@ -213,13 +265,17 @@ async function localVideoItem({ data, tags }: Item) {
       );
     },
   };
-  const item = createData(data, signer, { tags });
-  await item.sign(signer);
-  return item;
+  return async function localVideoItem({ data, tags }: Item) {
+    const item = createData(data, signer, { tags });
+    await item.sign(signer);
+    return item;
+  };
 }
 
 export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner {
   if (!wallet) return gatewaySigner(base);
+
+  let localVideo: ReturnType<typeof localVideoSigner> | undefined;
 
   async function activeProvider() {
     const provider = await providerFor(wallet, false);
@@ -233,22 +289,23 @@ export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner
       await activeProvider();
       return wallet.address;
     },
-    async write(message, label) {
+    async write(message, label, part) {
       const { DataItem, ArweaveSigner, SignatureConfig } = await import('warp-arbundles');
       const provider = await activeProvider();
-      const video = message instanceof Blob && message.type.startsWith('video/');
-      const localVideo = wallet.provider === 'web' && video;
-      if (wallet.provider === 'web' && message instanceof Blob && !video)
+      const disposable =
+        message instanceof Blob && (Boolean(part) || (wallet.provider === 'web' && message.type.startsWith('video/')));
+      if (wallet.provider === 'web' && message instanceof Blob && !disposable)
         throw new Error('This web wallet cannot sign binary attachments.');
-      const input = await walletItem(message);
+      const input = await walletItem(message, part);
       const expectedTags = JSON.stringify(input.tags);
       const expectedData = Buffer.from(input.data);
-      const item = localVideo
-        ? await localVideoItem(input)
+      const signPiece = disposable ? await (localVideo ??= localVideoSigner()) : null;
+      const item = signPiece
+        ? await signPiece(input)
         : new DataItem(Buffer.from(new Uint8Array(await provider.signDataItem(input))));
       if (
         item.signatureType !== SignatureConfig.ARWEAVE ||
-        (!localVideo && (await digest(item.rawOwner)) !== wallet.address) ||
+        (!disposable && (await digest(item.rawOwner)) !== wallet.address) ||
         item.target ||
         JSON.stringify(item.tags) !== expectedTags ||
         !item.rawData.equals(expectedData) ||
@@ -259,16 +316,11 @@ export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner
       await activeProvider();
       const raw = item.getRaw();
       if (!(raw.buffer instanceof ArrayBuffer)) throw new Error('Expected an unshared data item.');
-      const response = await post(
-        base + '/~bundler@1.0/item',
-        new Uint8Array(raw.buffer, raw.byteOffset, raw.length),
-        'application/ans104',
-        false
-      );
-      if (!response.ok) throw new Error(`Signed ${label} failed (${response.status}).`);
-      const receipt = await response.json();
-      if (receipt.id !== id) throw new Error('The node returned a different data item ID.');
-      return id;
+      return writerFor(message)(base, label, {
+        raw: new Uint8Array(raw.buffer, raw.byteOffset, raw.length),
+        id,
+        disposable,
+      });
     },
   };
 }

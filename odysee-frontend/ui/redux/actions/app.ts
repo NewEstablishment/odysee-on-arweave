@@ -1,5 +1,3 @@
-import dayjs from 'util/dayjs';
-import { MINIMUM_VERSION, IGNORE_MINIMUM_VERSION, URL } from 'config';
 import * as ACTIONS from 'constants/action_types';
 import * as MODALS from 'constants/modal_types';
 import * as SETTINGS from 'constants/settings';
@@ -209,36 +207,6 @@ export function doCheckUpgradeSubscribe() {
         checkUpgradeTimer,
       },
     });
-  };
-}
-export function doMinVersionCheck() {
-  return (dispatch: Dispatch) => {
-    fetch(`${URL}/$/minVersion/v1/get`)
-      .then((response) => response.json())
-      .then((json) => (json?.status === 'success' && json?.data ? Number(json.data) : undefined))
-      .then((liveMinimumVersion) => {
-        if (liveMinimumVersion > MINIMUM_VERSION) {
-          dispatch({
-            type: ACTIONS.RELOAD_REQUIRED,
-            data: {
-              reason: 'newVersionFound',
-              extra: liveMinimumVersion,
-            },
-          });
-        }
-      })
-      .catch((err) => assert(false, 'minVersion failed', err));
-  };
-}
-export function doMinVersionSubscribe() {
-  return (dispatch: Dispatch) => {
-    if (IGNORE_MINIMUM_VERSION === 'true') {
-      return;
-    }
-
-    dispatch(doMinVersionCheck());
-    const CHECK_UPGRADE_INTERVAL_MS = 60 * 60 * 1000;
-    setInterval(() => dispatch(doMinVersionCheck()), CHECK_UPGRADE_INTERVAL_MS);
   };
 }
 export function doCheckDaemonVersion() {
@@ -638,27 +606,6 @@ export const doSetVideoSourceLoaded = (uri: string) => (dispatch: Dispatch) =>
     type: ACTIONS.SET_VIDEO_SOURCE_LOADED,
     data: uri,
   });
-const DAYJS_LOCALE_MAP = {
-  no: 'nn',
-  'zh-Hans': 'zh-cn',
-  'zh-Hant': 'zh-tw',
-};
-export function doSetChronoLocale(language: string) {
-  return (dispatch: Dispatch, getState: GetState) => {
-    const lang = DAYJS_LOCALE_MAP[language] || language;
-
-    if (lang === 'en' || (lang && lang.startsWith('en-'))) {
-      dayjs.locale('en');
-    } else {
-      import(/* @vite-ignore */ `dayjs/locale/${lang}.js`)
-        .then(() => dayjs.locale(lang))
-        .catch((err) => {
-          assert(false, 'Failed to load locale:', err);
-          dayjs.locale('en');
-        });
-    }
-  };
-}
 export function doSetAssignedLbrynetServer(server: string) {
   return (dispatch: Dispatch) => {
     dispatch({

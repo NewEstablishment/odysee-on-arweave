@@ -1,3 +1,4 @@
+import { nativeHlsDigest } from 'util/nativeHls';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 
 export const HLS_FILETYPE = 'application/x-mpegURL';
@@ -128,7 +129,8 @@ export async function resolveNonLivestreamSource(options: ResolveSourceOptions):
   }
 
   if (shouldSkipHeadProbeForSource(source, sourceType, isProtectedContent)) {
-    const isHls = isHlsManifestPlaybackUrl(source, sourceType) || isHlsPlaybackUrl(source);
+    const digest = nativeHlsDigest(source);
+    const isHls = Boolean(digest) || isHlsManifestPlaybackUrl(source, sourceType) || isHlsPlaybackUrl(source);
     return {
       resolved: {
         src: source,
@@ -136,7 +138,7 @@ export async function resolveNonLivestreamSource(options: ResolveSourceOptions):
         isHls,
         originalSrc: isHls ? null : { type: sourceType, src: source },
         hlsSrc: isHls ? { src: source, type: HLS_FILETYPE } : null,
-        thumbnailBasePath: isHls ? source.substring(0, source.lastIndexOf('/')) : null,
+        thumbnailBasePath: isHls && !digest ? source.substring(0, source.lastIndexOf('/')) : null,
       },
       playerServer: null,
       errorEvent: null,

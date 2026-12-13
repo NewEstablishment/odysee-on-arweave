@@ -210,11 +210,12 @@ The [wallet signer](../decisions/wallet-signers.md) owns write transport.
    for each wallet and stores the result in the primary indexed store.
    The subject commitment key identifies the write. Files use a multipart
    subject and a final `/id&committers=all` stage.
-2. Browser wallets sign ANS-104 data items. Check the active address, owner,
-   signature, target, payload and tags before sending the original bytes
-   without cookies to `/~bundler@1.0/item`, including video bytes.
-   Validate the receipt against the locally computed ID. The bundler
-   stores and queues the item. Both paths use the [kernel's default stores
+2. Browser accounts send signed ANS-104 items without cookies. Check the
+   active address, signer, signature, target, payload and tags before
+   sending the original bytes. The node's `/~bundler@1.0/item` stores and
+   queues wallet-signed metadata. Store video and disposable-key thumbnails
+   on the serving node through the [stock ANS-104 codec](../decisions/hls-video.md#where-the-signed-items-go).
+   Validate each receipt against the locally computed ID. All writes use the [kernel's default stores
    and match index](../decisions/stock-writes.md#default-stores-on-the-merged-candidate).
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
@@ -317,6 +318,16 @@ descriptor entry. AES-CBC padding on the last blob determines the exact
 plaintext length. The worker decrypts and slices requested blobs on demand.
 Downloads use the same path and save only a complete response. Native
 upload data IDs retain their existing delivery path.
+
+For [fragmentable native MP4](../decisions/hls-video.md), the upload
+record's data ID identifies a wallet-signed HLS VOD playlist. Its relative
+streaming URL pins the playlist SHA-256 in a fragment. A disposable browser
+key or the hosted wallet signs the pieces. The browser checks the playlist
+and each whole item before playback or assembly into a downloadable fMP4.
+Exact cache reads also work where a name host routes bare IDs to the page.
+For other inputs the data ID identifies the original file.
+
+Stock nodes may return the whole native item for a range request.
 
 Generic `search@1.0` provides ranked locator discovery for homepage, category,
 and text-search requests. The frontend maps filters and sort before the query,

@@ -15,6 +15,7 @@ const home = new URL(process.env.HYPERBEAM_MANIFEST_URL);
 const node = home.origin;
 const vite = new URL(process.env.WALLET_VITE_URL).origin;
 const video = await readFile(process.env.WALLET_TEST_WEBM);
+const localItemPath = '/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all';
 const local = (url) => assert.equal(new URL(url).hostname, '127.0.0.1', 'Expected a private loopback test service');
 if (!/(^|\.)localhost$/.test(home.hostname)) local(node);
 local(vite);
@@ -89,7 +90,7 @@ async function inject(page, provider) {
 
 // Local RPC peer for the real connector. Exercise its published input verifier,
 // random anchor and signed-byte result without connecting to a public wallet.
-const walletUrl = 'https://127.0.0.1:19544/wallet/';
+const walletUrl = `https://${new URL(vite).host}/wallet/`;
 async function webStandIn(context) {
   const key = generateWallet();
   const address = walletAddress(key);
@@ -165,7 +166,10 @@ async function run(mode) {
         const response = await route.fetch({ url: vite + url.pathname + url.search, maxRedirects: 0 });
         return route.fulfill({ response });
       }
-      if (req.method() === 'POST' && req.headers()['content-type'] === 'application/ans104') {
+      if (
+        req.method() === 'POST' &&
+        (url.pathname === localItemPath || req.headers()['content-type'] === 'application/ans104')
+      ) {
         const raw = req.postDataBuffer();
         const id = createHash('sha256').update(raw.subarray(2, 514)).digest('base64url');
         assert.equal((await req.allHeaders()).cookie, undefined);
@@ -283,7 +287,7 @@ async function run(mode) {
       assert.ok(tags.some((t) => t.name === 'Type' && t.value === 'video'));
       assert.ok(tags.some((t) => t.name === 'Title' && t.value === 'Wallet video'));
       for (const id of [account.id, result.comment, result.upload, media, result.reaction, follow, result.edit]) {
-        assert.equal(sent.get(id)?.path, '/~bundler@1.0/item');
+        assert.equal(sent.get(id)?.path, id === media ? localItemPath : '/~bundler@1.0/item');
         const raw = await fetch(node + '/~cache@1.0/read?read=' + id, { headers: { accept: 'application/ans104' } });
         const bytes = Buffer.from(await raw.arrayBuffer());
         assert.ok(bytes.equals(sent.get(id).raw), 'Data item changed on readback');
@@ -325,16 +329,17 @@ async function run(mode) {
     await page.goto(home.href + '#/$/signin');
     if (external) await picker.selectOption(mode);
     if (web) await page.locator('input[name=wallet_url]').fill(walletUrl);
-    const restored = page
-      .waitForEvent('domcontentloaded')
-      .then(() =>
-        page.waitForResponse(
-          (response) =>
-            new URL(response.url()).pathname === '/~cache@1.0/read/verify' &&
-            new URL(response.url()).searchParams.get('ids') === account.id &&
-            response.ok()
-        )
-      );
+    const restored = page.waitForEvent('domcontentloaded').then(() =>
+      page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === '/~cache@1.0/read/verify' &&
+          url.searchParams.get('read') === account.id &&
+          url.searchParams.get('ids') === account.id &&
+          response.ok()
+        );
+      })
+    );
     await Promise.all([restored, page.getByRole('button', { name: 'Log In', exact: true }).last().click()]);
     await page.waitForFunction(() => Boolean(window.Buffer));
     await page.waitForURL((url) => !url.hash.includes('/signin'), { waitUntil: 'domcontentloaded' });

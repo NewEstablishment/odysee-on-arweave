@@ -17,8 +17,6 @@ import * as PAGES from 'constants/pages';
 import { SOURCE_SELECT } from 'constants/publish_sources';
 import { NEW_LIVESTREAM_REPLAY_API } from 'constants/livestream';
 import Icon from 'component/common/icon';
-import VideoOptimizer from 'component/videoOptimizer/view';
-import VideoFormatNotice from 'component/videoFormatNotice/view';
 import './style.scss';
 import { useAppSelector, useAppDispatch } from 'redux/hooks';
 import { selectBalance } from 'redux/selectors/wallet';
@@ -53,7 +51,6 @@ function PublishFile(props: Props) {
   const filePath = useAppSelector((state) => selectPublishFormValue(state, 'filePath'));
   const fileBitrate = useAppSelector((state) => state.publish.fileBitrate);
   const fileSizeTooBig = useAppSelector((state) => state.publish.fileSizeTooBig);
-  const fileNeedsTransmux = useAppSelector((state) => state.publish.fileNeedsTransmux);
   const fileFormat = useAppSelector((state) => state.publish.fileFormat);
   const fileVideoCodec = useAppSelector((state) => state.publish.fileVideoCodec);
   const fileAudioCodec = useAppSelector((state) => state.publish.fileAudioCodec);
@@ -77,8 +74,6 @@ function PublishFile(props: Props) {
   const [urlChangedManually, setUrlChangedManually] = React.useState(false);
   const [titleValue, setTitleValue] = React.useState(title);
   const throttledTitle = useThrottle(titleValue, INPUT_THROTTLE_MS);
-  const [optimizerDismissed, setOptimizerDismissed] = React.useState(false);
-  const showOptimizer = isVid && fileBitrate > BITRATE.RECOMMENDED && filePath instanceof File && !optimizerDismissed;
   const [livestreamData, setLivestreamData] = React.useState<LivestreamReplayItem[]>([]);
   const hasLivestreamData = livestreamData && Boolean(livestreamData.length);
   const currentPath = typeof filePath === 'string' ? filePath : filePath?.name;
@@ -280,13 +275,7 @@ function PublishFile(props: Props) {
     if (inputRef && inputRef.input) {
       inputRef.input.current.focus();
     }
-    setOptimizerDismissed(false);
     dispatch(doUpdateFile(file, clearName));
-  }
-
-  function handleOptimizedFile(optimizedFile: File) {
-    dispatch(doUpdateFile(optimizedFile, false));
-    setOptimizerDismissed(true); // Don't re-show optimizer for the optimized file
   }
 
   const titleInput = React.createRef();
@@ -348,24 +337,6 @@ function PublishFile(props: Props) {
                 </div>
               )}
               {getUploadMessage()}
-              {showOptimizer && (
-                <VideoOptimizer
-                  file={filePath}
-                  fileBitrate={fileBitrate}
-                  variant={fileSizeTooBig ? 'mandatory' : 'recommended'}
-                  onOptimized={handleOptimizedFile}
-                  onSkip={() => setOptimizerDismissed(true)}
-                />
-              )}
-              {fileNeedsTransmux && filePath instanceof File && fileFormat && (
-                <VideoFormatNotice
-                  file={filePath}
-                  format={fileFormat}
-                  videoCodec={fileVideoCodec || ''}
-                  audioCodec={fileAudioCodec || ''}
-                  variant="recommended"
-                />
-              )}
               {hasLivestreamData && linkReplays()}
 
               {fileSource === SOURCE_SELECT && (

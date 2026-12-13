@@ -46,6 +46,7 @@ import {
   verifyNativeMessage,
   type VerifiedNativeMessage,
 } from 'util/nativeMessageVerification';
+import { nativeHlsDigest } from 'util/nativeHls';
 import {
   NATIVE_REACTION_SCHEMA,
   NATIVE_REACTION_SIGNATURE_SCOPE,
@@ -3526,7 +3527,9 @@ function overlayNativeUploadTip(claim: any, tip: NativeUploadRevision): any {
       ...(metadata.license !== undefined ? { license: metadata.license } : {}),
       ...(metadata.license_url !== undefined ? { license_url: metadata.license_url } : {}),
       ...(metadata.release_time !== undefined ? { release_time: metadata.release_time } : {}),
-      ...(metadata.thumbnail_url !== undefined ? { thumbnail: { url: metadata.thumbnail_url } } : {}),
+      ...(metadata.thumbnail_url !== undefined
+        ? { thumbnail: { url: absoluteHyperbeamUrl(metadata.thumbnail_url) } }
+        : {}),
       ...(metadata.tags !== undefined ? { tags: metadata.tags } : {}),
       ...(metadata.languages !== undefined ? { languages: metadata.languages } : {}),
     },
@@ -4794,14 +4797,19 @@ function immutableClaimFromHyperbeam(
     mediaTypeFromFileName(value(payload, 'filename', 'file-name', 'file_name')) ||
     (device === 'lbry-stream@1.0' && sdHash ? 'video/mp4' : undefined);
   const dataId = value(payload, 'data-id');
-  const explicitMediaUrl =
-    value(payload, 'schema') === NATIVE_UPLOAD_SCHEMA && dataId
-      ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(dataId, payload.commitments?.[storeId]?.['commitment-device'] === 'ans104@1.0' ? 'data' : 'body')}`
-      : absoluteHyperbeamUrl(
-          value(payload, 'streaming_url', 'streaming-url', 'download_url', 'download-url') ||
-            value(payloadSource, 'url') ||
-            value(valueSource, 'url')
-        );
+  const streamingUrl = value(payload, 'streaming_url', 'streaming-url', 'download_url', 'download-url');
+  let explicitMediaUrl;
+  if (value(payload, 'schema') === NATIVE_UPLOAD_SCHEMA && dataId) {
+    const digest = nativeHlsDigest(streamingUrl);
+    const field = payload.commitments?.[storeId]?.['commitment-device'] === 'ans104@1.0' ? 'data' : 'body';
+    // Only the signed data ID can select the playlist. Resolve the pieces
+    // through the local cache even if the page is on a named host.
+    explicitMediaUrl = digest
+      ? `${hyperbeamBaseUrl()}/${dataId}#sha256=${digest}`
+      : `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(dataId, field)}`;
+  } else {
+    explicitMediaUrl = absoluteHyperbeamUrl(streamingUrl || value(payloadSource, 'url') || value(valueSource, 'url'));
+  }
   const directMediaUrl =
     isAoId(storeId) && isMediaContentType(mediaType) ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(storeId)}` : '';
   // A legacy claim cannot override its outpoint with a supplied URL.
@@ -5499,7 +5507,7 @@ function nativeMediaValue(payload: any, kind: 'video' | 'audio'): any {
 function thumbnailObject(thumbnail: any, mediaUrl: string, mediaType: any): any {
   const value =
     thumbnail || (mediaUrl && typeof mediaType === 'string' && mediaType.startsWith('image/') ? mediaUrl : null);
-  if (typeof value === 'string') return { url: value };
+  if (typeof value === 'string') return { url: absoluteHyperbeamUrl(value) };
   return isObject(value) ? value : undefined;
 }
 
@@ -5521,7 +5529,8 @@ const BUNDLE_META_HEADERS = new Set([
   'signature-input',
 ]);
 
-// Resolve outpoints with the source device. `accept-bundle` inlines the
+// The source device resolves outpoints. Native IDs use the cache device
+// because a name host owns /<ID>. `accept-bundle` inlines the
 // node-decoded native `value` sub-message so the client reads `claim.value.*`
 // the same way for legacy and native content.
 async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {

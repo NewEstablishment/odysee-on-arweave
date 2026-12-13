@@ -14,7 +14,6 @@ const reducers = {};
 const defaultState = {
   isNight: false,
   findingFFmpeg: false,
-  loadedLanguages: window.i18n_messages ? [...Object.keys(window.i18n_messages), 'en'] : ['en'],
   customWalletServers: [],
   sharedPreferences: {},
   daemonSettings: {},
@@ -39,7 +38,6 @@ const defaultState = {
     },
     // UI
     [SETTINGS.LANGUAGE]: null,
-    [SETTINGS.AVAILABLE_LANGUAGES]: null,
     [SETTINGS.SEARCH_IN_LANGUAGE]: false,
     [SETTINGS.THEME]: 'system',
     [SETTINGS.THEMES]: ['dark', 'light', 'system'],
@@ -155,19 +153,6 @@ reducers[ACTIONS.UPDATE_IS_NIGHT] = (state) => {
   return Object.assign({}, state, {
     isNight,
   });
-};
-
-reducers[ACTIONS.DOWNLOAD_LANGUAGE_SUCCESS] = (state, action) => {
-  const { loadedLanguages } = state;
-  const { language } = action.data;
-
-  if (language && loadedLanguages && !loadedLanguages.includes(language)) {
-    return Object.assign({}, state, {
-      loadedLanguages: [...loadedLanguages, language],
-    });
-  } else {
-    return state;
-  }
 };
 
 reducers[ACTIONS.SHARED_PREFERENCE_SET] = (state, action) => {

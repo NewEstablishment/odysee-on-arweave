@@ -158,13 +158,17 @@ listing those exact selector keys in `only`.
 2. Choose **Wander extension** on signup. Enter a unique handle and approve
    address access and transaction signing. Approve the profile data item.
    Reload and confirm the same profile returns.
-3. Publish a short test WebM, approve the video and descriptor, then post a
-   comment, like, follow and edit the profile. Check that each signature
-   prompt corresponds to the action.
-4. Inspect the credential-free ANS-104 requests. Confirm all items went
-   to `/~bundler@1.0/item`. For video, descriptor and comment, compare the
-   signature hashes, receipts, exact reads, owner, query paths and verify
-   responses as described above.
+3. Publish a short WebM and approve the video and descriptor. For H.264
+   MP4 with AAC-LC, approve the HLS playlist and descriptor. Check that
+   the pieces require no prompts. Post a comment, like, follow and edit
+   the profile.
+4. Confirm ANS-104 requests omit credentials. Wallet-signed metadata goes
+   to the held `/~bundler@1.0/item` route. WebM, HLS pieces and disposable
+   thumbnails must use the [local codec](../decisions/hls-video.md#where-the-signed-items-go).
+   Compare the signature hashes, receipts,
+   exact reads, owners, query paths and verification responses. The
+   playlist and descriptor should have the wallet's address. The init
+   and media pieces should share a disposable address on a fresh upload.
 5. Decline a comment and switch wallets. Confirm neither attempt posts as
    Gateway or the previous account. Switch back, sign out, choose Wander at
    login and confirm the original profile returns.

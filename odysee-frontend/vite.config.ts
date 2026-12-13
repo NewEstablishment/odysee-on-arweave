@@ -1466,7 +1466,6 @@ export default defineConfig({
       're-reselect',
       'buffer',
       'proxy-polyfill',
-      'tus-js-client',
       'remark',
       'react-datepicker',
       'events',
