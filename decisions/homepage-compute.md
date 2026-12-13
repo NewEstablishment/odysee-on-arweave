@@ -30,3 +30,53 @@ the application's normal discovery path. Remove the generated selection,
 unused server copies, device, schedule and previous discovery machinery
 together. The old native verifier delegates to an immutable message's verify
 route. A computed HTTP response needs verification against its actual bytes.
+
+## Review pass
+
+The review changed two parts of the plan.
+
+1. Verifying only the signature over the supplied hashpath would leave a
+   substituted response body unchecked. Request the HTTP signature codec,
+   which keeps the JSON as bytes and exposes the complete atom as the header
+   `complete: true`. Reconstruct the entire hashpath before checking the
+   RSA-PSS signature. Its base is the unsigned ID of the local Lua bytes
+   with the device, pool size and pinned plan set. Its second part is the
+   typed request ID and its last part is the result ID, including a fresh
+   SHA-256 of the body. Use the public constant in stock `httpsig@1.0` for
+   unsigned IDs. The signature key's address must agree with the key ID and
+   the serving node's advertised address. The browser trusts the origin
+   serving the bundle and the address. A receipt binds the answer to that
+   node. It cannot prove that the node executed the selection honestly.
+2. Reading signed items through the stock ANS-104 decoder showed that the
+   JS publisher's bytes have the key `data`. Committing them under `body`
+   locally changed the unsigned ID and the plan lookup. Use `data` in both
+   places and include the resulting `ao-body-key` field in the build's base
+   calculation. Both publishers now agree with the stock Lua ID route.
+
+## Operation
+
+```text
+GET /(<ScriptID>~lua@5.3a/homepage&language=en&hour+integer=<epoch-hour>)
+Accept: application/x.ao.httpsig
+```
+
+The page requests both hours once per load. The request paths are isolated
+from cookies and browser headers. A cache-only directive would name a
+different computation. Only the current and preceding integer hours of a
+plan language can start work. A previously stored result can still be read
+later. Its HTTP max-age does not evict it from the node. One page load on
+an empty node can start two different computations.
+
+The complete selection grants storage. A missing required source leaves
+any selected rows marked incomplete with `no-store`. No usable rows gives
+an error. A transport failure can instead raise a stock Lua codec error
+when the store returns an Erlang tuple. Neither failure advances the
+page or fills the lookup entry. A later visit retries. The browser allows
+five minutes per request and offers retry if both hours fail.
+
+The HTTP options apply to every device. Equal computations can share work.
+The default store decision is false, but a result or eligible request
+can grant storage. A caller can create distinct stored computations beyond
+this program. The script's guards bound its ordinary inputs only. Operators
+need to account for general compute storage separately from signed message
+storage and evidence warming.

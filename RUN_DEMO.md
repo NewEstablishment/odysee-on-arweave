@@ -65,8 +65,11 @@ rebar3 shell
 # Terminal 3: keep native upload search projection current.
 node --experimental-strip-types scripts/reindex-node-uploads-to-search.mjs --watch
 
-# Terminal 4: only when a fresh manifest is required.
+# In the live node's Erlang shell, run file:script("scripts/publish-homepage.script").
+# In Terminal 4, export the two printed assignments before publishing.
 cd odysee-frontend
+export HOMEPAGE_SCRIPT_ID='<script-id>'
+export HOMEPAGE_PLAN_ID='<plan-id>'
 HYPERBEAM_BASE_URL=http://127.0.0.1:18801 \
 pnpm run publish:manifest
 ```
@@ -93,12 +96,10 @@ tab open. Have one short MP4 ready if you want to perform a fresh upload.
 
 ### 1. Start with the manifest homepage
 
-Open the manifest root. Show the materialized **Local content** section and
-open its sidebar category. Change sort or grid/list display, then click a tile.
-
-What to say: the homepage was built from ranked `search@1.0` locators and each
-locator was exact-read before it entered the bundle. Meilisearch discovers;
-it does not supply authoritative objects.
+Open the manifest root and show the two hourly Lua requests. The page
+uses the newest complete selection with a verified receipt. The **Local
+content** row uses live search. Open its sidebar category, change the sort
+or grid display and click a tile. Each locator is hydrated by exact read.
 
 ### 2. Show playback as a normal browser experience
 
@@ -248,11 +249,10 @@ HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:hyperbeam-upload-smoke
 - Production deployments must tune the per-IP rate-limit bucket together with
   their static asset delivery and abuse controls; the demo uses 10,000
   requests/minute specifically to accommodate cold manifest loads.
-- Homepage/category selections are node-signed HyperBEAM messages. The Odysee
-  OTP application publishes an initial snapshot at node startup and installs
-  the all-language hourly refresh through stock `cron@1.0`. Keep Meilisearch
-  and the configured source stores available when a refresh runs; the previous
-  valid snapshot remains readable if a refresh fails.
+- The first visitor may wait several minutes while both hours compute.
+  Keep source stores available. The previous hour can cover a failed
+  current selection. A change to the Lua or editorial plan requires
+  republishing the inputs and rebuilding the page.
 
 For the detailed trust and data model, read `README.md`,
 `docs/architecture.md`, and `docs/native-messages.md`.

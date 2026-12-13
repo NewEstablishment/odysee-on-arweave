@@ -25,9 +25,10 @@ returns 500 from a node.
 ## How to build
 
 ```sh
-cd frontend
-pnpm install          # once
-NODE_ENV=production pnpm build
+cd odysee-frontend
+pnpm install
+# Export HOMEPAGE_SCRIPT_ID and HOMEPAGE_PLAN_ID as described in DEPLOY.md.
+pnpm run build:manifest
 ```
 
 Output: `web/dist/public/`. Upload that directory as an Arweave path manifest
@@ -77,10 +78,8 @@ BrowserRouter`). See "Routing decision" below.
 - **`ui/util/hyperbeam.ts` — `hyperbeamBaseUrl()` same-origin default.**
   When served from a manifest the node serving the app is the node to talk
   to, so the HyperBEAM base URL defaults to `window.location.origin`.
-  Precedence: the `hyperbeam-node` meta in `index.html` (see `DEPLOY.md`) →
-  same-origin (manifest serving) → `HYPERBEAM_BASE_URL` →
-  `ODYSEE_HYPERBEAM_NODE_API`. The `odysee-hyperbeam-mode` localStorage
-  switch continues to work unchanged.
+  Static builds contain the two immutable homepage IDs and leave the
+  node meta field empty. See [DEPLOY.md](DEPLOY.md).
 
 - **`web/src/push-notifications/push-supported.ts` — push disabled under
   manifest serving.** There is no origin-root `/sw.js` to register on a
@@ -88,10 +87,9 @@ BrowserRouter`). See "Routing decision" below.
   registration is ever attempted (verified: zero SW registrations, zero
   `/sw.js` requests).
 
-- **`ui/redux/actions/settings.ts` — `doFetchHomepages` guard.** The homepage
-  JSON endpoint (`/$/api/content/v2/get`) is a Koa route that does not exist
-  under manifest serving; the action dispatches `FETCH_HOMEPAGES_FAILED`
-  directly instead of fetching, keeping the console clean.
+- **`ui/redux/actions/settings.ts`** requests the current and previous
+  epoch hours from the pinned Lua program. The newest verified, complete
+  selection wins. Both requests can take minutes on a cold store.
 
 - **`ui/effects/use-get-poster.ts`** — the static poster placeholder is
   prefixed with `manifestPrefix()` so it hits a real manifest path.

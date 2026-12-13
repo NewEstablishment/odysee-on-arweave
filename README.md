@@ -483,6 +483,8 @@ pnpm run test:native-subscriptions
 pnpm run test:native-preferences
 pnpm run test:native-notifications
 pnpm run test:static-manifest
+pnpm run test:manifest-homepage
+# Export HOMEPAGE_SCRIPT_ID and HOMEPAGE_PLAN_ID from DEPLOY.md first.
 pnpm run build:manifest
 ```
 

@@ -37,8 +37,8 @@ node build/arweave-manifest.mjs --homepage --wallet <jwk-file> --confirm-upload
 Use the pair from the same publication. Reuse it for UI-only releases.
 
 ```sh
-export HOMEPAGE_SCRIPT_ID=<script-id>
-export HOMEPAGE_PLAN_ID=<plan-id>
+export HOMEPAGE_SCRIPT_ID='<script-id>'
+export HOMEPAGE_PLAN_ID='<plan-id>'
 pnpm run build:manifest
 ```
 
@@ -46,20 +46,12 @@ Output goes to `web/dist/public/`. The build needs no live search index.
 
 ## Which node the bundle talks to
 
-Resolved once at page load, first match wins:
-
-1. `<meta name="hyperbeam-node" content="…">` in `index.html`. Set it at build
-   time with `HYPERBEAM_MANIFEST_NODE=https://node.example`, or edit the built
-   `web/dist/public/index.html` before publishing. No rebuild is needed.
-2. The serving origin, when the page is served under `/<ManifestID>/`. This is
-   the default and is right when a node serves its own frontend.
-3. The build-time `HYPERBEAM_BASE_URL`, then `ODYSEE_HYPERBEAM_NODE_API`.
-
-Nothing a visitor or a link supplies changes the node.
-
-A node on another origin serves reads only. Signing up, uploading, commenting
-and every other write use the node's identity cookie, which the browser sends
-only to the serving origin.
+The static build uses the serving origin. It leaves the node meta field
+empty and ignores development API addresses. Use an HTTPS node or loopback
+for Web Crypto. The signing address comes from that node's `~meta@1.0/info`.
+The browser checks the hashpath, requested hour, language, pinned inputs and
+response bytes before showing a selection. A gateway serving only static
+files cannot supply the computation or the cookie-owned account operations.
 
 ## What a manifest build leaves out
 
