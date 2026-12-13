@@ -1,3 +1,23 @@
+# Homepage under a name
+
+The [hour request](decisions/homepage-compute.md#serving-a-manifest-under-a-name)
+uses stock message and Lua devices on all hosts. Grouping the script lookup
+also fixed a 500 reproduced with Chromium's `cache-control: no-cache`.
+The signed inputs and receipt verification are unchanged.
+
+On stock v0.11.1 the manifest URL, named root and a separate static origin
+with `?hb-node=` showed the 12 Gaming links in signed order. Changing one
+body byte, changing the signature or exchanging receipts between hours
+left zero rows. Three cold selections ran once each across all requests
+(English 499205 and 499206, Italian 499206). The last used the final path
+cold with concurrent callers on both hosts. It took 64 s and returned
+99,748 bytes. Three warm requests took 18 to 31 ms.
+
+The unchanged candidate check passed 11/12 on each host. Only step 01
+failed on external thumbnail hosts. Homepage tests passed 12/12 and
+static manifest tests 21/21. Typecheck and lint passed with six existing
+lint warnings. The local services are stopped. The lead owns the commit.
+
 # Forward metadata through the configured bundler
 
 [Stock routes and failure policy](decisions/stock-writes.md#where-a-write-goes)

@@ -892,7 +892,7 @@ check_homepage() {
     read -r script plan < "$STATE/homepage-ids" || return 1
     hour=$(( $(date +%s) / 3600 ))
     headers=$(curl -fsS -m 600 -D - -o /dev/null -H 'accept: application/x.ao.httpsig' \
-        "$NODE_URL/($script~lua@5.3a/homepage&language=en&hour+integer=$hour)" | tr -d '\r') || return 1
+        "$NODE_URL/~message@1.0&script=($script~lua@5.3a)/(&?path=script)/(&language=en&hour+integer=$hour?path=homepage)" | tr -d '\r') || return 1
     grep -Fqx "plan: $plan" <<< "$headers" &&
         grep -Fqx "epoch-hour: $hour" <<< "$headers" &&
         grep -Fqx "complete: true" <<< "$headers"

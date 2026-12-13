@@ -12,12 +12,12 @@
 %%% here and kept nowhere; it stands in for the wallet that would upload the
 %%% two items. The page is then:
 %%%
-%%%     GET /(<script>~lua@5.3a/homepage&language=en&hour+integer=<epoch hour>)
+%%%     GET /~message@1.0&script=(<script>~lua@5.3a)/(&?path=script)/(&language=en&hour+integer=<epoch hour>?path=homepage)
 %%%
 %%% The hashpath of its reply names the script as it is executed, with the
 %%% device set and so without the signature:
 %%%
-%%%     GET /<script>~lua@5.3a/id?committers=none
+%%%     GET /~message@1.0&script=(<script>~lua@5.3a)/(&?path=script)/id?committers=none
 Dir = "odysee-frontend/homepage",
 Env = hb_opts:default_message_with_env(),
 {ok, Config} =

@@ -53,10 +53,25 @@ The review changed two parts of the plan.
    places and include the resulting `ao-body-key` field in the build's base
    calculation. Both publishers now agree with the stock Lua ID route.
 
+## Serving a manifest under a name
+
+The name hook prepends the manifest. A leading subresolution then becomes
+a request on that manifest, which returns 404 for a successful Lua result.
+Use stock `message@1.0` to carry the Lua base in a field and read that
+field before applying the hour request. Group both steps to exclude HTTP
+headers. Chromium's `cache-control: no-cache` on the field lookup can
+otherwise cause a stock codec error. Including headers on the Lua call
+would split the cache by caller. Each group's query sets `path` after
+parsing, producing a request to apply to the preceding message.
+
+The node still looks up `<Lua base ID>/<request ID>` and signs the final
+Lua hashpath. Neither the outer message nor the serving name enters those
+IDs. Existing signed items and stored hours still work.
+
 ## Operation
 
 ```text
-GET /(<ScriptID>~lua@5.3a/homepage&language=en&hour+integer=<epoch-hour>)
+GET /~message@1.0&script=(<ScriptID>~lua@5.3a)/(&?path=script)/(&language=en&hour+integer=<epoch-hour>?path=homepage)
 Accept: application/x.ao.httpsig
 ```
 
