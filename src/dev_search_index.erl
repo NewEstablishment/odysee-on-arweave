@@ -1283,7 +1283,19 @@ phrase_checkpoint() ->
         ?assertEqual([Key || {_, <<"1", _/binary>> = Key} <- Order], pages(Req, Alone)),
         Unread = Opts#{<<"search-index-segments">> := [Large, Tiny]},
         ?assertMatch({error, #{<<"status">> := 422}}, request(Req, Unread))
-    end, [{<<"newest">>, 1}, {<<"oldest">>, -1}]).
+    end, [{<<"newest">>, 1}, {<<"oldest">>, -1}]),
+    % The first match is in a long tie behind an unmatched date.
+    Tied = Image(49152, fun(Start, Count) -> [
+        case hb_util:int(Key) < 149052 of
+            true -> {-300, Key, Words, Details};
+            false -> {-10, Key, #{}, {-1, 0, <<>>}}
+        end
+    ||
+        {_, Key, Words, Details} <- Source(Start, Count)
+    ] end),
+    Once = Fields#{<<"search-index-segments">> => [Tied], <<"search-index-max-calls">> => 184},
+    ?assertEqual([ID(I) || I <- lists:seq(0, 49051), Hit(I)],
+        pages(Q#{<<"sort">> => <<"oldest">>}, Once)).
 
 %% @doc Both required words occur in every lane. Once the page is
 %% competitive the second window needs only the high-impact groups.

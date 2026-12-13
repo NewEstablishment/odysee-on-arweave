@@ -89,3 +89,12 @@ from each mandatory word by the sum of the window maxima minus the
 weakest winning score minus one. Use those minimum impacts to mask
 out rows before charging or visiting a nonempty lane. All remaining
 candidates still need actual adjacency, visibility and the full score.
+
+The complete oldest-first `in go` walk exposed one more case at page
+73. The export's timestamp 2147483647 occupied ordinals 6,305 through
+1,346,118 in the generated image. It came after a gap with no matching
+phrase. Discarding the first matching date as an incomplete tie left
+no checkpoint. When the first reverse window with hits finds a tie
+extending into the previous window, start again at that date in forward
+ID order. This is safe only before retaining any earlier date. The
+restart and tie seek share the original budget.

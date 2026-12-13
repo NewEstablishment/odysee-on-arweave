@@ -51,7 +51,12 @@ windows(Ctx, Streams, P = #{start := A, stop := Z}, Reverse, Top) ->
         false -> scan(Ws, Streams, Ctx, P#{reverse => false}, Top);
         true ->
             Back = maps:map(fun(_, L) -> lists:reverse(L) end, Streams),
-            scan(lists:reverse(Ws), Back, Ctx, P#{reverse => true}, Top)
+            try scan(lists:reverse(Ws), Back, Ctx, P#{reverse => true}, Top)
+            catch
+                throw:{tie, T} ->
+                    Stop = dev_search_index_rank:lower_bound(Ctx, {T + 1, <<>>}, A, Z),
+                    traverse(Ctx, Streams, P#{stop := Stop})
+            end
     end.
 
 %% @doc A zero time is missing on an imported row. An explicit range
@@ -83,7 +88,24 @@ scan([W | Rest], Streams, Ctx, P, Top) ->
     {Next, After} =
         try step(W, Streams, Ctx, P, Top)
         catch throw:'budget-exceeded' -> checkpoint(P, Top) end,
+    first_date(Ctx, W, P, Top, After),
     scan(Rest, Next, Ctx, P, After).
+
+%% @doc The first matching date can follow a gap. If it extends back
+%% at least 256 more rows, the leading-tie seek can walk it in ID order.
+%% No earlier date may be discarded by restarting at this date.
+first_date(Ctx, W, #{phrase := _, reverse := true, start := A}, Before, After)
+        when W * 16384 >= A + 256 ->
+    case gb_sets:is_empty(Before) andalso not gb_sets:is_empty(After) of
+        true ->
+            {_, T, _} = gb_sets:smallest(After),
+            case dev_search_index_rank:locate(Ctx, W * 16384 - 256) of
+                {T, _} -> throw({tie, T});
+                _ -> ok
+            end;
+        false -> ok
+    end;
+first_date(_, _, _, _, _) -> ok.
 
 %% @doc Only a date-ordered phrase can resume from the last complete
 %% window. Reverse traversal may have seen just the higher IDs of its
