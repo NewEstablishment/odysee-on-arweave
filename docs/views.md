@@ -31,7 +31,8 @@ For example, a dedicated 2 TiB map can be configured with
 }
 ```
 
-Choose the map size and provision physical disk for expected traffic.
+Use the [measured growth by audience mix](view-counter-capacity.md#storage)
+to choose the map size and provision physical disk for expected traffic.
 Markers and summaries stay in the store indefinitely. Use one site per
 store. Keep the node wallet and `view-site` (default `odysee`) stable.
 Changing either mid-day can count a repeat twice. The salt is a keyed

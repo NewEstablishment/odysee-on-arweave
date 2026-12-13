@@ -46,3 +46,67 @@ using an empty POST restored the transport field. With the same peer and
 agents A, B, B the successive totals were 1, 2, 2. A JSON batch is still
 appropriate for reads. The HTTP key `view-count` maps to the Erlang export
 `view_count/3`. Exercise that mapping via `hb_device` in the tests.
+
+## Layout and limits
+
+Use `view-store` as the live store, falling back to `store` with an empty
+list as the final default. Keep the historical lookup in `store`. The
+[operator guide](../docs/views.md) covers the cutover and the disabled
+case. All live paths below are relative to `~odysee-file@1.0/view/<id>`.
+
+| Path | Value |
+| --- | --- |
+| `<day>/<partition>/<viewer>` | Empty binary at the deterministic marker key |
+| `<day>/stamp/<partition>` | Random 16-byte version |
+| `stamp/<day>` | Same version as the preceding partition publication |
+| `<day>/count/<partition>` | Version observed before listing, then a 64-bit unsigned count |
+| `count/<day>` | Version observed before summing, then a 64-bit unsigned count |
+
+The day is the node's Unix time in seconds divided by 86,400, rounded
+down. The salt is HMAC-SHA256 of `~odysee-file@1.0/view/<day>` keyed by
+the deterministic Erlang encoding of the node wallet. The device gets the
+node key via `hb_http_server:with_node_committer/1`. No salt creation race
+or salt record is needed. The viewer is the base64url encoding of
+SHA-256 of the raw salt, site key, stock private peer address and user
+agent joined by vertical bars. The partition is the first hash byte in
+decimal. Time buckets finer than a day would need a second deduplication
+step for a repeat crossing the smaller boundary.
+
+Each accepted request performs three ordered writes without a store read.
+A marker exists before its partition version is published, and both exist
+before the day version is published. A request finishes only after the
+third write. If multiple writers overlap, the last version for a bucket
+covers every marker already inserted there. A reader uses the version
+**before** listing so an older result cannot masquerade as a newer one.
+It can observe concurrent arrivals, and different subjects need not
+represent one snapshot. Once writers finish, even a stale reader that
+overwrites a newer projection can only force a recount. A warm read costs
+two directory reads per populated file, linear in days of activity. An
+empty file needs one live read. A dirty day adds two reads and a list
+per changed partition. This assumes LMDB's visibility of previous writes.
+
+The three writes provide no crash transaction. Interruption before the
+last write can leave an unacknowledged marker hidden until another
+publication in that partition or a retry. Store flush and durability are
+those of the configured backend. The design assumes one node and stable
+key material. It cannot detect fabricated plays or expire viewer markers.
+
+## Separate review pass
+
+- Tested the raw HTTP path and checked the stored marker independently
+  against the expected peer and user agent. The auth proxy would re-encode
+  the play as JSON and lose the query. Removed the public routes from the
+  proxy and its auth diagnostics. Removed the separate player start event
+  and kept frame-rate detection independent of counting.
+- Compared one publication per directory to one large pending write map
+  for the entire request. For 10,000 singleton files the three full
+  first-read passes took 10,825 / 5,517 / 4,230 ms by directory and
+  7,820 / 2,517 / 1,451 ms by request. For 1,000 files with 100 views
+  each they took 11,299 / 5,706 / 1,041 and 7,421 / 8,891 / 6,089 ms.
+  Both used batches of 100 through the device with separate LMDBs.
+  The larger map helped the sparse median and hurt the denser one.
+  Keep directory writes to bound retained summaries when many large
+  histories are read together.
+- Tested adjacent days with overlapping arrivals in addition to forcing
+  an older read to publish last. This added explicit regression coverage
+  for the two races that a clock-only freeze would miss.
