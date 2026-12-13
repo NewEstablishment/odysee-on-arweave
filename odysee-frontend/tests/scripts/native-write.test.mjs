@@ -7,13 +7,17 @@ import { walletSigner } from '../../ui/util/walletSigner.ts';
 
 const { id, raw } = await signDataItem(generateWallet(), Buffer.from('hello'), 'text/plain');
 const info = '/~meta@1.0/info/bundler-ans104';
-const tx = 'https://bundler.test/~bundler@1.0/tx';
+const tx =
+  '/~relay@1.0/call?relay-path=https%3A%2F%2Fbundler.test%2F~bundler%401.0%2Ftx&relay-method=POST&content-type=application%2Fans104';
 const store = '/~ans104@1.0/deserialize&cache-control=no-cache,store';
 const video = store + '/id&committers=all';
 const commitments = { [id]: { 'commitment-device': 'ans104@1.0' } };
 let node = 0;
 
-function setup(t, { origin = 'https://bundler.test:443', receipt = Response.json({ id }), failures = [] } = {}) {
+function setup(
+  t,
+  { origin = 'https://bundler.test:443', receipt = new Response(null, { headers: { id } }), failures = [] } = {}
+) {
   const base = 'http://node' + ++node + '.test';
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -49,11 +53,8 @@ test('discover once across signers and submit identical signed bytes to the bund
     assert.equal(request.method, 'POST');
     assert.equal(request.credentials, 'omit');
     assert.equal(request.redirect, 'error');
-    assert.equal(request.headers.accept, 'application/json');
-    assert.equal(
-      request.headers['content-type'],
-      request.path === tx ? 'application/ans104' : 'application/octet-stream'
-    );
+    assert.equal(request.headers.accept, request.path === tx ? '*/*' : 'application/json');
+    assert.equal(request.headers['content-type'], 'application/octet-stream');
     assert.ok(raw.equals(request.body));
   }
 });
@@ -76,7 +77,7 @@ test('Gateway upload lists are self-contained tags for the charging bundler', as
 });
 
 test('a different bundler ID prevents storage', async (t) => {
-  const { write, paths } = setup(t, { receipt: Response.json({ id: 'other' }) });
+  const { write, paths } = setup(t, { receipt: new Response(null, { headers: { id: 'other' } }) });
   await assert.rejects(write(), /different data item ID/);
   assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx]);
 });

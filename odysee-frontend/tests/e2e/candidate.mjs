@@ -129,13 +129,11 @@ async function readBack(write, step) {
   assert(write.verified, 'Named commitment failed verification');
 }
 
-// Keep external image requests observable. Only the named stand-in can
-// receive a submission off the app origin.
+// Keep external image requests observable. All submissions go to the app origin.
 await context.route('**/*', async (route) => {
   const req = route.request();
-  if (new URL(req.url()).origin === origin) return route.continue();
-  if (req.url() === bundler.url && req.method() === 'POST') {
-    await bundler.credit(req.postDataBuffer());
+  if (new URL(req.url()).origin === origin) {
+    if (req.url() === bundler.url && req.method() === 'POST') await bundler.credit(req.postDataBuffer());
     return route.continue();
   }
   return req.isNavigationRequest() || !['GET', 'HEAD', 'OPTIONS'].includes(req.method())

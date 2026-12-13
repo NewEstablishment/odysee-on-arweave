@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { DataItem } from 'warp-arbundles';
 import { signDataItem, walletAddress } from '../../build/arweave-manifest.mjs';
-import { BUNDLE_ITEM_PATH } from '../../ui/util/nativeWrite.mjs';
+import { bundleItemPath } from '../../ui/util/nativeWrite.mjs';
 
 // Read the actual second node, so a local hit cannot stand in for bundler acceptance.
 export async function checkBundler(node) {
@@ -81,5 +81,5 @@ export async function checkBundler(node) {
     assert.ok(bytes.equals(raw), 'Bundled item changed ' + id);
   }
 
-  return { url: bundler.origin + BUNDLE_ITEM_PATH, credit, balances, checkItem };
+  return { url: node + bundleItemPath(bundler.origin), credit, balances, checkItem };
 }

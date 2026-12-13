@@ -169,7 +169,7 @@ async function run(mode) {
       if (web && url.href.startsWith(walletUrl)) return route.fallback();
       const bundle = url.href === bundler.url;
       assert.notEqual(url.pathname, '/~arweave@2.9/tx');
-      if (url.origin !== node && !bundle) return route.abort();
+      if (url.origin !== node) return route.abort();
       if (url.pathname === '/test-wallet.mjs') {
         return route.fulfill({
           path: 'node_modules/warp-arbundles/build/web/esm/bundle.js',
@@ -221,8 +221,7 @@ async function run(mode) {
     const cookie = (await page.context().cookies()).some((c) => c.name.startsWith('secret-'));
     assert.equal(cookie, !external);
 
-    // Use a fresh document served by the node. Chromium blocks loopback
-    // bundler requests from a synthetic page with no network address.
+    // Load the product services in a fresh document served by the node.
     await page.goto(node + '/~meta@1.0/info/address');
     const result = await page.evaluate(
       async ({ name, video, mp4, thumbnail, id, preference }) => {

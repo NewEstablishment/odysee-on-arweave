@@ -65,7 +65,7 @@ prepare_node() {
 }
 
 start_node() {
-    # The page posts metadata directly to the named bundler's ~bundler@1.0/tx.
+    # The page relays metadata through its node to the named bundler's ~bundler@1.0/tx.
     # Hold the stock queue on both test nodes to prevent dispatch during a
     # run. These are finite limits (about 46 days for the timers).
     jq --argjson port "$port" '

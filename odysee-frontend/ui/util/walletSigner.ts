@@ -5,9 +5,9 @@ import {
   GATEWAY_WALLET_PATH,
   SIGN_ITEM_PATH,
   BYTE_WRITE_PATH,
-  BUNDLE_ITEM_PATH,
   STORE_ITEM_PATH,
   STORE_VIDEO_PATH,
+  bundleItemPath,
   bytePayload,
 } from './nativeWrite.mjs';
 import { committerAddress } from './nativeMessageVerification.ts';
@@ -104,19 +104,19 @@ async function postItem(base: string, item: DataItem, label: string, bundler: st
   if (!(raw.buffer instanceof ArrayBuffer)) throw new Error('Expected an unshared data item.');
   const bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.length);
   const response = bundler
-    ? await post(bundler + BUNDLE_ITEM_PATH, bytes, 'application/ans104', false).catch(() => {
+    ? await post(base + bundleItemPath(bundler), bytes, 'application/octet-stream', false, '*/*').catch(() => {
         throw new Error('Could not reach the bundler. Check your connection and reload before trying again.');
       })
     : await post(base + STORE_VIDEO_PATH, bytes, 'application/octet-stream', false);
   // Payment can fail after acceptance. Never repeat the bundler request.
   if (response.status === 402) throw new Error('The free upload allowance is used up.');
   if (!response.ok) throw new Error(`Could not save the ${label} (${response.status}). Try again.`);
-  const receipt = await response.json();
   if (!bundler) {
-    if (receipt.body !== id) throw new Error('The node returned a different data item ID.');
+    if ((await response.json()).body !== id) throw new Error('The node returned a different data item ID.');
     return id;
   }
-  if (receipt.id !== id) throw new Error('The bundler returned a different data item ID.');
+  // The relay keeps the bundler's id in the HTTP headers. Its JSON reply only commits to the hashpath.
+  if (response.headers.get('id') !== id) throw new Error('The bundler returned a different data item ID.');
 
   // Resolving /id on a reference would return the ID of its current value.
   for (const delay of [0, 250, 750]) {

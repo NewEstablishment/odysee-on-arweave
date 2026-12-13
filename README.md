@@ -164,13 +164,19 @@ Browser wallets sign ANS-104 locally. Gateway Wallet signs the explicit
 `payload` through `~message@1.0/commit` with `no-cache,no-store` and
 `Accept: application/ans104`. The node uses `commitment-device=ans104@1.0`.
 The page reads the bundler origin from `GET /~meta@1.0/info/bundler-ans104`
-once per node and posts the signed item without cookies to the bundler's
-`/~bundler@1.0/tx`. Once the bundler returns the item ID, the page sends the
+once per node and posts the signed bytes without cookies to the node's
+`/~relay@1.0/call`. The relay sends the item as `application/ans104` to
+the named bundler's `/~bundler@1.0/tx`. The page checks the returned `id`
+header against the signed item ID. Once they match, the page sends the
 same bytes to the node's `/~ans104@1.0/deserialize&cache-control=no-cache,store`
 and checks the ANS-104 commitment under that ID. Only this local step retries.
 This includes HLS playlists, upload records, wallet-signed images and encrypted snapshots.
 A 402 refuses the save without retry. The bundler operator pays for the L1
 transaction. Its service policy determines any user allowance.
+
+Stock relay policy blocks loopback destinations. For a private test node
+with a loopback stand-in, set `hosts-allowed` to `["127.0.0.1"]` and
+`hosts-block-internal` to `false` on that test node only.
 
 Video pieces, whole videos and thumbnails signed by a disposable key stay
 local. The browser appends `/id&committers=all` to the store request for

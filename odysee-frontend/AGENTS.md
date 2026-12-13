@@ -155,9 +155,9 @@ through `lbry@1.0/verify-outpoint`. See
   `/id&committers=all` after the commit stage to receive its signed ID.
 - Send browser ANS-104 items without cookies. Keep video bytes and all
   disposable signatures on the node through the local ANS-104 codec.
-  Post wallet-signed metadata including playlists to the node's named
-  bundler, then store the same bytes on the node. Verify both receipts
-  against the signed item ID. Only the local store step may retry.
+  Relay wallet-signed metadata including playlists through the node's
+  `~relay@1.0` to its named bundler, then store the same bytes on the node.
+  Verify both receipts against the signed item ID. Only the local store step may retry.
 - Write a generic `odysee-upload@1.0` record after the data write.
 - The uploads page queries those records rather than `claim_list`.
 - Upload edits are full editable metadata snapshots; preserve explicit empty
