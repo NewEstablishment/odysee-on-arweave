@@ -22,17 +22,24 @@ export default function WalletField({ value, onChange, disabled }: Props) {
         <option value="gateway">{__('Gateway Wallet (this browser)')}</option>
         <option value="wander">{__('Wander extension')}</option>
         <option value="permaweb">{__('PermawebOS')}</option>
-        <option value="web">{__('Arweave web wallet')}</option>
+        <option value="web">{__('Arweave App (web wallet)')}</option>
       </FormField>
       {value.provider === 'web' && (
-        <FormField
-          type="text"
-          name="wallet_url"
-          label={__('Trusted HTTPS wallet URL')}
-          value={value.url || ''}
-          disabled={disabled}
-          onChange={(event) => onChange({ provider: 'web', url: event.target.value.trim() })}
-        />
+        <>
+          <FormField
+            type="text"
+            name="wallet_url"
+            label={__('Trusted HTTPS wallet URL')}
+            value={value.url || ''}
+            disabled={disabled}
+            onChange={(event) => onChange({ provider: 'web', url: event.target.value.trim() })}
+          />
+          <p className="help">
+            {__(
+              'This wallet signs video descriptions. Your browser signs the video bytes with a temporary key. Image uploads are unavailable.'
+            )}
+          </p>
+        </>
       )}
       <p className="help">
         {value.provider === 'gateway'

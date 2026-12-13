@@ -69,6 +69,7 @@ function gatewaySigner(base: string): WalletSigner {
 }
 
 let webWallet: InstanceType<typeof import('arweave-wallet-connector').ArweaveWebWallet> | undefined;
+let webConnection: Promise<string> | undefined;
 
 async function providerFor(choice: WalletChoice, connect: boolean): Promise<Provider> {
   if (choice.provider === 'web') {
@@ -79,8 +80,15 @@ async function providerFor(choice: WalletChoice, connect: boolean): Promise<Prov
     const { ArweaveWebWallet } = await import('arweave-wallet-connector');
     if (!webWallet) webWallet = new ArweaveWebWallet({ name: 'Odysee' }, { localStorageKey: false });
     const wallet = webWallet;
+    if (webConnection && wallet.url !== url.origin) throw new Error('Another wallet connection is pending.');
     wallet.setUrl(url);
-    if (!wallet.connected) await wallet.connect();
+    if (!wallet.connected) {
+      // Session recovery and the initial account read can overlap.
+      webConnection ??= wallet.connect().finally(() => {
+        webConnection = undefined;
+      });
+      await webConnection;
+    }
     return {
       getActiveAddress: () => wallet.address,
       // arweave.app runs the 1.0.2 verifier, which only accepts strings.
@@ -222,6 +230,7 @@ export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner
         throw new Error('This web wallet cannot sign binary attachments.');
       const input = await walletItem(message);
       const expectedTags = JSON.stringify(input.tags);
+      const expectedData = Buffer.from(input.data);
       const item = localVideo
         ? await localVideoItem(input)
         : new DataItem(Buffer.from(new Uint8Array(await provider.signDataItem(input))));
@@ -230,7 +239,7 @@ export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner
         (!localVideo && (await digest(item.rawOwner)) !== wallet.address) ||
         item.target ||
         JSON.stringify(item.tags) !== expectedTags ||
-        !item.rawData.equals(Buffer.from(input.data.buffer, input.data.byteOffset, input.data.byteLength)) ||
+        !item.rawData.equals(expectedData) ||
         !(await ArweaveSigner.verify(item.owner, await item.getSignatureData(), item.rawSignature))
       )
         throw new Error('The wallet returned a different or invalid data item.');
