@@ -447,6 +447,16 @@ export default function WalletSendTip(props: Props) {
                   to see.
                 </I18nMessage>
               }
+              actions={
+                <div className="section__actions">
+                  <Button
+                    icon={ICONS.REWARDS}
+                    button="primary"
+                    label={__('Receive Credits')}
+                    navigate={`/$/${PAGES.REWARDS}`}
+                  />
+                </div>
+              }
             />
           )
         }

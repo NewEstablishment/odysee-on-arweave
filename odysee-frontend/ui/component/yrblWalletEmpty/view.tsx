@@ -42,6 +42,12 @@ export default function YrblWalletEmpty(props: Props) {
         }
         actions={
           <div className="section__actions">
+            <Button
+              button="primary"
+              icon={ICONS.REWARDS}
+              label={__('Receive Credits')}
+              navigate={`/$/${PAGES.REWARDS}`}
+            />
             {includeWalletLink && (
               <Button
                 icon={ICONS.RECEIVE}

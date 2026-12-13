@@ -324,6 +324,18 @@ function SideNavigation(props: Props) {
       hideForUnauth: true,
     },
     {
+      title: 'Credits',
+      link: `/$/${PAGES.REWARDS}`,
+      icon: ICONS.REWARDS,
+      hideForUnauth: true,
+    },
+    {
+      title: 'Invites',
+      link: `/$/${PAGES.INVITE}`,
+      icon: ICONS.INVITE,
+      hideForUnauth: true,
+    },
+    {
       title: 'Settings',
       link: `/$/${PAGES.SETTINGS}`,
       icon: ICONS.SETTINGS,
