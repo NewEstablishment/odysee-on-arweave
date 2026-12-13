@@ -160,6 +160,8 @@ single application commitment key as the ID, excluding a signature over
 only the response hashpath. It reads `/~cache@1.0/read?read=<ID>` even on
 a named host. See [stock writes](decisions/stock-writes.md) for the probes,
 the reason to bypass cached resolutions and exact reference verification.
+Keep the indexed message store before the read-only UI store so a signed
+upload of a bundled asset retains its own commitment on readback.
 
 ### Uploads
 

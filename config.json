@@ -91,18 +91,18 @@
   },
   "store": [
     {
+      "store-module": "hb_store_lmdb",
+      "name": "cache-odysee-demo",
+      "ao-types": "atom=(\"store-module\")",
+      "capacity": 34359738368
+    },
+    {
       "store-module": "hb_store_fs",
       "name": "ui-store",
       "ao-types": "atom=(\"store-module\")",
       "access": [
         "read"
       ]
-    },
-    {
-      "store-module": "hb_store_lmdb",
-      "name": "cache-odysee-demo",
-      "ao-types": "atom=(\"store-module\")",
-      "capacity": 34359738368
     },
     {
       "store-module": "hb_store_lmdb",

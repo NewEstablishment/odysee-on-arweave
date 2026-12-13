@@ -123,6 +123,17 @@ Changing its timestamp returned 400 on each. Ordinary messages use
 `/~cache@1.0/read/verify?read=<ID>&ids=<ID>`. A bare ID on the name host
 served the page instead of the requested object.
 
+## Duplicate asset in the UI store
+
+A profile upload can have the exact same bytes and content type as a
+file in the manifest. This happened with the 4,697-byte channel image
+used in the profile test. With the read-only UI store first, both signed
+IDs returned the right PNG bytes but the hydrated commitment set came
+from the unsigned UI copy. Verification returned false. Moving the
+indexed writable LMDB store before the UI store made both existing
+IDs verify under their own signers without rewriting either object.
+Keep the UI store read-only. Its manifest still served both hosts.
+
 ## Chromium evidence
 
 The baseline was the branch point `1f94232` with all four patches applied
@@ -145,8 +156,11 @@ for that run. No wallet key or cookie appears in this evidence.
 
 The candidate page used `POST //id?committers=all&%21`. Stock used the
 signup GET and JSON POST shown above. Every recorded POST returned 200.
-For stock I also re-read and verified all 14 writes after restart, including
+For stock I also re-read and verified all 16 writes after restart, including
 the automatic encrypted preference snapshot and reference on each host.
+The stock edit also uploaded a PNG as multipart data with the ID suffix.
+I compared the stored bytes with the source file, checked the saved avatar
+ID on both revisions, and checked the decoded preview after each reload.
 
 ### Candidate on localhost
 
@@ -176,35 +190,37 @@ The page stayed on signup with “The new HyperBEAM account could not be verifie
 
 ### Stock on localhost
 
-`http://localhost:19541/fCr8Bc3uy5YgRJNTDF3Hy45MP4b3PFjwKl4mW26oTHc`
+`http://localhost:19541/r4Nhxy0X4s3jf1a0_o5aZMCKs5kJEEFzySOLnvJNg9c`
 
-Wallet `QVaGp-ZCaKMA0QKm4YqrAkSLEJTCS0XSjjbX3U8-o7s`
+Wallet `-D6cgF-tV4FoVkHHqJcFZ9aHw0njd48Ya70JPUmSi2A`
 
 | Action | Signed ID | Selected fields from the cached message |
 | --- | --- | --- |
-| Signup | `rAVZ8GAgZxpzJ5agglUR_aUOQrzBXi-Rhvneuh1C6SE` | name `user-1797125305140p` |
-| Preferences | `e1s2WTrW3tZU0x0NM0GDStQddXMBeYg0RIVWPS5zqsk` | schema `odysee-preferences@1.0` |
-| Reference | `uyBPCfLzhACP98JtQTx4InmNUS_8RXpNba4eWLTBYe8` | reference-value `e1s2WTrW3tZU0x0NM0GDStQddXMBeYg0RIVWPS5zqsk` |
-| Comment | `zHWcRCaZCa-gmDX7T6qEnBOJiyLwAYnFDCKe9wvOZpI` | body `Comment user-1797125305140p` |
-| Follow | `fgsYxp45hryD2Ps053Ou9eflbsCHowD9aQQJnSDFVbk` | operation `follow` |
-| Edit | `YDyrRgHXnYc-NbD9YKFaTAqaelRJSAUTTmR-UGlNM1I` | title `Edited user-1797125305140p` |
-| Edit after restart | `rIWxn5mcbfw0Lv3E_niCTIqyjEh8Itws_F39y_FXhPY` | title `Restart user-1797125305140p` |
+| Signup | `UYW26lQ1VC0jEw7jM75zM9FQRlbJkW4cR78OJrGB-sc` | name `user-1797125803580p` |
+| Preferences | `uu1bTPWL3G6irW_dygikPGW_xG8ieQssWplgSC69Rfc` | schema `odysee-preferences@1.0` |
+| Reference | `HTJCizLypuRHahG1shc9-msKOMj7DmMmJXrdaRAslp0` | reference-value `uu1bTPWL3G6irW_dygikPGW_xG8ieQssWplgSC69Rfc` |
+| Comment | `JwcV2RG20wXWG7LUrrJQNam-9lcrAmPJvBClfalZ9B4` | body `Comment user-1797125803580p` |
+| Follow | `tDuXek3HNb0ymbTicnvHWCAqILqTGrvh5ZKHOAYEteQ` | operation `follow` |
+| Avatar | `8wzL-7JMjSEFB1DzbrUX8P58gWMURg69E2PpmK14IGQ` | content-type `image/png` |
+| Edit | `xStVb5nfdvTZ2iK_65NMYUwQABlAG1-6nhVHw46PWuM` | title `Edited user-1797125803580p` |
+| Edit after restart | `tC6xNDkl9tz95IreJxyRkq7vofv0YiKjXXGeSmnvuQQ` | title `Restart user-1797125803580p` |
 
 ### Stock on writes.localhost
 
 `http://writes.localhost:19541/`
 
-Wallet `zeL8V1py9-7xV-ofq51dmV5QtX9Z2PQhc-pd18Cz9AQ`
+Wallet `NpnXryvCsR6jzLQi4xvarER5X0YpP4VlTqYHQcooTdY`
 
 | Action | Signed ID | Selected fields from the cached message |
 | --- | --- | --- |
-| Signup | `04Gm9IblyUaPL_eoUO6VVTU_neMWMImnTsx_A5XDk8U` | name `user-1797125305140n` |
-| Preferences | `6qi6OhqxyKWDzRhJFdOshVn99IHqmv2j_8AdMMP6_Zc` | schema `odysee-preferences@1.0` |
-| Reference | `IoEcbrZ4v6U4_W0qhGNBs17hzgWuk_VnF38LHIR2yrc` | reference-value `6qi6OhqxyKWDzRhJFdOshVn99IHqmv2j_8AdMMP6_Zc` |
-| Comment | `hDFqtdlosZDdACDFWPiZLaE7-NqP_zjcXlJipVrXtaw` | body `Comment user-1797125305140n` |
-| Follow | `hCU2o0vXkVs-wTZcU9wbarYTyuQNh1pcp5j4Oj-azUc` | operation `follow` |
-| Edit | `dykcvITm9_Rb9VAukVo-xjwId9gfAj5FjAk8pWEXYFo` | title `Edited user-1797125305140n` |
-| Edit after restart | `uQ5r95F4AubdOuI4duVD7bac17pZVGr_SkJ7Mbzd3t0` | title `Restart user-1797125305140n` |
+| Signup | `5frGyNXiVkNxE9GJcWm2x6dkOS6dGviva4ox-wYeyuI` | name `user-1797125803579n` |
+| Preferences | `o6PPK6foSn2hsMPiUBl1A4VzUSBB5wDzD-xqDE1TTtY` | schema `odysee-preferences@1.0` |
+| Reference | `APHVg5RPR9-jvzyKwZFIdqB18WY0LVV5GmGbdHSAYqY` | reference-value `o6PPK6foSn2hsMPiUBl1A4VzUSBB5wDzD-xqDE1TTtY` |
+| Comment | `4O5dbn0pqc4Ea4UJi-dyWDXlIQGQXGCA8RWc16EgbQ8` | body `Comment user-1797125803579n` |
+| Follow | `R6lzfHHrEgWZi8jbpS2xqvtrhnnoVwoulbiJL3OtuPQ` | operation `follow` |
+| Avatar | `QQq2-5nf_x-_9PTFPcib7u1wOEdvXp7ymC6LJd899Ho` | content-type `image/png` |
+| Edit | `qsHzrTrLP4RsLRA0vXNZWoM40zAiSoR_4eTDZIQzT5o` | title `Edited user-1797125803579n` |
+| Edit after restart | `MI36C77U03t-bR_kBUypHDiJGqSaA5CWeqTVC8veC2Q` | title `Restart user-1797125803579n` |
 
 Two additional Chromium multipart writes returned IDs for the exact
 `image/png` bytes `AQIA_w` on both hosts, with the generated wallet as
