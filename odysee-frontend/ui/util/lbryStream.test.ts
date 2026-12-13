@@ -27,6 +27,24 @@ describe('legacy playback', () => {
     });
   });
 
+  it('checks the v1 descriptor against the selected output', async () => {
+    const v1 = {
+      txid: 'afc9bc2db20991e2eda109ecfd45c61ccdbb92136b21a9b84460e31b40d9df6d',
+      nout: 1,
+      'sd-hash': '3fe8e73f218c3df960c5a030359f052a10858aee12a2339f924c81bb667802fb48b9b8daba5f0e792c48183caafe7079',
+      'raw-transaction':
+        'AQAAAAEUMQeFrXkvcJFCg51tLmBfGFsRqYJp8_HbdJT7x_4q-QEAAABrSDBFAiEAwXarPjoy3-mrYES6z901yPAr-_hCuMd3eR0s' +
+        '9pWtVVwCIEN2Ky1ARIFtFLwQAY5hr8SXNOEnopOFukwFfeyGJuJUASEDN4RGT-Ceyof-f8J8eAadmOTAO3CZyPe6gbgQYyoy_Wn_' +
+        '____AhCL9QUAAAAAGXapFDkUOBbO3TOM-673dGRhZJY7UIuyiKwA4fUFAAAAAO-1DmJyeWNlc2Nvcml2ZXIxTMIIARABGrsBCAES' +
+        'dAgEEAEaFVBsYXlpbmcgd2l0aCBNYXZpY1BybyJHUGxheWluZyB3aXRoIHRoZSBtYXZpYyBwcm8gb3ZlciB0aGUgQ08gcml2ZXIg' +
+        'aW4gdGhlIGJhc3Ryb3AgdGV4YXMgYXJlYS4qADIETm9uZTgASgBSAFoAGkEIARABGjA_6Oc_IYw9-WDFoDA1nwUqEIWK7hKiM5-S' +
+        'TIG7ZngC-0i5uNq6Xw55LEgYPKr-cHkiCXZpZGVvL21wNG11dqkUlxksDHg-nrSDkd0U0xPvjHhOB8yIrAAAAAA',
+    };
+    const id = v1.txid + ':1';
+    await expect(verifiedStreamSource(id, v1)).resolves.toEqual({ sdHash: v1['sd-hash'], mediaType: 'video/mp4' });
+    await expect(verifiedStreamSource(id, { ...v1, 'sd-hash': record['sd-hash'] })).rejects.toThrow('descriptor hash');
+  });
+
   it('rejects substitutions of the output, raw transaction or descriptor locator', async () => {
     await expect(verifiedStreamSource(record.txid + ':1', record)).rejects.toThrow('outpoint');
     const changed = { ...record, 'raw-transaction': 'X' + record['raw-transaction'].slice(1) };
