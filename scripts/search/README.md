@@ -275,3 +275,23 @@ content filters. The text run requests up to five pages of 20, stopping
 on exhaustion or refusal. It crosses three modes, three sorts and
 three filters, keeping the newest cutoff at Unix second 1797173915.
 The full samples include slow requests and repeats of the same stem.
+
+### Full-size controls
+
+With the generated population and `requests.json` still available,
+prepare an independent answer file before disposing of the inputs.
+Then start the candidate on the 44 million image with a clean tail.
+The check talks only to that loopback node. It expects the weights,
+fields and request examples from this snapshot.
+
+```sh
+run_search_benchmark -s search_page_reference run -s init stop
+HB_PORT=19413 python3 -B scripts/search/suggestions.py check
+```
+
+Check related and Shorts recommendations, the first ten ranked pages
+of `in go` with the mature-content exclusion, and both unfiltered date
+walks at 100 per page. The latter may be short with a cursor. An error,
+a non-advancing cursor, any extra or missing ID, or an incorrect score
+fails the comparison. The input scan also counts the groups whose
+numeric columns the channel amount sort needs.

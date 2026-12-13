@@ -131,7 +131,12 @@ def run(cases):
             random.Random(20261213+trial).shuffle(cases)
             for case in cases:
                 if len(starts) == starts.maxlen:
-                    time.sleep(max(0, starts[0]+60-time.monotonic()))
+                    delay = starts[0] + 60 - time.monotonic()
+                    if delay > 0:
+                        # Reconnect after a long idle interval. Never retry a failed POST.
+                        if delay >= 0.5:
+                            conn.close()
+                        time.sleep(delay)
                 replies = []
                 for row in measure(conn, trial, case):
                     starts.append(time.monotonic())
@@ -143,9 +148,53 @@ def run(cases):
         conn.close()
 
 
+def check():
+    """Compare the full-size node with the independent input scan."""
+    root = Path(os.environ['SEARCH_BENCH'])
+    cases = dict(json.loads((root/'requests.json').read_text()))
+    expected = json.loads((root/'page-answers.json').read_text())
+    assert set(expected) == {'T2', 'T3', 'newest', 'oldest', 'relevance'}
+    assert [len(expected[k]) for k in ('T2', 'T3', 'relevance')] == [20, 50, 200]
+    assert expected['newest'] and sorted(expected['newest']) == sorted(expected['oldest'])
+    conn = http.client.HTTPConnection('127.0.0.1', PORT, timeout=120)
+    try:
+        for label, want in expected.items():
+            dated = label in ('newest', 'oldest')
+            if label in ('T2', 'T3'):
+                args = cases[label].copy()
+            elif dated:
+                args = dict(q='in go', mode='phrase', sort=label, limit=100)
+            else:
+                args = dict(q='in go', mode='phrase', sort=label, limit=20, where='{"nsfw":0}')
+            count = 0
+            for page in itertools.count(1):
+                conn.request('POST', '/~search-index@1.0/query', json.dumps(args).encode(), HEADERS)
+                response = conn.getresponse()
+                result = json.loads(response.read())
+                assert response.status == 200, (label, page, result.get('body'))
+                ids, scores = result['ids'], result['scores']
+                assert len(ids) == len(scores) <= args['limit']
+                assert [[i, s] for i, s in zip(ids, scores)] == want[count:count+len(ids)], (label, page)
+                count += len(ids)
+                if not dated:
+                    assert len(ids) == args['limit']
+                    if count == len(want):
+                        break
+                if not result.get('cursor'):
+                    assert count == len(want), (label, count, len(want))
+                    break
+                assert ids and result['cursor'] != args.get('cursor')
+                args['cursor'] = result['cursor']
+            print(label, count, 'IDs and scores in', page, 'pages')
+    finally:
+        conn.close()
+
+
 if __name__ == '__main__':
     if sys.argv[1] == 'draw':
         print(json.dumps(list(draw())))
+    elif sys.argv[1] == 'check':
+        check()
     elif sys.argv[1] == 'text':
         run(list(pages()))
     elif sys.argv[1] == 'examples':
