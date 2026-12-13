@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   isNativeMessageId,
   nativeMessageVersionRef,
+  nativeWriteId,
   verifiedNativeOwnerMatches,
   verifyNativeMessage,
 } from '../../ui/util/nativeMessageVerification.ts';
@@ -13,6 +14,13 @@ import {
 } from '../../ui/util/lbryCommitment.ts';
 
 const messageId = 'a'.repeat(43);
+const subject = { committer: 'user', committed: ['name', 'type'] };
+const transport = { committer: 'node', committed: ['hashpath'] };
+const otherId = 'B'.repeat(43);
+assert.equal(nativeWriteId({ commitments: { [otherId]: transport, [messageId]: subject } }), messageId);
+assert.throws(() => nativeWriteId({ commitments: { [otherId]: transport } }));
+assert.throws(() => nativeWriteId({ commitments: { [otherId]: subject, [messageId]: subject } }));
+assert.throws(() => nativeWriteId({ commitments: { invalid: subject } }));
 const payload = { schema: 'example@1.0', type: 'example' };
 const dependencies = {
   loadPayload: async () => payload,
@@ -22,16 +30,22 @@ const dependencies = {
 
 assert.equal(isNativeMessageId(messageId), true);
 assert.equal(isNativeMessageId('short'), false);
-// A claim output read through a device: its reply names the outpoint and
-// carries no `lbry@1.0` commitment.
-const claimOutput = { txid: '3b5a057dfad128657c858125f430821c3b2e908ec0e42a1e2abe5a4720fa4815', nout: '0' };
-assert.equal(await hasLbryOutpointCommitment(claimOutput, 'FPMHvXDpjRgTr8Mvx22MPWljZtKhdH2cigPst1FrKSE'), true);
-assert.equal(await hasLbryOutpointCommitment(claimOutput, messageId), false);
 assert.equal(
-  await hasLbryOutpointCommitment({ ...claimOutput, nout: 1 }, 'FPMHvXDpjRgTr8Mvx22MPWljZtKhdH2cigPst1FrKSE'),
-  false
+  hasLbryOutpointCommitment(
+    {
+      commitments: {
+        [messageId]: {
+          'commitment-device': 'lbry@1.0',
+          'native-id': `${'b'.repeat(64)}00000000`,
+          'native-id-type': 'outpoint',
+        },
+      },
+    },
+    messageId
+  ),
+  true
 );
-assert.equal(await hasLbryOutpointCommitment({ commitments: {} }, messageId), false);
+assert.equal(hasLbryOutpointCommitment({ commitments: {} }, messageId), false);
 assert.equal(
   lbryEvidenceCommitmentId(
     {

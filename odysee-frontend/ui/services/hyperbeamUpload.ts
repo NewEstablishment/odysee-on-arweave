@@ -8,13 +8,18 @@ import {
   VISIBILITY_TAGS,
 } from 'constants/tags';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
+import type { WalletSigner } from 'util/walletSigner';
 import { activeWalletSigner, getHyperbeamAccount } from 'util/hyperbeamAccount';
 import {
-  absoluteHyperbeamUrl,
+  fetchHyperbeamQueryPaths,
   fetchHyperbeamResolve,
   fetchHyperbeamUploadDelete,
   fetchHyperbeamUploadUpdate,
+  fetchVerifiedNativeMessage,
+  hyperbeamStoreReadPath,
 } from 'util/hyperbeam';
+import { sha256 } from 'util/nativeHls';
+import type { NativeUploadMetadata } from 'util/nativeUploadRevisions';
 
 const METADATA_KEYS = [
   'title',
@@ -63,8 +68,7 @@ export function canDeleteThroughHyperbeam(claim: any) {
   return Boolean(hyperbeamNodeBase() && hyperbeamClaimRecordId(claim));
 }
 
-// Edit and delete are append-only revision messages through the generic
-// `/id` write path (no app device): see ui/util/nativeUploadRevisions.ts.
+// Edits and deletes are signed revisions. See ui/util/nativeUploadRevisions.ts.
 export async function updateThroughHyperbeam(
   claim: any,
   publishPayload: PublishParams,
@@ -126,12 +130,23 @@ export async function publishThroughHyperbeam(
     },
   };
   const signer = activeWalletSigner();
-  const dataId = await signer.write(file, 'media');
-  const recordId = await signer.write(uploadRecord(dataId, uploadPayload), 'upload');
+  let playlist;
+  if (file.type === 'video/mp4') {
+    const { uploadHls } = await import('./hlsUpload');
+    playlist = await uploadHls(file, uploadPayload.metadata, (blob, hash) =>
+      storeVideoItem(blob, hash, account.id, signer)
+    );
+  }
+  const dataId = playlist ? await storePlaylist(playlist.message, signer) : await signer.write(file, 'media');
+  // Single-file reads select the byte field. HLS pins the whole playlist.
+  const readPath = playlist
+    ? `/${dataId}#sha256=${playlist.digest}`
+    : `/${hyperbeamStoreReadPath(dataId, account.wallet ? 'data' : 'body')}`;
+  const recordId = await signer.write(uploadRecord(dataId, readPath, uploadPayload), 'upload');
 
   // Read the record back through the verified resolver so the claim carries
   // the node-checked committer and channel attribution, not a client claim.
-  // Both writes are committed by now, so a missed readback is retried once
+  // All writes are committed by now, so a missed readback is retried once
   // and then reported without pretending the upload failed.
   const uri = `lbry://immutable_${recordId}`;
   let claim = (await fetchHyperbeamResolve({ urls: [uri] }))?.[uri];
@@ -147,15 +162,61 @@ export async function publishThroughHyperbeam(
 
   if (claim.hyperbeam?.owner !== (await signer.owner())) throw new Error('The upload signer changed.');
   return normalizePublishResponse(
-    { 'record-id': recordId, 'read-path': `/${dataId}`, outputs: [claim] },
+    { 'record-id': recordId, 'read-path': readPath, outputs: [claim] },
     publishPayload,
     file,
     myChannels
   );
 }
 
-function uploadRecord(dataId: string, uploadPayload: Record<string, any>) {
+// A retry can discover a piece even when the first POST lost its reply.
+// The disposable key is gone after a reload. Verify the named commitment
+// and the bytes, then bind that exact ID and digest in the signed playlist.
+export async function storeVideoItem(blob: Blob, hash: string, profile: string, signer: WalletSigner) {
+  const fields = { 'channel-id': profile, 'hls-key': hash };
+  for (const id of await fetchHyperbeamQueryPaths(fields)) {
+    const response = await fetch(`${hyperbeamNodeBase()}/${hyperbeamStoreReadPath(id)}`, { redirect: 'error' });
+    if (response.status !== 200) throw new Error('Could not read the previous upload. Retry publishing.');
+    const item = await fetchVerifiedNativeMessage(id, Object.fromEntries(response.headers));
+    if (!item) throw new Error('Could not verify the previous upload. Retry publishing.');
+    if (item.payload['hls-key'] !== hash || item.payload['content-type'] !== blob.type) continue;
+    if ((await sha256(await response.arrayBuffer())) === hash) return id;
+  }
+  return signer.write(blob, 'video piece', fields);
+}
+
+async function storePlaylist(message: Record<string, string>, signer: WalletSigner) {
+  // Keep the playlist's public tags limited to ANS-110 and Content-Type.
+  const paths = await fetchHyperbeamQueryPaths({ title: message.title, type: message.type });
+  if (paths.length) {
+    const owner = await signer.owner();
+    for (const id of paths) {
+      const response = await fetch(`${hyperbeamNodeBase()}/${hyperbeamStoreReadPath(id)}`, {
+        headers: { accept: 'application/json', 'accept-bundle': 'true' },
+        redirect: 'error',
+      });
+      if (!response.ok) throw new Error('Could not read the previous playlist.');
+      const payload = await response.json();
+      const item = await fetchVerifiedNativeMessage(id, payload);
+      if (!item || item.owner !== owner) continue;
+      // ANS-104 uses data. Gateway HTTP signatures cover body.
+      if ((payload.data ?? payload.body) !== message.body) continue;
+      if (
+        Object.keys(payload).filter((key) => key.startsWith('topic:')).length !==
+        Object.keys(message).filter((key) => key.startsWith('Topic:')).length
+      )
+        continue;
+      if (Object.entries(message).every(([k, v]) => k === 'body' || payload[k.toLowerCase()] === v)) return id;
+    }
+  }
+  return signer.write(message, 'playlist');
+}
+
+function uploadRecord(dataId: string, readPath: string, uploadPayload: Record<string, any>) {
+  const base = hyperbeamNodeBase();
   const metadata = uploadPayload.metadata || {};
+  const thumbnail = metadata.thumbnail_url;
+  const localThumbnail = thumbnail?.startsWith(base + '/') ? thumbnail.slice(base.length) : thumbnail;
   const channel = metadata.channel || {};
   const message: Record<string, any> = {
     schema: 'odysee-upload@1.0',
@@ -171,12 +232,12 @@ function uploadRecord(dataId: string, uploadPayload: Record<string, any>) {
     'media-type': uploadPayload.content_type,
     'source-size': String(uploadPayload.size || ''),
     'data-id': dataId,
-    'streaming-url': `/${dataId}`,
+    'streaming-url': readPath,
     title: metadata.title,
     description: metadata.description,
     tags: metadata.tags,
     languages: metadata.languages,
-    'thumbnail-url': metadata.thumbnail_url,
+    'thumbnail-url': localThumbnail,
     license: metadata.license,
     'license-url': metadata.license_url,
     'release-time': metadata.release_time,
@@ -193,7 +254,7 @@ function uploadRecord(dataId: string, uploadPayload: Record<string, any>) {
   );
 }
 
-function publishMetadata(publishPayload: PublishParams) {
+function publishMetadata(publishPayload: PublishParams): NativeUploadMetadata {
   const payload = publishPayload as any;
   return METADATA_KEYS.reduce<Record<string, any>>((metadata, key) => {
     // Empty strings and lists are explicit clears; only absent values are omitted.
@@ -301,6 +362,7 @@ function publishedUriFromClaim(
 }
 
 function mediaUrlFromResponse(json: any) {
+  const base = hyperbeamNodeBase();
   const recordId =
     json?.['record-id'] ||
     json?.record_id ||
@@ -311,11 +373,11 @@ function mediaUrlFromResponse(json: any) {
   const responsePath = json?.['read-path'] || json?.read_path || json?.url || json?.['media-path'] || json?.media_path;
   const path =
     recordId && String(responsePath || '').includes('/~odysee-upload@1.0/')
-      ? `/${recordId}`
-      : responsePath || (recordId ? `/${recordId}` : '');
+      ? `/${hyperbeamStoreReadPath(recordId)}`
+      : responsePath || (recordId ? `/${hyperbeamStoreReadPath(recordId)}` : '');
   if (!path) return '';
   if (/^https?:\/\//.test(path)) return path;
-  return absoluteHyperbeamUrl(path.startsWith('/') ? path : `/${path}`);
+  return `${base}${path.startsWith('/') ? '' : '/'}${path}`;
 }
 
 function uploadRecordId(json: any, claim: any) {

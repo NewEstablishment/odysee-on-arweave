@@ -22,9 +22,7 @@
     compact_signature/2,
     der_to_compact/1,
     proxy_server/1,
-    sample_descriptor/0,
-    sample_descriptor/1,
-    pkcs7_pad/1
+    sample_descriptor/1
 ]).
 
 %% @doc A device base for a single source.
@@ -288,7 +286,7 @@ proxy_server(Hex) ->
     hb_mock_server:start([{"/api/v1/proxy", proxy, {200, Response}}]).
 
 sample_descriptor() ->
-    sample_descriptor(<<"bridge smoke">>).
+    sample_descriptor(<<"sample blob">>).
 
 sample_descriptor(Plaintext) ->
     Key = <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>,

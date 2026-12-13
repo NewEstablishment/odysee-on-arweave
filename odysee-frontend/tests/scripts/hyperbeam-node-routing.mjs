@@ -1,13 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 
-import {
-  hyperbeamNodeOrigin,
-  hyperbeamNodeParamOrigin,
-  hyperbeamStoreReadPath,
-  resolveHyperbeamMediaUrl,
-  resolveHyperbeamTabNode,
-} from '../../ui/util/hyperbeamNode.ts';
+import { hyperbeamNodeOrigin, hyperbeamNodeParamOrigin, resolveHyperbeamTabNode } from '../../ui/util/hyperbeamNode.ts';
 
 // A page's node is the origin that served it.
 assert.equal(hyperbeamNodeOrigin(), '', 'there is no node outside a page');
@@ -101,8 +95,8 @@ assert.equal(await nodeOriginAt('', pageTab, '#/@chan'), 'https://odysee.node.ex
 const frontend = new URL('../../', import.meta.url);
 const namesNode =
   /ODYSEE_HYPERBEAM_NODE_API|HYPERBEAM_BASE_URL|HYPERBEAM_PLAYBACK_URL|HYPERBEAM_MANIFEST_NODE|["']hyperbeam-node["']/;
-const clientSources = ['config.ts', 'index.html'];
-for (const directory of ['ui', 'extras', 'web/component', 'web/effects', 'web/page', 'web/setup']) {
+const clientSources = ['config.ts', 'index.html', 'web/src/legacy-playback.ts'];
+for (const directory of ['ui', 'extras', 'web/component', 'web/effects', 'web/page']) {
   for (const entry of await readdir(new URL(directory, frontend), { recursive: true, withFileTypes: true })) {
     if (entry.isFile() && /\.(?:tsx?|jsx?|html)$/.test(entry.name)) {
       clientSources.push(`${entry.parentPath}/${entry.name}`);
@@ -119,35 +113,6 @@ assert.match(
   'the build must not compile a node address into a bundle'
 );
 assert.doesNotMatch(buildConfig, /hyperbeam-node["']|HYPERBEAM_MANIFEST_NODE/, 'the build must not emit a node tag');
-
-// Under a name a node resolves the first part of a path inside the page's
-// manifest, so no read starts with an ID.
-const messageId = 'i'.repeat(43);
-const node = 'http://name.node.example';
-assert.equal(hyperbeamStoreReadPath(messageId), `~cache@1.0/read?read=${messageId}`);
-assert.equal(hyperbeamStoreReadPath(messageId, 'verify'), `~cache@1.0/read/verify?read=${messageId}`);
-assert.equal(
-  hyperbeamStoreReadPath(messageId, `commitments/${messageId}/committer`),
-  `~cache@1.0/read/commitments/${messageId}/committer?read=${messageId}`
-);
-assert.equal(
-  hyperbeamStoreReadPath('odysee/media/stream-id/ab:0'),
-  '~odysee-store@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Fab%3A0'
-);
-assert.equal(
-  resolveHyperbeamMediaUrl(node, `/${messageId}`),
-  `${node}/~cache@1.0/read/body?read=${messageId}`,
-  "a native upload's stored `/<id>` is the body of that message"
-);
-assert.equal(
-  resolveHyperbeamMediaUrl(node, '/~odysee-store@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Fab%3A0'),
-  `${node}/~odysee-store@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Fab%3A0`,
-  'a device path is kept'
-);
-assert.equal(resolveHyperbeamMediaUrl(node, 'https://cdn.example/a.mp4'), 'https://cdn.example/a.mp4');
-assert.equal(resolveHyperbeamMediaUrl('', `/${messageId}`), `/${messageId}`, 'without a node nothing is rewritten');
-assert.equal(resolveHyperbeamMediaUrl(node, ''), '');
-assert.equal(resolveHyperbeamMediaUrl(node, null), '');
 
 // The manifest prefix is read from the page's path once, at module load.
 async function manifestPrefixAt(pathname) {

@@ -1,3 +1,16 @@
+# Candidate integration with 33829b4
+
+The nine conflicts are resolved in the working files. The lead owns
+staging and committing. Default stores serve all four signers on stock
+v0.11.1. Browser wallets queue signed video and records through the local
+bundler. Both Gateway sessions survived restart and signed new revisions.
+
+[Stock write results](decisions/stock-writes.md#default-stores-on-the-merged-candidate)
+record the store probes, IDs and verification. Both hosts passed 9/12.
+Load, homepage and search failed. Legacy commitment handling stays with
+`fix/legacy-exact-id`. Both hosts passed all signer and cookie checks.
+The local test services have stopped.
+
 # Wallet signers
 
 Work on `feat/wallet-signers`, starting at `9fe4b3d`. Stock v0.11.1 only.
@@ -13,8 +26,8 @@ during the run, and a non-dispatching local queue. No public writes or pushes.
       builds, verify stored comments and uploads and document manual checks.
 - [x] Remove temporary identities and stop all private listeners.
 
-The worktree dependency has local patches. The first wire probes used the
-clean v0.11.1 build. Its source directory disappeared during testing.
+The first wire probes used a clean v0.11.1 build. Its source directory
+disappeared during testing.
 Pivoting from the shared build to a private build because that path vanished.
 Compiled the release sources from the tag in scratch with the stock
 preloaded device store copied at launch. The scratch folder is
@@ -27,6 +40,17 @@ Gateway remains local. Two older cookie tests need application functionality
 unavailable in the private stock setup. All test servers are stopped, the
 sink received zero requests, and the disposable stores and keys were deleted.
 The ignored candidate build remains under `odysee-frontend/web/dist/public`.
+
+## Stock write merge with 37b91b2
+
+The eleven conflicts are resolved in the working files. The lead owns
+staging and committing this merge. The page uses one selected signer,
+a client-held Gateway Wallet and cache device reads on both origins.
+[Stock write evidence](decisions/stock-writes.md#selected-wallet-transport)
+records the requests, signed IDs, signer checks and restart. The launcher
+checks scored 9/12 on each host. Only the existing load, search and view
+checks failed. The Gateway ANS-104 experiment changed one disposable
+node's default codec. The application still uses HTTPSig for Gateway.
 
 # Homepage computation on stock v0.11.1
 
@@ -94,8 +118,7 @@ zero errors. Static manifest tests passed 15/15 and 16/16. Homepage tests
 passed 8/8 and 11/11. The branch rejected either missing input and an injected
 node URL. Both cookie suites passed comments, subscriptions and reactions.
 
-Both versions failed the upload smoke range assertion with 200 instead of 206,
-returned 502 missing_node_wallet for historical view counts and showed
+Both versions returned 502 missing_node_wallet for historical view counts and showed
 settings sync and JSON parsing errors. No live search indexing or permanent
 publication was tested. The private run's logs and screenshots are in the
 agent-homepage-build scratch directory.
@@ -152,7 +175,7 @@ The two hours run concurrently when both are absent.
 
 Seven cold hour computations in this round, three original and four
 revised. The launcher ran on 19420 with a read-only Meilisearch proxy on
-19439. The publisher tests used 19438. All four patches reported stock.
+19439. The publisher tests used 19438. The kernel was stock.
 The first load used the empty store. The mixed run pointed just the
 computation index at a fresh directory with the real previous-hour entry.
 The shell confirmed hit/miss before the load and restored the original

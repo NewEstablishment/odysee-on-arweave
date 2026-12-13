@@ -120,9 +120,9 @@ Analytics / policy enabled: yes/no + operator config reference
 - **PLAY-01:** Native and known legacy video: start, pause/resume, seek forward/back,
   near end, finish, replay, volume/mute, speed and fullscreen; refresh deep link.
   Test captions/audio controls where the fixture actually supplies them.
-- **PLAY-02:** Inspect media requests during seek: valid single-range responses
-  (206 when ranged), no repeated overlapping fetch storm or hidden second player
-  generating preview sprites. Legacy output-zero fixtures are especially useful.
+- **PLAY-02:** Seek through a legacy video. Confirm the node receives whole
+  object requests only and the worker answers the player. Check for repeated
+  overlapping fetches or a hidden second player generating preview sprites.
 - **PLAY-03:** Slow/offline interruption then online: player recovers or offers
   actionable retry without app crash. Missing media gets honest unavailable state.
 - **PLAY-04:** Related results load via node search, exclude current item and open
@@ -274,7 +274,7 @@ Repeat on comment, reaction, follow, profile, playlist and preferences writes:
 - **FAIL-03:** Double-click and save from two tabs; observe acknowledged state,
   stale conflicts and duplicates. A request with lost response has ambiguous
   outcome: reconcile it before retrying, do not assume no write happened.
-- **NET-01:** Product writes use `/id?0.%21=true&committers=all`; discovery via
+- **NET-01:** Product writes use `/~message@1.0/commit`; discovery via
   generic query/search yields locators; reads hydrate exact IDs/store paths.
   Existing crypto/analytics boundaries are legitimate exceptions to plain ID reads.
 - **NET-02:** No direct browser Commentron, SDK proxy, Lbryio, Lighthouse,

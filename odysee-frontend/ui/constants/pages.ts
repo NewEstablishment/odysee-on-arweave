@@ -1,8 +1,5 @@
 export const AUTH = 'signup';
 export const AUTH_SIGNIN = 'signin';
-export const AUTH_VERIFY = 'verify';
-export const AUTH_PASSWORD_RESET = 'resetpassword';
-export const AUTH_PASSWORD_SET = 'reset'; // This is tied to a link in internal-apis - don't change this
 
 export const AUTH_WALLET_PASSWORD = 'walletpassword';
 export const BACKUP = 'backup';
@@ -58,7 +55,6 @@ export const SETTINGS_STRIPE_ACCOUNT = 'settings/tip_account';
 export const SETTINGS_NOTIFICATIONS = 'settings/notifications';
 export const SETTINGS_BLOCKED_MUTED = 'settings/block_and_mute';
 export const SETTINGS_CREATOR = 'settings/creator';
-export const SETTINGS_UPDATE_PWD = 'settings/update_password';
 export const SETTINGS_OWN_COMMENTS = 'settings/ownComments';
 export const SHOW = 'show';
 export const ACCOUNT = 'account';
@@ -119,10 +115,7 @@ const PAGES = {
   ARACCOUNT,
   ARTISTS,
   AUTH,
-  AUTH_PASSWORD_RESET,
-  AUTH_PASSWORD_SET,
   AUTH_SIGNIN,
-  AUTH_VERIFY,
   AUTH_WALLET_PASSWORD,
   BACKUP,
   BIG_HITS,
@@ -211,7 +204,6 @@ const PAGES = {
   SETTINGS_NOTIFICATIONS,
   SETTINGS_OWN_COMMENTS,
   SETTINGS_STRIPE_ACCOUNT,
-  SETTINGS_UPDATE_PWD,
   SHOW,
   SPORTS,
   SWAP,

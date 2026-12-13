@@ -1,10 +1,12 @@
 # Native wallet validation
 
-Tested against unmodified HyperBEAM v0.11.1 with no product devices.
+For the merged page on plain and named hosts, see
+[stock writes](../decisions/stock-writes.md#default-stores-on-the-merged-candidate).
+The original comparison below used unmodified v0.11.1 without product devices.
 See [wire probes and decision](../decisions/wallet-signers.md) and
 [the source inventory](wallet-inventory.md).
 
-## Evidence
+## Original wallet branch evidence
 
 | Check | Base 9fe4b3d | Candidate |
 | --- | --- | --- |
@@ -109,7 +111,7 @@ JSON field names were normalized to lowercase. Exact bytes preserved case.
 
 1. Start an isolated stock node with a fresh store and test identities.
    Configure the stock cookie and match hooks in the decision note.
-   Include the HTTP cache in the read and match stacks. Point both
+   Keep the default stores and match index. Point both
    `bundler-ans104` and every Arweave route at a loopback HTTP 503 listener.
    Use an empty queue with `bundler-max-items=100000000`,
    `bundler-max-size=1000000000000000`, and both `bundler-max-idle-time`
@@ -137,9 +139,12 @@ WALLET_TEST_WEBM=/path/to/test.webm WALLET_SINGLE_PROCESS=1 \
 pnpm run test:native-wallet-signers
 ```
 
-For each ID use `GET /<id>` with JSON and `accept-bundle: true`,
-`GET /<id>/verify?commitment-ids=<id>`, and
-`GET /<id>/commitments/<id>/committer`. Decode the DID with
+Pass the full manifest URL, including its trailing slash, or a local
+name URL serving the manifest at its root. The test runner and Chromium
+must both resolve that name to loopback. The intercepted wallet uses
+port 19544. For each ID use `GET /~cache@1.0/read?read=<id>` with JSON
+and `accept-bundle: true`, `GET /~cache@1.0/read/verify?read=<id>&ids=<id>`,
+and `GET /~cache@1.0/read?read=<id>/commitments/<id>/committer`. Decode the DID with
 `committerAddress`. Request `Accept: application/ans104` for original bytes.
 For discovery, POST JSON to `/~query@1.0/only` with `return: paths`.
 Use the comment's schema and target or the upload's schema and name,
@@ -153,18 +158,22 @@ listing those exact selector keys in `only`.
 2. Choose **Wander extension** on signup. Enter a unique handle and approve
    address access and transaction signing. Approve the profile data item.
    Reload and confirm the same profile returns.
-3. Publish a short test WebM, approve the video and descriptor, then post a
-   comment, like, follow and edit the profile. Check that each signature
-   prompt corresponds to the action.
-4. Inspect the credential-free ANS-104 requests. Confirm only video bytes
-   went to the local ID route. For the descriptor and comment, compare the
-   signature hashes, receipts, exact reads, owner, query paths and verify
-   responses as described above.
+3. Publish a short WebM and approve the video and descriptor. For H.264
+   MP4 with AAC-LC, approve the HLS playlist and descriptor. Check that
+   the pieces require no prompts. Post a comment, like, follow and edit
+   the profile.
+4. Confirm ANS-104 requests omit credentials. Wallet-signed metadata goes
+   to the held `/~bundler@1.0/item` route. WebM, HLS pieces and disposable
+   thumbnails must use the [local codec](../decisions/hls-video.md#where-the-signed-items-go).
+   Compare the signature hashes, receipts,
+   exact reads, owners, query paths and verification responses. The
+   playlist and descriptor should have the wallet's address. The init
+   and media pieces should share a disposable address on a fresh upload.
 5. Decline a comment and switch wallets. Confirm neither attempt posts as
    Gateway or the previous account. Switch back, sign out, choose Wander at
    login and confirm the original profile returns.
 
-## Limits of this run
+## Limits of the original wallet branch run
 
 - Real extensions and real web-wallet popups were not exercised. The actual
   web connector used an iframe with a local RPC peer, the package verifier

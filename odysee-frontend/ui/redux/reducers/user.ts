@@ -3,19 +3,6 @@ const reducers = {};
 const defaultState: UserState = {
   authenticationIsPending: false,
   userIsPending: false,
-  user2FAPending: false,
-  emailNewIsPending: false,
-  emailNewErrorMessage: '',
-  emailToVerify: '',
-  emailAlreadyExists: false,
-  emailDoesNotExist: false,
-  resendingVerificationEmail: false,
-  passwordResetPending: false,
-  passwordResetSuccess: false,
-  passwordResetError: undefined,
-  passwordSetPending: false,
-  passwordSetSuccess: false,
-  passwordSetError: undefined,
   inviteNewErrorMessage: '',
   inviteNewIsPending: false,
   inviteStatusIsPending: false,
@@ -51,7 +38,6 @@ reducers[ACTIONS.AUTHENTICATION_SUCCESS] = (state, action) =>
     authenticationIsPending: false,
     userIsPending: false,
     user: action.data.user,
-    user2FAPending: false,
   });
 
 reducers[ACTIONS.AUTHENTICATION_FAILURE] = (state) =>
@@ -59,7 +45,6 @@ reducers[ACTIONS.AUTHENTICATION_FAILURE] = (state) =>
     authenticationIsPending: false,
     userIsPending: false,
     user: null,
-    user2FAPending: false,
   });
 
 reducers[ACTIONS.USER_ODYSEE_PREMIUM_CHECK_STARTED] = (state) => {
@@ -96,7 +81,6 @@ reducers[ACTIONS.USER_FETCH_SUCCESS] = (state, action) =>
   Object.assign({}, state, {
     userIsPending: false,
     user: action.data.user,
-    emailToVerify: action.data.user?.has_verified_email ? null : state.emailToVerify,
   });
 
 reducers[ACTIONS.USER_FETCH_FAILURE] = (state) =>
@@ -149,89 +133,6 @@ reducers[ACTIONS.USER_PHONE_VERIFY_FAILURE] = (state, action) =>
   Object.assign({}, state, {
     phoneVerifyIsPending: false,
     phoneVerifyErrorMessage: action.data.error,
-  });
-
-reducers[ACTIONS.USER_EMAIL_NEW_STARTED] = (state) =>
-  Object.assign({}, state, {
-    emailNewIsPending: true,
-    emailNewErrorMessage: '',
-    emailAlreadyExists: false,
-    emailDoesNotExist: false,
-  });
-
-reducers[ACTIONS.USER_EMAIL_NEW_SUCCESS] = (state, action) => {
-  const user = Object.assign({}, state.user);
-  user.primary_email = action.data.email;
-  return Object.assign({}, state, {
-    emailToVerify: action.data.email,
-    emailNewIsPending: false,
-    user,
-  });
-};
-
-reducers[ACTIONS.USER_EMAIL_NEW_EXISTS] = (state) =>
-  Object.assign({}, state, {
-    emailAlreadyExists: true,
-  });
-
-reducers[ACTIONS.USER_EMAIL_NEW_DOES_NOT_EXIST] = (state) =>
-  Object.assign({}, state, {
-    emailDoesNotExist: true,
-  });
-
-reducers[ACTIONS.USER_EMAIL_NEW_FAILURE] = (state, action) =>
-  Object.assign({}, state, {
-    emailNewIsPending: false,
-    emailNewErrorMessage: action.data.error,
-  });
-
-reducers[ACTIONS.USER_EMAIL_NEW_CLEAR_ENTRY] = (state) => {
-  const newUser = { ...state.user };
-  delete newUser.primary_email;
-  return Object.assign({}, state, {
-    emailNewErrorMessage: null,
-    emailAlreadyExists: false,
-    emailDoesNotExist: false,
-    passwordExistsForUser: false,
-    emailToVerify: null,
-    user: newUser,
-  });
-};
-
-reducers[ACTIONS.USER_PASSWORD_SET_CLEAR] = (state) =>
-  Object.assign({}, state, {
-    passwordResetSuccess: false,
-    passwordResetPending: false,
-    passwordResetError: null,
-    passwordSetPending: false,
-    passwordSetSuccess: false,
-  });
-
-reducers[ACTIONS.USER_EMAIL_VERIFY_STARTED] = (state) =>
-  Object.assign({}, state, {
-    emailVerifyIsPending: true,
-    emailVerifyErrorMessage: '',
-  });
-
-reducers[ACTIONS.USER_EMAIL_VERIFY_SUCCESS] = (state, action) => {
-  const user = Object.assign({}, state.user);
-  user.primary_email = action.data.email;
-  return Object.assign({}, state, {
-    emailToVerify: '',
-    emailVerifyIsPending: false,
-    user,
-  });
-};
-
-reducers[ACTIONS.USER_EMAIL_VERIFY_FAILURE] = (state, action) =>
-  Object.assign({}, state, {
-    emailVerifyIsPending: false,
-    emailVerifyErrorMessage: action.data.error,
-  });
-
-reducers[ACTIONS.USER_EMAIL_VERIFY_SET] = (state, action) =>
-  Object.assign({}, state, {
-    emailToVerify: action.data.email,
   });
 
 reducers[ACTIONS.USER_IDENTITY_VERIFY_STARTED] = (state) =>
@@ -315,21 +216,6 @@ reducers[ACTIONS.USER_YOUTUBE_IMPORT_FAILURE] = (state, action) =>
     youtubeChannelImportErrorMessage: action.data,
   });
 
-reducers[ACTIONS.USER_EMAIL_VERIFY_RETRY_STARTED] = (state) =>
-  Object.assign({}, state, {
-    resendingVerificationEmail: true,
-  });
-
-reducers[ACTIONS.USER_EMAIL_VERIFY_RETRY_SUCCESS] = (state) =>
-  Object.assign({}, state, {
-    resendingVerificationEmail: false,
-  });
-
-reducers[ACTIONS.USER_EMAIL_VERIFY_RETRY_FAILURE] = (state) =>
-  Object.assign({}, state, {
-    resendingVerificationEmail: false,
-  });
-
 reducers[ACTIONS.USER_SET_REFERRER_START] = (state) =>
   Object.assign({}, state, {
     referrerSetIsPending: true,
@@ -354,54 +240,6 @@ reducers[ACTIONS.USER_SET_REFERRER_RESET] = (state) =>
   Object.assign({}, state, {
     referrerSetIsPending: false,
     referrerSetError: defaultState.referrerSetError,
-  });
-
-reducers[ACTIONS.USER_PASSWORD_EXISTS] = (state) =>
-  Object.assign({}, state, {
-    passwordExistsForUser: true,
-  });
-
-reducers[ACTIONS.USER_2FA_STARTED] = (state) =>
-  Object.assign({}, state, {
-    passwordExistsForUser: false,
-    user2FAPending: true,
-  });
-
-reducers[ACTIONS.USER_PASSWORD_RESET_STARTED] = (state) =>
-  Object.assign({}, state, {
-    passwordResetPending: true,
-    passwordResetSuccess: defaultState.passwordResetSuccess,
-    passwordResetError: null,
-  });
-
-reducers[ACTIONS.USER_PASSWORD_RESET_SUCCESS] = (state) =>
-  Object.assign({}, state, {
-    passwordResetPending: false,
-    passwordResetSuccess: true,
-  });
-
-reducers[ACTIONS.USER_PASSWORD_RESET_FAILURE] = (state, action) =>
-  Object.assign({}, state, {
-    passwordResetPending: false,
-    passwordResetError: action.data.error,
-  });
-
-reducers[ACTIONS.USER_PASSWORD_SET_STARTED] = (state) =>
-  Object.assign({}, state, {
-    passwordSetPending: true,
-    passwordSetSuccess: defaultState.passwordSetSuccess,
-  });
-
-reducers[ACTIONS.USER_PASSWORD_SET_SUCCESS] = (state) =>
-  Object.assign({}, state, {
-    passwordSetPending: false,
-    passwordSetSuccess: true,
-  });
-
-reducers[ACTIONS.USER_PASSWORD_SET_FAILURE] = (state, action) =>
-  Object.assign({}, state, {
-    passwordSetPending: false,
-    passwordSetError: action.data.error,
   });
 
 reducers[ACTIONS.USER_DELETION_STARTED] = (state) =>

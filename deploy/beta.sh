@@ -9,7 +9,7 @@
 # Stages, in the order `all` runs them. Each is safe to run again.
 #   toolchain  install the pinned tools under PREFIX/toolchain
 #   fetch      get --ref from --repo into PREFIX/app
-#   build      fetch the dependencies, apply the kernel patches, compile
+#   build      fetch the dependencies and compile
 #   config     write the node's config for this host
 #   index      load the search index from --index-file
 #   services   start Meilisearch, the node and the upload search worker
@@ -623,11 +623,6 @@ stage_fetch() {
     [ -z "$clash" ] || die "$sha tracks $clash, where the node keeps its key and stores: not checking it out"
     if [ -n "$(deployed_ref)" ]; then
         ! svc_active node || die "the node is running: stop it before changing its code ($0 stop)"
-        # rebar3 cannot move a patched dependency to another revision: back to
-        # the stock kernel first. The build stage applies the patches again.
-        if [ -d "$APP/_build/default/lib/hb/src/core" ]; then
-            as_app_in "$APP" scripts/kernel-patches.sh revert
-        fi
     fi
     # --force discards edits to tracked files. The node's key and stores are
     # untracked and ignored: a checkout does not touch them.
@@ -640,9 +635,6 @@ stage_build() {
     [ -n "$(deployed_ref)" ] || die "nothing fetched yet: run the fetch stage"
     log "fetching the node's dependencies"
     as_app_in "$APP" rebar3 get-deps
-    log "applying the kernel patches"
-    as_app_in "$APP" scripts/kernel-patches.sh apply
-    as_app_in "$APP" scripts/kernel-patches.sh status
     log "compiling the node"
     as_app_in "$APP" rebar3 compile
 }
@@ -882,17 +874,17 @@ stage_caddy() {
 FAILED=0
 ok() { log "  ok    $*"; }
 bad() { log "  FAIL  $*"; FAILED=$((FAILED + 1)); }
-# A write, as a browser makes it: the node signs the message with a new hosted
-# wallet and sets that wallet's cookie. Stores one small message.
+# Ask for a client wallet, then sign and store one small test message.
 write_probe() { # BASE-URL [CURL-OPTIONS]
-    local base=$1 headers
+    local base=$1 headers cookie
     shift
-    headers=$(curl -s -m 30 -o /dev/null -D - "$@" -X POST "$base//id?committers=all&%21" \
-        -H 'accept: application/json' -H 'accept-bundle: false' -H 'content-type: text/plain' \
-        --data-binary 'deploy/beta.sh check' | tr -d '\r') || return 1
-    grep -qi '^set-cookie: secret-.*; *secure' <<EOF
-$headers
-EOF
+    headers=$(curl -fsS -m 30 -o /dev/null -D - "$@" "$base/~secret@1.0/generate?persist=client") || return 1
+    grep -qi '^set-cookie: wallet-.*; *secure' <<<"$headers" || return 1
+    cookie=$(awk 'tolower($1)=="set-cookie:" {sub(/;.*/, "", $2); printf "%s%s",sep,$2; sep="; "}' <<<"$headers")
+    curl -fsS -m 30 "$@" -H @- -H 'accept: application/json' -H 'content-type: application/json' \
+        --data '{"payload":{"body":"deploy/beta.sh check"}}' \
+        "$base/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store/id&committers=all" \
+        <<<"cookie: $cookie" | jq -e '.body | test("^[A-Za-z0-9_-]{43}$")' >/dev/null
 }
 
 check_homepage() {
@@ -952,8 +944,8 @@ stage_check() {
     if check_homepage; then ok "homepage: complete for the current hour"
     else bad "homepage: no complete answer for the published inputs"; fi
 
-    if write_probe "$NODE_URL"; then ok "write: signed by the node, sign-in cookie set with Secure"
-    else bad "write: no Secure sign-in cookie in the node's answer"; fi
+    if write_probe "$NODE_URL"; then ok "write: signed by the cookie wallet, Secure cookie set"
+    else bad "write: wallet setup or signed write failed"; fi
 
     for s in meilisearch node worker; do
         if svc_active "$s"; then ok "$s is running"; else bad "$s is not running"; fi
@@ -998,7 +990,7 @@ EOF
         if [ "$code" = "302 https://$NAME/$id/" ]; then ok "https://$NAME/ redirects to the application"
         else bad "https://$NAME/ gave $code"; fi
         if write_probe "https://$NAME" "${via[@]}"; then ok "write through Caddy: signed, sign-in cookie set"
-        else bad "write through Caddy: no Secure sign-in cookie in the answer"; fi
+        else bad "write through Caddy: wallet setup or signed write failed"; fi
         code=$(curl -s "${via[@]}" -o /dev/null -m 20 -w '%{http_code}' "http://$NAME/" || true)
         case "$code" in
             301|302|308) ok "http://$NAME/ redirects to HTTPS" ;;

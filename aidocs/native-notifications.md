@@ -40,7 +40,7 @@ schema, active profile ID, operation, and notification IDs. Stable IDs are
 
 The existing authenticated `odysee-preference@1.0` seal/open boundary supplies
 cryptography only. Receipts are ordinary cookie-signed messages written through
-`/id?0.%21=true&committers=all`; they are separate from the shared preferences
+`/~message@1.0/commit`; they are separate from the shared preferences
 blob. Exact readback verifies the committer, envelope, profile, and plaintext
 before acknowledging a save. No custom notification device, fan-out database,
 mutable inbox object, or legacy notification service is involved.

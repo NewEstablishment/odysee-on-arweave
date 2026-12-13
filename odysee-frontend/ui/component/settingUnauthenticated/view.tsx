@@ -21,7 +21,7 @@ export default function SettingUnauthenticated() {
   const setSearchInLanguage = (value: boolean) => dispatch(doSetClientSetting(SETTINGS.SEARCH_IN_LANGUAGE, value));
 
   return <Card isBodyList body={<>
-          <SettingsRow title={__('Language')} subtitle={__(HELP_LANGUAGE)}>
+          <SettingsRow title={__('Content language')}>
             <SettingLanguage />
           </SettingsRow>
 
@@ -38,6 +38,3 @@ export default function SettingUnauthenticated() {
           </SettingsRow>
         </>} />;
 } // prettier-ignore
-
-const HELP_LANGUAGE =
-  'Multi-language support is community-driven and may be incomplete for some languages. Switching your language may have unintended consequences, like glossolalia.';

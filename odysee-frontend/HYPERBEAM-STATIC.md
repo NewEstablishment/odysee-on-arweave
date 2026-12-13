@@ -27,9 +27,10 @@ Under a name the node resolves the first part of every path inside the
 manifest, so `/<ID>` and `/<ID>/<key>` answer with `index.html` (or 404), not
 with the message. A device path is not resolved that way. The app therefore
 reads a message by ID as `/~cache@1.0/read?read=<ID>`, a key of it as
-`/~cache@1.0/read/<key>?read=<ID>`, and an upload's bytes as
-`/~cache@1.0/read/body?read=<ID>` (`hyperbeamStoreReadPath` in
-`ui/util/hyperbeamNode.ts`), which answer the same under both forms.
+`/~cache@1.0/read?read=<ID>/<key>`, and an upload's bytes as
+`/~cache@1.0/read/body?read=<ID>`, or `/data` for a wallet-signed item
+(`hyperbeamStoreReadPath` in `ui/util/hyperbeam.ts`), which answer the same
+under both forms.
 
 Additionally, HyperBEAM path syntax reserves `~ & ( ) + =` inside path
 segments (`~device@version` hints and hb_singleton operators), so emitted

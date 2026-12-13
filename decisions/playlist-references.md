@@ -31,9 +31,10 @@ store-first and generic-write contracts.
   public snapshot and advances the same reference; public-to-private is
   rejected because immutable public history remains readable.
 
-The canonical device is a pinned external OTP dependency. A minimal tracked
-upstream patch keeps reserved message verification and committer operations on
-the original reference record; it does not add product behavior to the device.
+Stock `reference@1.0` delegates unknown operations to its value. The page
+loads the exact reference from cache and passes that record directly to
+`message@1.0/verify` with the selected commitment ID. See
+[stock writes](stock-writes.md).
 
 ## Consequences
 

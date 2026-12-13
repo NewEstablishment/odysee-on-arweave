@@ -1,4 +1,5 @@
 import { isHyperbeamPublicReadDevice } from 'util/hyperbeamRouting';
+import { isLegacyPlaybackUrl } from 'util/hyperbeam-playback';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 
 export type HyperbeamDebugLevel = 'info' | 'ok' | 'warn' | 'error';
@@ -250,7 +251,7 @@ function isFileResourceUrl(url: string, initiatorType: string, nodeBase: string)
 
     if (path.startsWith('/$/api/hyperbeam-upload/v1/read/')) return true;
     if (path.includes('/~cache@1.0/read')) return true;
-    if (path.includes('/~odysee-stream@1.0/media') || path.includes('/~lbry-stream@1.0/media')) return true;
+    if (isLegacyPlaybackUrl(url)) return true;
     if (nodeBase && url.startsWith(nodeBase) && mediaInitiator(initiatorType)) return true;
     if (
       mediaInitiator(initiatorType) &&
@@ -357,13 +358,6 @@ async function responseSummary(
     nativeSource: nativeSourceKind(url),
     contentType: response.headers.get('content-type'),
     contentLength: response.headers.get('content-length'),
-    contentRange: response.headers.get('content-range'),
-    acceptRanges: response.headers.get('accept-ranges'),
-    mediaSource: response.headers.get('x-odysee-media-source'),
-    mediaVerification: response.headers.get('x-odysee-media-verification'),
-    mediaVerificationLimitations: response.headers.get('x-odysee-media-verification-limitations'),
-    mediaMs: response.headers.get('x-odysee-media-ms'),
-    mediaBlobs: response.headers.get('x-odysee-media-blobs'),
     responseDevice: response.headers.get('device'),
     sourceLayer: response.headers.get('x-odysee-source-layer') || fallbackSourceLayer,
     sourceReason: redactSensitive(response.headers.get('x-odysee-source-reason') || undefined),
@@ -472,9 +466,7 @@ function resourceNativePath(url: string, initiatorType: string) {
     if (path.includes('/~cache@1.0/read')) {
       return `cache:${parsed.searchParams.get('id') || parsed.searchParams.get('path') || parsed.searchParams.get('key') || 'read'}`;
     }
-    if (path.includes('/~odysee-stream@1.0/media') || path.includes('/~lbry-stream@1.0/media')) {
-      return `media:${parsed.searchParams.get('id') || parsed.searchParams.get('claim_id') || parsed.searchParams.get('uri') || path}`;
-    }
+    if (isLegacyPlaybackUrl(url)) return `media:${path.split('/').pop()}`;
     return `${initiatorType || 'resource'}:${parsed.hostname}${path}`;
   } catch (_error) {
     return `${initiatorType || 'resource'}:${limitDebugString(String(url || ''), 120)}`;
@@ -596,16 +588,7 @@ function nativeSourceParts(url: string) {
           undefined,
       };
     }
-    if (path.includes('/~odysee-stream@1.0/media') || path.includes('/~lbry-stream@1.0/media')) {
-      return {
-        kind: 'media',
-        value:
-          parsed.searchParams.get('id') ||
-          parsed.searchParams.get('claim_id') ||
-          parsed.searchParams.get('uri') ||
-          undefined,
-      };
-    }
+    if (isLegacyPlaybackUrl(url)) return { kind: 'media', value: path.split('/').pop() };
     if (path.endsWith('/~odysee-claim@1.0/transaction')) {
       return {
         kind: 'transaction',
@@ -758,7 +741,6 @@ function isSensitiveFieldName(name: string) {
 
 const NON_SENSITIVE_DEBUG_FIELDS = new Set(
   [
-    'acceptRanges',
     'authRequired',
     'authenticated',
     'authorizationRequired',

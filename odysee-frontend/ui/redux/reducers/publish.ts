@@ -1,13 +1,5 @@
 import { handleActions } from 'util/redux-utils';
 import { buildURI } from 'util/lbryURI';
-import { serializeFileObj } from 'util/file';
-import {
-  tusLockAndNotify,
-  tusUnlockAndNotify,
-  tusRemoveAndNotify,
-  tusClearRemovedUploads,
-  tusClearLockedUploads,
-} from 'util/tus';
 import * as ACTIONS from 'constants/action_types';
 import * as PAGES from 'constants/pages';
 import * as THUMBNAIL_STATUSES from 'constants/thumbnail_upload_statuses';
@@ -41,9 +33,6 @@ const defaultState: PublishState = {
   fileWidth: 0,
   fileHeight: 0,
   fileFps: 0,
-  fileNeedsTransmux: false,
-  skipConvert: false,
-  skipOptimize: false,
   remoteFileUrl: undefined,
   contentIsFree: true,
   publishType: 'file',
@@ -94,11 +83,8 @@ const defaultState: PublishState = {
   publishSuccess: false,
   publishError: undefined,
   optimize: false,
-  useLBRYUploader: false,
-  currentUploads: {},
   visibility: 'public',
   scheduledShow: false,
-  pipelineItems: {},
   savedForms: {},
   activeFormId: null,
   activeStep: 0,
@@ -225,9 +211,7 @@ export const publishReducer = handleActions(
       bid: state.bid,
       optimize: state.optimize,
       languages: [action.data.language || state.language],
-      currentUploads: state.currentUploads,
       savedForms: state.savedForms,
-      pipelineItems: state.pipelineItems,
       activeFormId: state.activeFormId,
     }),
     [ACTIONS.PUBLISH_START]: (state: PublishState): PublishState => ({
@@ -255,131 +239,13 @@ export const publishReducer = handleActions(
         ...publishData,
         editingURI: uri,
         uri: shortUri,
-        currentUploads: state.currentUploads,
         savedForms: state.savedForms,
-        pipelineItems: state.pipelineItems,
       };
-    },
-    [ACTIONS.UPDATE_UPLOAD_ADD]: (state: PublishState, action) => {
-      const { file, params, uploader, backend } = action.data;
-      const currentUploads = Object.assign({}, state.currentUploads);
-      currentUploads[params.guid] = {
-        file,
-        fileFingerprint: file ? serializeFileObj(file) : undefined,
-        // TODO: get hash instead?
-        progress: currentUploads[params?.guid]?.progress || '0',
-        params,
-        uploader,
-        backend,
-        resumable: true, // !(uploader instanceof XMLHttpRequest), TODO
-      };
-      return { ...state, currentUploads };
-    },
-    [ACTIONS.UPDATE_UPLOAD_PROGRESS]: (state: PublishState, action) => {
-      const { guid, progress, status, publishId } = action.data;
-      const key = guid;
-      const currentUploads = Object.assign({}, state.currentUploads);
-
-      if (guid === 'force--update') {
-        return { ...state, currentUploads };
-      } else if (guid === 'refresh--lock') {
-        // Re-lock all uploads that are in progress under our tab.
-        const uploadKeys = Object.keys(currentUploads);
-        uploadKeys.forEach((k) => {
-          if (currentUploads[k].uploader) {
-            tusLockAndNotify(k);
-          }
-        });
-      }
-
-      if (!currentUploads[key]) {
-        if (status === 'error' || status === 'conflict') {
-          return { ...state, publishError: true };
-        } else {
-          return state;
-        }
-      }
-
-      if (progress) {
-        currentUploads[key].progress = progress;
-        delete currentUploads[key].status;
-
-        if (currentUploads[key].uploader.url) {
-          // TUS has finally obtained an upload url from the server...
-          if (!currentUploads[key].params.uploadUrl) {
-            // ... Stash that to check later when resuming.
-            // Ignoring immutable-update requirement (probably doesn't matter to the GUI).
-            currentUploads[key].params.uploadUrl = currentUploads[key].uploader.url;
-          }
-
-          // ... lock this tab as the active uploader.
-          tusLockAndNotify(key);
-        }
-      } else if (status) {
-        currentUploads[key].status = status;
-
-        switch (status) {
-          case 'error':
-          case 'conflict':
-            delete currentUploads[key].uploader;
-            break;
-
-          case 'notify_ok':
-            assert(publishId, 'notify_ok received without publishId');
-            currentUploads[key].publishId = publishId;
-            break;
-
-          default:
-            // Nothing to do for the rest
-            break;
-        }
-      }
-
-      return { ...state, currentUploads };
-    },
-    [ACTIONS.UPDATE_UPLOAD_REMOVE]: (state: PublishState, action) => {
-      const { guid, params } = action.data;
-      const key = guid || getOldKeyFromParam(params);
-
-      if (state.currentUploads[key]) {
-        const currentUploads = Object.assign({}, state.currentUploads);
-        delete currentUploads[key];
-        tusUnlockAndNotify(key);
-        tusRemoveAndNotify(key);
-        return { ...state, currentUploads };
-      }
-
-      return state;
-    },
-    [ACTIONS.PUBLISH_PIPELINE_ADD]: (state: PublishState, action) => {
-      const item = action.data;
-      return { ...state, pipelineItems: { ...state.pipelineItems, [item.id]: item } };
-    },
-    [ACTIONS.PUBLISH_PIPELINE_UPDATE]: (state: PublishState, action) => {
-      const { id, updates } = action.data;
-      const existing = state.pipelineItems[id];
-      if (!existing) return state;
-      return { ...state, pipelineItems: { ...state.pipelineItems, [id]: { ...existing, ...updates } } };
-    },
-    [ACTIONS.PUBLISH_PIPELINE_REMOVE]: (state: PublishState, action) => {
-      const { id } = action.data;
-      const pipelineItems = { ...state.pipelineItems };
-      delete pipelineItems[id];
-      return { ...state, pipelineItems };
     },
     [ACTIONS.PUBLISH_SAVE_FORM]: (state: PublishState, action) => {
       const { id } = action.data;
       const snapshot: any = {};
-      const EXCLUDE = [
-        'savedForms',
-        'pipelineItems',
-        'activeFormId',
-        'currentUploads',
-        'claimToEdit',
-        'publishing',
-        'publishSuccess',
-        'publishError',
-      ];
+      const EXCLUDE = ['savedForms', 'activeFormId', 'claimToEdit', 'publishing', 'publishSuccess', 'publishError'];
       for (const key of Object.keys(state)) {
         if (!EXCLUDE.includes(key)) snapshot[key] = (state as any)[key];
       }
@@ -396,8 +262,6 @@ export const publishReducer = handleActions(
           ...defaultState,
           type: state.type,
           savedForms: state.savedForms,
-          pipelineItems: state.pipelineItems,
-          currentUploads: state.currentUploads,
           activeFormId: id,
         };
       }
@@ -405,8 +269,6 @@ export const publishReducer = handleActions(
         ...defaultState,
         ...saved,
         savedForms: state.savedForms,
-        pipelineItems: state.pipelineItems,
-        currentUploads: state.currentUploads,
         activeFormId: id,
       };
     },
@@ -438,45 +300,9 @@ export const publishReducer = handleActions(
         delete newPublish.channelClaimId;
         delete newPublish.isLivestreamPublish;
 
-        // Pipeline items are not valid after reload — clear them
-        newPublish.pipelineItems = {};
         newPublish.claimToEdit = undefined;
         newPublish.editingURI = undefined;
         newPublish.savedForms = {};
-
-        // -- Cleanup for 'publish::currentUploads'
-        if (newPublish.currentUploads) {
-          const uploadKeys = Object.keys(newPublish.currentUploads);
-
-          if (uploadKeys.length > 0) {
-            // Clear uploader and corrupted params
-            uploadKeys.forEach((key) => {
-              const params = newPublish.currentUploads[key].params;
-
-              if (!params || Object.keys(params).length === 0) {
-                // The intended payload for the API is corrupted, so no point
-                // retaining. Remove from the pending-uploads list.
-                delete newPublish.currentUploads[key];
-              } else {
-                // The data is still good, so we can resume upload. We just need
-                // to delete the previous reference of the tus-uploader (no
-                // longer functional, will be re-created). An empty 'uploader'
-                // also tells the GUI that we just rebooted.
-                delete newPublish.currentUploads[key].uploader;
-
-                if (newPublish.currentUploads[key].backend !== 'v4') {
-                  // Remove the v3 uploadUrl, since it's no longer valid.
-                  // We'll upload from scratch to v4 transparently.
-                  delete newPublish.currentUploads[key].params.uploadUrl;
-                }
-              }
-            });
-          } else {
-            tusClearRemovedUploads();
-          }
-
-          tusClearLockedUploads();
-        }
 
         return newPublish;
       }

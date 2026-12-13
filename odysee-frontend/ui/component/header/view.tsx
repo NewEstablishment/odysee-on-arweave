@@ -17,7 +17,6 @@ import Tooltip from 'component/common/tooltip';
 import WunderBar from 'component/wunderbar';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppSelector, useAppDispatch } from 'redux/hooks';
-import { doClearEmailEntry, doClearPasswordEntry } from 'redux/actions/user';
 import { doSignOut, doOpenModal } from 'redux/actions/app';
 import { doClearClaimSearch as doClearClaimSearchAction } from 'redux/actions/claims';
 import { doRemoveFromUnsavedChangesCollectionsForCollectionId as doRemoveUnsavedAction } from 'redux/actions/collections';
@@ -25,7 +24,7 @@ import { selectClientSetting } from 'redux/selectors/settings';
 import { selectGetSyncErrorMessage, selectPrefsReady } from 'redux/selectors/sync';
 import { selectHasNavigated } from 'redux/selectors/app';
 import { selectTotalBalance, selectBalance } from 'redux/selectors/wallet';
-import { selectUserAuthenticated, selectUserIsNative, selectEmailToVerify, selectUser } from 'redux/selectors/user';
+import { selectUserAuthenticated, selectUserIsNative, selectUser } from 'redux/selectors/user';
 import { selectAPIArweaveActiveAccounts } from 'redux/selectors/payments';
 import { selectIsPlayerFloating } from 'redux/selectors/content';
 
@@ -75,7 +74,6 @@ const Header = (props: Props) => {
   const authenticated = useAppSelector(selectUserAuthenticated);
   const isNative = useAppSelector(selectUserIsNative);
   const balance = useAppSelector(selectBalance);
-  const emailToVerify = useAppSelector(selectEmailToVerify);
   const hasNavigated = useAppSelector(selectHasNavigated);
   const hideBalance = useAppSelector((state) => selectClientSetting(state, SETTINGS.HIDE_BALANCE));
   const totalBalance = useAppSelector(selectTotalBalance);
@@ -87,18 +85,13 @@ const Header = (props: Props) => {
   const doClearClaimSearch = () => dispatch(doClearClaimSearchAction());
   const doRemoveFromUnsavedChangesCollectionsForCollectionId = (collectionId: string) =>
     dispatch(doRemoveUnsavedAction(collectionId));
-  const clearEmailEntry = () => dispatch(doClearEmailEntry());
-  const clearPasswordEntry = () => dispatch(doClearPasswordEntry());
   const signOut = () => dispatch(doSignOut());
   const openChangelog = (modalProps: {}) => dispatch(doOpenModal(MODALS.CONFIRM, modalProps));
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
-  // on the verify page don't let anyone escape other than by closing the tab to keep session data consistent
-  const isVerifyPage = pathname.includes(PAGES.AUTH_VERIFY);
   const isSignUpPage = pathname.includes(PAGES.AUTH);
   const isSignInPage = pathname.includes(PAGES.AUTH_SIGNIN);
-  const isPwdResetPage = pathname.includes(PAGES.AUTH_PASSWORD_RESET);
   const iYTSyncPage = pathname.includes(PAGES.YOUTUBE_SYNC);
   const isPlaylistPage = pathname.includes(PAGES.PLAYLIST);
   const urlParams = new URLSearchParams(search);
@@ -117,10 +110,9 @@ const Header = (props: Props) => {
     onClick: signOut,
   };
   const isEmbedPath = pathname && pathname.startsWith('/$/embed');
-  const homeButtonNavigationProps = (isVerifyPage && {}) ||
-    (authHeader && authHeaderAction) || {
-      navigate: isEmbedPath ? '/$/embed/home' : '/',
-    };
+  const homeButtonNavigationProps = (authHeader && authHeaderAction) || {
+    navigate: isEmbedPath ? '/$/embed/home' : '/',
+  };
   const sidebarLabel = sidebarOpen
     ? __('Close sidebar - hide channels you are following.')
     : __('Expand sidebar - view channels you are following.');
@@ -334,8 +326,7 @@ const Header = (props: Props) => {
 
             {!authHeader && !canBackout
               ? userButtons(hideWallet, false)
-              : !isVerifyPage &&
-                !hideCancel && (
+              : !hideCancel && (
                   <div className="header__menu--right">
                     <Button
                       title={__('Go Back')}
@@ -347,14 +338,9 @@ const Header = (props: Props) => {
                           return;
                         }
 
-                        if (!iYTSyncPage && !isPwdResetPage) {
-                          clearEmailEntry();
-                          clearPasswordEntry();
-                        }
-
                         if (syncError) signOut();
 
-                        if ((isSignInPage && !emailToVerify) || isPwdResetPage || iYTSyncPage) {
+                        if (isSignInPage || iYTSyncPage) {
                           navigate(-1);
                         } else {
                           navigate('/');

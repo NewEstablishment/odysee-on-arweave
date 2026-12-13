@@ -11,15 +11,10 @@
     parse/1, parse/2,
     descriptor_hash/1,
     blob_hash/1,
-    verify_blob_hash/2,
-    reassemble/2,
-    stream_size/2,
-    decrypt_blob/3,
-    pkcs7_unpad/1
+    verify_blob_hash/2
 ]).
 
 -define(MAX_BLOB_SIZE, 2_097_152).
--define(MAX_PLAIN_BLOB_SIZE, 2_097_151).
 
 parse(Raw) when is_binary(Raw) ->
     try hb_json:decode(Raw) of
@@ -58,78 +53,6 @@ verify_blob_hash(ExpectedHash, Bytes) when is_binary(Bytes) ->
         Normalized -> {error, {hash_mismatch, Normalized, ActualHash}}
     end.
 
-reassemble(RawDescriptor, Fetch) when is_binary(RawDescriptor) ->
-    case parse(RawDescriptor) of
-        {ok, Descriptor} -> reassemble(Descriptor, Fetch);
-        Error -> Error
-    end;
-reassemble(#{ <<"key">> := KeyHex, <<"blobs">> := Blobs }, Fetch)
-        when is_function(Fetch, 1) ->
-    DataBlobs =
-        lists:filter(
-            fun(Blob) ->
-                maps:get(<<"terminator">>, Blob, false) =/= true
-            end,
-            Blobs
-        ),
-    reassemble_blobs(DataBlobs, KeyHex, Fetch, []).
-
-stream_size(RawDescriptor, Fetch) when is_binary(RawDescriptor) ->
-    case parse(RawDescriptor) of
-        {ok, Descriptor} -> stream_size(Descriptor, Fetch);
-        Error -> Error
-    end;
-stream_size(#{ <<"key">> := KeyHex, <<"blobs">> := Blobs } = Descriptor, Fetch)
-        when is_function(Fetch, 1) ->
-    DataBlobs =
-        lists:filter(
-            fun(Blob) ->
-                maps:get(<<"terminator">>, Blob, false) =/= true
-            end,
-            Blobs
-        ),
-    case DataBlobs of
-        [] ->
-            {ok, 0};
-        _ ->
-            LastBlob = lists:last(DataBlobs),
-            FullBlobCount = length(DataBlobs) - 1,
-            Stride = maps:get(<<"plain-blob-stride">>, Descriptor, ?MAX_PLAIN_BLOB_SIZE),
-            maybe
-                {ok, LastPlaintext} ?= fetch_and_decrypt_blob(LastBlob, KeyHex, Fetch),
-                {ok, (Stride * FullBlobCount) + byte_size(LastPlaintext)}
-            end
-    end.
-
-decrypt_blob(KeyHex, Blob, Ciphertext) ->
-    with_hex(KeyHex, 16, key, fun(Key) ->
-        with_hex(maps:get(<<"iv">>, Blob), 16, iv, fun(IV) ->
-            try crypto:crypto_one_time(aes_128_cbc, Key, IV, Ciphertext, false) of
-                Padded ->
-                    pkcs7_unpad(Padded)
-            catch
-                _:_ ->
-                    {error, invalid_ciphertext}
-            end
-        end)
-    end).
-
-pkcs7_unpad(<<>>) ->
-    {error, invalid_padding};
-pkcs7_unpad(Padded) when is_binary(Padded) ->
-    Size = byte_size(Padded),
-    PadLen = binary:last(Padded),
-    case PadLen >= 1 andalso PadLen =< 16 andalso PadLen =< Size of
-        true ->
-            Padding = binary:part(Padded, Size - PadLen, PadLen),
-            case Padding == binary:copy(<<PadLen>>, PadLen) of
-                true -> {ok, binary:part(Padded, 0, Size - PadLen)};
-                false -> {error, invalid_padding}
-            end;
-        false ->
-            {error, invalid_padding}
-    end.
-
 parse_json(Raw, JSON, ExpectedSDHash) ->
     maybe
         {ok, StreamType} ?= require_binary(JSON, <<"stream_type">>),
@@ -149,8 +72,7 @@ parse_json(Raw, JSON, ExpectedSDHash) ->
                 <<"suggested-file-name">> => SuggestedFileName,
                 <<"stream-hash">> => StreamHash,
                 <<"blobs">> => Blobs,
-                <<"data-blob-count">> => length(Blobs) - 1,
-                <<"plain-blob-stride">> => ?MAX_PLAIN_BLOB_SIZE
+                <<"data-blob-count">> => length(Blobs) - 1
             },
         case ExpectedSDHash of
             undefined -> {ok, Descriptor};
@@ -265,105 +187,20 @@ validate_hex(Value, Bytes) ->
 normalize_hex(Hex) when is_binary(Hex) ->
     hb_util:to_lower(Hex).
 
-with_hex(Hex, Bytes, Name, Fun) ->
-    case validate_hex(Hex, Bytes) of
-        ok -> Fun(binary:decode_hex(Hex));
-        Error -> {error, {invalid_hex_field, Name, Error}}
-    end.
-
-reassemble_blobs([], _KeyHex, _Fetch, Acc) ->
-    {ok, iolist_to_binary(lists:reverse(Acc))};
-reassemble_blobs([Blob | Rest], KeyHex, Fetch, Acc) ->
-    maybe
-        {ok, Plaintext} ?= fetch_and_decrypt_blob(Blob, KeyHex, Fetch),
-        reassemble_blobs(Rest, KeyHex, Fetch, [Plaintext | Acc])
-    end.
-
-fetch_and_decrypt_blob(Blob, KeyHex, Fetch) ->
-    Hash = maps:get(<<"blob-hash">>, Blob),
-    case Fetch(Hash) of
-        {ok, Ciphertext} when is_binary(Ciphertext) ->
-            maybe
-                ok ?= verify_ciphertext(Blob, Ciphertext),
-                decrypt_blob(KeyHex, Blob, Ciphertext)
-            end;
-        {ok, _} ->
-            {error, {invalid_blob_bytes, Hash}};
-        Error ->
-            Error
-    end.
-
-verify_ciphertext(Blob, Ciphertext) ->
-    Hash = maps:get(<<"blob-hash">>, Blob),
-    ExpectedLength = maps:get(<<"length">>, Blob),
-    case byte_size(Ciphertext) of
-        ExpectedLength -> verify_blob_hash(Hash, Ciphertext);
-        ActualLength -> {error, {length_mismatch, Hash, ExpectedLength, ActualLength}}
-    end.
-
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 
-parse_and_reassemble_test() ->
-    {Raw, Plaintext, Blobs} = sample_descriptor(),
-    {ok, Descriptor} = parse(Raw),
-    ?assertEqual(
-        descriptor_hash(Raw),
-        maps:get(<<"computed-sd-hash">>, Descriptor)
-    ),
-    Fetch =
-        fun(Hash) ->
-            {ok, maps:get(Hash, Blobs)}
-        end,
-    ?assertEqual({ok, Plaintext}, reassemble(Descriptor, Fetch)).
-
-stream_size_fetches_only_last_blob_test() ->
-    {Raw, Plaintext, Blobs} = sample_descriptor(),
-    {ok, Descriptor} = parse(Raw),
-    DataBlobs =
-        lists:filter(
-            fun(Blob) ->
-                maps:get(<<"terminator">>, Blob, false) =/= true
-            end,
-            maps:get(<<"blobs">>, Descriptor)
-        ),
-    LastHash = maps:get(<<"blob-hash">>, lists:last(DataBlobs)),
-    Fetch =
-        fun(Hash) ->
-            ?assertEqual(LastHash, Hash),
-            {ok, maps:get(Hash, Blobs)}
-        end,
-    ?assertEqual({ok, byte_size(Plaintext)}, stream_size(Descriptor, Fetch)).
-
 parse_with_sd_hash_test() ->
-    {Raw, _Plaintext, _Blobs} = sample_descriptor(),
+    Raw = old_sort_descriptor(),
     SDHash = descriptor_hash(Raw),
     {ok, Descriptor} = parse(Raw, SDHash),
-    ?assertEqual(SDHash, maps:get(<<"sd-hash">>, Descriptor)).
-
-reassemble_rejects_hash_mismatch_test() ->
-    {Raw, _Plaintext, Blobs} = sample_descriptor(),
-    {ok, Descriptor} = parse(Raw),
-    [First | _] =
-        lists:filter(
-            fun(Blob) ->
-                maps:get(<<"terminator">>, Blob, false) =/= true
-            end,
-            maps:get(<<"blobs">>, Descriptor)
-        ),
-    FirstHash = maps:get(<<"blob-hash">>, First),
-    BadBlobs = Blobs#{ FirstHash := <<"not the encrypted bytes">> },
-    Fetch =
-        fun(Hash) ->
-            {ok, maps:get(Hash, BadBlobs)}
-        end,
-    ?assertMatch(
-        {error, {length_mismatch, FirstHash, _, _}},
-        reassemble(Descriptor, Fetch)
-    ).
+    ?assertEqual(SDHash, maps:get(<<"computed-sd-hash">>, Descriptor)),
+    ?assertEqual(SDHash, maps:get(<<"sd-hash">>, Descriptor)),
+    WrongHash = descriptor_hash(<<"other">>),
+    ?assertEqual({error, {hash_mismatch, WrongHash, SDHash}}, parse(Raw, WrongHash)).
 
 parse_rejects_bad_terminator_test() ->
-    {Raw, _Plaintext, _Blobs} = sample_descriptor(),
+    Raw = old_sort_descriptor(),
     JSON = hb_json:decode(Raw),
     [Data, Terminator] = maps:get(<<"blobs">>, JSON),
     BadTerminator = Terminator#{ <<"blob_hash">> => blob_hash(<<"bad">>) },
@@ -374,7 +211,7 @@ parse_rejects_bad_terminator_test() ->
     ).
 
 parse_rejects_short_non_final_data_blob_test() ->
-    {Raw, _Plaintext, _Blobs} = sample_descriptor(),
+    Raw = old_sort_descriptor(),
     JSON = hb_json:decode(Raw),
     [Data, Terminator] = maps:get(<<"blobs">>, JSON),
     SecondData = Data#{
@@ -394,44 +231,6 @@ parse_old_sort_descriptor_test() ->
     ?assertEqual(SDHash, maps:get(<<"sd-hash">>, Descriptor)),
     ?assertEqual(SDHash, maps:get(<<"computed-sd-hash">>, Descriptor)),
     ?assertEqual(1, maps:get(<<"data-blob-count">>, Descriptor)).
-
-sample_descriptor() ->
-    Key = <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>,
-    IV = <<16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31>>,
-    Plaintext = <<"hello verified legacy stream">>,
-    Ciphertext = encrypt_blob(Key, IV, Plaintext),
-    BlobHash = blob_hash(Ciphertext),
-    Descriptor =
-        #{
-            <<"stream_type">> => <<"lbryfile">>,
-            <<"stream_name">> => hb_util:to_hex(<<"sample.mp4">>),
-            <<"key">> => hb_util:to_hex(Key),
-            <<"suggested_file_name">> => hb_util:to_hex(<<"sample.mp4">>),
-            <<"stream_hash">> => blob_hash(<<"stream hash test">>),
-            <<"blobs">> => [
-                #{
-                    <<"length">> => byte_size(Ciphertext),
-                    <<"blob_num">> => 0,
-                    <<"iv">> => hb_util:to_hex(IV),
-                    <<"blob_hash">> => BlobHash
-                },
-                #{
-                    <<"length">> => 0,
-                    <<"blob_num">> => 1,
-                    <<"iv">> => hb_util:to_hex(<<0:128>>)
-                }
-            ]
-        },
-    {hb_json:encode(Descriptor), Plaintext, #{ BlobHash => Ciphertext }}.
-
-encrypt_blob(Key, IV, Plaintext) ->
-    crypto:crypto_one_time(
-        aes_128_cbc, Key, IV, pkcs7_pad(Plaintext), true
-    ).
-
-pkcs7_pad(Plaintext) ->
-    PadLen = 16 - (byte_size(Plaintext) rem 16),
-    <<Plaintext/binary, (binary:copy(<<PadLen>>, PadLen))/binary>>.
 
 old_sort_descriptor() ->
     iolist_to_binary([

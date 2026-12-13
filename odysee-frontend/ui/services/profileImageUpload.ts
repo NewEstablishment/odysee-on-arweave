@@ -1,4 +1,4 @@
-import uploadThumbnail from './thumbnailUpload';
+import { activeWalletSigner } from 'util/hyperbeamAccount';
 
 export async function uploadProfileImage(file: File): Promise<string> {
   if (file.size === 0 || file.size > 5 * 1024 * 1024) throw new Error('Choose an image under 5 MB.');
@@ -20,9 +20,5 @@ export async function uploadProfileImage(file: File): Promise<string> {
   const valid = bitmap.width > 0 && bitmap.height > 0 && bitmap.width <= 8192 && bitmap.height <= 8192;
   bitmap.close();
   if (!valid) throw new Error('Image dimensions must be at most 8192 × 8192.');
-  const data = new FormData();
-  data.set('file-input', file);
-  const { id } = await uploadThumbnail(data);
-  if (!/^[A-Za-z0-9_-]{43}$/.test(id)) throw new Error('Image upload returned an invalid ID.');
-  return id;
+  return activeWalletSigner().write(file, 'profile image');
 }

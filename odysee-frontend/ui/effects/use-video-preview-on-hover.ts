@@ -1,3 +1,4 @@
+import { isLegacyPlaybackUrl } from 'util/hyperbeam-playback';
 import React from 'react';
 import Lbry from 'lbry';
 
@@ -60,7 +61,7 @@ export default function useVideoPreviewOnHover(
         }
       }
 
-      if (!url || canceled) return;
+      if (!url || canceled || isLegacyPlaybackUrl(url)) return;
       extractingRef.current = true;
       await extractFrames(url, duration, () => canceled);
       extractingRef.current = false;

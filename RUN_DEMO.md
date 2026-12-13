@@ -19,9 +19,9 @@ The shortest useful description is:
 The architectural points worth emphasizing are:
 
 - The browser has one product data route: the manifest's HyperBEAM origin.
-- Native writes use the generic `/id?0.%21=true&committers=all` path; product
+- Native writes use the generic `/~message@1.0/commit` path; product
   schemas are messages, not a fleet of product write devices.
-- The node's `secret-*` cookie is the account authority. Email, password, and
+- The browser's Gateway Wallet is the account authority. Email, password, and
   legacy verified-email state are not required.
 - Search and query only discover locators. Exact committed messages remain the
   source of truth.
@@ -39,12 +39,13 @@ Do this before the audience arrives. The checked-in demo configuration allows
 not exhaust the stock bucket. Avoid unnecessary refresh loops all the same.
 
 Package the runtime after a pull or device change. The preload includes the
-legacy store and LBRY verifier. Use stock v0.11.1. Verify every entry reports
-`stock`. Range playback and wallet recovery after restart are unproven.
+legacy source device and LBRY verifier. Use stock v0.11.1. A Gateway
+session survives a node restart with the same stores and browser cookies.
+For local browser-wallet tests use the candidate launcher, which holds
+signed records and video in the bundler queue.
 
 ```sh
 rebar3 compile
-scripts/kernel-patches.sh status
 HB_PORT=18734 rebar3 device preload \
   --device-src src \
   --output-dir _build/device-local-store \
@@ -108,8 +109,8 @@ Play the selected video, seek forward and backward, and enter/exit fullscreen.
 Point out the displayed view total. If you want to demonstrate a new qualified
 view, play for 30 seconds and refresh. A repeat today leaves the total unchanged.
 
-Use full-object reads to demonstrate descriptor and blob integrity.
-Do not promise a `206` response or working seeks on stock v0.11.1.
+Inspect requests to the node during seeks. The browser worker fetches whole
+descriptors and encrypted blobs and verifies them before decryption.
 The view total adds the static snapshot to distinct daily viewers.
 
 ### 3. Show the cookie-native account and channel
@@ -117,7 +118,7 @@ The view total adds the static snapshot to distinct daily viewers.
 Open **Channels**, then open **My channel page**. Point out the banner, avatar,
 tabs, owner edit controls, upload count, and channel-attributed tiles.
 
-What to say: the hosted cookie wallet, not local storage or a claimed profile
+What to say: the cookie wallet, not local storage or a claimed profile
 field, is the authority. The exact profile message is verified under that same
 committer and normalized into the legacy-compatible UI shape at one frontend
 boundary.
@@ -165,7 +166,7 @@ What to say: each playlist version is a full immutable snapshot. The canonical
 `reference@1.0` init commitment is the stable ID, and authorized set messages
 advance its head without mutating history. Private versions contain only
 a WeaveMail-format envelope: the browser creates a fresh AES key and wraps it
-to the signed-in owner's own hosted wallet, exported in-session through the
+to the signed-in owner's own Gateway Wallet, exported in-session through the
 cookie-authenticated `~secret@1.0` boundary. The node only receives ciphertext
 and generic reference writes; there is no playlist crypto device. Save is the committed write, and conversion
 to public is one-way because public history cannot be hidden later.
@@ -193,8 +194,8 @@ thumbnails.odycdn.com
 ```
 
 Normal native navigation, publish, playback, settings, and social flows should
-show no product requests to those hosts. The manifest, reads, writes, queries,
-and ranges should target `127.0.0.1:18801`.
+show no product requests to those hosts. The manifest, reads, writes and
+queries should target `127.0.0.1:18801`.
 
 ## Validation before a demo build
 
@@ -238,8 +239,8 @@ HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:hyperbeam-upload-smoke
 - Browser identity is local to this node/browser and is not yet portable or
   recoverable on another deployment.
 - Private-playlist recovery follows the account: the recipient key is the
-  owner's hosted wallet, so it is exactly as portable as the identity itself.
-- The legacy range bridge is unverified on stock HyperBEAM.
+  owner's Gateway Wallet, so it is exactly as portable as the identity itself.
+- Verified legacy playback requires service workers and HTTPS or loopback.
 - Production deployments must tune the per-IP rate-limit bucket together with
   their static asset delivery and abuse controls; the demo uses 10,000
   requests/minute specifically to accommodate cold manifest loads.

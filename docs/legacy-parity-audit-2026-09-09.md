@@ -20,7 +20,7 @@ This is a feature-family inventory, targeted source audit, and executable contra
 ## Architecture to preserve
 
 1. A static manifest frontend talks to the serving node. Production does not require a frontend SSR/proxy service.
-2. Native creates use `POST /id?0.%21=true&committers=all`; the cookie hook signs the message and the response supplies `message-id`.
+2. Native creates use `POST /~message@1.0/commit`; the wallet signs the payload and its commitment supplies the ID.
 3. Exact objects are read with `GET /<ID>`; namespaced legacy locators use generic cache reads. `query@1.0` and `search@1.0` discover locators, then the integration boundary hydrates them.
 4. Updates and deletes are new signed revisions/events. Public history and bytes are not erased by a tombstone. Generic stable references are available where logical identity must survive new snapshots.
 5. Historical LBRY bytes are sourced through stores and verified by the single `lbry@1.0` commitment device. Metadata hints from an SDK/index do not establish authority.
@@ -137,11 +137,11 @@ The same selector requires exactly one candidate without collapsing equivalent c
 
 ### F10 — Release gate: policy, persistence, scale, and deployment evidence remain incomplete
 
-[Blacklist patch notes](../patches/README.md) state geographic enforcement is not activated in the demo config pending merged upstream pinning. The configured local storage stack is not a tested durable multi-node deployment. Broad `Promise.all` hydration in upload/channel/reference paths and target-wide comment projection need realistic volume/failure tests, even where per-read worker pools already exist.
+The demo lacks [geographic enforcement](content-restrictions.md), which requires upstream support. The configured local storage stack is not a tested durable multi-node deployment. Broad `Promise.all` hydration in upload/channel/reference paths and target-wide comment projection need realistic volume/failure tests, even where per-read worker pools already exist.
 
-**Work:** provision/test node policy; pin/publish required devices and runtime patches; verify remote replication with all intended commitment kinds; same-origin HTTPS; backup/restore of public data, private wallets, and indexes; migration rehearsal; quotas/rate limits; search rebuild/failover; monitoring and rollback. Explicitly validate TEE/TLS attestation if that trust claim is part of launch.
+**Work:** provision/test node policy; pin the runtime and publish required devices; verify remote replication with all intended commitment kinds; same-origin HTTPS; backup/restore of public data, private wallets, and indexes; migration rehearsal; quotas/rate limits; search rebuild/failover; monitoring and rollback. Explicitly validate TEE/TLS attestation if that trust claim is part of launch.
 
-**Acceptance:** restore a clean node and recover identical IDs, owners, playlists, preferences, and playback; survive seed/search outages; prove range/policy behavior; measure first-load and large-library/thread performance on the exact release manifest. Dependency/CSP/abuse testing is outstanding, not certified by this report.
+**Acceptance:** restore a clean node and recover identical IDs, owners, playlists, preferences, and playback; survive seed/search outages; prove seek and policy behavior; measure first-load and large-library/thread performance on the exact release manifest. Dependency/CSP/abuse testing is outstanding, not certified by this report.
 
 ## Complete feature-family disposition
 
@@ -154,14 +154,14 @@ The same selector requires exactly one candidate without collapsing equivalent c
 | Basic file upload/thumbnail/listing | Implemented, owner-scoped | Retry/reconciliation, media-size limits, failed-upload cleanup/retention, native edit bugs F1–F5. |
 | Scheduled/unlisted/private/paid uploads | Unsupported by native create eligibility | Explicit product contracts; metadata tags alone must not promise confidentiality/access control. |
 | Remote URL upload/transcoding | Native create requires local Blob and rejects optimization | Optional operator ingest/transcode workers producing committed derivatives and provenance. |
-| Playback/seek | Historical verified bytes and native media paths; single ranges | Cross-browser/mobile codecs, long/large media, outage/range tests. Multipart ranges optional. |
+| Playback/seek | Verified historical bytes and native media paths | Cross-browser/mobile codecs, long/large media, outage/range tests. Multipart ranges optional. |
 | Captions/transcripts/chapters/downloads | Inherited player/UI surfaces are not proof of complete native authoring or migration | Inventory actual media representations and authoring paths; test accessibility, downloads, subtitles, external artwork. |
 | Native comments/replies/edit/delete | Implemented; revision suite passes | Index-lag/large-thread/browser acceptance; historical parity F6. |
 | Comment hide/pin/heart/creator block | Native append-only controls implemented | Creator ownership migration, delegates, blocked words, durable user mute/block state. |
 | Rich emoji/stickers/super-chat/mentions | Not a complete native contract | Rich reaction schemas/assets; mention notifications; payment-backed chat deferred with economy. |
 | Video/comment likes/dislikes | Implemented with verified owner projection | Scale, abuse, aggregation and failure testing; preserve one current reaction per owner/target. |
 | Content reports/appeals | Legacy report transport retained | F7; operator workflow and response/appeal contract. |
-| Global/geographic restrictions | Patch and browser handling exist; demo activation incomplete | F10; signed policy generation, country data, response/media enforcement and rollout. |
+| Global/geographic restrictions | Browser handling exists. Geographic enforcement requires upstream support. | F10; signed policy generation, country data, response/media enforcement and rollout. |
 | Public/private playlists | Implemented stable reference snapshots and WeaveMail | Saved deletion/tombstones, browser recovery/large-list verification; owner identity recovery. |
 | Queue/Watch Later/Favorites | Intentionally local | Decide encrypted cross-device sync separately; do not silently publish. |
 | Free follows/bell preference | Implemented append-only relationship | Native aggregate subscriber counts, legacy import; bell state is not notification delivery. |
@@ -181,7 +181,7 @@ The same selector requires exactly one candidate without collapsing equivalent c
 | Preferences/theme/language/tags | Encrypted native snapshots/references implemented | Browser/multi-device acceptance depends on identity; keep follows/moderation out of preference blob. |
 | SEO/Open Graph/Google Video/RSS/oEmbed/social frames | Legacy web server implements crawler-facing routes | Node/edge metadata responses or generated immutable artifacts; hash fragments cannot supply per-item server metadata. Test embeds separately from copied links. |
 | Static UI assets/creator artwork/localization | Manifest templates/assets exist; historical remote images allowed | Own asset availability, mobile/keyboard/screen-reader/RTL acceptance; document external thumbnail availability/privacy. |
-| Operational/admin tools | Local demo, patches, importer and analytics tools exist | F10; deployment/backup/reindex/runbook evidence, administration authority and report triage. |
+| Operational/admin tools | Local demo, importer and analytics tools exist | F10; deployment/backup/reindex/runbook evidence, administration authority and report triage. |
 
 Legacy evidence anchors: [frontend route inventory](../../odysee/odysee-frontend/ui/page), [legacy web routes](../../odysee/odysee-frontend/web/src/routes.js), [legacy notification events](../../odysee/internal-apis/app/notifications), [legacy reports](../../odysee/internal-apis/app/reports/content.go). Current anchors: [SDK boundary](../odysee-frontend/ui/lbry.ts), [legacy guard](../odysee-frontend/ui/util/hyperbeamLegacyBoundary.ts), [channel actions](../odysee-frontend/ui/redux/actions/claims.ts), [notification actions](../odysee-frontend/ui/redux/actions/notifications.ts), [Following page](../odysee-frontend/ui/page/channelsFollowing/view.tsx), [playback views](views.md).
 

@@ -1,8 +1,9 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
-import { buildHyperbeamPlaybackUrl } from 'util/hyperbeam-playback';
-import { fetchHyperbeamStreamVerification, hyperbeamStoreReadPath } from 'util/hyperbeam';
+import { legacyPlaybackUrl, requirePlaybackWorker } from 'util/hyperbeam-playback';
+import { streamRecordUrl } from 'util/lbryReads';
+import { hyperbeamStoreReadPath } from 'util/hyperbeam';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import './style.lazy.scss';
 
@@ -82,7 +83,9 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
   const channelId = signingChannel?.claim_id;
   const channelName = signingChannel?.name;
   const source = claim?.value?.source || {};
-  const playbackRequestUrl = React.useMemo(() => buildHyperbeamPlaybackUrl(uri), [uri]);
+  const baseUrl = hyperbeamNodeBase();
+  const outpoint = `${claim?.txid}:${claim?.nout}`;
+  const playbackRequestUrl = legacyPlaybackUrl(baseUrl, outpoint) ? streamRecordUrl(baseUrl, outpoint) : '';
   const [state, setState] = React.useState<FetchState>({ loading: false, requests: {} });
   const [open, setOpen] = React.useState(true);
   const [dismissed, setDismissed] = React.useState(false);
@@ -98,25 +101,9 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
     let cancelled = false;
 
     async function load() {
-      const baseUrl = hyperbeamBaseUrl(playbackRequestUrl);
       const nextState: FetchState = { loading: false, baseUrl, requests: {} };
 
       setState({ loading: true, baseUrl, requests: {} });
-
-      try {
-        nextState.verification = await fetchHyperbeamStreamVerification(claim, uri);
-      } catch (error) {
-        nextState.verificationError = errorMessage(error);
-      }
-
-      const verification = nextState.verification || {};
-      const initialTxid = firstString(
-        pick(verification, 'txid'),
-        claim?.txid,
-        claim?.meta?.txid,
-        pick(claim, 'transaction_hash', 'transaction-hash')
-      );
-      const initialNout = firstString(pick(verification, 'nout'), claim?.nout, claim?.meta?.nout);
 
       const claimUrl = baseUrl && claimId ? `${baseUrl}/${hyperbeamStoreReadPath(`odysee/claim-id/${claimId}`)}` : '';
       const channelClaimUrl =
@@ -124,7 +111,7 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
 
       const [claimRequest, playbackRequest, channelClaim] = await Promise.all([
         claimUrl ? fetchDebugRequest('LOCATOR', claimUrl) : Promise.resolve(undefined),
-        fetchDebugRequest('PLAYBACK', playbackRequestUrl),
+        fetchDebugRequest('PLAYBACK', playbackRequestUrl, { headers: { accept: 'application/json' } }),
         channelClaimUrl ? fetchDebugRequest('LOCATOR', channelClaimUrl) : Promise.resolve(undefined),
       ]);
 
@@ -132,38 +119,13 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
       nextState.requests.playback = playbackRequest;
       nextState.requests.channelClaim = channelClaim;
 
-      const txid = firstString(initialTxid, pick(claimRequest?.body, 'txid'), pick(claimRequest?.body?.source, 'txid'));
-      const nout = firstString(initialNout, pick(claimRequest?.body, 'nout'), pick(claimRequest?.body?.source, 'nout'));
-      nextState.requests.streamSource = undefined;
-      nextState.requests.claimOutputSource = undefined;
-
-      const channelTxid = firstString(
-        pick(channelClaim?.body, 'txid'),
-        pick(channelClaim?.body?.source, 'txid'),
-        signingChannel?.txid,
-        signingChannel?.meta?.txid
-      );
-      const channelNout = firstString(
-        pick(channelClaim?.body, 'nout'),
-        pick(channelClaim?.body?.source, 'nout'),
-        signingChannel?.nout,
-        signingChannel?.meta?.nout
-      );
-      void channelTxid;
-      void channelNout;
-
-      const playback = playbackRequest?.body || {};
-      const mediaUrl = firstString(
-        pick(playback, 'download_url', 'download-url', 'streaming_url', 'streaming-url'),
-        pick(nextState.verification, 'download-url', 'download_url'),
-        baseUrl && txid && nout !== undefined && nout !== ''
-          ? `${baseUrl}/${hyperbeamStoreReadPath(`odysee/media/stream-id/${txid}:${nout}`)}`
-          : ''
-      );
-      nextState.mediaUrl = mediaUrl;
-
-      if (mediaUrl) {
-        nextState.requests.media = await fetchDebugRequest('MEDIA', mediaUrl, { method: 'HEAD' });
+      nextState.verification = playbackRequest?.body;
+      nextState.mediaUrl = legacyPlaybackUrl(baseUrl, outpoint);
+      try {
+        await requirePlaybackWorker();
+        nextState.requests.media = await fetchDebugRequest('MEDIA', nextState.mediaUrl, { method: 'HEAD' });
+      } catch (error) {
+        nextState.verificationError = errorMessage(error);
       }
 
       if (!cancelled) setState(nextState);
@@ -174,7 +136,7 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
     return () => {
       cancelled = true;
     };
-  }, [claim, channelId, claimId, enabled, playbackRequestUrl, protectedPlayback, uri]);
+  }, [baseUrl, channelId, claimId, enabled, outpoint, playbackRequestUrl, protectedPlayback, uri]);
 
   if (!enabled || dismissed) return null;
 
@@ -382,9 +344,7 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
       status: descriptorPath || source.sd_hash ? __('client-verifiable') : __('pending'),
       statusKind: descriptorPath || source.sd_hash ? 'ok' : 'pending',
       question: __('Which descriptor maps the claim to media blobs?'),
-      explanation: __(
-        'The stream claim signs the sd_hash. HyperBEAM records the descriptor store path and source hash so the media route can be tied back to that descriptor.'
-      ),
+      explanation: __('The browser derives the descriptor hash from the claim in the selected transaction output.'),
       catchText: __(
         'This catches descriptor substitution: a different descriptor would not match the signed sd_hash/source hash evidence.'
       ),
@@ -404,7 +364,7 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
       statusKind: requestStatusKind(state.requests.playback, mediaUrl ? 'ok' : 'pending'),
       question: __('How does the page get a playable URL?'),
       explanation: __(
-        'The video player calls the HyperBEAM playback route. That route resolves the public stream and returns the media URL the native browser video element can consume.'
+        'The page supplies the node and outpoint. The worker reads the stream record and checks the transaction.'
       ),
       catchText: __(
         'This catches frontend fallback to the original Odysee path when the debug route is expected to go through HyperBEAM.'
@@ -420,28 +380,13 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
     {
       title: __('Media bytes'),
       subtitle: mediaUrl ? mediaPath : __('waiting for media URL'),
-      status: requestStatus(
-        state.requests.media,
-        mediaHeaders.signature && mediaHeaders['signature-input'] ? __('hyperbeam-signed') : __('pending')
-      ),
-      statusKind: requestStatusKind(
-        state.requests.media,
-        mediaHeaders.signature && mediaHeaders['signature-input'] ? 'ok' : 'pending'
-      ),
-      question: __('Can the browser stream byte ranges?'),
+      status: requestStatus(state.requests.media, __('pending')),
+      statusKind: requestStatusKind(state.requests.media, 'pending'),
+      question: __('Can the worker open this stream?'),
       explanation: __(
-        'The final probe is a HEAD request against the playable media route. Range and digest headers show that the browser can stream video bytes while still seeing HyperBEAM response commitments.'
+        'HEAD asks the worker to verify the descriptor and decrypt the final blob for the file size. Playback checks each additional blob before use.'
       ),
-      catchText: __(
-        'This catches missing range support, missing digest headers, or accidental CDN-only playback in the debug flow.'
-      ),
-      proofRows: [
-        [__('accept-ranges'), mediaHeaders['accept-ranges']],
-        [__('content-length'), mediaHeaders['content-length']],
-        [__('content-range'), mediaHeaders['content-range']],
-        [__('content-digest'), shorten(mediaHeaders['content-digest'], 96)],
-        [__('signature-input'), signatureInputSummary(mediaHeaders['signature-input'])],
-      ],
+      proofRows: [[__('content-length'), mediaHeaders['content-length']]],
       requests: compactRequests([state.requests.media]),
     },
   ];
@@ -540,7 +485,7 @@ function DebugHeader({ status }: { status: string }) {
       <div>
         <div className="hyperbeam-debug__eyebrow">{__('HyperBEAM proof path')}</div>
         <h2>{__('Name to bytes')}</h2>
-        <p>{__('Public Odysee locator -> native source objects -> signed byte-range media response.')}</p>
+        <p>{__('Legacy outpoint → verified descriptor → checked blobs → player.')}</p>
       </div>
       <code>{status}</code>
     </div>
@@ -729,17 +674,6 @@ function headersToObject(headers: Headers): Record<string, string> {
   return result;
 }
 
-function hyperbeamBaseUrl(playbackRequestUrl: string): string {
-  const configured = hyperbeamNodeBase();
-  if (configured) return configured;
-
-  try {
-    return new URL(playbackRequestUrl).origin;
-  } catch {
-    return '';
-  }
-}
-
 function compactRequests(requests: Array<DebugRequest | undefined>): DebugRequest[] {
   return requests.filter(Boolean);
 }
@@ -856,14 +790,6 @@ function safePath(url: string): string {
   } catch {
     return url;
   }
-}
-
-function signatureInputSummary(signatureInput: string | null | undefined): string | undefined {
-  const commitments = parseSignatureInput(signatureInput);
-  if (commitments.length === 0) return signatureInput ? __('present') : undefined;
-  return commitments
-    .map((commitment) => `${commitment.label}: ${commitment.covered.slice(0, 5).join(', ')}`)
-    .join(' | ');
 }
 
 function formatDuration(value: any): string | undefined {

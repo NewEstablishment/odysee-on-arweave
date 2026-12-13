@@ -21,8 +21,8 @@ import { makeSelectFileInfoForUri, selectOutpointFetchingForUri } from 'redux/se
 import { getStripeEnvironment } from 'util/stripe';
 import { getChannelIdFromClaim, isClaimUnlisted } from 'util/claim';
 import { toHex } from 'util/hex';
-import { fetchHyperbeamPlaybackUrl } from 'util/hyperbeam-playback';
-import { absoluteHyperbeamUrl } from 'util/hyperbeam';
+import { legacyClaimUrl } from 'util/hyperbeam-playback';
+import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 const stripeEnvironment = getStripeEnvironment();
 
 async function getOwnedClaimAccessKey(
@@ -184,8 +184,13 @@ export const doFileGetForUri = (uri: string, opt?: FileGetOptions | null, onSucc
     }
 
     const claim = selectClaimForUri(getState(), uri);
-    const rawClaimStreamingUrl = claim?.streaming_url || claim?.download_url || claim?.value?.source?.url;
-    const claimStreamingUrl = absoluteHyperbeamUrl(rawClaimStreamingUrl) || rawClaimStreamingUrl;
+    const rawClaimStreamingUrl =
+      legacyClaimUrl(claim) ?? (claim?.streaming_url || claim?.download_url || claim?.value?.source?.url);
+    const nodeBase = hyperbeamNodeBase();
+    const claimStreamingUrl =
+      typeof rawClaimStreamingUrl === 'string' && rawClaimStreamingUrl.startsWith('/') && nodeBase
+        ? `${nodeBase}${rawClaimStreamingUrl}`
+        : rawClaimStreamingUrl;
     const immutableId =
       claim?.hyperbeam?.immutable_id ||
       claim?.hyperbeam?.['immutable-id'] ||
@@ -217,7 +222,7 @@ export const doFileGetForUri = (uri: string, opt?: FileGetOptions | null, onSucc
       environment: stripeEnvironment,
       ...accessKey,
     })
-      .then(async (streamInfo: GetResponse & { error?: string; purchase_receipt?: any; content_fee?: any }) => {
+      .then((streamInfo: GetResponse & { error?: string; purchase_receipt?: any; content_fee?: any }) => {
         const timeout = streamInfo === null || typeof streamInfo !== 'object' || streamInfo.error === 'Timeout';
 
         if (timeout) {
@@ -234,17 +239,12 @@ export const doFileGetForUri = (uri: string, opt?: FileGetOptions | null, onSucc
             })
           );
         } else {
-          const hyperbeamPlaybackUrl = !accessKey ? await fetchHyperbeamPlaybackUrl(uri) : '';
-          const resolvedStreamInfo = hyperbeamPlaybackUrl
-            ? { ...streamInfo, streaming_url: hyperbeamPlaybackUrl }
-            : streamInfo;
-
-          if (resolvedStreamInfo.purchase_receipt || resolvedStreamInfo.content_fee) {
+          if (streamInfo.purchase_receipt || streamInfo.content_fee) {
             dispatch({
               type: ACTIONS.PURCHASE_URI_COMPLETED,
               data: {
                 uri,
-                purchaseReceipt: resolvedStreamInfo.purchase_receipt || resolvedStreamInfo.content_fee,
+                purchaseReceipt: streamInfo.purchase_receipt || streamInfo.content_fee,
               },
             });
           }
@@ -265,13 +265,13 @@ export const doFileGetForUri = (uri: string, opt?: FileGetOptions | null, onSucc
           dispatch({
             type: ACTIONS.FETCH_FILE_INFO_COMPLETED,
             data: {
-              fileInfo: resolvedStreamInfo,
+              fileInfo: streamInfo,
               outpoint: outpoint,
             },
           });
 
           if (onSuccess) {
-            onSuccess(resolvedStreamInfo);
+            onSuccess(streamInfo);
           }
         }
       })

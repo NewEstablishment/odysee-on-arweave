@@ -63,10 +63,9 @@ import SnackBar from 'component/snackBar';
 import * as MODALS from 'constants/modal_types';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
-import { doDaemonReady, doOpenModal, doHideModal, doToggle3PAnalytics, doMinVersionSubscribe } from 'redux/actions/app';
-import Lbry, { apiCall } from 'lbry';
+import { doDaemonReady, doOpenModal, doHideModal, doToggle3PAnalytics } from 'redux/actions/app';
+import Lbry from 'lbry';
 import {
-  doFetchLanguage,
   doFetchDevStrings,
   doFetchHomepages,
   doUpdateIsNightAsync,
@@ -79,8 +78,7 @@ import { BrowserRouter, HashRouter, useLocation, useNavigate, useNavigationType 
 import { PersistGate } from 'redux-persist/integration/react';
 import analytics from 'analytics';
 import { getAuthToken, setAuthToken, doAuthTokenRefresh } from 'util/saved-passwords';
-import { X_LBRY_AUTH_TOKEN } from 'constants/token';
-import { PROXY_URL, DEFAULT_LANGUAGE, LBRY_API_URL } from 'config';
+import { PROXY_URL, LBRY_API_URL } from 'config';
 import {
   navigateTo,
   setRouterNavigator,
@@ -189,26 +187,6 @@ window.addEventListener('vite:preloadError', (event) => {
   }
 });
 Lbry.setDaemonConnectionString(PROXY_URL);
-Lbry.setOverride(
-  'publish',
-  (params) =>
-    new Promise((resolve, reject) => {
-      void import('web/setup/publish')
-        .then(({ default: apiPublishCallViaWeb }) =>
-          apiPublishCallViaWeb(
-            apiCall,
-            Lbry.getApiRequestHeaders() && Object.keys(Lbry.getApiRequestHeaders()).includes(X_LBRY_AUTH_TOKEN)
-              ? Lbry.getApiRequestHeaders()[X_LBRY_AUTH_TOKEN]
-              : '',
-            'publish',
-            params,
-            resolve,
-            reject
-          )
-        )
-        .catch(reject);
-    })
-);
 analytics.event.initAppStartTime(Date.now());
 if (LBRY_API_URL) {
   Lbryio.setLocalApi(LBRY_API_URL);
@@ -284,17 +262,12 @@ function AppWrapper() {
       });
 
       const cancelAfterPaint = scheduleAfterPaint(() => {
-        if (DEFAULT_LANGUAGE) {
-          app.store.dispatch(doFetchLanguage(DEFAULT_LANGUAGE));
-        }
-
         app.store.dispatch(doUpdateIsNightAsync());
         app.store.dispatch(doBlackListedDataSubscribe());
         app.store.dispatch(doFilteredDataSubscribe());
         analytics.event.startup(Date.now());
       });
       const cancelIdle = scheduleWhenIdle(() => {
-        app.store.dispatch(doMinVersionSubscribe());
         app.store.dispatch(doFetchDevStrings());
       }, 5000);
 

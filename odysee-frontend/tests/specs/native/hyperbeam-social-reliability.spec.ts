@@ -1,3 +1,6 @@
+import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
+import { nativeWriteId } from '../../../ui/util/nativeMessageVerification';
+import { writeFixture } from './stock-writes';
 import { expect, test } from '@playwright/test';
 
 const manifestUrl = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
@@ -30,46 +33,22 @@ test.describe('native manifest social reliability', () => {
       .filter((name) => name.startsWith('secret-'));
     expect(identityCookieNames, 'one signup must leave exactly one node identity cookie').toHaveLength(1);
 
-    const upload = await page.evaluate(
-      async ({ uploadName }) => {
-        async function write(body: BodyInit, contentType: string) {
-          const response = await fetch(`${location.origin}//id?committers=all&%21`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { accept: 'application/json', 'content-type': contentType },
-            body,
-          });
-          const text = await response.text();
-          const id = response.headers.get('message-id') || text.replace(/^"|"$/g, '').trim();
-          if (!response.ok || !/^[0-9A-Za-z_-]{43}$/.test(id)) {
-            throw new Error(`Native test write failed (${response.status}): ${text.slice(0, 200)}`);
-          }
-          return id;
-        }
-
-        const dataId = await write(new Blob([new Uint8Array(256)], { type: 'video/mp4' }), 'video/mp4');
-        const recordId = await write(
-          JSON.stringify({
-            schema: 'odysee-upload@1.0',
-            type: 'upload',
-            name: uploadName,
-            filename: `${uploadName}.mp4`,
-            'content-type': 'video/mp4',
-            'source-size': '256',
-            'data-id': dataId,
-            'streaming-url': `/${dataId}`,
-            title: 'Native UI reliability video',
-            description: 'Created by the manifest reliability regression.',
-            timestamp: Math.floor(Date.now() / 1000),
-          }),
-          'application/json'
-        );
-        return { dataId, recordId };
-      },
-      { uploadName }
-    );
-
-    await page.goto(`${manifestUrl}/#/$/id/${upload.recordId}`);
+    const origin = new URL(manifestUrl).origin;
+    const dataId = await writeFixture(page.request, origin, Buffer.alloc(256));
+    const recordId = await writeFixture(page.request, origin, {
+      schema: 'odysee-upload@1.0',
+      type: 'upload',
+      name: uploadName,
+      filename: `${uploadName}.mp4`,
+      'content-type': 'video/mp4',
+      'source-size': '256',
+      'data-id': dataId,
+      'streaming-url': `/${dataId}`,
+      title: 'Native UI reliability video',
+      description: 'Created by the manifest reliability regression.',
+      timestamp: Math.floor(Date.now() / 1000),
+    });
+    await page.goto(`${manifestUrl}/#/$/id/${recordId}`);
     await expect(page.getByText('Native UI reliability video', { exact: true })).toBeVisible({ timeout: 20_000 });
 
     const likeButton = page.locator('.button-like').first();
@@ -93,7 +72,7 @@ test.describe('native manifest social reliability', () => {
       const request = response.request();
       return (
         request.method() === 'POST' &&
-        new URL(response.url()).pathname === '/id' &&
+        new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
         String(request.postData() || '').includes('odysee-comment@1.0')
       );
     });
@@ -103,7 +82,7 @@ test.describe('native manifest social reliability', () => {
       .click();
     const commentWrite = await commentWritePromise;
     expect(commentWrite.status()).toBe(200);
-    const commentId = commentWrite.headers()['message-id'];
+    const commentId = nativeWriteId(await commentWrite.json());
     expect(commentId).toMatch(/^[0-9A-Za-z_-]{43}$/);
     await expect(page.getByText(commentText, { exact: true })).toBeVisible({ timeout: 20_000 });
 
@@ -127,7 +106,7 @@ test.describe('native manifest social reliability', () => {
           .filter(([key]) => /^\d+$/.test(key))
           .map(([, value]) => String(value).replace(/^\/+/, ''));
       },
-      { target: upload.recordId }
+      { target: recordId }
     );
     expect(indexedCommentIds).toContain(commentId);
 
@@ -144,7 +123,7 @@ test.describe('native manifest social reliability', () => {
       const body = String(request.postData() || '');
       return (
         request.method() === 'POST' &&
-        new URL(response.url()).pathname === '/id' &&
+        new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
         body.includes('odysee-comment@1.0') &&
         body.includes('"operation":"delete"')
       );
@@ -166,7 +145,7 @@ test.describe('native manifest social reliability', () => {
       const body = String(request.postData() || '');
       return (
         request.method() === 'POST' &&
-        new URL(response.url()).pathname === '/id' &&
+        new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
         body.includes('odysee-subscription@1.0') &&
         body.includes(`lbry:${legacyChannelId}`)
       );

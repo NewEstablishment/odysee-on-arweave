@@ -53,7 +53,7 @@ export function normalizeNativePrivatePlaylistSnapshot(source: any): NativePriva
     type: String(field(source, 'type') || ''),
     encrypted_for: String(field(source, 'encrypted-for', 'encrypted_for') || ''),
     signature_scope: String(field(source, 'signature-scope', 'signature_scope') || ''),
-    message_id: normalizeMessageId(field(source, 'message-id', 'message_id', 'hyperbeam_message_id')),
+    message_id: normalizeMessageId(field(source, 'message_id', 'hyperbeam_message_id')),
   };
 
   if (
@@ -120,7 +120,7 @@ export function parseNativePrivatePlaylistPlaintext(
       schema: NATIVE_PLAYLIST_SCHEMA,
       type: NATIVE_PLAYLIST_TYPE,
       'signature-scope': NATIVE_PLAYLIST_SIGNATURE_SCOPE,
-      'message-id': snapshot.message_id,
+      message_id: snapshot.message_id,
       'hyperbeam-owner': snapshot.owner,
     });
     return playlist

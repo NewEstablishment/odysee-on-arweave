@@ -9,9 +9,8 @@ matched the baseline. Native LBRY proofs on the wire differ.
 ## What ran
 
 OTP 28.5, HyperBEAM `acb90b1419a427543cd46a1f4c05dd45a20b6801`.
-`scripts/kernel-patches.sh status` reported stock in the base, branch and
-isolated dependency builds. Each dependency checkout was clean. The HTTP
-baseline is the original capture recorded below. The new test runs on
+The base, branch and isolated builds all used clean dependency checkouts.
+The HTTP baseline is the original capture recorded below. The new test runs on
 38daba5 used a stock kernel.
 
 The application build preloaded all nine devices. A separate build had
@@ -118,7 +117,7 @@ a separate `-m dev_homepage_materializer` run. All had zero skips.
 
 | Selection | Base pass / fail | Branch pass / fail |
 | --- | --- | --- |
-| Sources and bridge | 54 / 1 | 55 / 1 |
+| Historical source suite | 54 / 1 | 55 / 1 |
 | Wider selection, including archive copies | 238 / 10 | 378 / 11 |
 | Homepage materializer | 1 / 0 | 1 / 0 |
 
@@ -227,25 +226,16 @@ after deterministic Erlang term encoding.
 
 ## Device tests
 
-Run `HB_PORT=<private-port> rebar3 device test -m <selection>`. The first
-six modules in each selection below form the focused suite. The wider
-run includes all listed modules. Counts are EUnit summaries.
+These historical EUnit counts include tests retired with server-side
+playback. The current focused suite covers the five source modules below.
 
 | Selection | Base passed / failed / skipped | Branch passed / failed / skipped |
 | --- | --- | --- |
-| Sources and bridge | 54 / 1 / 0 | 54 / 1 / 0 |
+| Historical source suite | 54 / 1 / 0 | 54 / 1 / 0 |
 | Plus node, codec, libraries and client | 238 / 10 / 0 | 374 / 13 / 0 |
 
-Base selection
-
-```text
-hb_store_odysee,hb_store_lbry_claim_output,hb_store_lbry_transaction,hb_store_lbry_stream_descriptor,hb_store_lbry_blob,hb_odysee_bridge,hb_odysee_node,hb_lbry_codec_test,dev_lbry,dev_lbry_ancestry,dev_lbry_attestation,dev_lbry_claim_proto,dev_lbry_commitment,dev_lbry_stream_descriptor,dev_lbry_tx,lib_odysee_client
-```
-
-Branch selection
-
-```text
-dev_odysee_store,dev_odysee_store_claim_output,dev_odysee_store_transaction,dev_odysee_store_descriptor,dev_odysee_store_blob,dev_odysee_store_bridge,hb_odysee_node,hb_lbry_codec_test,dev_lbry,lib_lbry_ancestry,lib_lbry_attestation,lib_lbry_claim_proto,lib_lbry_commitment,lib_lbry_stream_descriptor,lib_lbry_tx,lib_odysee_client
+```sh
+HB_PORT="$PORT" rebar3 device test -m dev_odysee_store,dev_odysee_store_claim_output,dev_odysee_store_transaction,dev_odysee_store_descriptor,dev_odysee_store_blob
 ```
 
 The wider selection executes source modules and archive-private copies.
