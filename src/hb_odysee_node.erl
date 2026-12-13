@@ -1,16 +1,7 @@
 %%% @doc Boot helpers for Odysee-serving HyperBEAM nodes.
 %%%
-%%% A `seed' node sources content from legacy Odysee infrastructure: its
-%%% store stack layers the read-only Odysee stores beneath the node's
-%%% local caches, so every object read is verified, committed, and cached
-%%% locally, then servable to peers and browsers over the node's normal
-%%% HTTP surface.
-%%%
-%%% A `serving' node requires none of this repository's store modules: a
-%%% stock HyperBEAM node with a `trusted-devices' entry for `lbry@1.0'
-%%% and an `hb_store_remote_node' entry pointing at one or more seed
-%%% peers serves the same content trustlessly. `serving_store/1' returns
-%%% the store stack for that configuration.
+%%% A seed loads `odysee-store@1.0' and `lbry@1.0' as Forge devices.
+%%% Stock stores handle native messages and Arweave IDs.
 -module(hb_odysee_node).
 -export([start_seed/0, start_seed/1, seed_opts/1, upload_opts/1, serving_store/1]).
 -export([cookie_auth_hooks/1]).
@@ -41,15 +32,12 @@ start_seed() ->
 start_seed(Overrides) ->
     hb_http_server:start_node(seed_opts(Overrides)).
 
-%% @doc The seed-node option set: the stock option defaults, with the
-%% Odysee source stores appended after the node's own caches so local
-%% (already-verified) copies win, and live legacy reads fill misses.
+%% @doc Inherit the kernel's stores unless the operator supplies a stack.
 seed_opts(Overrides) ->
-    Stores =
-        maps:get(<<"store">>, Overrides, hb_opts:get(store, [], #{}))
-            ++ odysee_stores(Overrides),
-    Base = maps:merge(#{ <<"port">> => 0 }, maps:remove(<<"store">>, Overrides)),
-    Base#{ <<"store">> => Stores }.
+    maps:merge(
+        #{ <<"port">> => 0, <<"store">> => hb_opts:get(store, [], #{}) },
+        Overrides
+    ).
 
 %% @doc Seed-node options that also accept committed native writes: uploads,
 %% channel profiles, comments, reactions, playlists, and subscriptions. The
@@ -60,7 +48,6 @@ upload_opts(Overrides) ->
     Opts = #{ <<"store">> := Stores } = seed_opts(Overrides),
     Opts#{
         <<"on">> => cookie_auth_hooks(Opts),
-        <<"store-all-signed">> => true,
         <<"match-index">> => [hd(Stores)],
         <<"hook-auth-ignored-keys">> => ?UNSIGNED_REQUEST_KEYS,
         <<"search-index-markers">> =>
@@ -95,38 +82,6 @@ upload_opts(Overrides) ->
                 <<"txid">>
             ]
     }.
-
-%% @doc The read-only Odysee source stores.
-odysee_stores(Opts) ->
-    [
-        % Signed inbound messages (uploads, comments) land in the node's
-        % `cache-http' store; stacking it makes them readable and
-        % `~query@1.0'-discoverable through the normal store path.
-        #{
-            <<"store-module">> => hb_store_fs,
-            <<"name">> => <<"cache-http">>
-        },
-        #{
-            <<"store-module">> => hb_store_odysee,
-            <<"name">> => <<"cache-odysee">>
-        },
-        #{
-            <<"store-module">> => hb_store_lbry_claim_output,
-            <<"name">> => <<"cache-lbry-claim-output">>
-        },
-        #{
-            <<"store-module">> => hb_store_lbry_transaction,
-            <<"name">> => <<"cache-lbry-transaction">>
-        },
-        #{
-            <<"store-module">> => hb_store_lbry_stream_descriptor,
-            <<"name">> => <<"cache-lbry-stream-descriptor">>
-        },
-        #{
-            <<"store-module">> => hb_store_lbry_blob,
-            <<"name">> => <<"cache-lbry-blob">>
-        }
-    ] ++ hb_opts:get(<<"odysee-extra-stores">>, [], Opts).
 
 %% @doc The node's default `on' hooks, with the `~auth-hook@1.0' request
 %% handler's secret provider swapped to `~cookie@1.0'.
@@ -179,25 +134,26 @@ serving_store(Peers) ->
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 
+configured_stores_test() ->
+    {ok, Config} = hb_opts:load("config.json", #{}),
+    ?assertEqual(hb_opts:get(store), hb_opts:get(store, [], Config)),
+    ?assertEqual(hb_opts:get(match_index), hb_opts:get(match_index, [], Config)).
+
 %%% The vertical slice: a node built by `seed_opts/1' and driven over HTTP
 %%% as a client drives it, asserting what comes back still verifies. Source
 %%% bytes come from the `fixtures' seam, so these prove the layers compose,
 %%% not that the legacy endpoints answer.
 
-%% Seed node with a fixture store ahead of the real ones, so no legacy
-%% endpoint is reached.
+%% Pass test inputs to the device through node options.
 skeleton_node(Fixtures) ->
+    skeleton_source(#{ <<"fixtures">> => Fixtures }).
+
+skeleton_source(Source) ->
     Store = hb_test_utils:test_store(),
     Opts =
         seed_opts(#{
-            <<"store">> => [
-                Store,
-                #{
-                    <<"store-module">> => hb_store_odysee,
-                    <<"fixtures">> => Fixtures,
-                    <<"local-store">> => [Store]
-                }
-            ],
+            <<"store">> => [Store],
+            <<"odysee-store">> => Source,
             <<"priv-wallet">> => ar_wallet:new(),
             <<"search-backend-url">> => <<"http://127.0.0.1:1">>,
             %% A mutable value at a constant address must not come from the
@@ -210,7 +166,7 @@ skeleton_node(Fixtures) ->
     {hb_http_server:start_node(Opts), Store}.
 
 skeleton_read(Node, Path) ->
-    hb_http:get(Node, <<"/~cache@1.0/read?read=", Path/binary>>, #{}).
+    hb_http:get(Node, <<"/~odysee-store@1.0/read?read=", Path/binary>>, #{}).
 
 %% `ids => all' selects every commitment: content-addressed commitments have
 %% no committer, so a selection by committer never reaches them. Assert the
@@ -253,7 +209,7 @@ lbry_commitment_ids(Msg, Opts) ->
 %% caller who wants proof asks by commitment id or by canonical path.
 skeleton_blob_serves_and_addresses_test() ->
     Bytes = <<"walking skeleton blob payload">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
     Path = <<"odysee/blob/", Hash/binary>>,
     {Node, Store} = skeleton_node(#{ <<"lbry/blob/", Hash/binary>> => Bytes }),
     Opts = #{ <<"store">> => [Store] },
@@ -284,24 +240,33 @@ skeleton_descriptor_serves_test() ->
 %% The txid is recomputed from raw bytes, so a lying source cannot
 %% substitute a different transaction.
 skeleton_transaction_serves_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    {ok, TxMsg} = dev_lbry_commitment:transaction_message(Raw),
-    TxID = maps:get(<<"txid">>, TxMsg),
-    Path = <<"odysee/transaction/", TxID/binary>>,
-    {Node, Store} = skeleton_node(#{ Path => TxMsg }),
-    Opts = #{ <<"store">> => [Store] },
-    {ok, ViaPath} = skeleton_read(Node, Path),
-    Served = skeleton_assert_verifies(ViaPath, Opts),
-    ?assertEqual(TxID, hb_maps:get(<<"txid">>, Served, not_found, Opts)).
+    Hex = lib_lbry_tx:task0_tx_hex(),
+    TxID = lib_lbry_tx:txid(binary:decode_hex(Hex)),
+    {ok, Server, Handle} = dev_odysee_store_fixtures:proxy_server(Hex),
+    try
+        {Node, Store} = skeleton_source(#{
+            <<"lbry-proxy-node">> => Server, <<"http-client">> => httpc
+        }),
+        Opts = #{ <<"store">> => [Store] },
+        {ok, ViaPath} = skeleton_read(Node, <<"odysee/transaction/", TxID/binary>>),
+        Served = skeleton_assert_verifies(ViaPath, Opts),
+        ?assertEqual(TxID, hb_maps:get(<<"txid">>, Served, not_found, Opts))
+    after
+        hb_mock_server:stop(Handle)
+    end.
 
 %% Tampering fails closed at the HTTP boundary, not just inside the store.
 skeleton_tampered_source_is_not_served_test() ->
     Bytes = <<"honest payload">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
     Path = <<"odysee/blob/", Hash/binary>>,
     {Node, _Store} =
         skeleton_node(#{ <<"lbry/blob/", Hash/binary>> => <<"tampered payload">> }),
-    ?assertMatch({error, _}, skeleton_read(Node, Path)).
+    % The upstream supplied bad bytes. hb_http classifies 5xx as failure.
+    ?assertMatch(
+        {failure, #{ <<"status">> := 502, <<"body">> := <<"hash_mismatch">> }},
+        skeleton_read(Node, Path)
+    ).
 
 skeleton_descriptor() ->
     Key = <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>,
@@ -310,7 +275,7 @@ skeleton_descriptor() ->
     Pad = 16 - (byte_size(Plaintext) rem 16),
     Padded = <<Plaintext/binary, (binary:copy(<<Pad>>, Pad))/binary>>,
     Ciphertext = crypto:crypto_one_time(aes_128_cbc, Key, IV, Padded, true),
-    BlobHash = dev_lbry_stream_descriptor:blob_hash(Ciphertext),
+    BlobHash = lib_lbry_stream_descriptor:blob_hash(Ciphertext),
     Descriptor =
         #{
             <<"stream_type">> => <<"lbryfile">>,
@@ -318,7 +283,7 @@ skeleton_descriptor() ->
             <<"key">> => hb_util:to_hex(Key),
             <<"suggested_file_name">> => hb_util:to_hex(<<"skeleton.mp4">>),
             <<"stream_hash">> =>
-                dev_lbry_stream_descriptor:blob_hash(<<"skeleton stream hash">>),
+                lib_lbry_stream_descriptor:blob_hash(<<"skeleton stream hash">>),
             <<"blobs">> => [
                 #{
                     <<"length">> => byte_size(Ciphertext),
@@ -334,7 +299,7 @@ skeleton_descriptor() ->
             ]
         },
     Raw = hb_json:encode(Descriptor),
-    {Raw, dev_lbry_stream_descriptor:descriptor_hash(Raw)}.
+    {Raw, lib_lbry_stream_descriptor:descriptor_hash(Raw)}.
 
 
 %%% The write loop: a node built by `upload_opts/1', driven over HTTP the way
@@ -581,14 +546,11 @@ run_live_transaction() ->
     Path = <<"odysee/transaction/", TxID/binary>>,
     Store = hb_test_utils:test_store(),
     Opts = #{ <<"store">> => [Store] },
-    SourceStore =
-        #{
-            <<"store-module">> => hb_store_odysee,
-            <<"local-store">> => [Store]
-        },
-    %% The full store read: sources from the live SDK proxy, verifies the
-    %% txid against the raw bytes, and warms the local cache and addresses.
-    {ok, Msg} = hb_store_odysee:read(SourceStore, #{ <<"read">> => Path }, Opts),
+    {ok, Msg} = hb_ao:resolve(
+        #{ <<"device">> => <<"odysee-store@1.0">> },
+        #{ <<"path">> => <<"read">>, <<"read">> => Path },
+        Opts#{ <<"hashpath">> => ignore }
+    ),
     ?assertEqual(TxID, hb_maps:get(<<"txid">>, Msg, not_found, Opts)),
     ?assertEqual(
         true,

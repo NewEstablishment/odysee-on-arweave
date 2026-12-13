@@ -9,12 +9,12 @@ The architecture is store-first:
 Static manifest frontend
     -> generic HyperBEAM HTTP routes
     -> generic committed messages and exact query
-    -> local cache, Odysee source stores, or remote nodes
+    -> stock stores, odysee-store@1.0, or remote nodes
 ```
 
 Legacy Odysee and LBRY services locate or transport source bytes for historical
-content. They are not browser backends. The source stores validate those bytes
-and produce content-addressed `lbry@1.0` evidence before serving or caching
+content. They are not browser backends. The source device validates those bytes
+and produces content-addressed `lbry@1.0` evidence before serving or caching
 them.
 
 ## Source of truth
@@ -23,8 +23,8 @@ The current implementation follows these decisions:
 
 - [`decisions/hb-dependency.md`](decisions/hb-dependency.md): depend on a pinned
   upstream HyperBEAM revision instead of vendoring the runtime.
-- [`decisions/store-first-no-app-devices.md`](decisions/store-first-no-app-devices.md):
-  reads are store reads; native writes are generic committed messages.
+- [`decisions/store-devices.md`](decisions/store-devices.md) covers historical
+  reads through a Forge device and the stock store configuration.
 - [`decisions/single-commitment-device.md`](decisions/single-commitment-device.md):
   one `lbry@1.0` verification device covers all LBRY evidence kinds.
 - [`decisions/content-restrictions.md`](decisions/content-restrictions.md):
@@ -50,12 +50,12 @@ code, this store-first architecture wins.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `analytics@1.0`, `odysee-auth@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`, `homepage-materializer@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
-| `src/hb_store_*.erl`, `src/hb_odysee_*.erl` | Node-side modules that are not devices: the source stores, stream reassembly and the seed-node helpers. They run only on a node started from this repository. |
+| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `odysee-store@1.0`, `odysee-auth@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
+| `src/hb_odysee_*.erl` | Seed-node and UI helpers. |
 | `odysee-frontend/` | The static React application and its HyperBEAM integration layer. It builds and deploys on its own. |
 | `docs/` | Architecture, data sourcing, evidence model, search, and node-operation documentation. |
 | `decisions/` | Durable architectural decisions and their tradeoffs. |
-| `patches/` | HyperBEAM changes proposed upstream. The build does not apply them; `scripts/kernel-patches.sh apply` does. |
+| `patches/` | HyperBEAM changes proposed upstream. The build and candidate launcher use stock HyperBEAM. |
 | `scripts/` | Operational scripts used by this architecture. |
 | `rebar.config` | The Forge device template, with HyperBEAM and the Forge plugin pinned to v0.11.1. |
 | `config.json` | Demo node configuration for cookie-authenticated committed writes and store-first reads. |
@@ -74,7 +74,8 @@ The application minimizes custom device surface:
 | --- | --- |
 | `lbry@1.0` | Verifies transactions, claim outputs, channels, streams, descriptors, blobs, and attestations from their native evidence. |
 | `search@1.0` | Generic local full-text indexing and lookup. It is not an Odysee SDK proxy. |
-| `analytics@1.0` | Generic page analytics, qualified engagement counters, and authenticated baseline import. |
+| `odysee-store@1.0` | Resolves legacy locators and serves verified historical evidence and media. |
+| `odysee-file@1.0` | Counts [daily viewers](docs/views.md) and adds the read-only historical snapshot. |
 | `odysee-auth@1.0` | Compatibility authentication helper where an existing session must be translated. It is not the native account model. |
 | `blacklist@1.0` (upstream) | Enforces node-selected global and geographic content policy on request and response hooks. |
 | `odysee-preference@1.0` | Authenticated seal/open boundary for private preference ciphertext. It stores no state and owns no reference semantics. |
@@ -87,16 +88,10 @@ not executable device endpoints.
 
 ### Stores
 
-| Store | Role |
-| --- | --- |
-| `hb_store_odysee` | Classifies Odysee/LBRY keys, performs mutable locator lookups, constructs evidence, and warms local addresses. |
-| `hb_store_lbry_transaction` | Fetches and verifies raw transactions. |
-| `hb_store_lbry_claim_output` | Materializes immutable outpoint evidence. |
-| `hb_store_lbry_stream_descriptor` | Fetches and verifies stream descriptors by SHA-384. |
-| `hb_store_lbry_blob` | Fetches and verifies encrypted blobs by SHA-384. |
-
-Local stores come first. Source stores fill misses and return committed evidence;
-they are not alternate UI APIs.
+Inherit the kernel's default stores and match index. The primary LMDB
+stores Gateway commits and signed items accepted by the bundler. The
+candidate launcher runs the node under `_build/candidate/<port>` so
+the default relative paths remain private to that run.
 
 ## Identity
 
@@ -120,16 +115,16 @@ evidence.
 
 ## Historical reads and playback
 
-Historical claims and media use store paths such as:
+Historical claims and media use the source device.
 
 ```text
-/~cache@1.0/read?read=odysee/claim/<uri>
-/~cache@1.0/read?read=odysee/claim-id/<claim-id>
-/~cache@1.0/read?read=odysee/stream-id/<txid>:<nout>
-/~cache@1.0/read?read=odysee/media/stream-id/<txid>:<nout>
+/~odysee-store@1.0/read?read=odysee/claim/<uri>
+/~odysee-store@1.0/read?read=odysee/claim-id/<claim-id>
+/~odysee-store@1.0/read?read=odysee/stream-id/<txid>:<nout>
+/~odysee-store@1.0/read?read=odysee/media/stream-id/<txid>:<nout>
 ```
 
-The store layer verifies transaction, descriptor, and blob evidence before
+The source device verifies transaction, descriptor, and blob evidence before
 returning bytes. Hash mismatches fail closed. Mutable reads use `cache-control:
 no-store, no-cache`; immutable ID reads may be cached indefinitely.
 
@@ -158,13 +153,11 @@ single application commitment key as the ID, excluding a signature over
 only the response hashpath. It reads `/~cache@1.0/read?read=<ID>` even on
 a named host. See [stock writes](decisions/stock-writes.md) for the probes,
 the reason to bypass cached resolutions and exact reference verification.
-Keep the indexed message store before the read-only UI store so a signed
-upload of a bundled asset retains its own commitment on readback.
 
-Browser wallets sign ANS-104 items locally. Send the bytes without cookies
-to `POST /~bundler@1.0/item`, except for video bytes, which stay local via
-`POST /~cache@1.0/read/id?read=<ID>&committers=all`. The HTTP server stores
-verified signed input in `cache-mainnet/http`. Keep that store readable.
+Browser wallets sign ANS-104 items locally. Send the original bytes without
+cookies to `POST /~bundler@1.0/item`, including video. Check the returned
+`id` against the signature hash. The stock bundler stores and queues each
+item. The candidate launcher holds the queue to prevent publication.
 Gateway HTTPSig writes remain local. Private preferences and private playlist
 encryption require Gateway Wallet. See the [signer decision](decisions/wallet-signers.md)
 and [private-node checks](docs/wallet-validation.md).
@@ -189,10 +182,7 @@ is exposed as its channel only when both exact messages verify under the same
 committer. This also drives publisher selection, channel routing and
 creator controls.
 
-Direct immutable responses honor RFC 7233 single byte ranges. The generic
-cache read forwards range fields to range-aware source stores, while the HTTP
-boundary derives a `206` slice for locally stored immutable bodies and removes
-whole-object commitment headers from that partial representation. Historical
+The legacy source device handles single byte ranges on stock HyperBEAM.
 LBRY open-ended ranges use a bounded, descriptor-aligned one-blob window by
 default, avoiding overlap between adjacent browser requests without making
 startup or a seek wait for a large response to be fully materialized; explicit
@@ -431,36 +421,16 @@ the node's generic `manifest@1.0` hook. Manifest builds use hash routing,
 relative assets, and node-safe content types. No production SSR or proxy tier
 is part of the product data path.
 
-The bundle contains the language-specific presentation templates, but not a
-node's claim selection. At node startup the `homepage-materializer@1.0`
-device, a handler of the node's `start` hook, publishes the immutable homepage
-plan and Lua materializer into the local HyperBEAM cache. The Lua computation discovers locators through the configured stores,
-exact-hydrates the selected claims and channels, and publishes one node-signed
-`odysee-homepage@1.0` snapshot per language. It first publishes the configured
-startup language, then stock `cron@1.0` runs the complete all-language refresh
-every hour. A failed refresh leaves the previous committed snapshots
-available.
+A manifest pins two signed ANS-104 IDs, the Lua homepage program and its
+editorial plan. The browser asks the serving node for this hour and the
+previous one. Stock Lua runs on demand against the legacy source device.
+A complete result requests storage. Concurrent callers share the execution.
+Rows and category routes use the same ordered immutable selections.
 
-The browser discovers snapshots with generic `query@1.0`, exact-reads each
-candidate, verifies its commitment and node committer, and uses the newest
-valid snapshot. Homepage rows and their matching category routes share each
-category's ordered immutable pool. The optional `homepage-local-content`
-configuration adds a locally indexed category without changing the generic
-search device or the frontend templates. Both signed category snapshots and
-the separately materialized Local content row reject exact-hydrated media that
-lack a usable thumbnail. Signed language snapshots also reject future-dated
-media, while Local content intentionally retains scheduled streams. Homepage
-media discovery is stream-only; repost wrappers are not published.
-
-```sh
-cd odysee-frontend
-pnpm run build:manifest
-pnpm run publish:manifest
-```
-
-`ODYSEE_HYPERBEAM_NODE_API` is baked into the manifest build and should use the
-same origin as the served frontend for cookie writes. Homepage generation does
-not require SSR, a browser timer, a local JSON file, or a separate scheduler.
+Follow the [deployment steps](odysee-frontend/DEPLOY.md) to publish the two
+inputs locally or on Arweave before building. See the
+[homepage decision](decisions/homepage-compute.md) for request identity,
+verification and failure handling.
 
 ## Local validation
 
@@ -480,18 +450,10 @@ HB_CONFIG=config.json rebar3 device local
 rebar3 device publish --key wallet.json
 ```
 
-The build uses HyperBEAM v0.11.1 as published. Two range changes this repository
-proposes upstream are in [`patches/`](patches/README.md); a node that plays
-legacy video needs them until they land:
-
-```sh
-scripts/kernel-patches.sh status|apply|revert
-```
-
-| Patch | Without it |
-| --- | --- |
-| `hb-http-single-range` | A `Range` request gets the whole body with `200`, so a video cannot seek. |
-| `dev-cache-forward-range` | `~cache@1.0/read` does not pass the range to the store, which reassembles the whole stream for every request. |
+The build and launcher use HyperBEAM v0.11.1 as published.
+Check the dependency with `scripts/kernel-patches.sh status`. All four
+checks should report `stock`. The [range proposals](patches/README.md)
+are optional.
 
 Frontend:
 
@@ -509,6 +471,8 @@ pnpm run test:native-subscriptions
 pnpm run test:native-preferences
 pnpm run test:native-notifications
 pnpm run test:static-manifest
+pnpm run test:manifest-homepage
+# Export HOMEPAGE_SCRIPT_ID and HOMEPAGE_PLAN_ID from DEPLOY.md first.
 pnpm run build:manifest
 ```
 
@@ -527,12 +491,12 @@ sequence.
 
 ## Current limitations
 
-- Native view/subscriber counts, moderation delegates, and blocked-word
+- Native subscriber counts, moderation delegates, and blocked-word
   settings are not implemented.
 - Mutable-name currentness still depends on an external locator; the evidence
   proves content integrity, not canonical-chain freshness.
-- HTTP multi-range responses are not implemented; browser single-range seeking
-  is supported for native immutable uploads and range-aware source stores.
+- Native immutable uploads can return a full response for a range request.
+  Legacy media supports single ranges.
 - The cookie account is local to a node/browser and is not yet a portable or
   recoverable production identity.
 - Private-playlist recovery is therefore bounded by the same limit: the

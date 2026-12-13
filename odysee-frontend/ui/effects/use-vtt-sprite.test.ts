@@ -5,7 +5,7 @@ describe('shouldGenerateVttSprite', () => {
   it('does not create a competing hidden player for HyperBEAM media', () => {
     expect(
       shouldGenerateVttSprite(
-        'http://127.0.0.1:18801/~cache@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Ftxid%3A0',
+        'http://127.0.0.1:18801/~odysee-store@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Ftxid%3A0',
         730,
         false
       )

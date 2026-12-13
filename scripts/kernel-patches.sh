@@ -32,6 +32,14 @@ case "${1:-status}" in
     status)
         for N in $PATCHES; do
             if applied "$N"; then echo "applied  $N"; else echo "stock    $N"; fi
+        done
+        # These devices must also be pristine on a stock write node.
+        for F in src/preloaded/auth/dev_secret.erl src/preloaded/name/dev_reference.erl; do
+            if git -C "$D" diff --quiet HEAD -- "$F"; then
+                echo "stock    ${F##*/}"
+            else
+                echo "modified ${F##*/}"
+            fi
         done ;;
     apply)
         for N in $PATCHES; do

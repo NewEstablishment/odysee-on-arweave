@@ -146,6 +146,7 @@ const NATIVE_COMMENT_TARGET_OWNER_CACHE_MS = 30 * 1000;
 const NATIVE_COMMENT_READ_CONCURRENCY = 4;
 const QUERY_DEVICE = '~query@1.0';
 const CACHE_DEVICE = '~cache@1.0';
+const LEGACY_READ = '~odysee-store@1.0/read';
 const SEARCH_DEVICE = '~search@1.0';
 const PREFERENCE_DEVICE = '~odysee-preference@1.0';
 const SECRET_DEVICE = '~secret@1.0';
@@ -2540,26 +2541,6 @@ export function fetchHyperbeamNodeAddress(): Promise<string | null> {
   return hyperbeamNodeAddressPromise;
 }
 
-export async function fetchHyperbeamLocalNameId(name: string): Promise<string | null> {
-  const baseUrl = hyperbeamBaseUrl();
-  if (!baseUrl || !name) return null;
-
-  try {
-    const response = await fetch(buildDeviceUrl(baseUrl, `~local-name@1.0/${encodeDataPath(name)}/snapshot-id`), {
-      method: 'GET',
-      credentials: hyperbeamFetchCredentials(baseUrl),
-      headers: { accept: 'text/plain' },
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    });
-    if (!response.ok) return null;
-    const parsed = parseDeviceJson((await response.text()).trim());
-    const id = String(typeof parsed === 'string' ? parsed : value(parsed, 'body', 'value') || '').trim();
-    return isNativeMessageId(id) ? id : null;
-  } catch {
-    return null;
-  }
-}
-
 async function fetchPublicDeviceJson(path: string, body: Record<string, any>): Promise<any> {
   const baseUrl = hyperbeamBaseUrl();
   if (!baseUrl) throw new Error('HyperBEAM node is not configured');
@@ -3681,13 +3662,15 @@ async function fetchStoreClaimByAnyId(id: string): Promise<Array<Claim>> {
     return claim ? [claim] : [];
   }
   if (!isOutpointId(id) && !isStandaloneImmutableId(id)) return [];
-  const claims = await fetchHyperbeamImmutableClaim(id);
-  if (claims.length) return claims;
+  if (isAoId(id)) {
+    const claims = await fetchHyperbeamImmutableClaim(id);
+    if (claims.length) return claims;
+  }
   // Native upload records serve their media bytes at `GET /<id>` with the
   // claim fields in headers, so the JSON-body read above yields nothing.
   // Fall back to the headers-aware immutable-route builder.
-  const nativeClaim = await resolveImmutableClaimById(id).catch(() => null);
-  return nativeClaim ? [nativeClaim] : [];
+  const claim = await resolveImmutableClaimById(id).catch(() => null);
+  return claim ? [claim] : [];
 }
 
 async function fetchHyperbeamImmutableClaim(claimId: string): Promise<Array<Claim>> {
@@ -3844,7 +3827,7 @@ async function expandHyperbeamLinkedChannel(baseUrl: string, claimId: string, ch
 
 async function fetchHyperbeamImmutableSubmessage(baseUrl: string, claimId: string, path: string) {
   try {
-    const response = await fetch(`${baseUrl}/${hyperbeamStoreReadPath(`${claimId}/${path}`)}`, {
+    const response = await fetch(`${baseUrl}/${CACHE_DEVICE}/read?read=${claimId}/${path}`, {
       method: 'GET',
       credentials: hyperbeamFetchCredentials(baseUrl),
       headers: { accept: 'application/json' },
@@ -4843,9 +4826,7 @@ function immutableClaimFromHyperbeam(
             value(valueSource, 'url')
         );
   const directMediaUrl =
-    !String(storeId).includes(':') && isMediaContentType(mediaType)
-      ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(storeId)}`
-      : '';
+    isAoId(storeId) && isMediaContentType(mediaType) ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(storeId)}` : '';
   const mediaUrl = explicitMediaUrl || hyperbeamMediaUrl(outpoint, sdHash) || directMediaUrl;
   const immutableCanonicalUrl = immutableUri(storeId);
   const nativeChannelCanonicalUrl = isNativeChannelProfile ? nativeChannelUri(name, storeId) : undefined;
@@ -4983,18 +4964,18 @@ async function fetchStoreJsonOrNull(path: string, preferJson: boolean = true): P
   // requests cannot rely on wildcard-exposed custom response headers. The
   // node response still includes the evidence bytes and commitments. Native
   // multipart remains available to callers that explicitly request it.
-  const cacheReadTarget = longCacheReadTarget(path);
-  const url = cacheReadTarget
-    ? `${buildDeviceUrl(baseUrl, `${CACHE_DEVICE}/read`)}?accept-bundle=true`
+  const longRead = longLegacyReadTarget(path);
+  const url = longRead
+    ? `${buildDeviceUrl(baseUrl, LEGACY_READ)}?accept-bundle=true`
     : `${buildDeviceUrl(baseUrl, path)}${path.includes('?') ? '&' : '?'}accept-bundle=true`;
   try {
     const response = await fetch(url, {
-      method: cacheReadTarget ? 'POST' : 'GET',
+      method: longRead ? 'POST' : 'GET',
       headers: {
         ...(preferJson ? { accept: 'application/json' } : {}),
-        ...(cacheReadTarget ? { 'content-type': 'application/json' } : {}),
+        ...(longRead ? { 'content-type': 'application/json' } : {}),
       },
-      ...(cacheReadTarget ? { body: JSON.stringify({ read: cacheReadTarget }) } : {}),
+      ...(longRead ? { body: JSON.stringify({ read: longRead }) } : {}),
       signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
     });
     const parsed = await parseStoreResponse(response);
@@ -5005,8 +4986,8 @@ async function fetchStoreJsonOrNull(path: string, preferJson: boolean = true): P
   }
 }
 
-function longCacheReadTarget(path: string): string | null {
-  const prefix = `${CACHE_DEVICE}/read?`;
+function longLegacyReadTarget(path: string): string | null {
+  const prefix = `${LEGACY_READ}?`;
   if (path.length < 4_096 || !path.startsWith(prefix)) return null;
   return new URLSearchParams(path.slice(prefix.length)).get('read');
 }
@@ -5016,12 +4997,15 @@ function fetchCachedStoreJsonOrNull(path: string, preferJson: boolean = true): P
   return cachedNativeRead(storeReadCache, key, () => fetchStoreJsonOrNull(path, preferJson), HYPERBEAM_READ_CACHE_MS);
 }
 
-// Stock HyperBEAM does not resolve bare store paths; arbitrary store paths
-// are served by the cache device (`~cache@1.0/read?read=<path>`), the same
-// shape hb_store_remote_node uses. Every odysee/* read builds its request
-// path here, so a node-side bare-path surface would be a one-line change.
+// The broader immutable-ID pattern also accepts 64- and 96-digit LBRY hashes.
+function isAoId(id: string): boolean {
+  return /^[A-Za-z0-9_-]{43}$/.test(id);
+}
+
+// Legacy keys go to the source device. Exact AO IDs belong to the node's cache.
 export function hyperbeamStoreReadPath(path: string, field?: 'body' | 'data'): string {
-  return `${CACHE_DEVICE}/read${field ? '/' + field : ''}?read=${encodeURIComponent(path)}`;
+  const device = isAoId(path) ? `${CACHE_DEVICE}/read${field ? '/' + field : ''}` : LEGACY_READ;
+  return `${device}?read=${encodeURIComponent(path)}`;
 }
 
 function storePath(prefix: string, value: string): string {
@@ -5029,7 +5013,7 @@ function storePath(prefix: string, value: string): string {
 }
 
 function isCompatibilityStorePath(path: string): boolean {
-  const readPrefix = `${CACHE_DEVICE}/read?read=`;
+  const readPrefix = `${LEGACY_READ}?read=`;
   const targetPath = path.startsWith(readPrefix) ? decodeURIComponent(path.slice(readPrefix.length)) : path;
   return [
     'odysee/claim/',
@@ -5043,14 +5027,6 @@ function isCompatibilityStorePath(path: string): boolean {
     'odysee/blob/',
     'odysee/media/stream-id/',
   ].some((prefix) => targetPath.startsWith(prefix));
-}
-
-function encodeDataPath(id: string): string {
-  return id
-    .split('/')
-    .filter(Boolean)
-    .map((part) => encodeURIComponent(part))
-    .join('/');
 }
 
 function absoluteHyperbeamUrl(url: any): string {
@@ -5661,8 +5637,7 @@ const BUNDLE_META_HEADERS = new Set([
   'signature-input',
 ]);
 
-// Legacy outpoints read the store's immutable stream/outpoint routes; native
-// immutable IDs use the cache device. `accept-bundle` inlines the
+// Resolve outpoints with the source device. `accept-bundle` inlines the
 // node-decoded native `value` sub-message so the client reads `claim.value.*`
 // the same way for legacy and native content.
 async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
@@ -5672,19 +5647,7 @@ async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
     return fetchStoreJsonOrNull(storePath('odysee/outpoint', id));
   }
   if (!isStandaloneImmutableId(id)) return null;
-  const message = await fetchStoreJsonOrNull(hyperbeamStoreReadPath(id));
-  // A cache reply can omit the unsigned LBRY outpoint commitment. Read
-  // that exact entry only when the transaction and output derive this ID.
-  if (
-    message?.['raw-transaction'] &&
-    !message.commitments?.[id] &&
-    (await lbryOutpointCommitmentId(message.txid, Number(message.nout))) === id
-  ) {
-    const commitment = await fetchStoreJsonOrNull(hyperbeamStoreReadPath(`${id}/commitments/${id}`));
-    if (!commitment || commitment['commitment-device'] !== 'lbry@1.0') return null;
-    return { ...message, commitments: { ...message.commitments, [id]: commitment } };
-  }
-  return message;
+  return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id));
 }
 
 function fetchImmutableBundleOrNull(id: string): Promise<any | null> {

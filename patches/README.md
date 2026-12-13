@@ -1,19 +1,12 @@
 # Proposed upstream HyperBEAM changes
 
-The build uses HyperBEAM as published and applies none of these.
-`scripts/kernel-patches.sh apply` puts the two that are rebased to v0.11.1 on
-the fetched dependency, `revert` takes them off, `status` lists them. Each
-should become its own pull request against HyperBEAM; when one lands, bump the
-ref in `rebar.config` and delete the file. Any
-proposal beyond this list must take the form of a terse (<= 20 lines, test +
-fix) branch on a dependency worktree, and only for defects demonstrably owned
-by that dependency rather than this application.
-An explicitly accepted generic upstream feature may be larger when it preserves
-backward compatibility and includes its complete dependency and test surface.
-Sections state when a staged patch is not yet activated by this application.
+Build and run on stock v0.11.1. These files are proposals only.
+Use `scripts/kernel-patches.sh status` to check the fetched dependency.
+The two range proposals and the unmodified secret and reference devices
+should all report `stock`. Only the range proposals have apply/revert steps.
 
-On HyperBEAM v0.11.1 the script applies two range changes,
-`hb-http-single-range` and `dev-cache-forward-range`. The other four files
+Only the two range proposals, `hb-http-single-range` and
+`dev-cache-forward-range`, are rebased to v0.11.1. The other four files
 (`hyperbeam-is-id-lbry-claim-ids`, `dev-query-match-error-tuple`,
 `hyperbeam-hb-beamr-otp29`, `blacklist-content-restrictions`) are not rebased
 to v0.11.1 and are not applied; their sections below describe the pre-v0.11.1
@@ -24,7 +17,7 @@ dependency.
 Extend `?IS_ID` to accept 40-character (20-byte hex) LBRY claim IDs, so
 bare `GET /<claim-id>` resolves as a single-ID store read. Applies
 cleanly to current `edge` (`git apply --check` verified). Without it,
-claim reads use `GET /~cache@1.0/read?read=odysee/claim-id/<id>`, which
+claim reads use `GET /~odysee-store@1.0/read?read=odysee/claim-id/<id>`, which
 works on stock nodes unmodified.
 
 ## 2. `dev-cache-forward-range.patch`
@@ -33,7 +26,7 @@ Forward byte-range request fields (`start`/`end`, or an RFC-7233 `range`)
 from `~cache@1.0/read` to the store. Without it, `dev_cache:read/3` passes
 only the location to `hb_cache:read/2`, so a store-backed media read never
 sees the range and reassembles the whole object — a 653 MB video timed out.
-`hb_store:read` already accepts a request map and `hb_store_odysee`'s
+`hb_store:read` already accepts a request map and `odysee-store@1.0`'s
 `request_range/2` already honors the fields; this only wires the range
 through. Ranged media then returns 206 with a *targeted blob fetch* instead of
 a full-object read. The application separately keeps open-ended reads bounded:

@@ -283,10 +283,7 @@ async function run(mode) {
       assert.ok(tags.some((t) => t.name === 'Type' && t.value === 'video'));
       assert.ok(tags.some((t) => t.name === 'Title' && t.value === 'Wallet video'));
       for (const id of [account.id, result.comment, result.upload, media, result.reaction, follow, result.edit]) {
-        assert.equal(
-          sent.get(id)?.path,
-          id === media ? `/~cache@1.0/read/id?read=${id}&committers=all` : '/~bundler@1.0/item'
-        );
+        assert.equal(sent.get(id)?.path, '/~bundler@1.0/item');
         const raw = await fetch(node + '/~cache@1.0/read?read=' + id, { headers: { accept: 'application/ans104' } });
         const bytes = Buffer.from(await raw.arrayBuffer());
         assert.ok(bytes.equals(sent.get(id).raw), 'Data item changed on readback');

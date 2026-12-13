@@ -808,7 +808,7 @@ manifest_id() { cat "$STATE/manifest-id" 2>/dev/null || true; }
 public_url() { if [ -n "$NAME" ] && [ "$LOCAL" != 1 ]; then echo "https://$NAME"; else echo "$NODE_URL"; fi; }
 
 stage_ui() {
-    local id out
+    local id out ids script plan
     [ -n "$(deployed_ref)" ] || die "nothing fetched yet: run the fetch stage"
     [ "$(http_code "$NODE_URL/~meta@1.0/info")" = 200 ] ||
         die "the node is not answering on $NODE_URL: run the services stage"
@@ -823,16 +823,17 @@ stage_ui() {
         # none: its git fetches GitHub over HTTPS.
         as_app git config --global url.https://github.com/.insteadOf git@github.com:
         as_app_in "$APP/odysee-frontend" pnpm install --frozen-lockfile
-        # The build asks the node for the homepage's local content, so the node
-        # and its search index must be up. The bundle itself names no node: it
-        # talks to the origin that serves it.
-        log "building the UI against $NODE_URL"
-        as_app_in "$APP/odysee-frontend" env HOMEPAGE_NODE_URL="$NODE_URL" pnpm run build:manifest
+        log "storing the homepage inputs on $NODE_URL"
+        ids=$(as_app_in "$APP" scripts/load-homepage.sh "$PREFIX/run/node.stdin")
+        read -r script plan <<< "$ids"
+        log "building the UI"
+        as_app_in "$APP/odysee-frontend" env HOMEPAGE_SCRIPT_ID="$script" HOMEPAGE_PLAN_ID="$plan" pnpm run build:manifest
         log "publishing the UI to the node"
         out=$(as_app_in "$APP/odysee-frontend" node build/static-manifest.mjs --node "$NODE_URL")
         id=$(printf '%s\n' "$out" | sed -n 's/^Manifest ID: \([A-Za-z0-9_-]\{43\}\)$/\1/p' | head -1)
         [ -n "$id" ] || die "the publisher printed no manifest ID: $out"
         printf '%s\n' "$id" | install_public "$STATE/manifest-id" 644
+        printf '%s\n' "$ids" | install_public "$STATE/homepage-ids" 644
         deployed_ref | install_public "$STATE/manifest-ref" 644
     fi
     # Caddy sends / to the current manifest.
@@ -894,8 +895,19 @@ write_probe() { # BASE-URL [CURL-OPTIONS]
         <<<"cookie: $cookie" | jq -e '.body | test("^[A-Za-z0-9_-]{43}$")' >/dev/null
 }
 
+check_homepage() {
+    local script plan hour headers
+    read -r script plan < "$STATE/homepage-ids" || return 1
+    hour=$(( $(date +%s) / 3600 ))
+    headers=$(curl -fsS -m 600 -D - -o /dev/null -H 'accept: application/x.ao.httpsig' \
+        "$NODE_URL/($script~lua@5.3a/homepage&language=en&hour+integer=$hour)" | tr -d '\r') || return 1
+    grep -Fqx "plan: $plan" <<< "$headers" &&
+        grep -Fqx "epoch-hour: $hour" <<< "$headers" &&
+        grep -Fqx "complete: true" <<< "$headers"
+}
+
 stage_check() {
-    local index id docs hits first code page status='' t=0 s line addr port via seen=0
+    local index id docs hits first code page s line addr port via seen=0
     index=$(search_index)
     id=$(manifest_id)
 
@@ -937,17 +949,8 @@ stage_check() {
         esac
     fi
 
-    # The node publishes its homepage a few minutes after a start.
-    while :; do
-        status=$(curl -s -m 20 -H 'accept: application/json' "$NODE_URL/~homepage-materializer@1.0/status" |
-            jq -r '.status // empty' 2>/dev/null || true)
-        if [ "$status" = ready ] || [ "$t" -ge 600 ]; then break; fi
-        [ $((t % 60)) != 0 ] || log "  waiting for the node to publish its homepage (${t}s)"
-        sleep 5
-        t=$((t + 5))
-    done
-    if [ "$status" = ready ]; then ok "homepage published"
-    else bad "homepage not published after ${t}s (status: ${status:-none})"; fi
+    if check_homepage; then ok "homepage: complete for the current hour"
+    else bad "homepage: no complete answer for the published inputs"; fi
 
     if write_probe "$NODE_URL"; then ok "write: signed by the cookie wallet, Secure cookie set"
     else bad "write: wallet setup or signed write failed"; fi

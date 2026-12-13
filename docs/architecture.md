@@ -1,5 +1,9 @@
 # Architecture
 
+[Stock deployment](../decisions/store-devices.md#stock-v0111-supersedes-the-adapter-deployment)
+supersedes the source store stack described below. Legacy keys now use
+`~odysee-store@1.0`. Read exact AO IDs with `~cache@1.0/read`.
+
 Odysee on HyperBEAM: the Odysee video platform (built on the LBRY blockchain)
 implemented on AO-Core, such that **any standard HyperBEAM node can help
 serve Odysee trustlessly**. Legacy Odysee infrastructure (SDK proxy, blob
@@ -177,12 +181,10 @@ taken from SDK JSON.
 Commitments carry no node signature. Consequences:
 
 - Any node can serve any evidence message; there is nothing to impersonate.
-- Verification is `hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, Opts)`.
-  The `commitment-ids => all` selection is **required**: the default selection
-  covers only `httpsig@1.0` commitments, and the committers-based selection
-  (`hb_message:verify(Msg)`) covers only commitments with a `committer` field
-  — `lbry@1.0` commitments, being content-addressed, have neither. A caller
-  using the defaults verifies nothing.
+- On HyperBEAM v0.11.1, `hb_message:verify(Msg)` selects all commitments
+  by default, including those without a committer. Each recipe sees only
+  its own commitment. The source store also checks the [whole evidence
+  message](lbry-data-model.md#anti-forgery-rules) before caching it.
 
 Verification happens **between nodes**, at two points. The end user does not
 verify (see above — client-side checks of node-served data are meaningless);
@@ -272,12 +274,10 @@ The [wallet signer](../decisions/wallet-signers.md) owns write transport.
    subject and a final `/id&committers=all` stage.
 2. Browser wallets sign ANS-104 data items. Check the active address, owner,
    signature, target, payload and tags before sending the original bytes
-   without cookies to `/~bundler@1.0/item`. Submit video bytes to
-   `/~cache@1.0/read/id?read=<ID>&committers=all` for local storage.
-   Validate the receipt against the locally computed ID. With
-   `store-all-signed`, HTTP ingress stores verified items in
-   `cache-mainnet/http` before resolving the request. Keep this store
-   readable. Only the primary LMDB needs a match index for discovery.
+   without cookies to `/~bundler@1.0/item`, including video bytes.
+   Validate the receipt against the locally computed ID. The bundler
+   stores and queues the item. Both paths use the [kernel's default stores
+   and match index](../decisions/stock-writes.md#default-stores-on-the-merged-candidate).
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
    author) returns matching message paths — and hydrate them with exact
@@ -397,27 +397,21 @@ Watch-page related content is also a generic full-text search: a bounded
 tag-and-title query plus a server-side current-claim exclusion replaces the
 legacy recommendation endpoint, while exact hydration remains unchanged.
 
-Static manifests embed homepage presentation templates, not node-specific
-claim selections. The node stores its immutable Lua materializer and homepage
-plan, runs the computation against its own configured stores, and publishes
-node-signed `odysee-homepage@1.0` snapshots. Stock `cron@1.0` refreshes all
-languages every hour. The browser uses `query@1.0` only for locator discovery,
-then exact-hydrates and verifies the node committer before using a snapshot.
-There is no SSR timer or filesystem snapshot authority. Homepage selection
-accepts only exact-hydrated audio, video, image, and Markdown blog-post streams
-with a usable thumbnail, and rejects media whose effective release time is in
-the future; the separate manifest-local content selection applies the same
-media and thumbnail eligibility before emitting immutable IDs while retaining
-scheduled content.
+The [homepage computation](../decisions/homepage-compute.md) uses the
+serving node's stock Lua device. Each build pins the program and editorial
+plan. An unsigned request for a language and epoch hour yields a signed
+hashpath. Only complete responses allow storage. The script selects exact
+audio, video, image and Markdown streams with usable thumbnails and a
+release time no later than the requested hour. Pinned claims take precedence
+and media rows contain at most one stream from a signing channel. Local
+content uses live discovery and can include scheduled releases.
 
-Observational analytics are recorded by the reusable `analytics@1.0` device.
-Odysee maps playback to generic subject engagement in the frontend, while the
-device exposes only aggregate counts and wallet-authenticated reports. The
-Odysee file adapter lazily imports a missing historical view baseline with the
-node signer when a legacy claim is first hydrated for view display. Operators
-can also perform a one-time owner-authenticated bulk import before retiring the
-legacy source. Native qualified engagement is added after cutover. These analytics remain
-non-authoritative signals and do not affect content verification.
+The player sends one qualified playback to `odysee-file@1.0/view`.
+The device stores a distinct marker per file, UTC day and viewer.
+Its batch `view-count` key adds the [historical snapshot](views.md#cutover)
+for legacy claims. Native IDs skip the historical read. These totals are
+observational and do not affect verification. See the [store layout and
+roll-up decision](../decisions/view-counter.md).
 
 Other legacy-only interactive surfaces with no verifiable representation —
 aggregate subscription counts and paid membership state — are excluded from

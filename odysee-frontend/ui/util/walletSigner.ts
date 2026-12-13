@@ -257,20 +257,17 @@ export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner
         throw new Error('The wallet returned a different or invalid data item.');
       const id = await item.id;
       await activeProvider();
-      // HTTP ingress stores verified items before the cache device resolves.
-      // Resolve the exact ID there, even when a name serves the site root.
-      const path = video ? `/~cache@1.0/read/id?read=${id}&committers=all` : '/~bundler@1.0/item';
       const raw = item.getRaw();
       if (!(raw.buffer instanceof ArrayBuffer)) throw new Error('Expected an unshared data item.');
       const response = await post(
-        base + path,
+        base + '/~bundler@1.0/item',
         new Uint8Array(raw.buffer, raw.byteOffset, raw.length),
         'application/ans104',
         false
       );
       if (!response.ok) throw new Error(`Signed ${label} failed (${response.status}).`);
       const receipt = await response.json();
-      if ((video ? receipt.body : receipt.id) !== id) throw new Error('The node returned a different data item ID.');
+      if (receipt.id !== id) throw new Error('The node returned a different data item ID.');
       return id;
     },
   };

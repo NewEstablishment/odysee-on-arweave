@@ -61,8 +61,8 @@ Static manifest browser
 
 1. **Upstream HyperBEAM is a dependency.** Keep product code in this
    application; do not vendor or casually patch the runtime.
-2. **Reads are stores.** Historical resolution and media reads go through the
-   configured store stack and generic cache/message routes.
+2. **Historical reads use devices.** Ask `odysee-store@1.0` for legacy
+   evidence. Keep the stock store stack for native messages and Arweave IDs.
 3. **Writes are generic committed messages.** Do not add application upload,
    comment, account, reaction, playlist, subscription, preference-persistence,
    or moderation devices when a signed message plus exact query expresses the
@@ -141,8 +141,8 @@ Use this ownership table before implementing a fix:
 
 | Concern | Correct location |
 | --- | --- |
-| LBRY evidence construction or verification | `src/dev_lbry*.erl` and their supporting modules. |
-| Historical lookup, playback bytes, cache warming, or source normalization | `src/hb_store_*.erl` and `src/hb_odysee_*.erl`. |
+| LBRY evidence construction or verification | `src/dev_lbry.erl` and the shared `src/lib_lbry_*.erl` libraries. |
+| Historical lookup, playback bytes, cache warming, or source normalization | `src/dev_odysee_store*.erl` and `src/lib_odysee_*.erl`. Use stock HyperBEAM. |
 | Node store stack, cookie hook, match index, or manifest publishing | `src/hb_odysee_node.erl`, `src/hb_odysee_ui.erl`, and `config.json`. |
 | Generic local full-text behavior | `src/dev_search.erl` and `src/dev_search_engine.erl`. |
 | Authenticated preference encryption/decryption | `src/dev_odysee_preference.erl`; persistence and reference projection remain generic writes plus frontend hydration. |
@@ -153,6 +153,11 @@ Use this ownership table before implementing a fix:
 
 Do not fix a store or identity defect in a page component. Search for existing
 helpers before creating another transport or normalization path.
+
+The player reports one view at 30 seconds through `odysee-file@1.0/view`.
+Keep distinct viewer markers in the standard store. Batch totals through
+`odysee-file@1.0/view-count` and add the [read-only snapshot](docs/views.md#cutover).
+Never import counts on demand or contact the legacy view service.
 
 ## Native identity and writes
 
@@ -288,7 +293,9 @@ same generic message/event pattern and authority checks.
   Odysee livestream API/signaling/WHIP, and short-URL calls in HyperBEAM mode
   until native contracts exist.
 - Manifest builds use hash routing, relative assets, and node-safe content
-  types.
+  types. Pin the signed plan and Lua IDs at build time. Resolve only the
+  current and previous hours through stock Lua on the serving origin.
+  Verify the signed hashpath and response bytes before showing rows.
 - Bare native `lbry://<name>` resolution uses the upload index and immutable
   hydration.
 - Cookie-sensitive writes must use the same site/origin as the manifest.
@@ -446,8 +453,11 @@ Backend baseline:
 
 ```sh
 rebar3 compile
-HB_PORT=0 rebar3 eunit
-rebar3 device test --with-core
+scripts/kernel-patches.sh status
+rebar3 device package
+rebar3 device verify
+scripts/check-device-packages.escript
+HB_PORT=0 rebar3 device test --with-core
 ```
 
 Frontend baseline:
@@ -465,6 +475,8 @@ pnpm run test:native-playlists
 pnpm run test:native-subscriptions
 pnpm run test:native-preferences
 pnpm run test:static-manifest
+pnpm run test:manifest-homepage
+# Export HOMEPAGE_SCRIPT_ID and HOMEPAGE_PLAN_ID from DEPLOY.md first.
 pnpm run build:manifest
 ```
 

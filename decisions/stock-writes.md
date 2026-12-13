@@ -254,6 +254,9 @@ cross-browser wallet recovery were outside this check.
 
 ## Selected wallet transport
 
+The [default store results](#default-stores-on-the-merged-candidate)
+supersede the video route, store order and legacy lookup in this section.
+
 Merge with `37b91b2`. The page calls `WalletSigner.write` in
 `ui/util/walletSigner.ts` for both files and records. Signup alone asks
 for a client wallet. On both hosts, `POST /~secret@1.0/commit/committers`
@@ -402,3 +405,98 @@ preferences and playlists), as did the eleven frontend unit commands,
 the manifest build, TypeScript and 18 static manifest tests. The frontend
 check reported six warnings and zero errors. Stand-ins exercised the
 wallet APIs. No public dispatch, settlement or real wallet was tested.
+
+## Default stores on the merged candidate
+
+For the merge of `33829b4` with `d5e2db9`, leave `store`, `match-index`
+and `store-all-signed` unset. Both record and video items use the same
+credential-free `POST /~bundler@1.0/item` with `Content-Type: application/ans104`.
+Require the receipt's `id` to match the local signature hash. The bundler
+stores **and queues** the item, including a full video until the uploader
+splits it into pieces. Gateway Wallet keeps the explicit subject commit.
+It stores an HTTP signature and does not enqueue an item.
+
+### Why this works
+
+On the first stock node with default stores and `store-all-signed=true`,
+the old `POST /~cache@1.0/read/id?read=<ID>&committers=all` for a signed
+95,888-byte WebM returned 500 with `{"ao-result":"body"}`. The ID
+`7taCCnwJGTxT0-16lYl485bv44UCZFLLJlfMOdtSdR8` existed in
+`cache-mainnet/http`. An exact GET through the cache returned 500.
+The bundler route returned 200 and a matching ID for a channel, a separately
+signed copy of the video and a 2 MiB binary. Exact reads returned the
+original signed bytes and verified. Drop the duplicate ingress write.
+
+On a fresh node with the final config, `/~meta@1.0/info/store` reported
+`hb_store_lmdb` at `cache-mainnet/lmdb`, `hb_store_fs` at `cache-mainnet/fs`
+and `hb_store_arweave` at `cache-mainnet/arweave`. The match index was
+the same LMDB plus `hb_store_arlmdb` at `published-match-index`.
+`store-all-signed` was false. No HTTP directory was created. The launcher
+runs rebar from `_build/candidate/<port>`, sharing source and compiled
+dependencies via links. This isolates the kernel's relative paths including
+private and attested stores. The upload worker still runs from the checkout.
+
+`scripts/candidate.sh start . 19540` held dispatch with 100000000 items,
+1000000000000000 bytes and 4000000000 ms for both timers. Only for these tests
+the node used a read-only Meilisearch proxy on 19559 and loopback 503 targets
+on 19558 for the outbound bundler and Arweave routes. The sink saw no calls.
+The plain manifest and `writes.localhost` served the same index. The kernel
+was clean at `acb90b1419a427543cd46a1f4c05dd45a20b6801`. The patch script
+checks the two range proposals and compares the secret and reference device
+sources to HEAD without changing them.
+
+### Chromium and restart
+
+Each account wrote seven items. The channel, upload record, comment,
+reaction, follow and profile edit verified under the account address.
+The 95,888-byte video also verified under that address except for the
+text-only web wallet, where a one-time key signed the file and the wallet
+signed its ID in the upload record. The browser-wallet tests compared all
+42 ANS-104 reads byte for byte with the POST and verified RSA signatures.
+After restarting the same stores, all 56 items and two independently signed
+2,097,152-byte payloads verified again by ID. The extra payloads test size
+and storage only. No segmented player or playlist was involved.
+
+| Host | Signer | Video or piece ID | Byte signer address |
+| --- | --- | --- | --- |
+| plain | Gateway Wallet | `eFaK2jhhdiR2DteE4ML22ifzyyXmKuaWVvu414o4Suk` | `g6Yu8h3EfM9QJrVtTQ90Qz7ULv1AXshCksWX7cxyOOo` |
+| plain | Wander | `9GZOfjsTFXiKg1_5aBkd2I-eHC-kp5fzBlarYSKiU4c` | `HVp5vQ4HuBCkckyKTI4t8yb-8fMwvnICi4RQOUDk9DU` |
+| plain | PermawebOS | `3-aLJ2P5mjvR9ksXmmOyxq3n67KK3pcKUEziWaqp2Ho` | `tfT1MWNdDAzyo742xWmc4tKPondZTJU52h7ve0SOakU` |
+| plain | Web wallet | `1koU2uK7Be0oiZBQdlC5znDMLncTllsUF7mad8Knw54` | `d6Ur_BhDVY-855r8e-y-3vzJvVpH8DLlJ20FlpUhrJU` |
+| plain | 2 MiB probe | `gLXnouV9rkYNHgXnUGoX5UYGnQbIGJBhXQ4CDN7b3WU` | `hphH7MjgNUZjWFsiG3yRExhDhHc958zNDlWdL9WFYPw` |
+| named | Gateway Wallet | `E26Lhpjy7pxhRqFlSW3DTeGJ9PG_JjKNPDIHkenrpPY` | `uDUU9GdJVhR5dTH-8OUV25kZUVVyI1SHjzZPIVdxn7w` |
+| named | Wander | `O4HuOTTIOxGOdOGJq0h2g6xk18bFBQ82iMSieXNR17Y` | `2tC4RBcRKKAU1nuX9oqE_Dz4yHGlwy9_LP0hWotTdq4` |
+| named | PermawebOS | `dmYD4zp3ELkVekClUUKmc1E__HYhRDhXZol4Mq23Hj8` | `C1Iz6FxHXJ-4Mx5x5wSuf6iHrGBaYpFPEUOZC8gERuc` |
+| named | Web wallet | `cjlBQPIM7TN6mtHeD-A4_VdeND9jqfKf9Nk05KvG7Uw` | `209RvcM2Ul8RxGWVkB1rLnAD34W3m2ZhBRKnRlppbRo` |
+| named | 2 MiB probe | `7OQHHiFk7PNVGHxCLo6Bv_10xiYQExAGm7W5yhetzuw` | `hphH7MjgNUZjWFsiG3yRExhDhHc958zNDlWdL9WFYPw` |
+
+Two separate Chromium sessions stayed open across the restart. Each
+reloaded the edited profile and avatar, saved a second edit, then reloaded
+again. The post-restart revisions verified with the original cookie owners.
+
+| Host | Revision ID | Gateway address |
+| --- | --- | --- |
+| plain | `-CjWSfw7MHQgytJSNWMsablbgPQpi_4oIxnfuToOTOc` | `mkhqs2hdr-KUEgGtbpsrwbwHc8Y1Mi53zn48_2FVmBo` |
+| named | `C2kH2wcU718EcHxh7mCacEtuizwQuzIaL1WhlRs1fxs` | `pqXt87EvZtSNCWF0DaL_gMyMM8jKSin9MLJ75Bp2-j8` |
+
+Both twelve-step runs passed 9/12 and verified all seven writes. Steps
+03–08, 10–12 passed, including legacy playback and a displayed view increase
+from 0 to 1 after reload. Step 01 contacted `odysee.com`. Step 02 timed out
+waiting for a video grid. Its cold Lua requests had no completed response
+in the captured load step. Step 09 timed out on keyword and upload title.
+The proxy refused index writes with 405. A legacy exact read for
+`jWWe4Y2ZvosFsL37UvTPa_JFmbabtclDv0e-6PKi71s` returned the transaction
+and output without a commitment under that ID. Its committer lookup
+returned 404.
+
+Keep the candidate's single exact lookup. The old attempt to reassemble
+an LBRY commitment after deriving the outpoint ID is gone. Legacy keys
+go through `~odysee-store@1.0`. Exact 43-character IDs, linked fields,
+native verification and media use `~cache@1.0/read`. Native playback
+selects `body` for Gateway and `data` for ANS-104.
+
+Both hosts passed all five cookie suites. TypeScript, the eleven unit
+commands, 21 static manifest tests and 11 homepage tests passed. Frontend
+checks reported six warnings and zero errors. The first static manifest
+run used the test's default loopback port 19283. The repeat used
+`BUNDLER_TEST_PORT=19557`. No public publication or real wallet was tested.

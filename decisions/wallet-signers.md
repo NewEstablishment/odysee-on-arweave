@@ -12,9 +12,8 @@ Keep the payment connection and Gateway Wallet export out of this path.
 See the [inventory and wallet API sources](../docs/wallet-inventory.md).
 
 Use `signDataItem` for browser writes. Send the signed ANS-104 bytes unchanged,
-without credentials, to the serving node's `/~bundler@1.0/item`. The exception
-is video bytes, sent signed to
-`/~cache@1.0/read/id?read=<ID>&committers=all` for local storage.
+without credentials, to the serving node's `/~bundler@1.0/item`, including
+video. This makes every item readable with the [default stores](stock-writes.md#default-stores-on-the-merged-candidate).
 The browser derives the item ID from SHA-256 of its signature and the address
 from SHA-256 of the RSA modulus. Require a matching receipt and an exact
 verified commitment. Use `ao-data-key=body` for comments, the default ANS-104 data field for
@@ -91,12 +90,12 @@ false for a byte array, even though the current connector source has wider
 types. Use exact UTF-8 strings for messages. The wallet may add an anchor.
 Reject changed tags, payload, recipient, signature or owner.
 
-For this connector only, sign local video bytes with a fresh, nonextractable
+For this connector only, sign video bytes with a fresh, nonextractable
 WebCrypto key in the tab. This preserves the stock node's signed-only storage
 and the exact bytes without requiring the web wallet to sign a transaction.
 The user authorizes the upload by signing the descriptor that binds the
 immutable video ID. The video committer is distinct and has no profile
-authority. Restrict this exception to local video bytes. Reject binary
+authority. Restrict this exception to video bytes. Reject binary
 attachments that would need a permanent signature from this web wallet.
 Never use an existing cookie to cover a missing signing capability.
 

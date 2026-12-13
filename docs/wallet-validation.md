@@ -1,7 +1,7 @@
 # Native wallet validation
 
 For the merged page on plain and named hosts, see
-[stock writes](../decisions/stock-writes.md#selected-wallet-transport).
+[stock writes](../decisions/stock-writes.md#default-stores-on-the-merged-candidate).
 The original comparison below used unmodified v0.11.1 without product devices.
 See [wire probes and decision](../decisions/wallet-signers.md) and
 [the source inventory](wallet-inventory.md).
@@ -111,7 +111,7 @@ JSON field names were normalized to lowercase. Exact bytes preserved case.
 
 1. Start an isolated stock node with a fresh store and test identities.
    Configure the stock cookie and match hooks in the decision note.
-   Include `cache-mainnet/http` in the read stack and index the primary LMDB. Point both
+   Keep the default stores and match index. Point both
    `bundler-ans104` and every Arweave route at a loopback HTTP 503 listener.
    Use an empty queue with `bundler-max-items=100000000`,
    `bundler-max-size=1000000000000000`, and both `bundler-max-idle-time`
@@ -161,8 +161,8 @@ listing those exact selector keys in `only`.
 3. Publish a short test WebM, approve the video and descriptor, then post a
    comment, like, follow and edit the profile. Check that each signature
    prompt corresponds to the action.
-4. Inspect the credential-free ANS-104 requests. Confirm only video bytes
-   went to the local ID route. For the descriptor and comment, compare the
+4. Inspect the credential-free ANS-104 requests. Confirm all items went
+   to `/~bundler@1.0/item`. For video, descriptor and comment, compare the
    signature hashes, receipts, exact reads, owner, query paths and verify
    responses as described above.
 5. Decline a comment and switch wallets. Confirm neither attempt posts as
