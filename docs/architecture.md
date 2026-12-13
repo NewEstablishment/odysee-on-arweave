@@ -342,11 +342,13 @@ release time no later than the requested hour. Pinned claims take precedence
 and media rows contain at most one stream from a signing channel. Local
 content uses live discovery and can include scheduled releases.
 
-The separate [store-backed search candidate](search-index.md) tests
-`search-index@1.0` with immutable store segments and a signed cache-write
-hook. Its conjunctive predicates and cursor protocol have no production
-caller. A switch requires the verified projection and the remaining
-product filters described in that note.
+The [candidate launcher](../scripts/candidate.sh) uses
+[`search-index@1.0`](search-index.md) over an offline image and a
+writable tail. Its cache hook admits committed upload versions and LBRY
+outpoints under [node policy](../scripts/search/odysee.json). It disables
+the old search route and runs without the upload worker. This is the
+device-side cutover only. The [page callers](search-requests.md) still
+use the previous route. See [measured coverage](search-parity.md).
 
 The player sends one qualified playback to `odysee-file@1.0/view`.
 The device stores a distinct marker per file, UTC day and viewer.

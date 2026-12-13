@@ -5,14 +5,17 @@ kernel unchanged. The [inventory](docs/search-requests.md) records all
 call sites. The [decision](decisions/search-wiring.md) covers the contract,
 admission, visibility, live ranking, launcher and real parity checks.
 
-- Inventory committed. Local snapshot at unchanged metadata contains
-  651,306 documents, 649,090 unique imported outpoints.
-- Contract, groups, ranges, projections, revisions and live impacts are
-  implemented. All 32 search tests pass. The new tail used 41 store calls
-  at 75,000 records. The original refused at 41,987. Both benchmark
-  tails are removed. The configured image contains 649,090 rows.
-- Next run the real launcher, compare all request families, test the full
-  candidate and retire stores and services. Keep stores under 15 GB.
+- The [request contract](docs/search-index.md) and [comparison](docs/search-parity.md)
+  are complete. The browser remains on the old route for the next round.
+  The launcher needs a newly built image. No endpoint is left running.
+- Local snapshot of 651,306 records, 649,090 distinct legacy outpoints.
+  All 44 ordered comparisons and 24 complete cursor walks passed. The
+  new tail took 41 store calls at 75,000 rows. The original refused at
+  41,987. The benchmark directory is empty apart from its original
+  zero-byte marker.
+- Stock v0.11.1, 36 search tests, 500 in the full run, seven archives.
+  The published page was not exercised. Only the local manifest check
+  and the device's HTTP contract were in scope.
 - Git cannot create the linked index lock. The shared branch is advanced
   with compare-and-swap from verified scratch commits and a separate index.
 

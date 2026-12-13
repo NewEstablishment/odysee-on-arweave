@@ -10,16 +10,28 @@ local ARLMDB rehearsal.
 
 ## Wiring a node
 
-Start from a node whose signed cache writes are **public and eligible
-for indexing**. Installing this hook indiscriminately on a production
-account node would expose terms from unrelated messages and could surface
-superseded uploads. The production app still uses its verified projection
-and Meilisearch.
+The candidate launcher now uses this device for discovery. The
+[page](search-requests.md) still targets the previous route. An unchanged
+browser cannot search against this launcher. Keep the browser migration
+separate. The [wiring decision](../decisions/search-wiring.md) and
+[parity report](search-parity.md) cover the new contract.
 
-Build an image in a fresh directory. Stop the builder, then configure the
-frozen image below the same node's writable tail. Include the ordinary
-source store in the node configuration and preserve any required existing
-hooks. In a stock JSON configuration the store module needs its atom type.
+Build the image and start the candidate as in the
+[measurement guide](../scripts/search/README.md). Supply an absolute
+`CANDIDATE_SEARCH_IMAGE` directory. The launcher checks a read before
+building the manifest, keeps the exact match hook, replaces the search
+hook and disables the previous search device. It starts no upload worker.
+A fresh `search-tail` belongs to the node's own runtime directory.
+A test can set `CANDIDATE_LOCAL_STORES=1` to use local source and match
+stores too. This excludes remote hydration. The normal configuration
+retains the stock source stores.
+
+For another node, without admission rules the default is all signed
+public messages and both keys and values. Only use this default on a
+public-only feed. The following is the generic store wiring. The candidate
+merges [its policy](../scripts/search/odysee.json) into the same options.
+Keep the ordinary source stores and other hooks. The store module needs
+its atom type in a stock JSON configuration.
 
 ```json
 {
@@ -51,12 +63,57 @@ to an immutable ID are idempotent. The committer on its selected
 commitment supplies the signer filter. Search is discovery only.
 Hydrate and verify each immutable object in returned order.
 
+### Operator policy
+
+* `search-index-admit` is a list of alternatives. An empty list denies
+  everything. Each rule can require a signer with `signed: true`, equality
+  on public `fields` and equality on selected commitment fields with
+  `proof`. All conditions apply. The first match wins per commitment.
+  The hook trusts the kernel's verification at
+  `core/resolver/hb_cache.erl:438–461,692–716`. It selects the committed
+  fields of that ID, preventing a second commitment from supplying the
+  admission field. Unsigned IDs are considered only with explicit rules.
+* `search-index-fields` selects literal public top-level field values
+  for text, including lists of strings. Keys contribute **no words**.
+  The candidate selects title, name, channel-name, description and tags.
+  It removes scheme URLs, www addresses and bare domain paths from those
+  values. It does not tokenize thumbnail URLs, opaque IDs or amounts.
+  A writer can still publish the literal word “amount” in a title.
+* `search-index-filters` selects top-level exact scalar or list fields
+  in that projected record. Custom values use literal UTF-8 or unsigned
+  decimal integers. The tag filter reads tags. Tag and type use NFKC
+  and case folding, with surrounding whitespace removed on tags.
+  Channel, claim and signer IDs are case sensitive. The committer supplies
+  the signer independently of any claimed field.
+* The candidate's two optional `project` values live in one packaged
+  application helper. An upload requires a signed `odysee-upload@1.0`
+  root with data-id and type upload or an accepted ANS-110 category.
+  Channel attribution requires a locally available channel commitment
+  from the same signer. Edits use the root claim ID, root media, effective
+  release time, current tags and verified ownership. Native uploads are
+  free streams. A tag of nsfw or mature sets the flag. Separate excluded
+  tags remain explicit query conditions.
+* A live LBRY record needs the `lbry@1.0` claim or channel **outpoint**
+  proof. A signed claim-name alone never qualifies. Only fields decoded
+  and covered by the proof are available. Missing historical fee,
+  language or channel metadata cannot be inferred from the claim name.
+  A point read per configured image prevents a warmed outpoint from
+  becoming another live hit. The offline loader trusts only the selected
+  legacy export with matching immutable ID and outpoint. It does not
+  re-verify historical transactions. Search never authorizes playback.
+
 ## Page request contract
 
 The [request inventory](search-requests.md) is the baseline. Call
 `/~search-index@1.0/query` with text parameters. Send `where` as a JSON
 **string** so AO-Core never interprets a channel list as links or node
 options. Use POST for long selections. URL-encode the values for GET.
+Send `Accept: application/json`, `Accept-Bundle: true` and
+`Cache-Control: no-cache, no-store`. For POST set
+`Content-Type: application/json`. Without bundling the response can
+contain AO links in place of the arrays. A successful bundled response
+has ordered `ids`, parallel `scores` and an optional `cursor`. Ignore
+transport commitments when decoding those fields.
 
 ```json
 {
@@ -130,7 +187,7 @@ candidate dictionary and a specified edit-distance policy.
 
 ## Analysis and scoring
 
-Index public binary keys and text values, including nested maps and lists.
+By default, index public binary keys and text values, including nested maps and lists.
 Skip protocol commitments, private keys, common credential fields, typed
 numbers and malformed text. Binary numbers and dates in prose contribute
 tokens, including years. Typed timestamps control order. NFKC precedes
@@ -143,7 +200,7 @@ term. There is no dictionary segmentation or substring matching. A
 digest and ID forms and can discard long natural slugs. It is no secret
 detector.
 
-Public field names contribute matches at impact zero. Text occurrences
+In the generic mode, public field names contribute matches at impact zero. Text occurrences
 count one, title occurrences two, and frequency saturates at eight.
 For at least four distinct value words, impact is
 `floor(384 × tf / (96 × tf + 96 + max(96, distinct)))`. Otherwise it is
@@ -165,23 +222,27 @@ Refresh the frozen corpus to recalibrate.
   fields and the signer. For tag and type, the 128-byte maximum also
   applies after normalization.
 * The query accepts 2,048 text bytes, 16 words before deduplication,
-  four exact fields, a 192-byte cursor and a limit of 1–100 (default 20).
+  512 filter values, a 192-byte cursor and a limit of 1–100 (default 20).
   Malformed scalars, unsupported sort, `offset`, `filter` and invalid
   continuations give 400. The device does not dereference parameters.
 * All stores share 16,384 read or list attempts, 96 MiB of returned data
   and 16 million candidate slots. A sparse driver charges its entry
   count and a competitive nonempty bitmap lane charges 64. Decoding
   and rejecting empty lanes is bounded by the byte and call caps.
-  Each live list requests at most 128 rows. The node can lower
+  Each posting list requests 128 rows. Prefix expansion and version
+  selection read one extra key to detect overflow. The node can lower
   `search-index-max-calls`. Exhaustion returns 422
   `query-budget-exceeded` without a partial page. An incomplete configured
   segment or missing required leaf or locator returns 503
   `index-unavailable`. A missing term root means no matches. The format
   assumes trusted, intact stores. The bounds do not include work inside a
   backend, storage I/O latency or AO-Core request decoding.
-* Ranked live queries can read every matching vector. Rotate before a
-  popular term can exhaust the shared budget. Date scans stop after the
-  requested page. A signed write does not look up frozen segments.
+* Live words have a second impact-ordered posting key. The maximum
+  possible remaining score, date and locator determine when to stop.
+  One high-frequency word can finish in one list and K vector reads
+  before visibility checks. Deep cursors, long intersections, excluded
+  hits and competing versions can still exhaust the budget. A prefix
+  expanding beyond 128 words returns 422. No additional cache is used.
 
 ## Building, recovery and rotation
 
@@ -195,6 +256,14 @@ are 1–96 bytes. Terms are the output of
 signer added separately, or distinct equivalent term and impact pairs.
 Resolve any source links at the importer. The input producer owns sorting
 and can serve windows concurrently.
+
+The selected-fields format uses `build/6` with the same policy as the
+reader. Its source supplies a fourth element `{Duration, Amount, Text}`
+from `dev_search_index_text:project/2`. Release times are nonnegative
+Unix seconds, with zero denoting missing and sorting last for newest.
+Missing durations use −1. Use the exact same policy at build and query
+time. The format marker distinguishes generic from configured images
+but does not validate that two operator policies are identical.
 
 At most 16 workers invert windows of 16,384 rows. A term's entire spelling
 survives the hash into one of 256 disposable merge runs. At most four
@@ -214,13 +283,50 @@ its record. A crash or failure between source writes, hook execution and
 durable flush requires replay from the authoritative source. No
 cross-store atomicity or automatic recovery worker is assumed.
 
-There is no delete. To merge or withdraw records, cut over writes to a
-fresh tail, retain the old data until its replacement is ready, replay
-the authorized rows up to the cut into a new frozen generation, catch up
-new writes and switch readers. Coordinate the cut outside the device
-or pause writes during it. Reissue searches after generation changes.
-A revision is a different immutable ID. Only a verified projection can
-choose which versions belong in a serving generation.
+### Replacements, withdrawals and maintenance
+
+Use a fresh tail for this format. Ordered word keys, chronological keys
+and the dictionary precede the vector. The upload hook writes a bounded
+metadata record and publishes the version entry last. No read-modify-write
+head or periodic reconciler exists. A crash before the last write leaves
+the prior version eligible. Replay the same signed writes from the local
+source in ancestry order after interrupted or out-of-order delivery.
+A revision arriving before its predecessor is ignored until replay.
+Replaying a signed item is idempotent. Do not publish an active tail as
+a frozen image.
+
+A revision must repeat the creation name and timestamp, media ID and
+channel binding and have the same committer, a published predecessor,
+the next revision number and a legal operation and state. A previous
+locator or historical version reference can name the predecessor.
+Sparse edits merge defined metadata and explicit clears win. Equivalent
+versions share a semantic hash. Choose the smallest equivalent signed ID
+for a stable locator. On two different children, including a late fork,
+stop at their parent. A valid deleted tip hides the chain. Exact immutable
+reads remain available. The index supplies discovery, never deletion of
+the underlying evidence.
+
+With `search-index-withdrawals` enabled, an operator can call
+`dev_search_index_versions:withdraw(Tail, ID)` locally on the running
+store. This is a one-way marker for one exact locator, including a frozen
+outpoint. It has no public HTTP route. Use the owner's signed delete
+revision for a whole native chain. Check the marker **before** truncating
+a page. Each competitive frozen hit costs one extra point lookup and the
+fast reader also fetches its locator to perform that check. Each live
+candidate needs a vector read. A competitive native hit also needs one
+version list and, if current, one marker read. The directory holds at
+most 128 entries per root including aliases and the root. Reading a
+129th returns 422. Every such lookup shares the query budget. Reads
+during concurrent publication are eventually consistent. A cursor is
+a position, not a cross-store snapshot.
+
+No delete or compaction is required per change. Old keys still occupy
+space. Monitor disk, revision counts, refused queries and common filtered
+intersections. To reclaim space, build replacement stores offline from
+verified sources, preserve withdrawals, pause writes or coordinate an
+external cut, replay the gap in order and switch stores together. Keep
+native version directories and their vectors together. No automated
+rotation, distributed transaction or background worker is supplied.
 
 The window format and static reads are reusable for a sharded corpus.
 One builder accepts at most 50 million rows. The present 16-segment reader,

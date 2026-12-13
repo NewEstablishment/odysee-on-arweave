@@ -8,14 +8,16 @@ and generate local signatures. They do not publish the image.
 
 ```sh
 export HB_PORT=19400
+export HB_BUNDLER_ANS104=http://127.0.0.1:19401
 export SEARCH_BENCH=/path/to/new/temporary/directory
 mkdir "$SEARCH_BENCH"
 mkdir "$SEARCH_BENCH/bin"
+export HB_KEY="$SEARCH_BENCH/bench-key.json"
 export HB_CONFIG="$SEARCH_BENCH/local.json"
 cat > "$HB_CONFIG" <<'JSON'
 {"match-index":false,"store":[{"store-module":"hb_store_volatile","ao-types":"atom=(\"store-module\")","name":"bench"}]}
 JSON
-rebar3 device test --devices dev_search_index
+rebar3 device test -m dev_search_index
 export HB_PRELOADED_STORE="$PWD/_build/device-test-store"
 erlc -Werror -o "$SEARCH_BENCH/bin" src/dev_search_index_*.erl scripts/search/*.erl
 export WORKERS=12
@@ -23,6 +25,86 @@ run_search_benchmark() {
     erl +S "$WORKERS" -noshell -pa _build/default/lib/*/ebin "$SEARCH_BENCH/bin" "$@"
 }
 ```
+
+## Candidate image, HTTP replay and complete sets
+
+Use a new absolute `SEARCH_BENCH` directory. Run the setup above and
+fetch a fresh snapshot once with `run_search_benchmark -s search_corpus
+fetch -s init stop`. The candidate import, control measurements and
+launcher use the same `scripts/search/odysee.json`. The builder sorts the
+export in memory and uses an unnamed ETS table during construction only.
+The node does not need the export, Python, ETS table or loader.
+
+```sh
+export IMAGE=legacy
+run_search_benchmark -s search_legacy run -s init stop
+python3 -B scripts/search/sample.py
+python3 -B scripts/search/parity.py controls > "$SEARCH_BENCH/controls.json"
+run_search_benchmark -s search_controls run -s init stop
+export CANDIDATE_ROOT="$SEARCH_BENCH/runtime"
+export CANDIDATE_SEARCH_IMAGE="$SEARCH_BENCH/$IMAGE"
+export CANDIDATE_BUNDLER_URL=http://127.0.0.1:19401
+export CANDIDATE_LOCAL_STORES=1
+BUNDLER_SINK_PORT=19419 scripts/candidate-bundler.sh start . 19401
+export HB_PORT=19416
+scripts/candidate.sh start . "$HB_PORT"
+python3 -B scripts/search/parity.py > "$SEARCH_BENCH/parity.ndjson"
+python3 -B scripts/search/scan.py > "$SEARCH_BENCH/scan.ndjson"
+python3 -B scripts/search/lists.py > "$SEARCH_BENCH/lists.ndjson"
+python3 -B scripts/search/parity.py check
+```
+
+The Python 3.9 tools need only the standard library. Sample values are
+pinned in `parity.py` so that a changed shared index does not silently
+change the test. Check the sampler output against those constants when
+changing the export. The replay compares GET searches with the live
+Meilisearch, and the list audit also uses filtered GET document pages.
+The independent scan reads the export directly. The final check verifies
+all four node runs against the scan and the complete filtered walks
+against the legacy subset in Meilisearch. A changing legacy population
+can invalidate the comparison.
+
+For live checks, generate fresh signed items and send them to the
+candidate running against the held local bundler above. The original
+word should appear, be replaced and disappear on withdrawal. Check
+that an unrelated signed item never appears. Read the PID from `$CANDIDATE_ROOT/$HB_PORT/node.pid` and check
+with `lsof -nP -a -p "$pid" -iTCP:7700` during the replay.
+
+```sh
+run_search_benchmark -s search_receipts run -s init stop
+url="http://127.0.0.1:$HB_PORT"
+for item in other root edit delete; do
+    curl -fsS -H 'content-type: application/ans104' -H 'accept: application/json' \
+        --data-binary "@$SEARCH_BENCH/receipts/$item" \
+        "$url/~arweave@2.9/tx?cache-control=no-cache,store" | jq .id
+    for word in ignoredtitleword winteririsoriginal winteririsedited; do
+        curl -fsSG -H 'accept: application/json' -H 'accept-bundle: true' \
+            -H 'cache-control: no-cache, no-store' --data-urlencode "q=$word" \
+            "$url/~search-index@1.0/query" | jq .ids
+    done
+done
+scripts/candidate.sh stop . "$HB_PORT"
+scripts/candidate-bundler.sh stop . 19401
+```
+
+For the live-tail comparison, build the previous reader in a separate
+temporary directory. Only the previous query and live modules are loaded
+so the input text analyzer and source records are identical. Each run
+creates its own fresh LMDB. Check space first.
+
+```sh
+previous="$SEARCH_BENCH/previous-reader"
+mkdir "$previous"
+for name in dev_search_index_live dev_search_index_query; do
+    git show "9eaf4fa:src/$name.erl" > "$previous/$name.erl"
+done
+erlc +export_all -o "$previous" "$previous"/*.erl
+PREVIOUS="$previous" run_search_benchmark -s search_tail run -s init stop
+run_search_benchmark -s search_tail run -s init stop
+```
+
+See the [results and guard tests](../../docs/search-parity.md).
+The rest of this guide describes the original generic benchmarks.
 
 ## Data and construction
 

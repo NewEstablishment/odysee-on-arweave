@@ -83,3 +83,29 @@ IDs separately. Multiple signatures over equivalent edits are aliases,
 so conflict detection must compare semantic versions. Membership in a
 second, frozen generation must also prevent a warmed outpoint from taking
 a live slot.
+
+## Changes after measurement
+
+* The broad Shorts query initially exhausted the shared read allowance
+  while loading both columns of every candidate group. Read duration
+  first and defer locators until score and duration qualify. The same
+  request now fits without raising the limit.
+* Complete walks exposed leading whitespace in exported tags. Trim it
+  on both sides of matching. A bare host path in a description also
+  survived URI removal. Include that form and rebuild from the same
+  export. The [second comparison](../docs/search-parity.md) has no
+  missing or extra listing IDs in the legacy cohort.
+* The first launcher inherited the kernel's remote source and match
+  stores. Their offset lookups appeared in the node log. The local
+  verification option now selects only local LMDB for both roles.
+  Leave the application's ordinary source stack available outside
+  that test configuration.
+* Literal Meilisearch pages can violate the requested time order. Keep
+  explicit order and a stable locator tie-break. Compare complete sets
+  separately from the old first-page order. No UI code is changed here.
+* Keep the higher disk cost of a second live order. On the measured
+  data it eliminates refusal at the old threshold. Deep queries and
+  many hidden rows remain subject to the same explicit refusal. A
+  version directory is bounded at 128 entries. Replaying missing
+  ancestors in order is an operator action until the kernel supplies
+  durable hook delivery.
