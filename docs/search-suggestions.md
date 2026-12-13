@@ -1,5 +1,8 @@
 # Search bar and paged text measurements
 
+Compare the [legacy export](#legacy-image) and [44 million generated
+records](#44-million-generated-records). Both use the same sample.
+
 ## Legacy image
 
 **No refusals in 102,192 suggestion requests.** The image contains
@@ -25,12 +28,13 @@ letters of length at least three. The reference scan found 360,355
 distinct title words and 1,227,653 distinct words before indexing caps.
 Use seed 20261213 and fix the Python hash seed at zero. All 2,129 stems
 and counts matched a separate run of the original probe's sampler with
-those seeds. In the tables, “Above 128” counts stems in that raw
+those seeds. In the legacy table, “Above 128” counts stems in that raw
 vocabulary. Sampling order depends on Python's set order, so percentages
 can vary from an unseeded run.
 
 POST every stem on loopback, with the same JSON shape as the page,
-using a persistent connection, reconnecting after long pacing pauses. Use relevance, no cursor and a limit
+using a persistent connection, reconnecting after long pacing pauses.
+Use relevance, no cursor and a limit
 of 5, 10, 15 or 20. Send no filter, just `nsfw=0`, just
 `type=channel`, or both. Shuffle the combinations in each of three
 rounds. Compare status, count and ordered ID digest across repeats.
@@ -229,3 +233,191 @@ retaining its incomplete reverse tie, or disabling the seek after an
 unmatched date each broke `phrase_checkpoint_test_`. The full module
 run on the final candidate passed **560 of 560**. Six self-contained
 device archives passed package verification.
+
+## 44 million generated records
+
+**No refusals in 102,192 requests.** This run used the final reader
+with the second full-size image, a clean writable tail and the same
+16 combinations per stem. The first image also answered all 102,192
+requests. HTTP status, result count and ordered ID digest agreed for
+every request between runs. The first used the same prefix reader
+before the final date and phrase changes.
+
+“Above 128” here counts indexed words in the generated dictionary.
+For each of the 1,340 distinct sampled stems I listed up to 129 words
+from the stem, counted those with that prefix, and checked that exactly
+the broad cases had an eight-word summary. All 400 two-letter samples
+were broad. So were 275 whole words. The tables below use HTTP p50 /
+p99 in milliseconds, with repeat draws included. They measure how
+often the request can be served. Recall over omitted completions was
+not measured.
+
+102,192 requests at one-minute loads of 3.6–9.6. 7 exceeded 200 ms. Maximum 221.5 ms.
+
+| Typed | Stems | Above 128 | Requests | Refusals | p50 / p99 ms | Over 200 ms | Maximum ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 400 | 400 (100.0%) | 19,200 | 0 | 5.9 / 64.9 | 0 | 99.6 |
+| 3 | 400 | 395 (98.8%) | 19,200 | 0 | 5.8 / 82.1 | 1 | 206.4 |
+| 4 | 324 | 307 (94.8%) | 15,552 | 0 | 6.6 / 96.3 | 3 | 221.5 |
+| 5 | 244 | 195 (79.9%) | 11,712 | 0 | 7.5 / 129.3 | 0 | 199.2 |
+| 6 | 168 | 104 (61.9%) | 8,064 | 0 | 8.2 / 151.7 | 0 | 187.9 |
+| 7 | 121 | 58 (47.9%) | 5,808 | 0 | 8.2 / 150.0 | 0 | 186.9 |
+| 8 | 72 | 30 (41.7%) | 3,456 | 0 | 8.6 / 140.4 | 0 | 178.3 |
+| whole | 400 | 275 (68.8%) | 19,200 | 0 | 6.4 / 137.5 | 3 | 213.9 |
+
+### No filter
+
+| Typed | 5 | 10 | 15 | 20 | Refusals |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 4.7 / 6.8 | 5.1 / 8.0 | 5.4 / 9.1 | 5.7 / 10.1 | 0 |
+| 3 | 4.3 / 6.8 | 4.6 / 7.6 | 4.8 / 9.4 | 5.0 / 12.6 | 0 |
+| 4 | 4.2 / 7.4 | 4.5 / 8.9 | 4.7 / 10.6 | 4.9 / 13.5 | 0 |
+| 5 | 4.2 / 8.2 | 4.5 / 11.6 | 4.7 / 15.4 | 5.0 / 20.6 | 0 |
+| 6 | 4.2 / 10.5 | 4.5 / 17.1 | 4.7 / 24.0 | 5.0 / 31.2 | 0 |
+| 7 | 4.2 / 10.6 | 4.5 / 18.1 | 4.8 / 24.4 | 5.2 / 31.0 | 0 |
+| 8 | 4.2 / 10.9 | 4.5 / 17.5 | 4.8 / 24.9 | 5.0 / 34.2 | 0 |
+| whole | 4.3 / 9.3 | 4.5 / 13.7 | 4.8 / 17.7 | 5.0 / 23.2 | 0 |
+
+### nsfw = 0
+
+| Typed | 5 | 10 | 15 | 20 | Refusals |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 5.0 / 7.8 | 5.3 / 8.5 | 5.7 / 9.3 | 6.0 / 9.8 | 0 |
+| 3 | 4.5 / 7.2 | 4.8 / 8.0 | 5.0 / 10.0 | 5.3 / 13.9 | 0 |
+| 4 | 4.4 / 7.6 | 4.7 / 8.9 | 4.9 / 11.0 | 5.2 / 13.8 | 0 |
+| 5 | 4.4 / 8.5 | 4.7 / 12.3 | 5.0 / 16.7 | 5.2 / 21.9 | 0 |
+| 6 | 4.4 / 11.0 | 4.7 / 17.9 | 5.0 / 24.7 | 5.3 / 32.1 | 0 |
+| 7 | 4.4 / 11.1 | 4.8 / 18.7 | 5.1 / 26.5 | 5.5 / 31.9 | 0 |
+| 8 | 4.4 / 11.7 | 4.9 / 18.8 | 5.1 / 26.0 | 5.4 / 33.0 | 0 |
+| whole | 4.5 / 8.8 | 4.8 / 13.8 | 5.1 / 18.2 | 5.3 / 24.6 | 0 |
+
+### type = channel
+
+| Typed | 5 | 10 | 15 | 20 | Refusals |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 5.5 / 63.7 | 6.8 / 62.4 | 8.2 / 65.5 | 9.6 / 65.7 | 0 |
+| 3 | 7.3 / 78.3 | 11.2 / 81.7 | 15.6 / 81.5 | 19.9 / 74.2 | 0 |
+| 4 | 43.1 / 108.6 | 44.0 / 102.1 | 44.3 / 106.8 | 45.6 / 105.5 | 0 |
+| 5 | 45.6 / 138.3 | 46.4 / 140.3 | 46.8 / 138.3 | 47.6 / 136.9 | 0 |
+| 6 | 42.8 / 150.6 | 43.8 / 151.7 | 45.3 / 150.5 | 46.3 / 149.9 | 0 |
+| 7 | 40.8 / 151.3 | 41.0 / 151.0 | 42.3 / 155.3 | 43.1 / 149.6 | 0 |
+| 8 | 36.2 / 134.3 | 37.0 / 135.3 | 37.9 / 133.5 | 39.2 / 150.9 | 0 |
+| whole | 35.5 / 141.4 | 36.3 / 150.6 | 36.8 / 151.0 | 38.4 / 150.5 | 0 |
+
+### type = channel and nsfw = 0
+
+| Typed | 5 | 10 | 15 | 20 | Refusals |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 | 5.9 / 72.9 | 7.5 / 76.7 | 9.1 / 74.7 | 10.6 / 75.1 | 0 |
+| 3 | 8.3 / 92.9 | 13.4 / 90.5 | 18.4 / 94.9 | 23.9 / 96.4 | 0 |
+| 4 | 49.9 / 109.6 | 51.2 / 115.8 | 52.5 / 119.5 | 54.3 / 117.4 | 0 |
+| 5 | 53.4 / 151.9 | 54.1 / 158.6 | 55.3 / 160.5 | 56.4 / 152.3 | 0 |
+| 6 | 50.1 / 163.8 | 51.6 / 163.5 | 52.7 / 167.6 | 54.2 / 166.4 | 0 |
+| 7 | 52.2 / 164.0 | 51.7 / 166.2 | 51.9 / 166.0 | 53.5 / 167.7 | 0 |
+| 8 | 41.3 / 149.4 | 42.8 / 155.3 | 42.9 / 149.7 | 46.4 / 147.7 | 0 |
+| whole | 45.2 / 156.1 | 45.6 / 158.9 | 46.0 / 165.1 | 47.4 / 166.5 | 0 |
+
+### Requests over 200 ms
+
+All seven used `type=channel`. Six also used `nsfw=0`. They spanned
+three stems with 92, 115 and 119 completions. All were below the
+summary threshold, so the reader had to consider every completion.
+A selective filter can leave the winning score low for many windows.
+Until that score rises the reader must keep merging alternative word
+streams and testing their filter masks, even if few candidates survive.
+
+* With 15 requested, `fica` had a median of 6.9 ms without filters,
+  7.6 with the mature-content exclusion, 166.0 with channel type and
+  177.7 with both. Its maximum with both was 221.5. In three separate
+  reader replays with both filters it spent 3,160 calls, 18,140,843
+  returned bytes and 1,152 candidate slots per request.
+* With 10 requested, `enx` took 12.0 ms without filters and 180.7 with
+  channel type. Replaying the latter spent 607 calls, 2,219,219 bytes
+  and 640 candidate slots. Each window still has 119 alternative
+  streams to consider. The reader replays used one-minute loads of
+  5.5–6.0 and recorded the three counters in the request process.
+* The first image had 14 over 200 ms at loads of 3.9–10.2. All had
+  channel type. The slowest was `all`, limit 10, both filters, at
+  400.9 ms. Its other eight HTTP observations took 63.9–74.8 ms.
+  Three direct replays took 60.0–61.2 ms at loads of 5.2–5.4, using
+  6,278 calls and 38,360,135 bytes. The isolated extra delay remains
+  unexplained.
+
+### Text pages and whole-word examples at scale
+
+The [same 243 starts](#text-pages-and-whole-word-examples) used 20
+results per page through page five, with three shuffled repetitions.
+This table counts refusals over requests in each cell, including cases
+where the first page was empty. “One channel” restricts the creator.
+In the second table “Channel” filters on the type of the result.
+
+2,889 requests at one-minute loads of 7.4–9.1. 0 exceeded 200 ms. Maximum 138.0 ms.
+
+| Mode | Sort | Words | nsfw = 0 | One channel | Both | Refused | p50 / p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| all | relevance | common | 0/90 | 0/90 | 0/90 | 0 | 7.6 / 122.4 |
+| all | relevance | rare | 0/45 | 0/9 | 0/9 | 0 | 7.2 / 18.1 |
+| all | newest | common | 0/90 | 0/90 | 0/90 | 0 | 4.8 / 6.7 |
+| all | newest | rare | 0/45 | 0/9 | 0/9 | 0 | 6.6 / 59.8 |
+| all | oldest | common | 0/90 | 0/90 | 0/90 | 0 | 5.0 / 6.4 |
+| all | oldest | rare | 0/45 | 0/9 | 0/9 | 0 | 6.2 / 62.1 |
+| phrase | relevance | common | 0/90 | 0/78 | 0/78 | 0 | 8.8 / 118.5 |
+| phrase | relevance | rare | 0/33 | 0/9 | 0/9 | 0 | 37.9 / 64.7 |
+| phrase | newest | common | 0/90 | 0/78 | 0/78 | 0 | 5.7 / 110.9 |
+| phrase | newest | rare | 0/33 | 0/9 | 0/9 | 0 | 11.6 / 59.9 |
+| phrase | oldest | common | 0/90 | 0/78 | 0/78 | 0 | 5.6 / 121.0 |
+| phrase | oldest | rare | 0/33 | 0/9 | 0/9 | 0 | 11.9 / 59.7 |
+| prefix | relevance | common | 0/90 | 0/90 | 0/90 | 0 | 7.0 / 18.0 |
+| prefix | relevance | rare | 0/45 | 0/9 | 0/9 | 0 | 35.2 / 90.6 |
+| prefix | newest | common | 0/90 | 0/90 | 0/90 | 0 | 5.3 / 6.9 |
+| prefix | newest | rare | 0/45 | 0/9 | 0/9 | 0 | 10.4 / 80.2 |
+| prefix | oldest | common | 0/90 | 0/90 | 0/90 | 0 | 5.4 / 7.2 |
+| prefix | oldest | rare | 0/45 | 0/9 | 0/9 | 0 | 11.1 / 84.6 |
+
+720 requests at one-minute loads of 8.8–9.1. 0 exceeded 200 ms. Maximum 98.5 ms.
+
+| Word | No filter | nsfw = 0 | Channel | Both | Refusals |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| bitcoin | 4.8 / 5.7 | 4.8 / 7.7 | 13.9 / 22.5 | 16.5 / 29.6 | 0 |
+| crypto | 4.9 / 6.9 | 4.8 / 6.2 | 6.2 / 8.9 | 6.5 / 8.3 | 0 |
+| game | 4.7 / 6.6 | 5.3 / 6.8 | 6.0 / 8.1 | 5.7 / 9.3 | 0 |
+| how | 5.1 / 7.1 | 5.3 / 6.5 | 11.6 / 15.6 | 12.2 / 21.0 | 0 |
+| linux | 4.3 / 5.8 | 4.6 / 5.7 | 6.9 / 10.7 | 8.4 / 11.8 | 0 |
+| live | 5.2 / 6.5 | 5.3 / 6.8 | 10.3 / 16.5 | 11.2 / 16.9 | 0 |
+| minecraft | 4.5 / 6.0 | 4.7 / 6.0 | 15.6 / 25.1 | 16.7 / 29.0 | 0 |
+| music | 5.0 / 6.4 | 5.3 / 7.3 | 5.3 / 7.0 | 5.6 / 7.6 | 0 |
+| new | 5.1 / 6.3 | 5.3 / 6.8 | 6.1 / 7.6 | 6.5 / 8.6 | 0 |
+| news | 4.8 / 6.7 | 4.9 / 6.1 | 5.4 / 8.5 | 5.8 / 8.3 | 0 |
+| odysee | 5.1 / 6.0 | 5.1 / 7.6 | 61.8 / 66.2 | 69.3 / 77.0 | 0 |
+| review | 4.7 / 6.7 | 4.7 / 6.1 | 10.4 / 14.1 | 11.7 / 17.9 | 0 |
+| the | 5.1 / 6.0 | 5.3 / 6.7 | 5.3 / 7.2 | 5.3 / 6.0 | 0 |
+| trump | 5.0 / 5.8 | 4.6 / 6.4 | 72.5 / 84.2 | 85.7 / 98.5 | 0 |
+| tutorial | 4.7 / 5.3 | 4.9 / 6.1 | 12.0 / 18.8 | 15.7 / 21.7 | 0 |
+
+### Full-size controls
+
+The [independent scan](../scripts/search/search_page_reference.erl)
+found and sorted all 6,647 documents containing the phrase `in go`.
+On two independently built images the node returned all
+6,647 in each date order at limit 100, in 74 pages newest first and
+76 oldest first. The first pages held 92 and 93. The second image
+also matched every ID and integer score in the first ten relevance
+pages at 20 with `nsfw=0`. At 100 by relevance without filters the
+reader still hit the call budget. There is no safe date checkpoint
+for a partially ranked page.
+
+With the first reader, the T2 related request exhausted 16 million
+candidate slots and the T3 Shorts request exhausted 16,384 store
+calls. On the same image, screening the necessary word and scoring
+before opening the numeric groups reduced T2 to 207,560 slots and
+8,694 calls, T3 to 149,260 slots and 5,731 calls. The new top 20 and
+top 50 both agreed with the exhaustive scan. These are device charges.
+AO-Core can perform additional calls around a request.
+
+The [remaining 422 requests](search-index.md#reproducing-remaining-refusals)
+include T4 ordered by amount. On the first full image I sent that
+request three times over HTTP, together with the narrower date range
+and the three alternative orders. All three original requests returned
+`query-budget-exceeded`, and each variant returned 24 hits on all
+three trials. The independent scan found 16,980 numeric groups to
+inspect before allowing for the other reads in the request.

@@ -508,7 +508,8 @@ hour Lua selection independent of search.
   accepted before the index hook runs.
 * `core/store/hb_store_arlmdb.erl:271–276,687–704` could push the list
   range into tree traversal and accept an offline image origin for
-  testing. The frozen reader only needs point reads.
+  testing. A prefix lookup needs a bounded dictionary listing in each
+  store in addition to point reads.
 * `core/resolver/hb_link.erl:104` needs a documented literal-string
   representation for public data beginning with a link prefix. The
   prototype replay encountered two such strings in the first 100k.
