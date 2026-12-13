@@ -6,7 +6,7 @@
 %%%
 %%% Evaluate in the shell of a running node (`rebar3 device local'):
 %%%
-%%%     file:script("experiments/homepage-compute/publish.script").
+%%%     file:script("scripts/publish-homepage.script").
 %%%
 %%% It returns `{ok, #{ script, plan, signer }}'. The signer is a wallet made
 %%% here and kept nowhere; it stands in for the wallet that would upload the
@@ -18,7 +18,7 @@
 %%% device set and so without the signature:
 %%%
 %%%     GET /<script>~lua@5.3a/id?committers=none
-Dir = "experiments/homepage-compute",
+Dir = "odysee-frontend/homepage",
 Env = hb_opts:default_message_with_env(),
 {ok, Config} =
     hb_opts:load(hb_opts:get(hb_config_location, <<"config.flat">>, Env), Env),
@@ -41,7 +41,7 @@ Publish =
         hb_message:id(Signed, all, Opts)
     end,
 {ok, PlanGz} =
-    file:read_file("src/dev_homepage_materializer/priv/homepage-plan.json.gz"),
+    file:read_file(filename:join(Dir, "homepage-plan.json.gz")),
 PlanID =
     Publish(
         #{
@@ -61,10 +61,5 @@ ScriptID =
             <<"body">> => Lua
         }
     ),
-{ok,
-    #{
-        script => ScriptID,
-        plan => PlanID,
-        signer => hb_util:human_id(ar_wallet:to_address(Signer))
-    }
-}.
+io:format("HOMEPAGE_SCRIPT_ID=~s~nHOMEPAGE_PLAN_ID=~s~n", [ScriptID, PlanID]),
+#{script => ScriptID, plan => PlanID, signer => hb_util:human_id(ar_wallet:to_address(Signer))}.

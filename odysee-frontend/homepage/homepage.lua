@@ -1,8 +1,4 @@
--- The Odysee homepage as a computation: `homepage(base, req)' selects the
--- rows of one language for one hour. This is the materializer's Lua
--- (src/dev_homepage_materializer/priv/homepage.lua) with its discovery,
--- filtering and exact reads unchanged; only the entry point and the result
--- differ. It is published as a message and called by path:
+-- Select one language for one hour from the plan named by this message.
 --
 --     GET /(<ScriptID>~lua@5.3a/homepage&language=en&hour+integer=<epoch hour>)
 --
@@ -930,7 +926,7 @@ local function load_plan(plan_id)
     return plan
 end
 
-local function snapshot(language, hour, now, homepage)
+local function snapshot(plan, language, hour, now, homepage, complete)
     local homepage_json = encode_json(homepage)
     if type(homepage_json) ~= "string" then return nil, "homepage encoding failed" end
     local hash_status, content_hash = ao.resolve(
@@ -946,12 +942,14 @@ local function snapshot(language, hour, now, homepage)
         ["created-at"] = now,
         ["content-hash"] = content_hash,
         ["category-count"] = #ordered_categories(homepage.categories),
-        complete = true,
-        ["homepage-json"] = homepage_json,
+        plan = plan,
+        complete = complete,
+        ["content-type"] = "application/json",
+        body = homepage_json,
         -- The result grants its own storage: the node keeps it under the IDs
         -- of this script's message and the request, unless its options forbid.
         -- `max-age' is for the HTTP caches between the node and the page.
-        ["cache-control"] = "store, max-age=3600"
+        ["cache-control"] = complete and "store, max-age=3600" or "no-store"
     }, nil
 end
 
@@ -1011,13 +1009,17 @@ function homepage(base, req)
         for _, failure in ipairs(featured_failures) do
             table.insert(failures, "featured " .. failure)
         end
-    elseif #featured > 0 then
+    end
+    if #featured > 0 then
         homepage.featured = copy(source.featured)
         homepage.featured.items = featured
     end
-    if #failures > 0 then return refuse(502, table.concat(failures, "; ")) end
+    if #failures > 0 then
+        ao.event({ "homepage", "incomplete", language, hour, failures })
+        if next(homepage.categories) == nil then return refuse(502, table.concat(failures, "; ")) end
+    end
 
-    local result, snapshot_error = snapshot(language, hour, now, homepage)
+    local result, snapshot_error = snapshot(base.plan, language, hour, now, homepage, #failures == 0)
     if result == nil then return refuse(500, snapshot_error) end
     ao.event({ "homepage", "computed", language, hour })
     return "ok", result

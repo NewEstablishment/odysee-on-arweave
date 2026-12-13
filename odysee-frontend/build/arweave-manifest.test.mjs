@@ -13,6 +13,7 @@ import {
   publishArweaveManifest,
   resolveBundler,
   signDataItem,
+  signHomepage,
   walletAddress,
 } from './arweave-manifest.mjs';
 import { MANIFEST_CONTENT_TYPE, MANIFEST_ID_REGEX } from './static-manifest.mjs';
@@ -107,6 +108,22 @@ function verifyDataItem(raw) {
     data,
   };
 }
+
+test('signs the editorial plan and binds the Lua to its ANS-104 ID', async () => {
+  const [plan, script] = await signHomepage(wallet);
+  const checkedPlan = verifyDataItem(plan.raw);
+  const checkedScript = verifyDataItem(script.raw);
+  assert.ok(checkedPlan.verified && checkedScript.verified);
+  assert.equal(checkedPlan.id, plan.id);
+  assert.equal(checkedScript.id, script.id);
+  assert.ok(JSON.parse(checkedPlan.data).en.categories);
+  assert.deepEqual(checkedScript.tags, [
+    { name: 'Content-Type', value: 'application/lua' },
+    { name: 'plan', value: plan.id },
+    { name: 'category-pool-size', value: '12' },
+  ]);
+  assert.match(checkedScript.data.toString(), /function homepage\(base, req\)/);
+});
 
 async function temporaryBuild(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'odysee-arweave-manifest-'));

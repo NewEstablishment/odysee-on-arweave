@@ -402,18 +402,14 @@ Watch-page related content is also a generic full-text search: a bounded
 tag-and-title query plus a server-side current-claim exclusion replaces the
 legacy recommendation endpoint, while exact hydration remains unchanged.
 
-Static manifests embed homepage presentation templates, not node-specific
-claim selections. The node stores its immutable Lua materializer and homepage
-plan, runs the computation against its own configured stores, and publishes
-node-signed `odysee-homepage@1.0` snapshots. Stock `cron@1.0` refreshes all
-languages every hour. The browser uses `query@1.0` only for locator discovery,
-then exact-hydrates and verifies the node committer before using a snapshot.
-There is no SSR timer or filesystem snapshot authority. Homepage selection
-accepts only exact-hydrated audio, video, image, and Markdown blog-post streams
-with a usable thumbnail, and rejects media whose effective release time is in
-the future; the separate manifest-local content selection applies the same
-media and thumbnail eligibility before emitting immutable IDs while retaining
-scheduled content.
+The [homepage computation](../decisions/homepage-compute.md) uses the
+serving node's stock Lua device. Each build pins the program and editorial
+plan. An unsigned request for a language and epoch hour yields a signed
+hashpath. Only complete responses allow storage. The script selects exact
+audio, video, image and Markdown streams with usable thumbnails and a
+release time no later than the requested hour. Pinned claims take precedence
+and media rows contain at most one stream from a signing channel. Local
+content uses live discovery and can include scheduled releases.
 
 Observational analytics are recorded by the reusable `analytics@1.0` device.
 Odysee maps playback to generic subject engagement in the frontend, while the

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { ArweaveSigner, createData } from 'warp-arbundles';
 
 import {
@@ -57,11 +58,30 @@ export function generateWallet() {
   return privateKey.export({ format: 'jwk' });
 }
 
-export async function signDataItem(jwk, data, contentType) {
+export async function signDataItem(jwk, data, contentType, tags = []) {
   const signer = new ArweaveSigner(jwk);
-  const item = createData(data, signer, { tags: [{ name: 'Content-Type', value: contentType }] });
+  const item = createData(data, signer, { tags: [{ name: 'Content-Type', value: contentType }, ...tags] });
   await item.sign(signer);
   return { id: await item.id, raw: item.getRaw() };
+}
+
+// Sign the plan first. Its immutable ID is an input to the Lua program,
+// so a change to either item also changes the script ID.
+export async function signHomepage(jwk) {
+  const plan = gunzipSync(await fs.readFile(new URL('../homepage/homepage-plan.json.gz', import.meta.url)));
+  const lua = await fs.readFile(new URL('../homepage/homepage.lua', import.meta.url));
+  const planItem = await signDataItem(jwk, plan, 'application/json', [
+    { name: 'schema', value: 'odysee-homepage-plan@1.0' },
+    { name: 'type', value: 'homepage-plan' },
+  ]);
+  const scriptItem = await signDataItem(jwk, lua, 'application/lua', [
+    { name: 'plan', value: planItem.id },
+    { name: 'category-pool-size', value: '12' },
+  ]);
+  return [
+    { path: 'homepage-plan.json', ...planItem },
+    { path: 'homepage.lua', ...scriptItem },
+  ];
 }
 
 // The signer's items that Arweave already holds, as the bundler's index lists
@@ -200,6 +220,11 @@ async function uploadDataItem(bundler, item, fetchImpl) {
   throw lastError;
 }
 
+function checkPublishOptions(jwk, dryRun, confirmUpload) {
+  if (dryRun === confirmUpload) throw new Error('Pass exactly one of --dry-run or --confirm-upload');
+  if (!jwk && !dryRun) throw new Error('An upload needs --wallet <jwk file>');
+}
+
 export async function publishArweaveManifest({
   directory,
   jwk,
@@ -212,8 +237,7 @@ export async function publishArweaveManifest({
   fetchImpl = globalThis.fetch,
   onProgress = () => {},
 }) {
-  if (dryRun === confirmUpload) throw new Error('Pass exactly one of --dry-run or --confirm-upload');
-  if (!jwk && !dryRun) throw new Error('An upload needs --wallet <jwk file>');
+  checkPublishOptions(jwk, dryRun, confirmUpload);
   if (!jwk && reuse) throw new Error('--reuse needs --wallet <jwk file>');
 
   const ephemeral = !jwk;
@@ -304,6 +328,7 @@ async function main() {
       'Usage: node build/arweave-manifest.mjs (--dry-run | --confirm-upload | --balance) [--wallet <jwk file>]\n' +
         `         [--dir web/dist/public] [--bundler ${DEFAULT_BUNDLER}] [--exclude <regex>]...\n` +
         '         [--include-source-maps] [--concurrency 1] [--reuse]\n' +
+        '--homepage signs the plan and Lua only and prints the two build inputs.\n' +
         '--dry-run signs every item and prints sizes; it uploads nothing.\n' +
         '--confirm-upload uploads, permanently, and needs --wallet. There is no default wallet.\n' +
         'The bundler is a HyperBEAM node: items go to its ~bundler@1.0/tx.\n' +
@@ -327,6 +352,19 @@ async function main() {
         ? `${bundler.name} reports no balance for ${walletAddress(jwk)}: it keeps no ledger.\n`
         : `${walletAddress(jwk)} holds ${balance} units at ${bundler.name}\n`
     );
+    return;
+  }
+
+  if (args.includes('--homepage')) {
+    const dryRun = args.includes('--dry-run');
+    checkPublishOptions(jwk, dryRun, args.includes('--confirm-upload'));
+    const [plan, script] = await signHomepage(jwk || generateWallet());
+    for (const item of [plan, script]) {
+      process.stderr.write(`${item.path}: ${item.raw.length} bytes\n`);
+      if (!dryRun) await uploadDataItem(bundler, item, globalThis.fetch);
+    }
+    if (dryRun) process.stderr.write('DRY RUN: nothing was uploaded. IDs apply only to this signing.\n');
+    process.stdout.write(`HOMEPAGE_SCRIPT_ID=${script.id}\nHOMEPAGE_PLAN_ID=${plan.id}\n`);
     return;
   }
 

@@ -4,21 +4,45 @@ The frontend is a static bundle. It deploys on its own, to a HyperBEAM node or
 to Arweave, as an Arweave path manifest. `HYPERBEAM-STATIC.md` explains how the
 bundle works under a manifest.
 
-## Build
+## Publish the homepage inputs
+
+Run `pnpm install` in this directory first. The editorial plan is the
+compressed JSON in `homepage/`. To regenerate it from an editorial checkout
+at `custom/homepages/v2/index.cjs`, run `node ../scripts/build_homepage_plan.mjs`.
+The publisher signs the decompressed JSON and then signs the Lua with the
+plan ID as a tag. Keep the two printed IDs together.
+
+For a private node, start `HB_CONFIG=config.json rebar3 device local` from
+the repository root. Once the node is live, evaluate this in its Erlang shell.
+
+```erlang
+file:script("scripts/publish-homepage.script").
+```
+
+This uses a fresh in-memory publisher and the node's configured store. Other
+nodes need access to that store or to the two published items. The node needs
+the Odysee source stores or a peer that serves those paths.
+
+For permanent publication, the operator runs the following in the frontend
+directory. A dry run signs with a temporary wallet and prints temporary IDs.
+Use only the IDs printed by the confirmed upload for the public build.
 
 ```sh
-pnpm install          # once; also installs web/, which the build needs
+node build/arweave-manifest.mjs --homepage --dry-run
+node build/arweave-manifest.mjs --homepage --wallet <jwk-file> --confirm-upload
+```
+
+## Build
+
+Use the pair from the same publication. Reuse it for UI-only releases.
+
+```sh
+export HOMEPAGE_SCRIPT_ID=<script-id>
+export HOMEPAGE_PLAN_ID=<plan-id>
 pnpm run build:manifest
 ```
 
-Output: `web/dist/public/`. `build:manifest` first materializes the homepage
-from the node at `HYPERBEAM_BASE_URL` and fails if that node has no search
-corpus. To build without one, run the bundler step alone:
-
-```sh
-NODE_ENV=production CUSTOM_HOMEPAGE=true HOMEPAGE_LOCAL_CONTENT=true \
-  HYPERBEAM_STATIC_MANIFEST=true pnpm exec vp build
-```
+Output goes to `web/dist/public/`. The build needs no live search index.
 
 ## Which node the bundle talks to
 
