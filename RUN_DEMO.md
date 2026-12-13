@@ -12,8 +12,8 @@ The shortest useful description is:
 > Odysee now runs as a static manifest on HyperBEAM. Historical LBRY content
 > enters through verifying source stores, while new accounts, uploads,
 > comments, reactions, playlists, follows, moderation, and encrypted settings
-> are signed append-only messages. Playback analytics use the generic native
-> analytics device. Discovery returns immutable locators and the UI hydrates
+> are signed append-only messages. Playback views use the node store.
+> Discovery returns immutable locators and the UI hydrates
 > exact objects separately.
 
 The architectural points worth emphasizing are:
@@ -30,9 +30,7 @@ The architectural points worth emphasizing are:
   `reference@1.0` provide append-only history and stable identity.
 - Historical transactions, claim outputs, descriptors, and blobs are checked
   against their native hashes before they are cached or served.
-- Page activity, playback engagement, and public view totals use
-  `analytics@1.0`; the browser does not call legacy Watchman or view-count
-  services.
+- The player reports a qualified play once, to `odysee-file@1.0`.
 
 ## Presentation preflight
 
@@ -104,15 +102,13 @@ it does not supply authoritative objects.
 
 Play the selected video, seek forward and backward, and enter/exit fullscreen.
 Point out the displayed view total. If you want to demonstrate a new qualified
-view, use media longer than 30 seconds and keep it actively playing beyond the
-configured threshold before refreshing the count.
+view, play for 30 seconds and refresh. A repeat today leaves the total unchanged.
 
 What to say: immutable native media and verified historical media support
 single HTTP byte ranges, so browser seeking receives `206 Partial Content`.
 The partial response is a delivery representation; the whole immutable object
-remains the commitment-verification surface. The view total combines an
-operator-provided static snapshot with qualified, deduplicated native
-`analytics@1.0` engagement.
+remains the commitment-verification surface. The view total adds the static
+snapshot to distinct daily viewers.
 
 ### 3. Show the cookie-native account and channel
 
@@ -203,7 +199,7 @@ and ranges should target `127.0.0.1:18801`.
 ```sh
 rebar3 compile
 rebar3 eunit-all
-HB_PORT=18951 rebar3 device test -m dev_analytics,dev_odysee_file
+HB_PORT=18951 rebar3 device test -m dev_odysee_file
 
 cd odysee-frontend
 pnpm run fmt:check
@@ -234,9 +230,7 @@ HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:hyperbeam-upload-smoke
 
 ## Honest limitations
 
-- View totals are implemented, but the Odysee application does not include an
-  analytics dashboard. Historical totals require the [static
-  snapshot](docs/odysee-analytics.md#cutover).
+- Historical totals require the [static snapshot](docs/views.md#cutover).
 - Native aggregate subscriber counts, moderation delegates, and blocked-word
   settings are not implemented.
 - Browser identity is local to this node/browser and is not yet portable or

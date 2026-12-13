@@ -253,13 +253,12 @@ Analytics / policy enabled: yes/no + operator config reference
 - **PREF-02:** Offline save then online retry, account isolation, unavailable
   snapshot recovery. No plaintext preference payload at rest, legacy wallet-sync
   fallback, or preference overwrite of follows/moderation/local playlists.
-- **VIEW-01:** When analytics is configured, observe page/route and playback
-  start/heartbeat/pause/complete/end requests to the node. Paused/background time
-  must not manufacture active watch time; preview is not a qualified view.
-- **VIEW-02:** Play longer than configured threshold (default 30 seconds), inspect
-  public totals with the operator's known baseline. Rapid starts/reloads do not
-  blindly inflate counts; documented completed replay may count again. Browser
-  must not contact legacy Watchman/view-count APIs. No creator dashboard is implied.
+- **VIEW-01** Play, pause and seek. Confirm exactly one view POST at 30
+  seconds of playback. Preview, pauses and jumps in position must add no
+  watch time. No periodic reports or tracking script should be requested.
+- **VIEW-02** Refresh and check the known snapshot plus one. Replay in
+  the same browser and UTC day. The count must stay fixed. Repeat with
+  a native upload starting at zero. No requests may use legacy view APIs.
 
 ## 13. Shared failure, concurrency and transport checks
 

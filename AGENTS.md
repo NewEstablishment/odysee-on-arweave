@@ -154,10 +154,10 @@ Use this ownership table before implementing a fix:
 Do not fix a store or identity defect in a page component. Search for existing
 helpers before creating another transport or normalization path.
 
-View totals use `odysee-file@1.0/view-count` and the read-only snapshot
-in [the cutover guide](docs/odysee-analytics.md#cutover). Keep legacy counts
-out of the generic analytics device. Device and page reads never import
-counts or contact the legacy view service.
+The player reports one view at 30 seconds through `odysee-file@1.0/view`.
+Keep distinct viewer markers in the standard store. Batch totals through
+`odysee-file@1.0/view-count` and add the [read-only snapshot](docs/views.md#cutover).
+Never import counts on demand or contact the legacy view service.
 
 ## Native identity and writes
 
