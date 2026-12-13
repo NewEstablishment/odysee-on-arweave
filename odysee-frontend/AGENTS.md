@@ -164,8 +164,8 @@ through `lbry@1.0/verify-outpoint`. See
 - Friendly name/root routes discover current uploads; exact version routes and
   playlist IDs do not advance implicitly. Tombstones hide current discovery,
   not immutable history or media bytes.
-- The candidate node indexes uploads. Keep the operator reindexer's shared
-  revision helpers separate from generic search and React pages.
+- The candidate node indexes uploads. Sign `media` on roots and `nsfw` on
+  roots and edits as specified in [the upload contract](../docs/search-index.md#what-the-page-writes).
 - Do not run legacy TUS token, transcode, transmux, optimizer, bitrate, or file
   size gates for a raw node upload.
 - Do not persist `File`, pipeline-item, or remote-upload transient state.

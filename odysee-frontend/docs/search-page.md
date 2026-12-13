@@ -16,10 +16,10 @@
    selection. Resolve the latest link's channel first. Use all words or a
    whole phrase for results, prefix for completions and any word for
    recommendations. Leave controls without a predicate to their callers.
-4. Remove the old route and filter syntax. Check operator dependencies. Preserve the
-   upload writer, exact reads, explicit ID shortcuts and source discovery.
+4. Remove the old route and filter syntax. Preserve exact reads,
+   explicit ID shortcuts and source discovery.
    The launcher loads the compressed homepage plan unchanged. It contains
-   zero objects with `source` equal to `search`, so L18 stays dormant.
+   zero objects with `source` equal to `search`, so remove the unused L18 branch.
 5. Check exact request bodies against each row, pagination and failures.
    Run the frontend checks and exercise the built manifest in Chromium
    against the local candidate and held bundler. Compare pages with the
@@ -34,10 +34,25 @@ for upcoming schedules so an upper bound of now cannot erase them.
 
 ## Integration choices
 
-- The operator reindexer outside the frontend imports both projection
-  functions from `scripts/native-upload-search.mjs`. Retain that library
-  and its tests. The candidate's cache hook owns indexing and the page
-  never invokes a worker.
+- The candidate's cache hook owns indexing. Remove the obsolete projection
+  library and check the verified records directly. Both wallet paths sign
+  the same [upload fields](../../docs/search-index.md#what-the-page-writes).
+  Derive `media` once from the root MIME type and `nsfw` from the effective
+  tag snapshot on creation and each edit. Leave deletes unchanged.
+- Preserve a header-only multipart list marked `ao-types: list=(".")`.
+  Otherwise a verified clear loses its empty tag list during hydration,
+  inherits the preceding mature tag and disappears from channel tiles.
+- Budget 2,048 exact values and 128 KiB of UTF-8 for the encoded `where`.
+  Ranges count toward bytes only. Reserve all mandatory filters first,
+  including explicit exclusions. Reject overflow before discovery so
+  Following can never silently omit channels.
+- Only muted and blocked IDs on lists that hide their previews can use
+  the remaining budget. The [ban selector](../extras/lbryinc/redux/selectors/ban.ts#L55)
+  checks both sets. The [row](../ui/component/claimPreview/view.tsx#L351)
+  and [tile](../ui/component/claimPreviewTile/view.tsx#L191) suppress matches.
+  Keep every exclusion when showing
+  hidden content, when consuming raw results for autoplay or Shorts,
+  and for tags and claim IDs without an equivalent rendering check.
 - The list key must distinguish explicit release constraints. Freeze the
   caller's generated minute, week and freshness cutoffs across renders.
   Store the cursor with the completed Redux page. A direct SDK jump can
@@ -70,12 +85,20 @@ in `$SEARCH_BENCH/real`. From the frontend directory run
 ```sh
 pnpm run test:hyperbeam-search-options
 pnpm run test:following-feed
+pnpm exec vp test run ui/util/nativeUploadSearch.test.ts
 manifest=$(cat "$CANDIDATE_ROOT/$HB_PORT/url")
 CANDIDATE_OUTPUT="$SEARCH_BENCH/browser" node tests/e2e/candidate.mjs "$manifest"
+CANDIDATE_OUTPUT="$SEARCH_BENCH/upload-search" node tests/e2e/candidate.mjs "$manifest" --upload-search
 node tests/e2e/search-page.mjs "$manifest"
 ```
 
-The latter checks the rendered pages against a single longer query, verifies
-the latest redirect against the first hit's commitment, and intercepts
-400, 422 and 503 in both text and list loads. Screenshots and request
-bodies go to `$SEARCH_BENCH/search-page`.
+The upload check uses a signed-out viewer to compare the IDs and visible
+tiles in default search and channel content after creation, adding
+`mature`, clearing it and deleting the upload. It waits for the channel
+list's minute cutoff before checking the root.
+
+The final command compares rendered pages with a single longer query,
+verifies the latest redirect against the first hit's commitment, and
+intercepts 400, 422 and 503 in both text and list loads. It checks that
+oversized filters produce a limit message without a request. Screenshots
+and request bodies go to `$SEARCH_BENCH/search-page`.
