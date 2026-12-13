@@ -13,6 +13,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import FileReactions from 'component/fileReactions';
 import { Menu, MenuButton, MenuList, MenuItem } from 'component/common/menu';
 import Icon from 'component/common/icon';
+import { nativeHlsDigest } from 'util/nativeHls';
 import { webDownloadClaim } from 'util/downloadClaim';
 import ClaimShareButton from 'component/claimShareButton';
 import ClaimRepostButton from 'component/claimRepostButton';
@@ -105,6 +106,7 @@ export default function FileActions(props: Props) {
   const urlParams = new URLSearchParams(search);
   const collectionId = urlParams.get(COLLECTIONS_CONSTS.COLLECTION_ID);
   const showDownload =
+    !nativeHlsDigest(claim?.streaming_url || value?.source?.url) &&
     !isLivestreamClaim &&
     !(disableDownloadButton && !claimIsMine) &&
     !isMature &&

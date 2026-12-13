@@ -24,6 +24,8 @@ import useChromecast, { isCastSessionActive } from './hooks/useChromecast';
 import MobileTouchOverlay from './components/MobileTouchOverlay';
 import { useIsMobile } from 'effects/use-screensize';
 import { platform } from 'util/platform';
+import { nativeHlsDigest } from 'util/nativeHls';
+import { verifiedHlsLoader, verifiedVideoBlob } from 'services/hlsPlayback';
 import { getOriginalPlaybackUrl } from 'util/playback-url';
 import classnames from 'classnames';
 import * as ICONS from 'constants/icons';
@@ -250,6 +252,7 @@ function VideoJsInner(props: Props) {
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
   const [tapToUnmuteVisible, setTapToUnmuteVisible] = useState(false);
   const shouldShowTapToUnmuteRef = useRef(false);
+  const [videoReadFailed, setVideoReadFailed] = useState(false);
   const [tapToRetryVisible, setTapToRetryVisible] = useState(false);
   const [p2pUiState, setP2PUiState] = useState({
     enabled: false,
@@ -370,6 +373,7 @@ function VideoJsInner(props: Props) {
     setSourceMode('adaptive');
   }, [resolvedSource?.src]);
 
+  const digest = nativeHlsDigest(playbackSource?.src);
   const generatedVttUrl = useVttSprite(
     playbackSource && !playbackSource.thumbnailBasePath ? source : null,
     claimValues?.video?.duration,
@@ -473,7 +477,7 @@ function VideoJsInner(props: Props) {
   }, [videoElement]);
 
   useEffect(() => {
-    if (!videoElement || !media || !playbackSource) return;
+    if (!videoElement || !media || !playbackSource || digest) return;
     const src = playbackSource.src;
     const isHls = playbackSource.isHls || src.includes('.m3u8');
     if (!isHls) return;
@@ -497,7 +501,7 @@ function VideoJsInner(props: Props) {
     videoElement.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', handleWirelessChanged);
     return () =>
       videoElement.removeEventListener('webkitcurrentplaybacktargetiswirelesschanged', handleWirelessChanged);
-  }, [videoElement, media, playbackSource]);
+  }, [videoElement, media, playbackSource, digest]);
 
   const onCastToggle = useCallback(() => {
     if (isCasting) {
@@ -537,7 +541,7 @@ function VideoJsInner(props: Props) {
   );
 
   const castLoadedSrcRef = useRef(null);
-  const castSrc = playbackSource ? playbackSource.src : null;
+  const castSrc = playbackSource && !digest ? playbackSource.src : null;
   useEffect(() => {
     if (isCasting && castSrc && castSrc !== castLoadedSrcRef.current) {
       castLoadedSrcRef.current = castSrc;
@@ -628,6 +632,7 @@ function VideoJsInner(props: Props) {
   // Attach hls.js only for HLS sources. Use native playback for everything else (e.g. MP4).
   useEffect(() => {
     if (!media || !playbackSource || !playbackSource.src) return;
+    setVideoReadFailed(false);
     const src = playbackSource.src;
     const isHls = playbackSource.isHls || src.includes('.m3u8') || src.includes('m3u8');
     const clearHls = () => {
@@ -693,12 +698,22 @@ function VideoJsInner(props: Props) {
 
     let destroyed = false;
 
+    const controller = new AbortController();
+    let objectUrl: string;
+    function fail() {
+      if (destroyed) return;
+      clearHls();
+      media.pause();
+      setVideoReadFailed(true);
+    }
+
     function createHls(HlsConstructor) {
       if (destroyed) return;
       const p2pIceServers = getP2PIceServers();
       // Remember play state so we can restore after HLS reattaches
       const wasPlaying = !media.paused;
       const hls = new HlsConstructor({
+        ...(digest && { loader: verifiedHlsLoader(HlsConstructor, src, digest, fail) }),
         backBufferLength: 30,
         capLevelToPlayerSize: true,
         capLevelOnFPSDrop: true,
@@ -742,7 +757,7 @@ function VideoJsInner(props: Props) {
       } as P2PHlsConfig) as HlsWithP2P;
 
       hls.attachMedia(media);
-      hls.loadSource(src);
+      hls.loadSource(digest ? src.split('#')[0] : src);
       media._hls = hls;
 
       hls.on(HLS_EVENT_MANIFEST_PARSED as any, () => {
@@ -843,6 +858,14 @@ function VideoJsInner(props: Props) {
 
         if (!HlsConstructor?.isSupported?.()) {
           clearHls();
+          if (digest) {
+            return verifiedVideoBlob(src, digest, controller.signal).then((blob) => {
+              if (destroyed) return;
+              objectUrl = URL.createObjectURL(blob);
+              media.src = objectUrl;
+              media.play().catch(() => {});
+            });
+          }
           media.src = src;
           return;
         }
@@ -865,6 +888,7 @@ function VideoJsInner(props: Props) {
         }
       })
       .catch((error) => {
+        if (digest) return fail();
         console.warn('[Video] Failed to load hls.js, falling back to native playback:', error); // eslint-disable-line no-console
         clearHls();
         media.src = src;
@@ -872,10 +896,12 @@ function VideoJsInner(props: Props) {
 
     return () => {
       destroyed = true;
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
       clearHls();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [media, playbackSource?.src, resolvedSource?.hlsSrc, sourceMode]);
+  }, [media, playbackSource?.src, resolvedSource?.hlsSrc, sourceMode, digest, reload]);
 
   // Auto-play on source load
   useEffect(() => {
@@ -1158,7 +1184,7 @@ function VideoJsInner(props: Props) {
         embedded={embeddedPlayback}
         externalEmbed={Boolean(externalEmbed || isEmbedPath(window.location.pathname))}
         uri={uri}
-        castAvailable={castAvailable || airPlayAvailable}
+        castAvailable={!digest && (castAvailable || airPlayAvailable)}
         isCasting={isCasting}
         onCastToggle={onCastToggle}
         castState={castState}
@@ -1174,7 +1200,8 @@ function VideoJsInner(props: Props) {
         {playbackSource && (
           <Video
             ref={setVideoRef}
-            src={playbackSource.src}
+            src={digest ? undefined : playbackSource.src}
+            disableRemotePlayback={Boolean(digest)}
             poster={isAudio ? poster : ''}
             preload="metadata"
             playsInline
@@ -1197,7 +1224,7 @@ function VideoJsInner(props: Props) {
         )}
       </OdyseeSkin>
 
-      {tapToUnmuteVisible && (
+      {tapToUnmuteVisible && !videoReadFailed && (
         <Button
           label={__('Tap to unmute')}
           button="link"
@@ -1206,9 +1233,9 @@ function VideoJsInner(props: Props) {
           onClick={unmuteAndHideHint}
         />
       )}
-      {tapToRetryVisible && (
+      {(tapToRetryVisible || videoReadFailed) && (
         <Button
-          label={__('Retry')}
+          label={videoReadFailed ? __('Video could not be loaded or verified. Retry') : __('Retry')}
           button="link"
           icon={ICONS.REFRESH}
           className="video-js--tap-to-unmute"
