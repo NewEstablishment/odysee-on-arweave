@@ -117,7 +117,7 @@ assert.equal(
   'unknown schemas must not be counted'
 );
 assert.equal(
-  normalizeNativeReaction({ ...rootA, 'message-id': 'short', message_id: undefined }),
+  normalizeNativeReaction({ ...rootA, message_id: 'short' }),
   null,
   'invalid immutable IDs must not be counted'
 );
@@ -151,7 +151,7 @@ function reaction({
     'previous-version': previous,
     'event-timestamp': timestamp,
     'signature-scope': NATIVE_REACTION_SIGNATURE_SCOPE,
-    'message-id': messageId,
+    message_id: messageId,
     'hyperbeam-owner': owner,
   });
   assert.ok(normalized);

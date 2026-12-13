@@ -1,5 +1,9 @@
 # Architecture
 
+[Stock deployment](../decisions/store-devices.md#stock-v0111-supersedes-the-adapter-deployment)
+supersedes the source store stack described below. Legacy keys now use
+`~odysee-store@1.0`. Read exact AO IDs with `~cache@1.0/read`.
+
 Odysee on HyperBEAM: the Odysee video platform (built on the LBRY blockchain)
 implemented on AO-Core, such that **any standard HyperBEAM node can help
 serve Odysee trustlessly**. Legacy Odysee infrastructure (SDK proxy, blob
@@ -96,12 +100,12 @@ client-side routing. No web server, proxy, or SSR tier exists.
 
 The UI talks to nodes over two channels:
 
-- **Reads** use message IDs for native objects and `/~odysee-store@1.0/`
-  for legacy data. The manifest worker independently verifies the stream
-  record, descriptor and blobs for the selected outpoint.
-- **Writes** are `POST` requests carrying `?!=true` (or an inline `&!` path
-  flag), which the stock `~auth-hook@1.0` request hook intercepts and signs
-  with a node-hosted per-user wallet. See "Writes" below.
+- **Reads** use `GET /~cache@1.0/read` for exact native IDs on plain and
+  named hosts and `/~odysee-store@1.0/` for legacy data. The manifest worker
+  independently verifies the stream record, descriptor and blobs for the
+  selected outpoint.
+- **Writes** use the [selected signer](../decisions/wallet-signers.md) for
+  Gateway Wallet commits or locally signed ANS-104 items.
 
 The browser never uses the legacy SDK proxy as a product backend. In
 HyperBEAM mode, every legacy-only SDK method fails at the SDK facade before
@@ -170,32 +174,10 @@ the TEE layer is what lets an end user trust a serving node.
 
 ## Content-policy boundary
 
-Content policy is an upstream HyperBEAM concern, not an Odysee application
-device and not a browser authority. The generic `blacklist@1.0` device runs in
-both the HTTP request and response hooks. Request evaluation catches an
-identifier in a route before resolution; response evaluation catches typed
-identifiers revealed by a store read, including LBRY claim and signing-channel
-IDs committed by `lbry@1.0` evidence.
-
-Geographic rules derive the client IP from the private direct-socket field.
-Only an explicitly trusted proxy may replace it with `X-Real-IP`. The node
-looks the address up in a local MMDB database and retains country data only for
-the duration of the request. Policy snapshots contain content subjects and
-geographic conditions, never viewer data. Signed immutable policy snapshots,
-local databases, and node-selected configuration avoid a mandatory central
-policy or geolocation service.
-
-Operators may split policy into a main global provider set and ISO-code-keyed
-country providers. The device refreshes every configured source into one
-atomic local generation. For a candidate subject, it checks the global rules,
-resolves the country only if needed, and then evaluates matching country-bound
-and structured geographic rules. Provider retrieval is never in the request
-path.
-
-The stream record exposes claim and signing-channel identities to a
-configured response hook. Requests for descriptors and encrypted blobs
-by hash lack that relationship. The static frontend only turns `451` and affected
-`503 location-unavailable` responses into unavailable placeholders.
+Stock HyperBEAM v0.11.1 provides a `blacklist@1.0` request hook that checks
+message IDs. The [content policy design](content-restrictions.md) also calls
+for a response hook and geographic rules. These require upstream support.
+The browser renders the node's decisions and never determines viewer location.
 
 ### The bare-claim-id caveat (`?IS_ID`)
 
@@ -205,13 +187,8 @@ satisfies HyperBEAM's `?IS_ID` macro, which accepts binaries of byte size
 none of these, so `GET /9cc7f0e3de8db3b2ffd6dc0b4f1a0f0ca48a6b49` does not
 trigger single-ID resolution on a stock node.
 
-Two mitigations, in order of preference today:
-
-- **Namespaced keys** reach the source device through
-  `GET /~odysee-store@1.0/read?read=odysee/claim-id/<40hex>`.
-- **Anticipated upstream extension**: `?IS_ID` extended to accept 40-byte hex
-  identifiers, enabling bare `GET /<claim-id>`. This is an upstream HyperBEAM
-  change with its own justification, not part of this repository.
+Use `GET /~odysee-store@1.0/read?read=odysee/claim-id/<40hex>` to reach
+the source device.
 
 ## Writes
 
@@ -223,19 +200,22 @@ change authentication or Google-account linking.
 
 The [wallet signer](../decisions/wallet-signers.md) owns write transport.
 
-1. Gateway Wallet uses the stock auth hook on `POST //commitments?%21`.
-   Configure the cookie provider and a distinct `auth-hook-commit-key` so
-   that only the application message is committed. Strip request credentials
-   and transport fields before signing. Derive the exact ID from the single
-   returned signature. The frontend has no dependency on a reply-ID hook.
+1. Gateway signup calls `GET /~secret@1.0/generate?persist=client`. The browser
+   returns both Secure, HttpOnly cookies on same-origin requests. The key is
+   available to the node during signing and stays in the browser across node
+   restarts. The request pipeline uses only kernel hooks.
+   The client posts `{"payload": <message>}` to
+   `/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store`.
+   Only the subject is signed. The cache directive forces fresh execution
+   for each wallet and stores the result in the primary indexed store.
+   The subject commitment key identifies the write. Files use a multipart
+   subject and a final `/id&committers=all` stage.
 2. Browser wallets sign ANS-104 data items. Check the active address, owner,
    signature, target, payload and tags before sending the original bytes
-   without cookies to `/~bundler@1.0/item`. Submit video bytes to
-   `//id?committers=all` for local storage. Validate the receipt against
-   the locally computed ID. Store verified inbound HTTP messages with
-   `store-all-signed` and include the HTTP cache and the bundler's local
-   store in both `store` and `match-index`. Run `match@1.0/index` on
-   cache writes.
+   without cookies to `/~bundler@1.0/item`, including video bytes.
+   Validate the receipt against the locally computed ID. The bundler
+   stores and queues the item. Both paths use the [kernel's default stores
+   and match index](../decisions/stock-writes.md#default-stores-on-the-merged-candidate).
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
    author) returns matching message paths — and hydrate them with exact
@@ -256,7 +236,7 @@ The [wallet signer](../decisions/wallet-signers.md) owns write transport.
    The browser keeps only an active/saved profile hint. At authentication it
    asks the signer for the owner, exact-hydrates candidate channel
    profiles, and creates a native Redux user only for a same-committer match.
-   Hosted preference hydration follows that verification for Gateway users.
+   Encrypted preference hydration follows that verification for Gateway users.
 
 Free channel subscriptions use `odysee-subscription@1.0`. A deterministic
 `subscription-ref` combines the verified subscriber committer with a stable
@@ -275,13 +255,11 @@ before caching a write. `~query@1.0` remains a dumb locator index rather than
 an authority. The end user trusts the TEE-terminated serving node rather than
 verifying in the browser.
 
-The configured cookie deployment persists hosted wallets in the node's private
-store and warms recovered wallets in memory. A valid cookie therefore maps to
-the same committer after a process restart. Credential verification excludes
-the application `body`; only after the cookie is verified is the complete
-message signed. Native comment text can consequently live in `body`, making an
-exact immutable read the comment document while older `comment`/`text` fields
-remain read-compatible.
+Use `/~cache@1.0/read?read=<ID>` for immutable reads on both host forms.
+A bare ID can select the site manifest on a name host. To verify a reference
+init or set, select its exact commitment and send the record as the explicit
+subject of `POST /~message@1.0/verify`. Calling `/verify` on the reference
+itself follows the reference to its current value.
 
 Comments, reactions, and subscriptions model changes as contiguous append-only
 revisions. Playlists separate identity from content: each save writes an
@@ -297,7 +275,7 @@ unambiguous set. Query order is never authority.
 New and copied playlists use private snapshots by default. The browser uses the
 shared WeaveMail 1.0 client primitives (vendored from PermawebOS-Browser): a
 fresh AES-256-GCM key per snapshot, wrapped with RSA-OAEP/SHA-256 to the
-owner's own hosted wallet. The wallet is exported in-session through the
+owner's own Gateway Wallet. The wallet is exported in-session through the
 cookie-authenticated `~secret@1.0/export` boundary and held in memory only, so
 the recipient key is the identity itself and recovery follows the account. The
 public message reveals the encryption format, purpose, verified owner,
@@ -319,7 +297,7 @@ owner, hydrate and verify every exact reference/snapshot commitment, bind the
 indexed owner to the verified committer, and fail closed on foreign ownership,
 stale changes, or conflicting tied heads. The narrow
 `odysee-preference@1.0` device is not a write device: it
-authenticates the cookie-owned hosted wallet and seals or opens owner-bound
+authenticates the cookie wallet and seals or opens owner-bound
 ciphertext without storing preference state. Its private/no-store response is
 the only plaintext boundary; credentials and key material never enter public
 messages.

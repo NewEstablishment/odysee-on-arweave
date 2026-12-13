@@ -9,7 +9,12 @@ import {
 } from 'constants/tags';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import { activeWalletSigner, getHyperbeamAccount } from 'util/hyperbeamAccount';
-import { fetchHyperbeamResolve, fetchHyperbeamUploadDelete, fetchHyperbeamUploadUpdate } from 'util/hyperbeam';
+import {
+  fetchHyperbeamResolve,
+  fetchHyperbeamUploadDelete,
+  fetchHyperbeamUploadUpdate,
+  hyperbeamStoreReadPath,
+} from 'util/hyperbeam';
 
 const METADATA_KEYS = [
   'title',
@@ -58,8 +63,7 @@ export function canDeleteThroughHyperbeam(claim: any) {
   return Boolean(hyperbeamNodeBase() && hyperbeamClaimRecordId(claim));
 }
 
-// Edit and delete are append-only revision messages through the generic
-// `/id` write path (no app device): see ui/util/nativeUploadRevisions.ts.
+// Edits and deletes are signed revisions. See ui/util/nativeUploadRevisions.ts.
 export async function updateThroughHyperbeam(
   claim: any,
   publishPayload: PublishParams,
@@ -122,7 +126,10 @@ export async function publishThroughHyperbeam(
   };
   const signer = activeWalletSigner();
   const dataId = await signer.write(file, 'media');
-  const recordId = await signer.write(uploadRecord(dataId, uploadPayload), 'upload');
+  // Select the bytes explicitly. A ranged read of the entire message can
+  // return the link to the body instead of its contents.
+  const readPath = `/${hyperbeamStoreReadPath(dataId, account.wallet ? 'data' : 'body')}`;
+  const recordId = await signer.write(uploadRecord(dataId, readPath, uploadPayload), 'upload');
 
   // Read the record back through the verified resolver so the claim carries
   // the node-checked committer and channel attribution, not a client claim.
@@ -142,14 +149,14 @@ export async function publishThroughHyperbeam(
 
   if (claim.hyperbeam?.owner !== (await signer.owner())) throw new Error('The upload signer changed.');
   return normalizePublishResponse(
-    { 'record-id': recordId, 'read-path': `/${dataId}`, outputs: [claim] },
+    { 'record-id': recordId, 'read-path': readPath, outputs: [claim] },
     publishPayload,
     file,
     myChannels
   );
 }
 
-function uploadRecord(dataId: string, uploadPayload: Record<string, any>) {
+function uploadRecord(dataId: string, readPath: string, uploadPayload: Record<string, any>) {
   const metadata = uploadPayload.metadata || {};
   const channel = metadata.channel || {};
   const message: Record<string, any> = {
@@ -166,7 +173,7 @@ function uploadRecord(dataId: string, uploadPayload: Record<string, any>) {
     'media-type': uploadPayload.content_type,
     'source-size': String(uploadPayload.size || ''),
     'data-id': dataId,
-    'streaming-url': `/${dataId}`,
+    'streaming-url': readPath,
     title: metadata.title,
     description: metadata.description,
     tags: metadata.tags,
@@ -307,8 +314,8 @@ function mediaUrlFromResponse(json: any) {
   const responsePath = json?.['read-path'] || json?.read_path || json?.url || json?.['media-path'] || json?.media_path;
   const path =
     recordId && String(responsePath || '').includes('/~odysee-upload@1.0/')
-      ? `/${recordId}`
-      : responsePath || (recordId ? `/${recordId}` : '');
+      ? `/${hyperbeamStoreReadPath(recordId)}`
+      : responsePath || (recordId ? `/${hyperbeamStoreReadPath(recordId)}` : '');
   if (!path) return '';
   if (/^https?:\/\//.test(path)) return path;
   return `${base}${path.startsWith('/') ? '' : '/'}${path}`;

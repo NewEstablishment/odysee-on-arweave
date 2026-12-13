@@ -130,7 +130,7 @@ function playlist({
     'item-count': items.length,
     'created-at': createdAt,
     'signature-scope': NATIVE_PLAYLIST_SIGNATURE_SCOPE,
-    'message-id': messageId,
+    message_id: messageId,
     'hyperbeam-owner': messageOwner,
     ...extra,
   });

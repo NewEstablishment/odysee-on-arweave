@@ -2,7 +2,7 @@
 
 Every native feature (uploads, comments, reactions, subscriptions,
 playlists) is built from generic committed messages written with
-`POST /id?!=true&committers=all` and discovered with `~query@1.0`. There are
+`POST /~message@1.0/commit` and discovered with `~query@1.0`. There are
 no app devices (see `decisions/store-first-no-app-devices.md`) and no
 mutable state: change is modeled as append-only revision chains, projected
 client-side by `ui/util/revisionedMessage.ts`.
@@ -63,6 +63,6 @@ an RSA-OAEP-wrapped random AES-256-GCM key, IV, and authentication tag. Their
 decrypted payload uses the ordinary playlist fields under the separate
 `odysee-private-playlist-payload@1.0` signing domain. The browser performs
 encryption and decryption with the shared WeaveMail primitives, keyed to the
-verified owner's hosted wallet exported through `~secret@1.0/export`. The node
+verified owner's Gateway Wallet exported through `~secret@1.0/export`. The node
 only commits and serves the generic ciphertext and reference messages; no
 private-playlist or WeaveMail HTTP device participates.

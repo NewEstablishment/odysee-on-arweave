@@ -9,9 +9,8 @@ matched the baseline. Native LBRY proofs on the wire differ.
 ## What ran
 
 OTP 28.5, HyperBEAM `acb90b1419a427543cd46a1f4c05dd45a20b6801`.
-`scripts/kernel-patches.sh status` reported stock in the base, branch and
-isolated dependency builds. Each dependency checkout was clean. The HTTP
-baseline is the original capture recorded below. The new test runs on
+The base, branch and isolated builds all used clean dependency checkouts.
+The HTTP baseline is the original capture recorded below. The new test runs on
 38daba5 used a stock kernel.
 
 The application build preloaded all nine devices. A separate build had

@@ -75,7 +75,7 @@ export function normalizeNativeSubscription(source: any): NativeSubscription | n
     created_at: integer(field(source, 'created-at', 'created_at'), 0),
     updated_at: integer(field(source, 'updated-at', 'updated_at'), 0),
     signature_scope: String(field(source, 'signature-scope', 'signature_scope') || ''),
-    message_id: normalizeMessageId(field(source, 'message-id', 'message_id', 'hyperbeam_message_id')),
+    message_id: normalizeMessageId(field(source, 'message_id', 'hyperbeam_message_id')),
     owner: String(field(source, 'hyperbeam-owner', 'hyperbeam_owner', 'owner') || ''),
   } as NativeSubscription;
 

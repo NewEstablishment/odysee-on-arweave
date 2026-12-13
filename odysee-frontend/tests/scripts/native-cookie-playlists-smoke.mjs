@@ -1,5 +1,5 @@
+import * as stock from './stock-writes.mjs';
 import assert from 'node:assert/strict';
-import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 import { nativePlaylistDeletionMessage, playlistDeletionSnapshot } from '../../ui/util/nativePlaylistDeletion.ts';
 
 import {
@@ -28,6 +28,9 @@ import {
 import { decryptWeavemailEnvelope, encryptWeavemailEnvelope } from '../../ui/util/weavemail.ts';
 
 const nodeBase = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18801').replace(/\/+$/, '');
+const write = stock.writeMessage.bind(null, nodeBase);
+const verified = stock.verified.bind(null, nodeBase);
+const committer = stock.committer.bind(null, nodeBase);
 const now = Date.now();
 const profileNameA = `playlist-a-${now}`;
 const profileNameB = `playlist-b-${now}`;
@@ -76,7 +79,7 @@ assert.equal(JSON.stringify(privateSnapshotPayload).includes(privateTitle), fals
 assert.equal(JSON.stringify(privateSnapshotPayload).includes(profileA.id), false);
 const privateSnapshotRecord = normalizeNativePrivatePlaylistSnapshot({
   ...privateSnapshotPayload,
-  'message-id': privateSnapshot.id,
+  message_id: privateSnapshot.id,
   'hyperbeam-owner': ownerA,
 });
 assert.ok(privateSnapshotRecord);
@@ -419,7 +422,7 @@ async function hydrateReference(id) {
   const payload = unwrap(await read(id));
   return normalizeNativePlaylistReference({
     ...payload,
-    'message-id': id,
+    message_id: id,
     'hyperbeam-owner': await committer(id),
   });
 }
@@ -428,7 +431,7 @@ async function hydrateVerified(id) {
   const payload = unwrap(await read(id));
   const playlist = normalizeNativePlaylist({
     ...payload,
-    'message-id': id,
+    message_id: id,
     'hyperbeam-owner': await committer(id),
   });
   if (!playlist) return null;
@@ -445,25 +448,8 @@ async function hydrateVerified(id) {
   return playlist;
 }
 
-async function write(message, cookie) {
-  const response = await fetch(`${nodeBase}//id?committers=all&%21`, {
-    method: 'POST',
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-      ...(cookie ? { cookie } : {}),
-    },
-    body: JSON.stringify(message),
-  });
-  const body = await response.text();
-  assert.equal(response.ok, true, `write failed: ${response.status} ${body.slice(0, 500)}`);
-  const id = response.headers.get('message-id') || scalar(body);
-  assert.match(id, /^[0-9A-Za-z_-]{41,128}$/);
-  return { id, cookie: cookie || cookiePair(response.headers.get('set-cookie')) };
-}
-
 async function read(id) {
-  const response = await fetch(`${nodeBase}/${encodeURIComponent(id)}?accept-bundle=true`, {
+  const response = await fetch(`${nodeBase}/~cache@1.0/read?read=${encodeURIComponent(id)}&accept-bundle=true`, {
     headers: { accept: 'application/json' },
   });
   const text = await response.text();
@@ -472,21 +458,6 @@ async function read(id) {
   return parsed && typeof parsed === 'object'
     ? { ...Object.fromEntries(response.headers.entries()), ...parsed }
     : { ...Object.fromEntries(response.headers.entries()), body: parsed };
-}
-
-async function verified(id) {
-  const response = await fetch(`${nodeBase}/${id}/verify?commitment-ids=${id}`);
-  return response.ok && String(scalar(await response.text())).toLowerCase() === 'true';
-}
-
-async function committer(id) {
-  const response = await fetch(`${nodeBase}/${id}/commitments/${id}/committer`);
-  assert.equal(response.ok, true, `committer lookup failed for ${id}`);
-  return committerAddress(
-    String(scalar(await response.text()))
-      .replace(/^"|"$/g, '')
-      .trim()
-  );
 }
 
 async function query(selectors) {
@@ -545,10 +516,6 @@ async function exportWallet(cookie, expectedOwner) {
   return JSON.parse(wallets[0].wallet);
 }
 
-function cookiePair(setCookie) {
-  return String(setCookie || '').split(';', 1)[0];
-}
-
 function parse(text) {
   try {
     return JSON.parse(text);
@@ -563,10 +530,4 @@ function unwrap(value) {
     return unwrap(value.body);
   }
   return typeof value === 'string' ? parse(value) : value;
-}
-
-function scalar(text) {
-  const value = unwrap(parse(text));
-  if (value && typeof value === 'object') return value['message-id'] ?? value.body ?? value.result ?? value.value ?? '';
-  return value;
 }

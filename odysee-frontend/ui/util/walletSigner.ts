@@ -1,5 +1,6 @@
 import { Buffer } from 'buffer';
-import { committerAddress } from './nativeMessageVerification';
+import { GATEWAY_WALLET_PATH, NATIVE_WRITE_PATH, BYTE_WRITE_PATH, bytePayload } from './nativeWrite.mjs';
+import { committerAddress, nativeWriteId } from './nativeMessageVerification';
 
 export type WalletChoice = { provider: 'gateway' | 'wander' | 'permaweb' | 'web'; url?: string };
 export type BrowserWallet = WalletChoice & { address: string };
@@ -23,18 +24,30 @@ async function digest(bytes: Uint8Array): Promise<string> {
   return Buffer.from(hash).toString('base64').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 
-async function post(url: string, body: BodyInit, contentType: string, hosted: boolean) {
+async function post(url: string, body: BodyInit, contentType: string | undefined, hosted: boolean) {
   return fetch(url, {
     method: 'POST',
     credentials: hosted ? 'include' : 'omit',
-    headers: { accept: 'application/json', 'content-type': contentType, ...(hosted && { 'accept-bundle': 'true' }) },
+    headers: {
+      accept: 'application/json',
+      ...(contentType && { 'content-type': contentType }),
+      ...(hosted && { 'accept-bundle': 'true' }),
+    },
     body,
     redirect: 'error',
   });
 }
 
-// A stock cookie hook appends a set-cookie step. Resolve a map so that step
-// can succeed. The map keys are lowercased, so recover the ID from the signature.
+export async function createGatewayWallet(base: string) {
+  const response = await fetch(base + GATEWAY_WALLET_PATH, {
+    credentials: 'include',
+    headers: { accept: 'application/json' },
+    cache: 'no-store',
+    redirect: 'error',
+  });
+  if (!response.ok) throw new Error(`Sign up failed (${response.status}).`);
+}
+
 function gatewaySigner(base: string): WalletSigner {
   return {
     async owner() {
@@ -49,21 +62,20 @@ function gatewaySigner(base: string): WalletSigner {
       return owner;
     },
     async write(message, label) {
+      // Sign just the subject. Resolve the ID in the same sequence for files
+      // so the node doesn't echo the bytes back to the browser.
       const file = message instanceof Blob;
       const response = await post(
-        base + '//commitments?%21',
-        file ? message : JSON.stringify(message),
-        file ? message.type || 'application/octet-stream' : 'application/json',
+        base + (file ? BYTE_WRITE_PATH : NATIVE_WRITE_PATH),
+        file ? bytePayload(message) : JSON.stringify({ payload: message }),
+        file ? undefined : 'application/json',
         true
       );
       if (!response.ok) throw new Error(`Gateway Wallet ${label} failed (${response.status}).`);
-      const commitments: Record<string, Message> = await response.json();
-      const signed = Object.entries(commitments).filter(([, entry]) => entry?.committer && entry.signature);
-      if (signed.length !== 1) throw new Error('Expected one Gateway Wallet signature.');
-      const [[key, commitment]] = signed;
-      const id = await digest(Buffer.from(commitment.signature, 'base64'));
-      if (key.toLowerCase() !== id.toLowerCase()) throw new Error('Gateway Wallet commitment ID mismatch.');
-      return id;
+      const signed = await response.json();
+      if (!file) return nativeWriteId(signed);
+      if (!addressPattern.test(signed.body)) throw new Error('Gateway Wallet did not return a file ID.');
+      return signed.body;
     },
   };
 }
@@ -245,18 +257,17 @@ export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner
         throw new Error('The wallet returned a different or invalid data item.');
       const id = await item.id;
       await activeProvider();
-      const path = video ? '//id?committers=all' : '/~bundler@1.0/item';
       const raw = item.getRaw();
       if (!(raw.buffer instanceof ArrayBuffer)) throw new Error('Expected an unshared data item.');
       const response = await post(
-        base + path,
+        base + '/~bundler@1.0/item',
         new Uint8Array(raw.buffer, raw.byteOffset, raw.length),
         'application/ans104',
         false
       );
       if (!response.ok) throw new Error(`Signed ${label} failed (${response.status}).`);
       const receipt = await response.json();
-      if ((video ? receipt.body : receipt.id) !== id) throw new Error('The node returned a different data item ID.');
+      if (receipt.id !== id) throw new Error('The node returned a different data item ID.');
       return id;
     },
   };

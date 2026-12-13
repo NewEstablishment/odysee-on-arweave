@@ -1,3 +1,5 @@
+import { walletCookie } from './stock-writes.mjs';
+import { nativeWriteId } from '../../ui/util/nativeMessageVerification.ts';
 import { createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { nativeCommentControlSignatureData } from '../../ui/util/nativeCommentControls.ts';
 import { collapseNativeCommentRevisions, nativeCommentSignatureData } from '../../ui/util/nativeCommentRevisions.ts';
@@ -6,7 +8,7 @@ const webBase = (process.env.BASE_URL || 'http://localhost:9090').replace(/\/+$/
 const hyperbeamBase = (process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18785').replace(/\/+$/, '');
 const webOrigin = new URL(webBase).origin;
 const authToken = process.env.AUTH_TOKEN || `native-comment-smoke-${Date.now()}`;
-const identityCookie = await mintCookieIdentity();
+const identityCookie = await walletCookie(hyperbeamBase);
 const target = `native-comment-target-${Date.now()}`;
 const comment = `native query smoke ${Date.now()}`;
 const message = {
@@ -572,24 +574,6 @@ function nativeRevisionRecord({ id: messageId, stored }) {
   };
 }
 
-async function mintCookieIdentity() {
-  const response = await fetch(`${hyperbeamBase}//id?committers=all&%21`, {
-    method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json' },
-    body: JSON.stringify({ type: 'channel', name: `query-comment-smoke-${Date.now()}` }),
-  });
-  const text = await response.text();
-  const id = responseId(response, parseJson(text) || { body: text });
-  const cookie = String(response.headers.get('set-cookie') || '')
-    .split(/,(?=[^;,]+=)/)[0]
-    .split(';')[0]
-    .trim();
-  if (!response.ok || !id || !cookie) {
-    throw new Error(`Native identity setup failed: ${response.status} ${text.slice(0, 500)}`);
-  }
-  return cookie;
-}
-
 function payload(source) {
   let current = source;
   for (let index = 0; index < 4; index += 1) {
@@ -621,23 +605,7 @@ function payload(source) {
 }
 
 function responseId(response, body) {
-  const bodyPayload = payload(body);
-  const candidate =
-    response.headers.get('message-id') ||
-    response.headers.get('path') ||
-    response.headers.get('id') ||
-    response.headers.get('read-path') ||
-    response.headers.get('url') ||
-    body.path ||
-    body.id ||
-    body['read-path'] ||
-    body.read_path ||
-    body.url ||
-    body.body ||
-    (typeof bodyPayload === 'string' ? bodyPayload : '');
-  return String(candidate || '')
-    .trim()
-    .replace(/^\/+/, '');
+  return response.ok ? nativeWriteId(body) : '';
 }
 
 function parseJson(text) {

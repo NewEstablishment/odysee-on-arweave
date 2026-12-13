@@ -1,11 +1,16 @@
 // A profile hint identifies which signer to ask. Only an exact verified
 // profile whose committer matches the active wallet can restore an account.
-import { connectWallet, walletSigner, type WalletChoice, type BrowserWallet } from 'util/walletSigner';
+import {
+  createGatewayWallet,
+  connectWallet,
+  walletSigner,
+  type WalletChoice,
+  type BrowserWallet,
+} from 'util/walletSigner';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 
 const ACCOUNT_KEY = 'hyperbeam-account';
 const SAVED_KEY = 'hyperbeam-account-saved';
-const COOKIE_PREFIX = 'secret-';
 
 export type HyperbeamAccount = { name: string; id: string; wallet?: BrowserWallet };
 
@@ -27,16 +32,6 @@ export function isHyperbeamSignedIn(): boolean {
   return Boolean(getHyperbeamAccount());
 }
 
-function clearNodeCookies(): void {
-  if (typeof document === 'undefined') return;
-  document.cookie.split(';').forEach((entry) => {
-    const name = entry.split('=')[0].trim();
-    if (name.startsWith(COOKIE_PREFIX)) {
-      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
-    }
-  });
-}
-
 export function activeWalletSigner() {
   const base = hyperbeamNodeBase();
   if (!base) throw new Error('No HyperBEAM node configured.');
@@ -55,7 +50,7 @@ export async function signUpHyperbeam(
   if (!trimmed) throw new Error('A name is required.');
 
   const wallet = await connectWallet(choice);
-  if (!wallet) clearNodeCookies();
+  if (!wallet) await createGatewayWallet(base);
   const signer = walletSigner(base, wallet);
   const id = await signer.write({ type: 'channel', name: trimmed }, 'signup');
   const account = { name: trimmed, id, wallet };

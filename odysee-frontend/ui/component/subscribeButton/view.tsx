@@ -175,7 +175,7 @@ export default function SubscribeButton(props: Props) {
 
                 // Start the product action before optional visual effects.
                 // A missing or partially-supported Web Animations API must
-                // never make Follow inert or prevent the native /id write.
+                // never make Follow inert or prevent the signed follow.
                 if (isSubscribed) {
                   dispatch(
                     doOpenModal(MODALS.CONFIRM, {

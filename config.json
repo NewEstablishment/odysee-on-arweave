@@ -1,14 +1,11 @@
 {
   "port": 18801,
-  "store-all-signed": true,
-  "auth-hook-commit-key": "commit-stage",
   "rate-limit-requests": 10000,
   "rate-limit-period": 60,
   "rate-limit-max": 10000,
   "rate-limit-min": 0,
   "lbry-proxy-timeout": 5000,
   "lbry-proxy-retries": 0,
-  "secret-default-persist": "non-volatile",
   "hook-auth-ignored-keys": [
     "secret",
     "cookie",
@@ -103,10 +100,6 @@
             "!"
           ]
         }
-      },
-      {
-        "device": "reply-id@1.0",
-        "path": "request"
       },
       {
         "device": "name@1.0"

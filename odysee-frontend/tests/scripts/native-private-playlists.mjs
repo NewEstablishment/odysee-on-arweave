@@ -141,7 +141,7 @@ assert.equal(committedJson.includes(wallet.d), false, 'the committed snapshot mu
 
 const snapshot = normalizeNativePrivatePlaylistSnapshot({
   ...committedMessage,
-  'message-id': snapshotId,
+  message_id: snapshotId,
   'hyperbeam-owner': owner,
 });
 assert.ok(snapshot);
@@ -171,7 +171,7 @@ await assert.rejects(
 assert.equal(
   normalizeNativePrivatePlaylistSnapshot({
     ...committedMessage,
-    'message-id': snapshotId,
+    message_id: snapshotId,
     'hyperbeam-owner': id('x'),
   }),
   null,

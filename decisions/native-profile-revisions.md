@@ -9,7 +9,7 @@ separate workstreams (Ayush); this feature uses the existing verified owner.
 Display name (`title`), bio (`description`), avatar and banner change through
 generic signed `odysee-profile-revision@1.0` full snapshots. Each snapshot has
 `profile-id`, exact `previous-version`, and a contiguous positive `revision`.
-The original profile is revision zero. Writes use `/id?0.%21=true&committers=all`;
+The original profile is revision zero. Writes use `/~message@1.0/commit`;
 discovery uses exact `query@1.0` selectors, followed by verified immutable reads.
 No profile device, legacy `channel_update`, new authentication endpoint, or
 reference-identity migration is required.

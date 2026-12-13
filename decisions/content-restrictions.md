@@ -64,7 +64,5 @@ location. VPNs, relays, mobile routing, and database errors remain possible.
 Nodes also remain free to select a different policy or no policy, consistent
 with HyperBEAM's decentralized operator model.
 
-The implementation is maintained as
-[`patches/blacklist-content-restrictions.patch`](../patches/blacklist-content-restrictions.patch)
-until the accepted upstream change lands. The pinned HyperBEAM revision and
-default node configuration must not enable the response hook before that merge.
+Keep the request hook on stock v0.11.1. Enable response and geographic
+checks only after pinning an upstream release that supports them.

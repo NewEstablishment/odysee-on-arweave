@@ -81,7 +81,7 @@ export function normalizeNativePreferenceSnapshot(source: any): NativePreference
     tag: String(field(source, 'tag') || ''),
     updated_at: integer(field(source, 'updated-at', 'updated_at'), -1),
     signature_scope: String(field(source, 'signature-scope', 'signature_scope') || ''),
-    message_id: String(field(source, 'message-id', 'message_id', 'hyperbeam_message_id') || '').replace(/^\/+/, ''),
+    message_id: String(field(source, 'message_id', 'hyperbeam_message_id') || '').replace(/^\/+/, ''),
     owner: String(field(source, 'hyperbeam-owner', 'hyperbeam_owner', 'owner') || ''),
   };
 
@@ -139,7 +139,7 @@ export function nativePreferenceSnapshotMessage(
 
 export function normalizeNativePreferenceReference(source: any): NativePreferenceReference | null {
   const explicitReferenceId = optionalString(field(source, 'reference-id', 'reference_id'));
-  const messageId = String(field(source, 'message-id', 'message_id', 'hyperbeam_message_id') || '').replace(/^\/+/, '');
+  const messageId = String(field(source, 'message_id', 'hyperbeam_message_id') || '').replace(/^\/+/, '');
   const owner = String(field(source, 'hyperbeam-owner', 'hyperbeam_owner', 'owner') || '');
   const preferenceOwner = String(field(source, 'preference-owner', 'preference_owner') || '');
   const authority = optionalString(field(source, 'authority'));

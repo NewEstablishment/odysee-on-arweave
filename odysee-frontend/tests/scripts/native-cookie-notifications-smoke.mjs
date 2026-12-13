@@ -99,34 +99,31 @@ try {
     },
     { profile: creator.profile, path: modulePath }
   );
-  const upload = await creator.page.evaluate(async (profile) => {
-    const write = async (body, contentType) => {
-      const response = await fetch(`${location.origin}//id?committers=all&%21`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { accept: 'application/json', 'content-type': contentType },
-        body,
-      });
-      if (!response.ok) throw Error(`Upload fixture failed: ${response.status}`);
-      return response.headers.get('message-id') || (await response.json())['message-id'];
-    };
-    const dataId = await write(new Blob(['native notification fixture']), 'application/octet-stream');
-    return write(
-      JSON.stringify({
-        schema: 'odysee-upload@1.0',
-        type: 'upload',
-        name: `notification-video-${Date.now()}`,
-        title: 'Notification test video',
-        'data-id': dataId,
-        'channel-id': profile.id,
-        'channel-name': profile.name,
-        'content-type': 'video/mp4',
-        'source-size': '27',
-        timestamp: Math.floor(Date.now() / 1000),
-      }),
-      'application/json'
-    );
-  }, creator.profile);
+  const upload = await creator.page.evaluate(
+    async ({ profile, path }) => {
+      const signer = (await import(path)).activeWalletSigner();
+      const dataId = await signer.write(
+        new Blob(['native notification fixture'], { type: 'application/octet-stream' }),
+        'fixture'
+      );
+      return signer.write(
+        {
+          schema: 'odysee-upload@1.0',
+          type: 'upload',
+          name: `notification-video-${Date.now()}`,
+          title: 'Notification test video',
+          'data-id': dataId,
+          'channel-id': profile.id,
+          'channel-name': profile.name,
+          'content-type': 'video/mp4',
+          'source-size': '27',
+          timestamp: Math.floor(Date.now() / 1000),
+        },
+        'upload'
+      );
+    },
+    { profile: creator.profile, path: '/ui/util/hyperbeamAccount.ts' }
+  );
   const parent = await viewer.page.evaluate(
     async ({ target, path }) =>
       (await import(path)).fetchHyperbeamCommentCreate({ claim_id: target, comment: 'A native parent comment' }),
