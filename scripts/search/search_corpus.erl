@@ -67,10 +67,14 @@ prepare(Files, N, T) ->
     prepare(Rest, N + length(Pages), T).
 
 page(F) ->
+    Policy = search_legacy:options(),
     Rows = [
-        pack({T, ID, maps:to_list(dev_search_index_text:document(Msg, #{}))})
+        begin
+            {Terms, Details} = dev_search_index_text:project(Msg, Policy),
+            pack({T, ID, maps:to_list(Terms), Details})
+        end
     ||
-        {T, ID, Msg} <- raw(F)
+        {T, ID, Msg} <- search_legacy:page(F)
     ],
     ok = file:write_file(output(F), term_to_binary(Rows)).
 
@@ -96,15 +100,8 @@ name(<<"channel_claim_id">>) -> <<"channel">>;
 name(<<"claim_type">>) -> <<"type">>;
 name(Key) -> binary:replace(Key, <<"_">>, <<"-">>, [global]).
 
-raw(F) ->
-    {ok, Data} = file:read_file(F),
-    [row(D) || D <- maps:get(<<"results">>, json:decode(Data))].
+raw(F) -> search_legacy:page(F).
 
-row(D) ->
-    ID = maps:get(<<"immutable_id">>, D, maps:get(<<"id">>, D)),
-    Time = dev_search_index_text:time(maps:get(<<"sort_time">>, D, 0)),
-    {-Time, ID, message(D)}.
-
-%% @doc Keep the entire term spelling and its original impact in each row.
-pack({Time, ID, Pairs}) ->
-    {Time, ID, << <<(byte_size(K)):16, I, K/binary>> || {K, I} <- Pairs >>}.
+%% @doc Keep impacts, numbers and the complete sequence in the population.
+pack({Time, ID, Pairs, Details}) ->
+    {Time, ID, {<< <<(byte_size(K)):16, I, K/binary>> || {K, I} <- Pairs >>, Details}}.

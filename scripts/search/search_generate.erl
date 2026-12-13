@@ -13,6 +13,7 @@ source(Count, Mode) ->
     N = length(Times),
     true = gcd(7919, N) =:= 1,
     insert(Tab, Times, Samples, templates(Mode), 0),
+    Policy = search_legacy:options(),
     Growth = list_to_tuple([
         maps:map(
             fun(_, {V, Singles, Beta}) ->
@@ -21,18 +22,11 @@ source(Count, Mode) ->
             Fit
         )
     || Cycle <- lists:seq(1, (Count + N - 1) div N)]),
-    Row = fun(I) -> row(Tab, I, N, Count, Growth) end,
+    Row = fun(I) -> row(Tab, I, N, Count, Growth, Policy) end,
     {Count, fun(Offset, Size) ->
-        window(Mode, Row, lists:seq(Offset, Offset + Size - 1))
+        Packed = [Row(I) || I <- lists:seq(Offset, Offset + Size - 1)],
+        [search_sample:read(V) || V <- Packed]
     end}.
-
-%% @doc A full window holds millions of pairs. Keep a single binary per
-%% row during Unicode processing, then expand the pairs for inversion.
-%% No generated row is reused across windows.
-window(vectors, Row, Indices) -> [Row(I) || I <- Indices];
-window(raw, Row, Indices) ->
-    Packed = [search_corpus:pack(Row(I)) || I <- Indices],
-    [search_sample:read(V) || V <- Packed].
 
 gcd(A, 0) -> A;
 gcd(A, B) -> gcd(B, A rem B).
@@ -48,53 +42,74 @@ insert(_, [], [], _, _) -> ok;
 insert(Tab, [T | Ts], [V | Vs], vectors, I) ->
     ets:insert(Tab, {I, T, V}),
     insert(Tab, Ts, Vs, vectors, I + 1);
-insert(Tab, [T | Ts], [V | Vs], [{_, _, _, Msg} | Rest], I) ->
+insert(Tab, [T | Ts], [{V, _} | Vs], [{_, _, _, Msg} | Rest], I) ->
     Rare = [K || <<Len:16, Flag:1, _:7, K:Len/binary>> <= V, Flag =:= 1],
-    ets:insert(Tab, {I, T, {Msg, Rare}}),
+    ets:insert(Tab, {I, T, {raw, Msg, Rare}}),
     insert(Tab, Ts, Vs, Rest, I + 1).
 
 %% @doc The template order is permuted once per population. Two extra
 %% mutually exclusive terms exercise a dense negative AND at every size.
-row(Tab, I, N, Count, Growth) ->
+row(Tab, I, N, Count, Growth, Policy) ->
     T = ets:lookup_element(Tab, I * N div Count, 2),
     Cycle = I div N,
     J = (I * 7919 + Cycle * 12347) rem N,
     B = ets:lookup_element(Tab, J, 3),
     Weights = element(Cycle + 1, Growth),
-    Pairs = terms(B, Weights),
+    ID = id(I),
+    {Pairs, {D, A, Text}, Aliases} = terms(B, Policy, Weights),
     Extra = case I rem 4 of
         0 -> [{<<"wleftquartile">>, 1} | Pairs];
         1 -> [{<<"wrightquartile">>, 1} | Pairs];
         _ -> Pairs
     end,
-    {T, id(I), Extra}.
+    Fields = [identity(K, V, ID) || {K, V} <- Extra],
+    search_corpus:pack({T, ID, Fields, {D, A, sequence(Text, Aliases)}}).
 
-terms({Msg, Rare}, Weights) ->
-    Fresh = dev_search_index_text:document(Msg, #{}),
+%% @doc Give a new document its own exact identity while retaining
+%% the observed length and the original presence or absence of the field.
+identity(<<$f, 8, "claim-id", _/binary>>, V, ID) ->
+    <<Key:20/binary, _/binary>> = crypto:hash(sha256, ID),
+    {<<$f, 8, "claim-id", (binary:encode_hex(Key, lowercase))/binary>>, V};
+identity(K, V, _) -> {K, V}.
+
+terms({raw, Msg, Rare}, Policy, Weights) ->
+    {Fresh, Details} = dev_search_index_text:project(Msg, Policy),
+    replace(Fresh, Details, Rare, Weights);
+terms({B, Details}, _, Weights) ->
+    Fresh = maps:from_list([{K, I} || <<Len:16, _:1, I:7, K:Len/binary>> <= B]),
+    Rare = [K || <<Len:16, Flag:1, _:7, K:Len/binary>> <= B, Flag =:= 1],
+    replace(Fresh, Details, Rare, Weights).
+
+replace(Fresh, Details, Rare, Weights) ->
+    Aliases = [{K, V} || K <- Rare, V <- [variant(K, Weights)], V =/= K],
     Renamed = lists:foldl(
-        fun(K, Acc) ->
+        fun({K, V}, Acc) ->
             {I, Rest} = maps:take(K, Acc),
-            Rest#{ variant(K, 1, Weights) => I }
+            Rest#{V => I}
         end,
-        Fresh, Rare
+        Fresh, Aliases
     ),
-    maps:to_list(Renamed);
-terms(B, Weights) ->
-    [
-        {variant(K, Rare, Weights), Impact}
-    ||
-        <<Len:16, Rare:1, Impact:7, K:Len/binary>> <= B
-    ].
+    Words = maps:from_list([{X, Y} || {<<$w, X/binary>>, <<$w, Y/binary>>} <- Aliases]),
+    {maps:to_list(Renamed), Details, Words}.
+
+%% @doc Change every occurrence, preserving the original field boundaries.
+sequence(Text, Aliases) when map_size(Aliases) =:= 0 -> Text;
+sequence(Text, Aliases) ->
+    iolist_to_binary(lists:join(<<0>>, [
+        maps:get(W, Aliases, W) || W <- binary:split(Text, <<0>>, [global])
+    ])).
 
 %% @doc Allocate successive aliases to the singleton tail. Stochastic
 %% rounding is stable per term. The prefix still distinguishes fields.
-variant(K, 0, _) -> K;
-variant(<<F, _/binary>> = K, 1, Growth) ->
+variant(<<F, _/binary>> = K, Growth) ->
     Rate = maps:get(F, Growth),
     Case = trunc(Rate + erlang:phash2(K, 65536) / 65536),
     case Case of
         0 -> K;
-        _ -> <<K/binary, "zq", (integer_to_binary(Case))/binary>>
+        _ ->
+            V = <<K/binary, "zq", (integer_to_binary(Case))/binary>>,
+            Max = case F of $w -> 65; _ -> 129 end,
+            case byte_size(V) =< Max of true -> V; false -> K end
     end.
 
 %% @doc Maintain ordinal tie order and the dominant 66-byte locator size.
