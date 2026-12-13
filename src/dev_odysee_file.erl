@@ -3,16 +3,16 @@
 -module(dev_odysee_file).
 -implements(<<"odysee-file@1.0">>).
 -device_libraries([lib_odysee_util]).
--export([info/1, view/3, 'view-count'/3]).
+-export([device_info/1, view/3, view_count/3]).
 -include_lib("eunit/include/eunit.hrl").
 
 -define(ROOT, <<"~odysee-file@1.0">>).
 
-info(_Opts) ->
+device_info(_Base) ->
     #{ exports => [<<"view">>, <<"view-count">>] }.
 
 %% @doc Record a play without reading any counter.
-view(_Base, Req, Opts) ->
+view(_Base, #{ <<"method">> := <<"POST">> } = Req, Opts) ->
     case subject(hb_maps:get(<<"claim-id">>, Req, <<>>, Opts)) of
         {ok, ID} ->
             Day = hb_util:bin(erlang:system_time(second) div 86400),
@@ -21,10 +21,12 @@ view(_Base, Req, Opts) ->
                 Error -> error_reply(Error)
             end;
         Error -> error_reply(Error)
-    end.
+    end;
+view(_Base, _Req, _Opts) ->
+    json(405, #{ <<"error">> => <<"Use POST to record a view.">> }).
 
 %% @doc Read up to 100 totals in request order.
-'view-count'(_Base, Req, Opts) ->
+view_count(_Base, Req, Opts) ->
     IDs = hb_maps:get(<<"claim-ids">>, Req, [], Opts),
     case is_list(IDs) andalso IDs =/= [] andalso length(IDs) =< 100 of
         true ->
@@ -204,13 +206,14 @@ close(Opts) ->
     ok = hb_store:stop(store_opts(Opts)),
     ok = hb_store:stop(Opts).
 
-request(Handler, Fields, Opts) ->
+request(Key, Fields, Opts) ->
+    {ok, Handler} = hb_device:find_exported_function(#{}, ?MODULE, Key, 3, Opts),
     {ok, Res} = Handler(#{}, Fields#{ <<"method">> => <<"POST">> }, Opts),
     {maps:get(<<"status">>, Res), hb_json:decode(maps:get(<<"body">>, Res))}.
 
 totals(IDs, Opts) ->
     {200, #{ <<"counts">> := Rows }} =
-        request(fun 'view-count'/3, #{ <<"claim-ids">> => IDs }, Opts),
+        request(<<"view-count">>, #{ <<"claim-ids">> => IDs }, Opts),
     [ {ID, N} || #{ <<"subject-id">> := ID, <<"total">> := N } <- Rows ].
 
 snapshot_test() ->
@@ -223,7 +226,7 @@ snapshot_test() ->
         fun(ID) ->
             ?assertMatch(
                 {200, #{ <<"ok">> := true }},
-                request(fun view/3, #{ <<"claim-id">> => ID }, Opts)
+                request(<<"view">>, #{ <<"claim-id">> => ID }, Opts)
             )
         end,
         IDs ++ IDs
@@ -233,23 +236,23 @@ snapshot_test() ->
     ?assertEqual([{?CLAIM, 42}, {?NATIVE, 0}], totals(IDs, Disabled)),
     ?assertMatch(
         {503, _},
-        request(fun view/3, #{ <<"claim-id">> => ?CLAIM }, Disabled)
+        request(<<"view">>, #{ <<"claim-id">> => ?CLAIM }, Disabled)
     ),
     ok = hb_store:write(#{ Key => <<"bad">> }, Opts),
     ?assertMatch(
         {503, _},
-        request(fun 'view-count'/3, #{ <<"claim-ids">> => IDs }, Opts)
+        request(<<"view-count">>, #{ <<"claim-ids">> => IDs }, Opts)
     ),
     close(Opts).
 
 invalid_test() ->
     Opts = test_opts(),
-    ?assertMatch({400, _}, request(fun view/3, #{ <<"claim-id">> => <<"a/b">> }, Opts)),
+    ?assertMatch({400, _}, request(<<"view">>, #{ <<"claim-id">> => <<"a/b">> }, Opts)),
     lists:foreach(
         fun(IDs) ->
             ?assertMatch(
                 {400, _},
-                request(fun 'view-count'/3, #{ <<"claim-ids">> => IDs }, Opts)
+                request(<<"view-count">>, #{ <<"claim-ids">> => IDs }, Opts)
             )
         end,
         [[], [?NATIVE, <<"bad">>], lists:duplicate(101, ?CLAIM)]
@@ -294,8 +297,8 @@ parallel_test() ->
     Workers = [
         spawn_monitor(fun() ->
             A = #{ <<"claim-id">> => ?NATIVE, <<"user-agent">> => hb_util:bin(I) },
-            {200, _} = request(fun view/3, A, Opts),
-            {200, _} = request(fun view/3, #{ <<"claim-id">> => ?CLAIM }, Opts),
+            {200, _} = request(<<"view">>, A, Opts),
+            {200, _} = request(<<"view">>, #{ <<"claim-id">> => ?CLAIM }, Opts),
             totals([?NATIVE, ?CLAIM], Opts)
         end)
     ||
