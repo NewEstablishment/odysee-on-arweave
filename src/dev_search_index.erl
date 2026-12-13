@@ -1248,12 +1248,17 @@ suggestions(N, Stem) ->
     Q = #{<<"q">> => Stem, <<"mode">> => <<"prefix">>, <<"sort">> => <<"newest">>},
     {Q, Fields#{<<"search-index-segments">> => [Store]}, Expected}.
 
+prefix_128_test() ->
+    {Q, Opts, _} = suggestions(127, <<"al">>),
+    ?assertEqual([<<"al", (hb_util:bin(I))/binary>> || I <- lists:seq(1, 130)],
+        pages(Q, Opts)).
+
 prefix_129_test() -> broad(129).
 prefix_1000_test() -> broad(1000).
 prefix_50000_test_() -> {timeout, 120, fun() -> broad(50000) end}.
 
 broad(N) ->
-    {Q, Opts, Expected} = suggestions(N, <<"alpha">>),
+    {Q, Opts, Expected} = suggestions(N - 1, <<"alpha">>),
     % "alpha" is a longer completion here and takes one of the eight places.
     ?assertEqual(lists:sublist(Expected, 8) ++ lists:nthtail(9, Expected),
         pages(Q#{<<"q">> := <<"al">>}, Opts)).
