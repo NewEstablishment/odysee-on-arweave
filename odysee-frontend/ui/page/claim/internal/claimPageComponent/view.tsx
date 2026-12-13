@@ -172,9 +172,9 @@ const ClaimPageComponent = (props: Props) => {
   }, [claimId, dispatch, latestClaimUrl, liveContentPath]);
   useEffect(() => {
     if (!latestClaimUrl && latestContentPath && canonicalUrl) {
-      dispatch(doFetchLatestClaimForChannel(canonicalUrl));
+      dispatch(doFetchLatestClaimForChannel(canonicalUrl, isEmbed));
     }
-  }, [canonicalUrl, dispatch, latestClaimUrl, latestContentPath]);
+  }, [canonicalUrl, dispatch, isEmbed, latestClaimUrl, latestContentPath]);
   useEffect(() => {
     if (!isEmbed && claim?.value_type !== 'channel' && immutablePath && !isHyperbeamImmutableWebPath(pathname)) {
       navigate(`${immutablePath}${search}${hash}`, { replace: true });
