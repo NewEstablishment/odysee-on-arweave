@@ -57,11 +57,21 @@ its atom type in a stock JSON configuration.
 Use one writer store and up to 16 disjoint frozen segments. The device
 queries them explicitly. Passing them as a single fallback list would
 lose hits in later stores. A missing or remote write store disables the hook.
-Only the kernel-marked cache hook can call `index`. Each signed locator
+A segment marked remote is still read by queries. The hook's local
+scope applies to indexing only. Use local segments for a node that
+must never fetch during a query.
+
+Only the kernel-marked cache hook can call `index`. One message with
+two signatures has two locators in the default index. Each signed locator
 gets its own posting keys and then one document vector. Repeat writes
 to an immutable ID are idempotent. The committer on its selected
 commitment supplies the signer filter. Search is discovery only.
 Hydrate and verify each immutable object in returned order.
+
+Leave `http-extra-opts` → `cache-control` at the stock default `[]`.
+Forcing `["always"]` serves stale results after writes. It overrides the
+client header and can satisfy a request before this device runs. The stock
+default returned the new result on the same request after a write.
 
 ### Operator policy
 
@@ -95,9 +105,13 @@ Use `map` with a field list to name each output's source. A list of
 source names picks the first present field. Only mapped values, constants
 in `values` and the immutable ID under `root-filter` reach the analyzer.
 The latter two override any conflicting source. Numeric columns compare
-decimal tags and integer values equally across versions. `required` names nonempty
+decimal tags and integer values equally across versions. Declare additional
+numeric source fields in `numbers` for the same comparison. The candidate
+uses it for `revision-timestamp` and `nsfw`. Identifiers retain their bytes.
+`required` names nonempty
 binary inputs. `lists` names sources that can arrive as arrays, numbered
-fields or JSON arrays in signed tags. Only local immutable links are read.
+fields or JSON arrays in signed tags. Numbered fields use positive
+decimal keys in numeric order and may have gaps. Only local immutable links are read.
 
 An optional `reference` names a source `field` containing an immutable
 ID. Its exact commitment must verify locally under the same signer and
@@ -179,7 +193,7 @@ transport commitments when decoding those fields.
 | --- | --- |
 | q | Text, up to 2,048 UTF-8 bytes and 16 parsed words. Omit for a listing. |
 | mode | All words by default. `any` scores the matching subset. `phrase` requires adjacent words in one selected field value. `prefix` completes the last word and requires the preceding words. Use unquoted text with phrase mode. |
-| where | At most 32 KiB. Each exact field accepts one value or a nonempty array of alternatives. All fields must pass. Prefix a field with `not-` to exclude any of its values. `all-tag` requires every listed tag. A maximum of 512 field values applies across all groups. |
+| where | At most 128 KiB. Each exact field accepts one value or a nonempty array of alternatives. All fields must pass. Prefix a field with `not-` to exclude any of its values. `all-tag` requires every listed tag. A maximum of 2,048 field values applies across all groups. |
 | Exact fields | `channel`, `signer`, `type`, `tag` and the extra configured names. The candidate adds `language`, `media`, `claim-id`, `nsfw` and `fee`. Send integers for numeric flags, and strings for identifiers. One flat channel, tag, type or signer remains valid. |
 | Ranges | Integer `since` and `until` are inclusive release seconds. Convert >t to since=t+1, <t to until=t−1, equality to both. Combine multiple lower or upper bounds before sending. `min-duration` and `max-duration` are inclusive seconds. Missing values fail a range. |
 | sort | `relevance` for text by default. `newest` for lists. Also `oldest`, `amount-desc` and `amount-asc`. Explicit numeric orders take priority over text score, with date and immutable ID resolving ties. |
@@ -272,7 +286,7 @@ Refresh the frozen corpus to recalibrate.
   fields and the signer. For tag and type, the 128-byte maximum also
   applies after normalization.
 * The query accepts 2,048 text bytes, 16 words before deduplication,
-  512 filter values, a 192-byte cursor and a limit of 1–100 (default 20).
+  2,048 filter values, a 192-byte cursor and a limit of 1–100 (default 20).
   Malformed scalars, unsupported sort, `offset`, `filter` and invalid
   continuations give 400. The device does not dereference parameters.
 * All stores share 16,384 read or list attempts, 96 MiB of returned data
@@ -295,6 +309,10 @@ Refresh the frozen corpus to recalibrate.
   expanding beyond 128 words returns 422. No additional cache is used.
 
 ## Building, recovery and rotation
+
+All frozen and live keys belong under `~search-index@1.0/`. Rebuild
+images and replay live records on upgrade from bare keys. The reader
+does not search both layouts.
 
 Call `dev_search_index_build:build(Store, Scratch, N, Source, Workers)`
 on a started, empty store with a fresh scratch path. One owner controls
@@ -343,7 +361,8 @@ metadata record and publishes the version entry last. No read-modify-write
 head or periodic reconciler exists. A crash before the last write leaves
 the prior version eligible. Replay the same signed writes from the local
 source in ancestry order after interrupted or out-of-order delivery.
-A revision arriving before its predecessor is ignored until replay.
+An edit arriving before its root or previous version is ignored until
+replay. Receiving the missing parent later does not apply that edit.
 Replaying a signed item is idempotent. Do not publish an active tail as
 a frozen image.
 

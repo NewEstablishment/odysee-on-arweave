@@ -6,9 +6,9 @@
 
 -define(MAX, 128).
 
-directory(Root) -> <<"s2/v/", Root/binary>>.
-metadata(ID) -> <<"s2/m/", ID/binary>>.
-hidden(ID) -> <<"s2/h/", (hb_util:encode(ID))/binary>>.
+directory(Root) -> dev_search_index_block:path(<<"s2/v/", Root/binary>>).
+metadata(ID) -> dev_search_index_block:path(<<"s2/m/", ID/binary>>).
+hidden(ID) -> dev_search_index_block:path(<<"s2/h/", (hb_util:encode(ID))/binary>>).
 digest(Value) -> crypto:hash(sha256, term_to_binary(Value, [deterministic])).
 
 %% @doc Require a published predecessor. Exact locators and legacy version
@@ -16,18 +16,33 @@ digest(Value) -> crypto:hash(sha256, term_to_binary(Value, [deterministic])).
 parent(Store, Root, Rev, Previous, Opts)
         when is_binary(Root), byte_size(Root) =:= 43, Rev > 0, Rev < ?MAX,
             is_binary(Previous), byte_size(Previous) > 0 ->
-    Req = #{<<"list">> => directory(Root), <<"limit">> => ?MAX + 1},
-    maybe
-        true ?= hb_util:is_human_id(Root),
-        {ok, Entries} ?= hb_store:list(Store, Req, Opts),
-        true ?= length(Entries) =< ?MAX,
-        Ref = digest(Previous),
-        [ID | _] ?= [K || E <- Entries, {N, _, false, K, R} <- [decode(E)],
-            N =:= Rev - 1, (Previous =:= K orelse Ref =:= R)],
-        {ok, Bin} ?= hb_store:read(Store, metadata(ID), Opts),
-        binary_to_term(Bin, [safe])
+    case hb_util:is_human_id(Root) of
+        false -> missing;
+        true ->
+            Req = #{<<"list">> => directory(Root), <<"limit">> => ?MAX + 1},
+            case hb_store:list(Store, Req, Opts) of
+                {ok, Entries} when length(Entries) =< ?MAX ->
+                    predecessor(Store, Entries, Rev - 1, Previous, Opts);
+                {ok, _} -> missing;
+                {error, not_found} -> missing;
+                {error, _} = Error -> Error
+            end
     end;
 parent(_, _, _, _, _) -> missing.
+
+%% @doc A directory entry publishes the metadata. An absent entry
+%% means replay may be needed. An unreadable published entry is an error.
+predecessor(Store, Entries, Number, Previous, Opts) ->
+    Ref = digest(Previous),
+    case [K || E <- Entries, {N, _, false, K, R} <- [decode(E)],
+            N =:= Number, (Previous =:= K orelse Ref =:= R)] of
+        [] -> missing;
+        [ID | _] ->
+            maybe
+                {ok, Bin} ?= hb_store:read(Store, metadata(ID), Opts),
+                {ok, binary_to_term(Bin, [safe])}
+            end
+    end.
 
 %% @doc The last write alone changes discovery. A crash after writing
 %% postings, a vector or even the metadata cannot displace an older tip.

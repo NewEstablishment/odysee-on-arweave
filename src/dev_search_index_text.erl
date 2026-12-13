@@ -40,10 +40,7 @@ project(Msg, Opts) ->
         end,
         #{<<"*">> => 0}, maps:get(<<"search-index-filters">>, Opts, [])
     ),
-    D = case maps:get(<<"duration">>, Msg, undefined) of
-        undefined -> -1;
-        Value -> min((1 bsl 48) - 2, time(Value))
-    end,
+    D = duration(maps:get(<<"duration">>, Msg, undefined)),
     A = time(maps:get(<<"amount">>, Msg, 0)),
     Text = iolist_to_binary(lists:join(<<1>>, Parts)),
     {maps:merge(Scored, Terms), {D, A, Text}}.
@@ -72,7 +69,7 @@ part(V, Weight, {Words, Parts, B, N}) when is_binary(V), byte_size(V) =< B, N > 
 part(_, _, Acc) -> Acc.
 
 exact(K, N, M) when is_integer(N), N >= 0, N < 1 bsl 48 ->
-    exact(K, integer_to_binary(N), M);
+    exact(K, hb_util:bin(N), M);
 exact(K, V, M) when is_binary(V), byte_size(V) > 0, byte_size(V) =< 128,
         map_size(M) < 129, K =/= <<"signer">> ->
     case unicode:characters_to_binary(V) of
@@ -103,7 +100,7 @@ count([Word | Rest], Weight, Acc) ->
             count(Rest, Weight, Acc#{ Key := min(8, N + Weight) });
         _ when map_size(Acc) < 1000 ->
             count(Rest, Weight, Acc#{ Key => Weight });
-        _ -> Acc
+        _ -> count(Rest, Weight, Acc)
     end.
 
 %% @doc Bound breadth, depth and link reads independently of word count.
@@ -202,10 +199,22 @@ filter(Field, V) -> <<$f, (byte_size(Field)), Field/binary, V/binary>>.
 %% boundaries, separating distinct field values with SOH.
 sequence(Words) -> iolist_to_binary([0, [[W, 0] || W <- Words]]).
 
+%% @doc Reserve -1 for missing durations, including malformed decimal text.
+duration(N) when is_integer(N), N >= 0, N < (1 bsl 48) - 1 -> N;
+duration(B) when is_binary(B), byte_size(B) =< 15 ->
+    case hb_util:safe_int(B) of
+        {ok, N} -> duration(N);
+        {error, invalid} -> -1
+    end;
+duration(_) -> -1.
+
 %% @doc UTC Unix seconds, zero for undated messages.
 time(N) when is_integer(N), N >= 0, N < 1 bsl 48 -> N;
 time(B) when is_binary(B), byte_size(B) =< 15 ->
-    try time(hb_util:int(B)) catch _:_ -> 0 end;
+    case hb_util:safe_int(B) of
+        {ok, N} -> time(N);
+        {error, invalid} -> 0
+    end;
 time(_) -> 0.
 
 %% @doc Match identifiers before splitting hyphens and underscores. Keep

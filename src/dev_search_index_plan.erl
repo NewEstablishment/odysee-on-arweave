@@ -5,6 +5,8 @@
 
 -define(MAX, 281474976710655).
 
+%% @doc Validate the whole request before looking up a word. Only the
+%% four shorthand fields may be flat. All fields share one value limit.
 parse(Req, Opts) ->
     Q = scalar(maps:get(<<"q">>, Req, <<>>), 2048),
     Words = dev_search_index_text:split(Q),
@@ -20,12 +22,15 @@ parse(Req, Opts) ->
     Basic = [<<"channel">>, <<"tag">>, <<"type">>, <<"signer">>],
     Flat = maps:with(Basic, Req),
     [valid(is_binary(V)) || V <- maps:values(Flat)],
-    Where = decode(scalar(maps:get(<<"where">>, Req, <<"{}">>), 32768)),
+    Where = decode(scalar(maps:get(<<"where">>, Req, <<"{}">>), 128 * 1024)),
     valid(is_map(Where) andalso map_size(Where) =< 64),
     valid(map_size(maps:with(maps:keys(Flat), Where)) =:= 0),
-    Fields = Basic ++ hb_opts:get(<<"search-index-filters">>, [], Opts),
+    Fields = lists:usort(Basic ++ hb_opts:get(<<"search-index-filters">>, [], Opts)),
+    Nested = [<<"since">>, <<"until">>, <<"min-duration">>, <<"max-duration">>,
+        <<"all-tag">> | Fields -- Basic] ++ [<<"not-", K/binary>> || K <- Fields],
+    valid(map_size(maps:with(Nested, Req)) =:= 0),
     Args = maps:merge(Where, Flat),
-    valid(lists:sum([count(K, V) || {K, V} <- maps:to_list(Args)]) =< 512),
+    valid(lists:sum([count(K, V) || {K, V} <- maps:to_list(Args)]) =< 2048),
     Plan = maps:fold(
         fun(K, V, P) -> predicate(K, V, P, Fields) end,
         #{groups => [], exclude => [], sort => Sort, mode => Mode},
@@ -89,7 +94,7 @@ values(K, V, Fields) ->
     lists:usort([exact(K, Item) || Item <- List]).
 
 exact(K, N) when is_integer(N), N >= 0, N =< ?MAX ->
-    exact(K, integer_to_binary(N));
+    exact(K, hb_util:bin(N));
 exact(K, V) ->
     valid(scalar(V, 128) =/= <<>>),
     Key = dev_search_index_text:filter(K, V),
@@ -105,7 +110,10 @@ scalar(B, Max) ->
 
 limit(N) when is_integer(N), N >= 1, N =< 100 -> N;
 limit(B) when is_binary(B), byte_size(B) =< 3 ->
-    try limit(hb_util:int(B)) catch error:_ -> throw('invalid-query') end;
+    case hb_util:safe_int(B) of
+        {ok, N} -> limit(N);
+        {error, invalid} -> throw('invalid-query')
+    end;
 limit(_) -> throw('invalid-query').
 
 valid(true) -> ok;
@@ -123,7 +131,7 @@ expand(P, _) -> P.
 
 dictionary(Ctx, Prefix) ->
     Start = binary:encode_hex(Prefix),
-    Keys = dev_search_index_query:list(Ctx, <<"s2/words">>, Start, 129),
+    Keys = dev_search_index_query:list(Ctx, dev_search_index_block:path(<<"s2/words">>), Start, 129),
     [<<$w, (binary:decode_hex(K))/binary>> || K <- Keys, string:prefix(K, Start) =/= nomatch].
 
 simple(#{groups := G, exclude := X, sort := S} = P) ->

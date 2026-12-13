@@ -4,6 +4,8 @@
 -module(dev_search_index_select).
 -export([search/4, duration/2, time/2, phrase/2]).
 
+%% @doc Clip the ordinal range first. An oldest scan reverses windows,
+%% posting streams, lanes and bits together, including the two endpoints.
 search(Ctx, Count, Roots, P = #{sort := Sort, weights := Weights}) ->
     {Start, Stop} = range(Ctx, Count, P),
     Last = (Stop - 1) div 16384,
@@ -80,7 +82,7 @@ window(Ctx, K, W, [{A, Z, _} | Tail], Rev) when
 window(_, _, W, [{A, Z, _} | _] = Pages, _) when W < A; W > Z ->
     {Pages, {0, missing}};
 window(Ctx, K, W, [{A, Z, external} | Tail], Rev) ->
-    Key = dev_search_index_block:leaf(dev_search_index_block:term(K), A),
+    Key = dev_search_index_block:leaf(dev_search_index_block:term(Ctx, K), A),
     Data = dev_search_index_query:required(Ctx, Key),
     window(Ctx, K, W, [{A, Z, Data} | Tail], Rev);
 window(_, _, W, [{_, _, Bin} | _] = Pages, _) ->
@@ -112,7 +114,7 @@ lanes([I | Rest], Bits, W, Words, Ctx, P, Top) ->
             N = W * 16384 + I * 64,
             dev_search_index_query:charge(element(2, Ctx), 64),
             Numbers = numbers(Ctx, N, P),
-            collect(M, I * 64, Words, N, Numbers, Ctx, P, Top)
+            collect(M, I * 64, Words, N, Numbers, Ctx, P#{base => N}, Top)
     end,
     lanes(Rest, Bits, W, Words, Ctx, P, Next).
 
@@ -122,10 +124,12 @@ numbers(Ctx, N, P = #{sort := Sort}) when
     dev_search_index_query:required(Ctx, dev_search_index_build:details(N));
 numbers(_, _, _) -> none.
 
+%% @doc Visit one lane in traversal order. Check eligibility before
+%% displacing a winner, and retain the locator block for the next bit.
 collect(0, _, _, _, _, _, _, Top) -> Top;
 collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
-    Bit = M band (-M),
-    I = trunc(math:log2(Bit)),
+    I = position(M, maps:get(reverse, P)),
+    Bit = 1 bsl I,
     {Duration, Amount} = case Numbers of
         none -> {-1, 0};
         _ ->
@@ -147,12 +151,19 @@ collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
             complete(T, Top, P),
             Key = {dev_search_index_plan:order(Sort, S, -T, Amount), T, ID},
             Eligible = fun() ->
-                exact(Ctx, ID, P) andalso
+                dev_search_index_column:phrase(Ctx, maps:get(base, P) + I, P) andalso
                     dev_search_index_versions:visible(dev_search_index_versions:overlay(Ctx), ID)
             end,
             {Loaded, dev_search_index_plan:keep(Key, P, Top, Eligible)}
     end,
     collect(M bxor Bit, N, Words, Later, Numbers, Ctx, P, Next).
+
+%% @doc Visit the oldest ordinal first even inside one lane. Splitting
+%% the high-bit lookup keeps a nearly full 64-bit mask from rounding up
+%% to the next power of two during conversion to floating point.
+position(M, false) -> trunc(math:log2(M band (-M)));
+position(M, true) when M bsr 32 > 0 -> 32 + trunc(math:log2(M bsr 32));
+position(M, true) -> trunc(math:log2(M)).
 
 %% @doc A ranked scan visits tied hits in final order. Once the heap
 %% fills, only a better score needs the locator column. Skip a whole
@@ -184,11 +195,6 @@ complete(T, Top, #{limit := Limit, sort := Sort}) ->
                 _ -> ok
             end
     end.
-
-exact(Ctx, ID, #{phrase := _} = P) ->
-    Text = dev_search_index_query:required(Ctx, dev_search_index_build:sequence(ID)),
-    phrase(Text, P);
-exact(_, _, _) -> true.
 
 phrase(Text, #{phrase := Seq}) -> binary:match(Text, Seq) =/= nomatch;
 phrase(_, _) -> true.

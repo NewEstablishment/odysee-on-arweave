@@ -40,14 +40,14 @@ run() ->
     ),
     io:format("growth from ~p to ~p ~p~n", [M, N, Fit]),
     Times = lists:sort([T || {T, _, _} <- Rows]),
-    Tagged = [tag(B, DFs) || {_, _, B} <- Mixed],
+    Tagged = [{tag(B, DFs), D} || {_, _, {B, D}} <- Mixed],
     ok = file:write_file(search_corpus:path("population"),
         term_to_binary({Fit, Times, Tagged})),
     disjoint(Head, Mixed).
 
 %% @doc Count marginal occurrences and distinct terms at prefix cuts.
 profile([], _, _, _, _, Curve) -> Curve;
-profile([{_, _, V} | Rest], Tab, I, Counts, P, Curve) ->
+profile([{_, _, {V, _}} | Rest], Tab, I, Counts, P, Curve) ->
     {Next, Total} = update(V, Tab, Counts, P),
     N = I + 1,
     case N rem 100000 =:= 0 orelse N =:= 20000 orelse Rest =:= [] of
@@ -82,7 +82,7 @@ flag(_, _) -> 0.
 disjoint(Head, Rows) ->
     Bits = maps:from_list([{K, 1 bsl I} || {I, {_, K}} <- lists:enumerate(Head)]),
     Seen = lists:foldl(
-        fun({_, _, B}, Acc) ->
+        fun({_, _, {B, _}}, Acc) ->
             Words = [K || <<Len:16, _, K:Len/binary>> <= B, is_map_key(K, Bits)],
             Mask = lists:foldl(fun(K, A) -> A bor maps:get(K, Bits) end, 0, Words),
             lists:foldl(
@@ -101,8 +101,14 @@ load(Count) -> load(Count, fun search_corpus:read/1).
 load(all, Reader) ->
     lists:append([Reader(F) || F <- search_corpus:files()]);
 load(N, Reader) ->
-    Files = lists:sublist(search_corpus:files(), (N + 999) div 1000),
-    lists:sublist(lists:append([Reader(F) || F <- Files]), N).
+    first(search_corpus:files(), N, Reader).
+
+first([F | Files], N, Reader) ->
+    Rows = Reader(F),
+    case length(Rows) >= N of
+        true -> lists:sublist(Rows, N);
+        false -> Rows ++ first(Files, N - length(Rows), Reader)
+    end.
 
 pairs(B) -> [{K, I} || <<Len:16, I, K:Len/binary>> <= B].
 
@@ -116,10 +122,18 @@ real(Which, Input) ->
     Rows = lists:sort(load(Which, Reader)),
     T = ets:new(real, [set, {read_concurrency, true}]),
     lists:foreach(fun({I, R}) -> ets:insert(T, {I, R}) end, lists:enumerate(0, Rows)),
+    Policy = search_legacy:options(),
     {length(Rows), fun(Offset, Count) ->
-        [read(ets:lookup_element(T, I, 2)) || I <- lists:seq(Offset, Offset + Count - 1)]
+        [
+            case ets:lookup_element(T, I, 2) of
+                {Time, ID, Msg} when is_map(Msg) ->
+                    {Terms, Details} = dev_search_index_text:project(Msg, Policy),
+                    {Time, ID, Terms, Details};
+                Row -> read(Row)
+            end
+        ||
+            I <- lists:seq(Offset, Offset + Count - 1)
+        ]
     end}.
 
-read({T, ID, Msg}) when is_map(Msg) ->
-    {T, ID, dev_search_index_text:document(Msg, #{})};
-read({T, ID, B}) -> {T, ID, pairs(B)}.
+read({T, ID, {B, Details}}) -> {T, ID, pairs(B), Details}.

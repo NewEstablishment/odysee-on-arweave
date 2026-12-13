@@ -45,29 +45,29 @@ admit(Store, ID, Msg, Proof, [Rule | Rest], Opts) ->
     Owner = maps:get(<<"committer">>, Proof, undefined),
     Signed = maps:get(<<"signed">>, Rule, false),
     Fields = maps:get(<<"fields">>, Rule, #{}),
-    Match = map_size(Proof) > 0 andalso
-        (not Signed orelse (is_binary(Owner) andalso Owner =/= <<>>)) andalso
-        dev_search_index_document:matches(maps:get(<<"proof">>, Rule, #{}), Proof) andalso
-        dev_search_index_document:matches(Fields, Msg),
+    Match = maybe
+        true ?= map_size(Proof) > 0,
+        true ?= not Signed orelse (is_binary(Owner) andalso Owner =/= <<>>),
+        true ?= dev_search_index_document:matches(maps:get(<<"proof">>, Rule, #{}), Proof),
+        true ?= dev_search_index_document:matches(Fields, Msg),
+        {ok, Selected} = case maps:is_key(<<"search-index-admit">>, Opts) of
+            false -> {ok, Msg};
+            true -> hb_message:with_only_committed(Msg, #{<<"ids">> => [ID]}, Opts)
+        end,
+        true ?= dev_search_index_document:matches(Fields, Selected),
+        {ok, Selected}
+    end,
     case Match of
         false -> admit(Store, ID, Msg, Proof, Rest, Opts);
-        true ->
-            {ok, Selected} = case maps:is_key(<<"search-index-admit">>, Opts) of
-                false -> {ok, Msg};
-                true -> hb_message:with_only_committed(Msg, #{<<"ids">> => [ID]}, Opts)
-            end,
-            case dev_search_index_document:matches(Fields, Selected) of
-                true ->
-                    case Rule of
-                        #{<<"projection">> := Path} ->
-                            project(Path, Store, Owner, Selected, Opts);
-                        #{<<"map">> := _} ->
-                            dev_search_index_document:write(Rule, Store, ID, Owner, Selected, Opts);
-                        _ -> index(Store, ID, Owner, Selected, Opts)
-                    end;
-                false -> admit(Store, ID, Msg, Proof, Rest, Opts)
-            end
+        {ok, Document} -> apply_rule(Rule, Store, ID, Owner, Document, Opts)
     end.
+
+apply_rule(#{<<"projection">> := Path}, Store, _, Owner, Msg, Opts) ->
+    project(Path, Store, Owner, Msg, Opts);
+apply_rule(#{<<"map">> := _} = Rule, Store, ID, Owner, Msg, Opts) ->
+    dev_search_index_document:write(Rule, Store, ID, Owner, Msg, Opts);
+apply_rule(_, Store, ID, Owner, Msg, Opts) ->
+    index(Store, ID, Owner, Msg, Opts).
 
 %% @doc Restrict both implicit and explicit store options before decoding
 %% the hook body. A missing local reference cannot fall through to a peer.
@@ -89,11 +89,10 @@ project(Path, Store, Owner, Msg, Opts) ->
             hb_ao:resolve(Req, Opts#{<<"resolve-mode">> => raw}),
         true ?= is_binary(ID) andalso byte_size(ID) > 0 andalso byte_size(ID) =< 96,
         nomatch ?= binary:match(ID, [<<"/">>, <<0>>]),
-        Key = dev_search_index_build:sequence(ID),
         true ?= lists:all(
             fun(S) ->
                 hb_store:scope([S], local) =:= [S] andalso
-                    hb_store:read(S, Key, Opts) =:= {error, not_found}
+                    dev_search_index_column:absent(S, ID, Opts)
             end,
             maps:get(<<"search-index-segments">>, Opts, [])
         ),
@@ -140,13 +139,13 @@ publish(Store, T, ID, Terms, Details, Opts) ->
         ok ?= hb_store:write(Store, #{ record_key(Row) => Vector }, Opts)
     end.
 
-ranked(Key) -> <<"s2/i/", (hb_util:encode(Key))/binary>>.
-group(Key) -> <<"s1/live/", (hb_util:encode(Key))/binary>>.
-record_key(Row) -> <<"s1/r/", Row/binary>>.
+ranked(Key) -> dev_search_index_block:path(<<"s2/i/", (hb_util:encode(Key))/binary>>).
+group(Key) -> dev_search_index_block:path(<<"s1/live/", (hb_util:encode(Key))/binary>>).
+record_key(Row) -> dev_search_index_block:path(<<"s1/r/", Row/binary>>).
 
 %% @doc A fixed-width decimal prefix orders the keys newest first.
 row(T, ID) ->
-    Prefix = integer_to_binary(999999999999999 - T),
+    Prefix = hb_util:bin(999999999999999 - T),
     <<Prefix/binary, ID/binary>>.
 
 %% @doc A single required group covers every possible result. Prefer
@@ -205,6 +204,8 @@ bound(<<Loss, Row/binary>>, #{impact := {Max, W}}) -> {Row, (Loss - $0) * W - Ma
 bound(Row, #{sort := <<"newest">>}) -> {Row, 0};
 bound(Row, _) -> {Row, none}.
 
+%% @doc A posting without its vector is unpublished. Only candidates
+%% that can enter the page need phrase, revision and withdrawal checks.
 candidate(Ctx, Row, T, ID, P = #{sort := Sort, weights := Weights}, Top) ->
     case dev_search_index_query:read(Ctx, record_key(Row)) of
         missing -> Top;

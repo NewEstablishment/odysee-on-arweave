@@ -67,10 +67,14 @@ prepare(Files, N, T) ->
     prepare(Rest, N + length(Pages), T).
 
 page(F) ->
+    Policy = search_legacy:options(),
     Rows = [
-        pack({T, ID, maps:to_list(dev_search_index_text:document(Msg, #{}))})
+        begin
+            {Terms, Details} = dev_search_index_text:project(Msg, Policy),
+            pack({T, ID, maps:to_list(Terms), Details})
+        end
     ||
-        {T, ID, Msg} <- raw(F)
+        {T, ID, Msg} <- search_legacy:page(F)
     ],
     ok = file:write_file(output(F), term_to_binary(Rows)).
 
@@ -82,29 +86,41 @@ output(F) -> filename:join(path("vectors"), filename:basename(F) ++ ".etf").
 
 %% @doc Map importer field names at the importer boundary.
 message(D) ->
-    maps:from_list(
-        [
-            {name(K), V}
-        ||
-            {K, V} <- maps:to_list(D),
-            V =/= null,
-            K =/= <<"id">>
-        ]
+    maps:fold(
+        fun
+            (_, null, M) -> M;
+            (<<"id">>, _, M) -> M;
+            (K, V, M) ->
+                Field = name(K),
+                case M of
+                    #{Field := V} -> M;
+                    #{Field := _} -> error({'conflicting-field', Field});
+                    _ -> M#{Field => V}
+                end
+        end,
+        #{}, D
     ).
 
 name(<<"channel_claim_id">>) -> <<"channel">>;
 name(<<"claim_type">>) -> <<"type">>;
 name(Key) -> binary:replace(Key, <<"_">>, <<"-">>, [global]).
 
-raw(F) ->
-    {ok, Data} = file:read_file(F),
-    [row(D) || D <- maps:get(<<"results">>, json:decode(Data))].
+raw(F) -> search_legacy:page(F).
 
-row(D) ->
-    ID = maps:get(<<"immutable_id">>, D, maps:get(<<"id">>, D)),
-    Time = dev_search_index_text:time(maps:get(<<"sort_time">>, D, 0)),
-    {-Time, ID, message(D)}.
+%% @doc Keep impacts, numbers and the complete sequence in the population.
+pack({Time, ID, Pairs, Details}) ->
+    {Time, ID, {<< <<(byte_size(K)):16, I, K/binary>> || {K, I} <- Pairs >>, Details}}.
 
-%% @doc Keep the entire term spelling and its original impact in each row.
-pack({Time, ID, Pairs}) ->
-    {Time, ID, << <<(byte_size(K)):16, I, K/binary>> || {K, I} <- Pairs >>}.
+-ifdef(TEST).
+-include_lib("eunit/include/eunit.hrl").
+
+%% @doc Crossing the small-map boundary cannot change which alias wins.
+alias_test() ->
+    Aliases = #{<<"release-time">> => 10, <<"release_time">> => 20},
+    Extra = maps:from_list([{hb_util:bin(I), I} || I <- lists:seq(1, 40)]),
+    ?assertError({'conflicting-field', <<"release-time">>}, message(Aliases)),
+    ?assertError({'conflicting-field', <<"release-time">>}, message(maps:merge(Aliases, Extra))),
+    ?assertEqual(#{<<"type">> => <<"post">>},
+        message(#{<<"type">> => <<"post">>, <<"claim_type">> => <<"post">>})).
+
+-endif.

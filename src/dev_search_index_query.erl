@@ -39,7 +39,7 @@ search(Plan, Cursor, Opts) ->
     Keys = dev_search_index_plan:keys(Query),
     Frozen = [open(C, Keys) || C <- Static],
     Generations = [ID || {_, ID, _, _} <- Frozen],
-    Digest = crypto:hash(sha256, term_to_binary({maps:remove(limit, Query), Generations})),
+    Digest = crypto:hash(sha256, term_to_binary({maps:remove(limit, Plan), Generations})),
     Sort = maps:get(sort, Query),
     Weights = [{K, weight(K, Sort, Frozen)} || K <- Keys],
     P = Query#{cut => cursor(Cursor, Digest), weights => Weights},
@@ -52,17 +52,17 @@ search(Plan, Cursor, Opts) ->
     response(lists:sublist(Hits, maps:get(limit, P)), P, Digest).
 
 open(Ctx, Keys) ->
-    case required(Ctx, <<"s1/state">>) of
-        <<Format, Count:32, ID:16/binary>> when Format =:= 1; Format =:= 2 ->
+    case required(Ctx, dev_search_index_block:path(<<"s1/state">>)) of
+        <<Format, Count:32, ID:16/binary>> when Format =:= 1; Format =:= 3 ->
             Configured = maps:is_key(<<"search-index-fields">>, element(3, Ctx)),
-            (Format =:= 2) =:= Configured orelse throw('unavailable'),
+            (Format =:= 3) =:= Configured orelse throw('unavailable'),
             Roots = maps:from_list([{K, root(Ctx, K)} || K <- Keys]),
             {Count, ID, Ctx, Roots};
         _ -> throw('unavailable')
     end.
 
 root(Ctx, K) ->
-    case read(Ctx, dev_search_index_block:term(K)) of
+    case read(Ctx, dev_search_index_block:term(Ctx, K)) of
         missing -> {0, []};
         Bin -> dev_search_index_block:root(Bin)
     end.
@@ -82,7 +82,7 @@ segment({Count, _, Ctx, Roots}, P = #{weights := Weights, limit := Limit, cut :=
 
 conjunction(Count, Ctx, Roots, Weights, Limit, Cut) ->
     Streams = [
-        {Weight, dev_search_index_block:term(K), Pages}
+        {Weight, dev_search_index_block:term(Ctx, K), Pages}
     ||
         {K, Weight} <- Weights,
         {_, Pages} <- [maps:get(K, Roots)],

@@ -26,7 +26,7 @@ write(Rule = #{<<"map">> := Map}, Store, ID, Owner, Selected, Opts) ->
         lists:flatten(maps:values(Map)) ++ keys(Versions),
     Lists = maps:get(<<"lists">>, Rule, []),
     Columns = maps:with([<<"timestamp">>, <<"duration">>, <<"amount">>], Map),
-    Numbers = lists:flatten(maps:values(Columns)),
+    Numbers = lists:flatten(maps:values(Columns)) ++ maps:get(<<"numbers">>, Rule, []),
     Msg = maps:map(
         fun(K, V) ->
             Value = load(V, Opts),
@@ -44,7 +44,12 @@ write(Rule = #{<<"map">> := Map}, Store, ID, Owner, Selected, Opts) ->
             Doc = document(Rule, ID, Owner, Msg, Opts),
             dev_search_index_live:index(Store, ID, Owner, Doc, Opts);
         true when is_binary(Owner) ->
-            version(Rule, Store, ID, Owner, Msg, Opts);
+            case version(Rule, Store, ID, Owner, Msg, Opts) of
+                missing -> ok;
+                false -> ok;
+                {error, Reason} -> error({'index-unavailable', Reason});
+                ok -> ok
+            end;
         true -> ok
     end.
 
@@ -67,7 +72,10 @@ scalar(_) -> undefined.
 %% version and a decimal tag on another. Preserve invalid values for
 %% comparison so that a malformed binding cannot stand in for zero.
 decimal(B) when is_binary(B), byte_size(B) =< 15 ->
-    try binary_to_integer(B) catch error:badarg -> B end;
+    case hb_util:safe_int(B) of
+        {ok, N} -> N;
+        {error, invalid} -> B
+    end;
 decimal(V) -> scalar(V).
 
 %% @doc List fields may arrive as structured lists, numbered fields or
@@ -79,7 +87,13 @@ strings(<<"[", _/binary>> = B) when byte_size(B) =< 65536 ->
     catch error:_ -> [B] end;
 strings(B) when is_binary(B), B =/= <<>>, byte_size(B) =< 65536 -> [B];
 strings(M) when is_map(M), map_size(M) =< 1024 ->
-    strings([maps:get(integer_to_binary(I), M, undefined) || I <- lists:seq(1, map_size(M))]);
+    Positions = [
+        {I, V}
+    ||
+        {K, V} <- maps:to_list(M), is_binary(K), byte_size(K) =< 15,
+        {ok, I} <- [hb_util:safe_int(K)], I > 0, hb_util:bin(I) =:= K
+    ],
+    strings([V || {_, V} <- lists:sort(Positions)]);
 strings(L) when is_list(L) ->
     [B || B <- lists:sublist(L, 1024), is_binary(B), byte_size(B) =< 65536];
 strings(_) -> [].
@@ -154,9 +168,10 @@ version(#{<<"versions">> := V} = Rule, Store, ID, Owner, Msg, Opts) ->
             Replace = maps:get(<<"replace">>, V),
             maybe
                 true ?= Delete xor matches(maps:get(<<"edit">>, V), Change),
-                {Binding, Parent} ?= dev_search_index_versions:parent(
+                {ok, {Bound, Parent}} ?= dev_search_index_versions:parent(
                     Store, Root, Rev, Previous, Opts
                 ),
+                true ?= Bound =:= Binding,
                 true ?= maps:with(Fixed, Msg) =:= maps:with(Fixed, Parent),
                 Effective = maps:merge(Parent, maps:with(Replace, Msg)),
                 Delta = maps:with(keys(V), Change#{N => Rev}),
@@ -167,7 +182,10 @@ version(#{<<"versions">> := V} = Rule, Store, ID, Owner, Msg, Opts) ->
 
 number(N) when is_integer(N) -> N;
 number(B) when is_binary(B), byte_size(B) =< 3 ->
-    try binary_to_integer(B) catch error:_ -> 0 end;
+    case hb_util:safe_int(B) of
+        {ok, N} -> N;
+        {error, invalid} -> 0
+    end;
 number(_) -> 0.
 
 %% @doc Publish the vector first. A deletion only needs a directory entry.
