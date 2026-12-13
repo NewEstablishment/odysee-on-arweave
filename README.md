@@ -115,22 +115,31 @@ they are not alternate UI APIs.
 | Native preference snapshot | Its verified immutable message ID. |
 | Native preference state | The canonical `reference@1.0` init commitment ID; same-owner set messages advance its snapshot value. |
 
-Bare immutable IDs read through the normal message/cache route. Mutable names
-and claim IDs resolve through namespaced store paths before yielding immutable
-evidence.
+Fetch an exact message with `GET /<ID>?accept-bundle=true` and
+`Accept: application/json`. For legacy outputs this retains the selected
+LBRY commitment. The browser checks the transaction and outpoint hashes,
+then sends the committed fields and proof to `POST /~lbry@1.0/verify-outpoint`.
+See [exact evidence replay](decisions/legacy-exact-id.md).
 
 ## Historical reads and playback
 
-Historical claims and media use store paths such as:
+Percent-encode the query values in these examples.
 
 ```text
-/~cache@1.0/read?read=odysee/claim/<uri>
-/~cache@1.0/read?read=odysee/claim-id/<claim-id>
-/~cache@1.0/read?read=odysee/stream-id/<txid>:<nout>
-/~cache@1.0/read?read=odysee/media/stream-id/<txid>:<nout>
+/~odysee-store@1.0/read?read=odysee/claim/<uri>
+/~odysee-store@1.0/read?read=odysee/claim-id/<claim-id>
+/~odysee-store@1.0/read?read=odysee/stream-id/<txid>:<nout>
+/~odysee-store@1.0/read?read=odysee/outpoint/<txid>/<nout>
+/~odysee-store@1.0/list?list=<channel-id>/claim-outputs
+/~odysee-store@1.0/descriptor?hash=<sd-hash>
+/~odysee-store@1.0/blob?hash=<blob-hash>
 ```
 
-The store layer verifies transaction, descriptor, and blob evidence before
+The last two endpoints return the entire SHA-384-checked object with HTTP
+200. The existing decrypted media bridge remains in the device. Browser
+range playback is outside the stock build validation.
+
+The source device verifies transaction, descriptor, and blob evidence before
 returning bytes. Hash mismatches fail closed. Mutable reads use `cache-control:
 no-store, no-cache`; immutable ID reads may be cached indefinitely.
 

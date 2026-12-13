@@ -100,8 +100,11 @@ same-owner ancestry and preserve exact historical routes. See
 `../decisions/native-profile-revisions.md`. Do not route edits to legacy channel
 updates or modify Google authentication for this feature.
 
-Historical reads use store paths through generic cache/message routes. Native
-reads use exact committed IDs. Mutable names and claim IDs are locators only.
+Locate legacy outputs on `odysee-store@1.0`. Fetch exact IDs with a bare
+bundled GET. Preserve the selected proof and replay the committed fields
+through `lbry@1.0/verify-outpoint`. Native IDs require `verify?ids=<ID>`
+and the committer on that exact commitment. See
+[the verification boundary](../decisions/legacy-exact-id.md).
 
 - Preserve immutable IDs through Redux and navigation.
 - Normalize exact native profile messages into SDK-compatible channel claims at

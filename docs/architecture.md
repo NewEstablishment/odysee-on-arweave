@@ -1,18 +1,10 @@
 # Architecture
 
-Odysee on HyperBEAM: the Odysee video platform (built on the LBRY blockchain)
-implemented on AO-Core, such that **any standard HyperBEAM node can help
-serve Odysee trustlessly**. Legacy Odysee infrastructure (SDK proxy, blob
-CDNs, comment server) remains the origin of raw bytes, but every fact served
-to a client is re-derived from those bytes and carried as a content-addressed
-commitment that any peer node can re-verify without trusting the node that
-served it. The end user's trust terminates in the serving node itself: a
-browser runs whatever code that node serves, so client-side re-verification
-of node-served data proves nothing. User-facing trust comes instead from
-terminating the client's TLS connection **inside** a serving node running in
-an attested trusted-execution environment — the bytes the browser receives
-are then guaranteed by the enclave, not by JavaScript the same node could
-have altered.
+Seed nodes read legacy Odysee content through a trusted Forge device.
+The LBRY codec can check immutable evidence independently of the data
+source. Discovery, mutable names and display metadata depend on the
+source. A client also depends on the serving node for the UI and for
+which commitments survive the HTTP response.
 
 Companion documents: [lbry-data-model.md](lbry-data-model.md) (the byte-level
 verification recipes), [data-sourcing.md](data-sourcing.md) (legacy endpoints
@@ -82,33 +74,25 @@ native LBRY identifier itself (base64url of the outpoint/txid/hash bytes), not
 a signature by any wallet. No node vouches for the data; the data vouches for
 itself, and `verify` re-runs the byte recipe from the committed raw bytes.
 
-### 2. Read-only source stores
+### 2. Read-only source device
 
-Five `hb_store` modules source data from legacy Odysee infrastructure and
-construct committed evidence messages:
+The UI and the homepage computation resolve `odysee-store@1.0` explicitly.
+The Forge archive contains five readers.
 
-- `hb_store_odysee` — the facade. Owns the `odysee/...` path namespace
-  (`odysee/claim-id/<40hex>`, `odysee/outpoint/<txid>:<nout>`,
-  `odysee/blob/<96hex>`, …), classifies bare LBRY-shaped keys, performs
-  locator lookups against the SDK proxy for mutable namespaces (claim-id and
-  URI resolution), and delegates byte fetching to the stores below.
-- `hb_store_lbry_transaction` — raw transactions by 64-hex txid.
-- `hb_store_lbry_claim_output` — claim/channel/stream evidence by
-  `<txid>:<nout>` outpoint, with optional ancestry walking for update claims.
-- `hb_store_lbry_stream_descriptor` — parsed descriptors by 96-hex sd-hash.
-- `hb_store_lbry_blob` — encrypted blobs by 96-hex sha384.
+1. `odysee` owns the `odysee/...` namespace, classifies bare keys, looks
+   up names and claim IDs, and delegates to the native readers. It also
+   handles `list` for channel claims and outpoints.
+2. `claim-output` reads `<txid>:<nout>`, optionally walking update ancestry.
+3. `transaction` reads a 64-hex txid.
+4. `descriptor` parses descriptors by SHA-384.
+5. `blob` reads encrypted bytes by SHA-384.
 
-All are read-only (`write`/`link`/`group` unimplemented; the store dispatcher
-falls through) and `remote`-scoped, so they sit naturally behind local caches
-in a store stack: a verified fact is fetched from legacy infrastructure once,
-written to the local cache with its commitments, and served from disk
-thereafter. Every store verifies bytes *before* constructing a message — a
-hash mismatch from a CDN is a read failure, never a served message. Endpoint
-details and per-store verification obligations: [data-sourcing.md](data-sourcing.md).
-
-The stores are plain OTP-application modules of this repository, not
-Forge-packaged devices. Only nodes that source from legacy infrastructure
-(seed nodes, below) need them.
+The public keys are `read`, `list`, `descriptor` and `blob`. The last two
+serve whole bytes by hash. The device offers no match or write operation.
+Native reads use the kernel's usual stores and match index. The source
+and verifier archives each include private copies of the shared `lib_lbry_*`
+libraries. See [the decision](../decisions/store-devices.md) and
+[verification by source](data-sourcing.md).
 
 ### 3. The UI
 
@@ -120,11 +104,12 @@ client-side routing. No web server, proxy, or SSR tier exists.
 
 The UI talks to nodes over two channels:
 
-- **Reads** are plain `GET` requests against message IDs and — via
-  `/~cache@1.0/read` — store paths. Responses are httpsig-encoded messages;
-  the browser parses the multipart/header encoding, extracts the `lbry@1.0`
-  commitments, and re-runs the verification recipes in JavaScript. The node
-  is a transport, not an oracle.
+- **Reads** use `/~odysee-store@1.0/read` for historical locators and a
+  bundled JSON `GET /<ID>` for the exact record. The browser hashes the raw
+  transaction and outpoint and asks `/~lbry@1.0/verify-outpoint` to replay
+  the selected proof against the fields it will display. A wallet-owned
+  record requires both `/<ID>/verify?ids=<ID>` and the committer at
+  `/<ID>/commitments/<ID>/committer`.
 - **Writes** are `POST` requests carrying `?!=true` (or an inline `&!` path
   flag), which the stock `~auth-hook@1.0` request hook intercepts and signs
   with a node-hosted per-user wallet. See "Writes" below.
@@ -138,32 +123,17 @@ contracts exist.
 
 ## Node roles
 
-**Seed nodes** run this repository as a rebar3 application on top of the
-HyperBEAM dependency: the five stores in their store stack, plus the
-`lbry@1.0` device. They are the bridge to legacy Odysee infrastructure — the
-only nodes that speak to the SDK proxy or blob CDNs. Their output is ordinary
-committed messages in an ordinary HyperBEAM cache, served over the standard
-HTTP surface.
+**Seed nodes** preload the source and verifier on stock HyperBEAM. They
+need access to a legacy SDK proxy and blob sources. Nodes serving the web
+client need these device keys for fresh historical lookups too.
 
-**Serving nodes** run stock HyperBEAM with two configuration entries: a
-`trusted-devices` pin for `lbry@1.0` (or a `trusted-device-signers` entry
-naming the publisher's address), and one or more `hb_store_remote_node`
-entries pointed at seed peers. They replicate evidence messages from seeds via
-`/~cache@1.0/read`, verify them through `lbry@1.0`, cache locally, and serve
-clients. A serving node never contacts legacy infrastructure and needs no code
-from this repository — the device loads from its published Forge archive.
-Config recipes for both roles: [node-operators.md](node-operators.md).
+**Replication-only nodes** may obtain existing messages by ID from seed
+peers. They cannot serve arbitrary fresh legacy paths via the stock cache.
+See [node operators](node-operators.md).
 
-**TEE routing nodes.** This is how end-user trust is actually established.
-Serving nodes run inside attested trusted-execution environments and terminate
-the client's TLS connection *inside* the enclave; routing nodes direct client
-traffic across the attested mesh. Because the connection is bytes-correct from
-inside a measured enclave, the client trusts what it receives without running
-any verification of its own — which it could not meaningfully do anyway
-against code the node itself served. The peer-to-peer commitment layer keeps
-the enclaves honest with respect to each other (a TEE still verifies evidence
-it replicates), so operators can form CDN-like topologies (range-request
-fan-out, regional replication) without expanding the trust surface.
+An attested serving node can also protect the delivery of the page and
+execution of the verifier. The browser depends on the code it receives
+and on the node for the codec's answer.
 
 ## Trust model
 
@@ -176,33 +146,18 @@ committed raw bytes (raw transaction, raw claim protobuf, raw blob), and the
 channel public key is always extracted from the raw channel claim — never
 taken from SDK JSON.
 
-Commitments carry no node signature. Consequences:
+LBRY outpoint commitments carry no committer. Stock v0.11.1 removes
+unsigned commitments on device invocation. A cache-device response can
+therefore contain only transport commitments. A further `/verify` step
+can see an empty set and return true. Require a specific commitment with
+`ids` where the commitment is present. For an outpoint, send the selected
+proof as data to the codec. See [the decision](../decisions/legacy-exact-id.md).
 
-- Any node can serve any evidence message; there is nothing to impersonate.
-- Verification is `hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, Opts)`.
-  The `commitment-ids => all` selection is **required**: the default selection
-  covers only `httpsig@1.0` commitments, and the committers-based selection
-  (`hb_message:verify(Msg)`) covers only commitments with a `committer` field
-  — `lbry@1.0` commitments, being content-addressed, have neither. A caller
-  using the defaults verifies nothing.
-
-Verification happens **between nodes**, at two points. The end user does not
-verify (see above — client-side checks of node-served data are meaningless);
-their trust comes from the TEE-terminated connection.
-
-1. **At construction** (seed nodes): the stores verify raw bytes before any
-   message exists, so a seed's cache contains only self-consistent evidence.
-2. **On the remote-read path** (serving nodes): `hb_store_remote_node` strips
-   the peer's transport commitment and narrows the message to committed keys,
-   but does not itself run cryptography. Operators close the gap by enabling
-   `paranoid-verify` (re-verifies on every cache read/write) or by verifying
-   explicitly after replication, so a malicious seed cannot seed a serving
-   node's cache with forgeries. Because verification dispatches through
-   `commitment-device`, the pinned `lbry@1.0` archive is what does the work.
-
-Both points protect node caches and peers from each other. The commitment
-layer is what lets an operator trust a peer's bytes without trusting the peer;
-the TEE layer is what lets an end user trust a serving node.
+The source verifies before storage. On read, the browser checks the
+transaction bytes against the txid and the txid and output index against
+the requested ID. The codec parses that output, re-derives claim metadata
+and checks embedded channel evidence when present. An outpoint alone
+does not establish channel attestation or current ownership of a name.
 
 ## Content-policy boundary
 
@@ -242,15 +197,8 @@ satisfies HyperBEAM's `?IS_ID` macro, which accepts binaries of byte size
 none of these, so `GET /9cc7f0e3de8db3b2ffd6dc0b4f1a0f0ca48a6b49` does not
 trigger single-ID resolution on a stock node.
 
-Two mitigations, in order of preference today:
-
-- **Namespaced store paths work now**: the stock `~cache@1.0` device reads
-  arbitrary store paths, so `GET /~cache@1.0/read?read=odysee/claim-id/<40hex>`
-  reaches the facade store on any node that stacks it. All UI read paths use
-  this form.
-- **Anticipated upstream extension**: `?IS_ID` extended to accept 40-byte hex
-  identifiers, enabling bare `GET /<claim-id>`. This is an upstream HyperBEAM
-  change with its own justification, not part of this repository.
+Use `/~odysee-store@1.0/read?read=odysee%2Fclaim-id%2F<40hex>` to locate
+the current outpoint, then read the exact AO ID.
 
 ## Writes
 
