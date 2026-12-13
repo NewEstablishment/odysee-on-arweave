@@ -103,3 +103,20 @@ writes, production changes, kernel patches or frontend edits.
   separately. Scratch next.sh runs ten11 after the raw 1M trial.
   cycles.sh waits for the prototype to be checked and its stores removed
   before the first 44M image. Record a marker proto-clean only then.
+
+## First full-size cycle
+
+- The prototype completed all three signed 100k replays, 7,903,212
+  postings each. Two sets of 300 query samples per predicate are in
+  scratch. The second records load before and after. Fresh paired
+  candidate and prototype live writes are in pair.log. Prototype stores
+  were removed after verification.
+- The exhaustive scorer finished all 44M rows. A separate deterministic
+  differential test checked 530 pages over three real LMDB stores,
+  57,912 rows, 54 predicate and sort combinations and variable page sizes.
+- The first ordered 10M trial was 7,404,011,520 bytes in 737.989 seconds
+  with 916 matching pages and successful mixed HTTP. The first ordered
+  1M vector build took 69.070 seconds. The first 44M store is building.
+- The build identity now covers author and committer metadata for every
+  unpublished candidate commit. The original base and file trees stayed
+  unchanged. The verified bundle and shared branch point to the same tip.
