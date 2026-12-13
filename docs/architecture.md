@@ -197,19 +197,15 @@ The [wallet signer](../decisions/wallet-signers.md) owns write transport.
    returns both Secure, HttpOnly cookies on same-origin requests. The key is
    available to the node during signing and stays in the browser across node
    restarts. The request pipeline uses only kernel hooks.
-   The client posts `{"payload": <message>}` to
-   `/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store`.
-   Only the subject is signed. The cache directive forces fresh execution
-   for each wallet and stores the result in the primary indexed store.
-   The subject commitment key identifies the write. Files use a multipart
-   subject and a final `/id&committers=all` stage.
-2. Browser accounts send signed ANS-104 items without cookies. Check the
-   active address, signer, signature, target, payload and tags before
-   sending the original bytes. The node's `/~bundler@1.0/item` stores and
-   queues wallet-signed metadata. Store video and disposable-key thumbnails
-   on the serving node through the [stock ANS-104 codec](../decisions/hls-video.md#where-the-signed-items-go).
-   Validate each receipt against the locally computed ID. All writes use the [kernel's default stores
-   and match index](../decisions/stock-writes.md#default-stores-on-the-merged-candidate).
+   The client posts a `payload` subject to `~message@1.0/commit` with
+   `commitment-device=secret@1.0`. The configured ANS-104 signer returns
+   signed metadata without storing it. Gateway video is committed locally.
+2. Browser wallets sign ANS-104 data items. Check the active address, owner,
+   signature, target, payload and tags before sending the original bytes.
+   [Both signers](../decisions/stock-writes.md#where-a-write-goes) forward
+   signed metadata without cookies through `~arweave@2.9/tx`. Require the
+   locally computed ID in the receipt. HLS playlists go with metadata.
+   Video and disposable-key thumbnails stay on the serving node.
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
    author) returns matching message paths — and hydrate them with exact
@@ -316,7 +312,7 @@ upload data IDs retain their existing delivery path.
 For [fragmentable native MP4](../decisions/hls-video.md), the upload
 record's data ID identifies a wallet-signed HLS VOD playlist. Its relative
 streaming URL pins the playlist SHA-256 in a fragment. A disposable browser
-key or the hosted wallet signs the pieces. The browser checks the playlist
+key signs the pieces. The browser checks the playlist
 and each whole item before playback or assembly into a downloadable fMP4.
 Exact cache reads also work where a name host routes bare IDs to the page.
 For other inputs the data ID identifies the original file.

@@ -138,11 +138,11 @@ through `lbry@1.0/verify-outpoint`. See
   out of the playlist. See `../decisions/hls-video.md`.
 - Preserve the single-file write for inputs that cannot be fragmented.
   Check the whole playlist and each piece before playback or download.
-- For Gateway, send a file as multipart `payload` with wallet cookies. Append
+- For Gateway, send a whole video as multipart `payload` with wallet cookies. Append
   `/id&committers=all` after the commit stage to receive its signed ID.
 - Send browser ANS-104 items without cookies. Keep video bytes and all
   disposable signatures on the node through the local ANS-104 codec.
-  Only wallet-signed metadata can go to `/~bundler@1.0/item`. Verify
+  Forward wallet-signed metadata including playlists through `~arweave@2.9/tx`. Verify
   each receipt against the signed item ID.
 - Write a generic `odysee-upload@1.0` record after the data write.
 - The uploads page queries those records rather than `claim_list`.
@@ -256,7 +256,7 @@ logical comment links. Exact historical message reads remain unchanged.
 ## Subscriptions
 
 - Free follows use generic `odysee-subscription@1.0` messages written through
-  `/~message@1.0/commit`; do not call the legacy `subscription` API,
+  the selected signer. Do not call the legacy `subscription` API,
   wallet sync, or add a subscription device.
 - Build a deterministic owner/channel `subscription-ref` from the verified
   committer and a stable native profile ID or full legacy channel claim ID.

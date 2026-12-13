@@ -1,5 +1,6 @@
 {
   "port": 18801,
+  "commitment-device": "ans104@1.0",
   "rate-limit-requests": 10000,
   "rate-limit-period": 60,
   "rate-limit-max": 10000,

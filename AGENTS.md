@@ -177,9 +177,9 @@ Older upload-device/SSR instructions below do not override that decision.
 For wallet selection and write transport, follow `decisions/wallet-signers.md`
 and `docs/wallet-validation.md` over older cookie-only route examples below.
 Gateway signup calls `/~secret@1.0/generate?persist=client`. The browser holds the
-Gateway Wallet in Secure, HttpOnly cookies. Write a `payload` subject with
-`message@1.0/commit`, `commitment-device=secret@1.0` and
-`cache-control=no-cache,store`. See [stock writes](decisions/stock-writes.md).
+Gateway Wallet in Secure, HttpOnly cookies. Sign the explicit `payload`
+with `secret@1.0`. Forward ANS-104 metadata and keep video local as in
+[stock writes](decisions/stock-writes.md#where-a-write-goes).
 Browser accounts use the selected wallet's address and signed ANS-104
 items without credentials. Keep selection, signature validation and
 transport in `odysee-frontend/ui/util/walletSigner.ts`. Local profile and

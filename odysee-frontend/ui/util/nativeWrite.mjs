@@ -1,7 +1,9 @@
 export const GATEWAY_WALLET_PATH = '/~secret@1.0/generate?persist=client';
-export const NATIVE_WRITE_PATH =
-  '/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store';
-
+const commit = '/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0';
+export const NATIVE_WRITE_PATH = commit + '&cache-control=no-cache,store';
+export const SIGN_ITEM_PATH = commit + '&cache-control=no-cache,no-store';
+export const FORWARD_ITEM_PATH = '/~arweave@2.9/tx?cache-control=no-cache,store';
+export const STORE_VIDEO_PATH = '/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all';
 export const BYTE_WRITE_PATH = NATIVE_WRITE_PATH + '/id&committers=all';
 
 export function bytePayload(blob) {

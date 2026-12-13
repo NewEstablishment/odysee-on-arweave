@@ -1,10 +1,41 @@
 # Signed writes on HyperBEAM v0.11.1
 
-Use one stock commit per write. A separate signup request asks for a
-client-held Gateway Wallet. The browser can recover the same profile after a
-node restart without putting its private key in the operator's store.
+## Where a write goes
 
-## Request and response
+Use the same stock device paths on plain and named hosts. This decision
+supersedes the earlier local-bundler and HTTPSig experiments below.
+
+* **Metadata.** Send the unchanged signed item without cookies as
+  `Content-Type: application/ans104` to
+  `POST /~arweave@2.9/tx?cache-control=no-cache,store`. Require the receipt
+  `id` to match SHA-256 of the signature. Without the cache directive the
+  forward succeeded but both exact read and query returned 404. With it
+  the original signature, bytes and indexed fields were available immediately.
+  The node sends a multipart `POST /~bundler@1.0/tx` with `bundler-subject: body`.
+* **Gateway signing.** Set `commitment-device` to `ans104@1.0`. First
+  `POST /~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,no-store`
+  with the wallet cookies, JSON or multipart `payload` and
+  `Accept: application/ans104`. Forward the reply as above. Chaining
+  `/tx~arweave@2.9&arweave-subject=base&method=POST` returned 400
+  (no commitment). Existing HTTPSig records still verified after restart.
+* **HLS.** Forward the wallet-signed M3U8 and upload record as metadata.
+  A one-time key signs the initialization and media pieces. A generated
+  thumbnail uses a separate disposable key. All disposable signatures
+  stay on this node.
+* **Video.** Post signed bytes as `application/octet-stream` to
+  `/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all`.
+  Gateway uses the multipart commit for whole videos with `no-cache,store` followed
+  by `/id&committers=all` in the same request. Both return the ID in
+  `body`. Neither forwards or queues bytes, including one-time-key items.
+
+Refuse failed saves. A stopped bundler returned 400 (`econnrefused`).
+A 402 after acceptance left the item on the bundler alone. Show the free
+allowance error and never retry automatically. The bundler pays for L1.
+Stock `dev_bundler.erl` meters bytes. The outer request in
+`dev_arweave.erl` is unsigned, so stock request metering establishes no
+per-wallet or shared allowance. The service decides that policy.
+
+## Original subject commit experiment
 
 At signup, fetch `GET /~secret@1.0/generate?persist=client` with credentials.
 On a fresh origin the response includes a wallet address and two Secure,
@@ -298,7 +329,7 @@ a native record and rejected for lacking a wallet signature.
 ### Can Gateway sign a bundler item?
 
 Yes, with the **node-wide** `commitment-device` set to `ans104@1.0`.
-The app keeps the stock HTTPSig default. This was a probe on a disposable
+The original baseline used the stock HTTPSig default on a disposable
 node, with both Arweave routes and the outbound bundler pointed at a
 loopback 503 listener. The local bundler held all items.
 
@@ -408,13 +439,13 @@ wallet APIs. No public dispatch, settlement or real wallet was tested.
 
 ## Default stores on the merged candidate
 
-For the merge of `33829b4` with `d5e2db9`, leave `store`, `match-index`
-and `store-all-signed` unset. Both record and video items use the same
+The merge of `33829b4` with `d5e2db9` left `store`, `match-index`
+and `store-all-signed` unset. Both record and video items used the same
 credential-free `POST /~bundler@1.0/item` with `Content-Type: application/ans104`.
 Require the receipt's `id` to match the local signature hash. The bundler
 stores **and queues** the item, including a full video until the uploader
-splits it into pieces. Gateway Wallet keeps the explicit subject commit.
-It stores an HTTP signature and does not enqueue an item.
+splits it into pieces. The current [forwarding decision](#where-a-write-goes)
+supersedes that experiment.
 
 ### Why this works
 

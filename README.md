@@ -155,28 +155,25 @@ HttpOnly cookies. The browser holds the wallet across node restarts.
 Serve the page and node on one HTTPS origin (localhost works for development).
 The node handles the key while signing. Losing the cookies loses the wallet.
 
-The page sends a JSON subject such as `{"payload":{"type":"channel","name":"example"}}`
-with the wallet cookies to
+### Where a write goes
 
-```text
-POST /~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store
-```
+Browser wallets sign ANS-104 locally. Gateway Wallet signs the explicit
+`payload` through `~message@1.0/commit` with `no-cache,no-store` and
+`Accept: application/ans104`. The node uses `commitment-device=ans104@1.0`.
+Both send the signed metadata without cookies to
+`POST /~arweave@2.9/tx?cache-control=no-cache,store`. The node forwards it
+to its configured bundler (stock default `https://up.arweave.net:443`) and
+indexes it locally on success. This includes HLS playlists, upload records,
+wallet-signed images and encrypted snapshots.
+A 402 refuses the save without retry. The bundler operator pays for the L1
+transaction. Its service policy determines any user allowance.
 
-The node signs only the payload and stores the result. The page takes the
-single application commitment key as the ID, excluding a signature over
-only the response hashpath. It reads `/~cache@1.0/read?read=<ID>` even on
-a named host. See [stock writes](decisions/stock-writes.md) for the probes,
-the reason to bypass cached resolutions and exact reference verification.
-
-Browser accounts send signed ANS-104 items without cookies. Wallet-signed
-metadata goes to `POST /~bundler@1.0/item`. The stock bundler stores and
-queues it. The candidate launcher holds the queue to prevent publication.
-Video bytes and disposable-key thumbnails stay on the serving node via
-`POST /~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all`.
-Check the returned ID against the signature hash on both paths.
-Gateway HTTPSig writes remain local. Private preferences and private playlist
-encryption require Gateway Wallet. See the [signer decision](decisions/wallet-signers.md)
-and [private-node checks](docs/wallet-validation.md).
+Video pieces, whole videos and thumbnails signed by a disposable key stay
+local. The browser stores signed items with `~ans104@1.0/deserialize`.
+Gateway stores whole videos with a multipart commit.
+Neither route queues a bundle. See [stock writes](decisions/stock-writes.md#where-a-write-goes)
+for the wire requests and [validation](docs/wallet-validation.md#how-to-repeat)
+for isolated tests. Private preferences and private playlists require Gateway Wallet.
 
 ### Uploads
 
@@ -190,12 +187,12 @@ For compatible H.264 MP4, the browser writes an initialization item,
 keyframe-aligned fMP4 pieces and a [signed HLS playlist](decisions/hls-video.md).
 The selected wallet signs the playlist and the upload record. Browser
 wallets need two signing requests regardless of segment count. A temporary
-key signs the pieces. Gateway signs everything with the hosted wallet.
+key signs the pieces for all four wallet choices.
 The player checks the playlist hash and each piece before playback or download.
 Download assembles an fMP4 with the original encoded streams. Other inputs
 retain the single-file upload and download path.
 
-Gateway Wallet submits each binary item as a multipart `payload` and appends
+Gateway Wallet submits a whole video as a multipart `payload` and appends
 `/id&committers=all` to the commit sequence to avoid echoing the file.
 Each signer then writes an `odysee-upload@1.0` index record that links
 the name and metadata to the immutable data ID. Bare `lbry://<name>`

@@ -4598,7 +4598,7 @@ function immutableClaimFromHyperbeam(
   let explicitMediaUrl;
   if (value(payload, 'schema') === NATIVE_UPLOAD_SCHEMA && dataId) {
     const digest = nativeHlsDigest(streamingUrl);
-    const field = payload.commitments?.[storeId]?.['commitment-device'] === 'ans104@1.0' ? 'data' : 'body';
+    const field = streamingUrl === '/' + hyperbeamStoreReadPath(dataId, 'data') ? 'data' : 'body';
     // Only the signed data ID can select the playlist. Resolve the pieces
     // through the local cache even if the page is on a named host.
     explicitMediaUrl = digest

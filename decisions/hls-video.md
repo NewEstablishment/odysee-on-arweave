@@ -71,23 +71,15 @@ sign any missing pieces.
 
 ### Where the signed items go
 
-A piece signed by a one-time key must never be sent to a public bundler.
-A free allowance belongs to each signer. Generating a new key for each
-upload would draw a fresh allowance every time. Keep all video bytes on
-the serving node until the owner chooses their destination. Holding a
-queue during tests is insufficient because a live node can dispatch it.
+Follow the [stock write decision](stock-writes.md#where-a-write-goes).
+The selected wallet signs the M3U8 and record as ANS-104 metadata. A
+one-time browser key signs the pieces for all four wallet choices.
+Disposable thumbnails also stay local. Never draw on a bundler allowance
+with a disposable key.
 
-Keep both posting decisions in `walletSigner.ts`. `postVideoPiece` handles
-init, media and original single-file videos. `postMetadata` handles the
-playlist, record, thumbnail and other signed application messages.
-A disposable thumbnail must also stay local. Only wallet-signed metadata
-can enter the browser's bundler route. Changing metadata publication must
-not change the video route.
-
-Gateway Wallet uses the existing [explicit subject commit](stock-writes.md).
-This costs no prompts or key export. The node signs the JSON or multipart
-payload with HTTPSig. Include the retry fields under payload alongside
-the multipart file. The final ID stage avoids echoing binary data.
+Gateway Wallet uses the explicit subject commit to sign metadata.
+Whole videos use a multipart commit and final ID stage to avoid echoing
+the binary data.
 
 For browser video, submit the exact signed ANS-104 item as an opaque
 octet stream to the stock codec on the serving node. Request storage of
@@ -101,9 +93,6 @@ On stock v0.11.1 the codec returned the local signature hash in `body`,
 indexed both retry fields and reproduced the entire signed WebM item on
 an exact read. Reject a mismatched receipt. The earlier `//id` probe
 depended on an inbound HTTP store absent from the default read stack.
-The [bundler probe](stock-writes.md#default-stores-on-the-merged-candidate)
-stored and queued the video. Only wallet-signed metadata still uses that
-route. Check its `id` against the same signature hash calculation.
 
 ## Format and recovery
 

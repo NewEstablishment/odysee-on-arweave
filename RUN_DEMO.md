@@ -19,10 +19,7 @@ The shortest useful description is:
 The architectural points worth emphasizing are:
 
 - The browser has one product data route: the manifest's HyperBEAM origin.
-- Native writes use the generic `/~message@1.0/commit` path; product
-  schemas are messages, not a fleet of product write devices.
-- The browser's Gateway Wallet is the account authority. Email, password, and
-  legacy verified-email state are not required.
+- The selected wallet signs native records. Gateway Wallet is the default.
 - Search and query only discover locators. Exact committed messages remain the
   source of truth.
 - Preferences are AES-256-GCM ciphertext at rest. A narrow authenticated
@@ -31,6 +28,33 @@ The architectural points worth emphasizing are:
 - Historical transactions, claim outputs, descriptors, and blobs are checked
   against their native hashes before they are cached or served.
 - The player reports a qualified play once, to `odysee-file@1.0`.
+
+## Where a write goes
+
+All wallets, including Gateway, forward ANS-104 metadata and HLS playlists
+through `~arweave@2.9/tx`. A 402 refuses the save without retry. The receiving
+bundler pays for L1 and sets its own allowance policy. Video bytes and
+disposable-key thumbnails stay on the serving node.
+
+For a local run start a separate held bundler, then the app. Stop both
+with their matching commands.
+
+```sh
+scripts/candidate-bundler.sh start . 19541
+CANDIDATE_BUNDLER_URL=http://127.0.0.1:19541 scripts/candidate.sh start . 19540
+scripts/candidate.sh stop . 19540
+scripts/candidate-bundler.sh stop . 19541
+```
+
+**The stock default publishes metadata publicly.** Set
+`CANDIDATE_BUNDLER_URL=default` only for intentional public forwarding.
+The launcher refuses an unset variable. Both launchers hold their local
+queues to prevent third-party submissions to `~bundler@1.0` from spending
+the node's AR during the demo. Forwarding remains enabled. Stock can still
+dispatch at the count or size limit or after about 46 days. Keep test
+keys unfunded and stop both nodes when finished. Direct node launches below
+bypass the launcher guard. Set `bundler-ans104` in their configuration
+for a private demo.
 
 ## Presentation preflight
 
@@ -41,8 +65,6 @@ not exhaust the stock bucket. Avoid unnecessary refresh loops all the same.
 Package the runtime after a pull or device change. The preload includes the
 legacy source device and LBRY verifier. Use stock v0.11.1. A Gateway
 session survives a node restart with the same stores and browser cookies.
-For local browser-wallet tests use the candidate launcher, which holds
-signed records and video in the bundler queue.
 
 ```sh
 rebar3 compile
