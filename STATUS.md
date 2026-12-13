@@ -35,3 +35,19 @@ writes, production changes, kernel patches or frontend edits.
 - Scratch has scripts build.sh, bench.sh, ref.sh, proto.sh and test.sh.
   The input and stores live only in search-bench/engine. The scratch
   save script commits and updates the bundle with no other worktree.
+
+## Scale and interoperability
+
+- The independent scan agreed on 9,154 first and second pages so far
+  (IDs and scores, 100k real and generated, 649,653 real and 1M).
+- Stock hb_store_arlmdb matched local LMDB on nine queries against a
+  closed 170,557,440 byte real 100k file. Its chunks were local and the
+  transaction offset was served only on loopback port 19409.
+- The first 10M store closed at 12,926,074,880 bytes, 7,151,665,152
+  live, with 1,485,774,411 postings. Two repeat builds and the larger
+  exhaustive scorer are underway. Compare ordered batches for disk use.
+- The 100k generator reanalyzed from source text produced the same
+  14,845,201 postings, 821,079 terms and first-page answers as the
+  vector generator. The prototype hit two literal values with ao URI
+  prefixes. Its comparison rerun prefixes a space before these literals.
+- Repeated git add still fails on the linked checkout index.lock.
