@@ -51,35 +51,82 @@ to an immutable ID are idempotent. The committer on its selected
 commitment supplies the signer filter. Search is discovery only.
 Hydrate and verify each immutable object in returned order.
 
-## Request and ordering
+## Page request contract
 
-```text
-GET /~search-index@1.0/query?q=green+tea&tag=drinks&limit=20
-GET /~search-index@1.0/query?channel=CaseSensitive&sort=newest
+The [request inventory](search-requests.md) is the baseline. Call
+`/~search-index@1.0/query` with text parameters. Send `where` as a JSON
+**string** so AO-Core never interprets a channel list as links or node
+options. Use POST for long selections. URL-encode the values for GET.
+
+```json
+{
+  "q": "tea",
+  "mode": "all",
+  "where": "{\"channel\":[\"channel-A\",\"channel-B\"],\"not-tag\":[\"mature\"],\"nsfw\":0,\"since\":1720000000}",
+  "sort": "newest",
+  "limit": 24
+}
 ```
 
-All words and all supplied fields must match. Supply at most one
-`channel`, `tag`, `type` and `signer`. Channel and signer preserve case.
-Tag and type use compatibility normalization and case folding. Tags match
-whole values. Top-level `channel-id` and `tags` also produce the channel
-and tag predicates. The generic device has no knowledge of claim types,
-uploader identity policies, exclusion lists or channel groups.
+| Argument | Meaning |
+| --- | --- |
+| q | Text, up to 2,048 UTF-8 bytes and 16 parsed words. Omit for a listing. |
+| mode | All words by default. `any` scores the matching subset. `phrase` requires adjacent words in one selected field value. `prefix` completes the last word and requires the preceding words. Use unquoted text with phrase mode. |
+| where | At most 32 KiB. Each exact field accepts one value or a nonempty array of alternatives. All fields must pass. Prefix a field with `not-` to exclude any of its values. `all-tag` requires every listed tag. A maximum of 512 field values applies across all groups. |
+| Exact fields | `channel`, `signer`, `type`, `tag` and the extra configured names. The candidate adds `language`, `media`, `claim-id`, `nsfw` and `fee`. Send integers for numeric flags, and strings for identifiers. One flat channel, tag, type or signer remains valid. |
+| Ranges | Integer `since` and `until` are inclusive release seconds. Convert >t to since=t+1, <t to until=t−1, equality to both. Combine multiple lower or upper bounds before sending. `min-duration` and `max-duration` are inclusive seconds. Missing values fail a range. |
+| sort | `relevance` for text by default. `newest` for lists. Also `oldest`, `amount-desc` and `amount-asc`. Explicit numeric orders take priority over text score, with date and immutable ID resolving ties. |
+| limit and cursor | 1–100 results. Repeat the same selection, including the original time cutoffs, with the opaque cursor. Reset on change. Use `ids` for ordered hydration and `scores` for diagnostics. A full page may be followed by an empty one. |
 
-An empty `q` with filters lists newest first. A query without words or
-filters has no hits. Punctuation alone also has no hits. Text defaults to
-`sort=relevance`. With `sort=newest` scores are zero. The stable tie-break
-is descending Unix seconds, then ascending locator bytes. Missing or
-invalid `timestamp` sorts as zero. The timestamp is caller-supplied. Only
-use a trusted source projection if chronology matters.
+A 400 means invalid input, including unsupported predicates inside
+`where`, old filter expressions or offsets. A 422 means the exact result
+exceeded a budget, including excessive prefix expansion. Narrow the
+request. A 503 means unavailable index data. None is an empty page.
+A caller must surface failures and never retry without a constraint.
+All time comparisons use integer seconds. Unfiltered blank requests
+return no results. Use an explicit predicate for lists.
 
-The answer contains parallel `ids` and integer `scores`. Scores make
-ordering inspectable within a query. A physical segment label would have
-no authority and would become stale on rotation. For a full page, pass
-`cursor` unchanged on the next request, preserving the same predicates
-and sort. The last full page can be followed by an empty page. The
-base64url cursor binds the ordering key, predicates and frozen generation
-IDs. It grants no authority. New live rows can appear after
-the cut. There is no snapshot across requests.
+### Coverage by inventory row
+
+Exact describes the requested predicate and explicit order on the selected
+corpus, with cursor paging. Rows with a different text interpretation,
+tie rule or missing product control are called out. A comparison with a
+looser backend is a separate measurement. Nothing below changes the page.
+
+| Row | Status | How to request it and what changes |
+| --- | --- | --- |
+| T1 | Different | Use all or phrase, type/media alternatives, nsfw, fee, language and ranges. Relevance uses the bounded word scorer. There is no implicit typo correction, word dropping, mixed quote grammar or automatic final prefix. |
+| T2 | Different | Any words with type, media, fee, nsfw, language and not-claim-id. A partial match can score even when the first tag is absent. |
+| T3 | Different | Same with stream and max-duration 180. No aspect or creator deboost reached the old index. |
+| T4 | Different | Channel plus media, nsfw, duration and release bounds. Numeric sorts are primary. Relevance uses the new scorer. |
+| T5 | Different | Prefix mode, 5 or 20. No typo fallback. Excessively broad prefixes are refused. |
+| T6 | Different | Prefix mode, 10, with the same restrictions. |
+| T7 | Different | Prefix mode, 15. Add type=channel if the caller wants only channels. |
+| T8 | Different | Text and channel, 20. Filtering before selection can recover hits the global picker missed. |
+| L1 | Exact | Type, channel, language, media, tag, all-tag, not-tag, nsfw, date bounds and either time direction. |
+| L2 | Exact | Same with channel alternatives and optional not-channel, including Following and groups. |
+| L3 | Exact | Any tag plus excluded tags, optional language and time. |
+| L4 | Exact | Channel type, exclusions and optional language. |
+| L5 | Exact | One channel, types, media, tags and time. The route can now also send duration bounds. |
+| L6 | Exact | Channel alternatives, stream or repost, until and limit 10. One-per-channel was never transmitted. |
+| L7 | Exact | Two separate schedules, tag, not-tag, channel, since, oldest and 50. |
+| L8 | Exact | Channel, type, media, excluded tags, 1 or 12. The old collection option becomes no type predicate. |
+| L9 | Exact | Channel and video, limit 1. This alone cannot establish aspect ratio. |
+| L10 | Exact | Channel and stream, limit 50. |
+| L11 | Exact | Channel groups, stream, tag alternatives and optional since. Fee amount on legacy paid was absent. |
+| L12 | Exact | Stream with unlisted or scheduled tags, optional since. |
+| L13 | Exact | Stream with tags, optional channel group, first 100. |
+| L14 | Exact | Own channels, nsfw and up to three pages of 50. This does not establish name availability. |
+| L15 | Exact | nsfw and optional media, limit 20. Resolve the channel URI separately to actually scope the request. |
+| L16 | Exact | One channel and stream, limit 20. Establishing source absence would require authoritative data. |
+| L17 | Exact | Type, languages, channels, media, tags and optional nsfw. |
+| L18 | Exact | Stream and nsfw=0, newest. Lua would have to use the new path and unwrap ids if this optional branch is selected. |
+
+No user control requires a wholly unavailable request shape. Features
+outside the old wire contract such as per-channel quotas, source
+presence, aspect ratios and genuine trending require explicit new
+predicates or ranking data. Spell correction would require a bounded
+candidate dictionary and a specified edit-distance policy.
 
 ## Analysis and scoring
 
@@ -182,26 +229,14 @@ That would require hierarchical routing and pruning, coordinated document
 frequencies, generation-aware cursors and a way to bound remote page reads
 across shards. This candidate has no distributed coordinator.
 
-## What a frontend migration requires
+## Next browser integration
 
-Line references are relative to `odysee-frontend/ui/` at the candidate's
-base commit. No frontend code or production routing changed.
-
-| Call site | Change required |
-| --- | --- |
-| `util/hyperbeam.ts:150,3115–3143` | Change the device target for eligible calls, preserve the exact claim-ID shortcut and homepage projection, carry a cursor per predicate set in place of page offsets and use the returned continuation. Keep ordered immutable hydration. |
-| `util/hyperbeam.ts:3406–3436` | Return continuation metadata alongside IDs. Allow blank text with fields, send scalar sort and exact predicates, cap the requested size at 100 and retain outpoint canonicalization. The current decoder already understands `ids`. Treat 400, 422 and 503 distinctly from an empty page. |
-| `util/hyperbeamSearch.ts:1,19,53,81` | Replace filter expressions, offset and sort arrays with the new request type. Map exact channel, tag, type and signer, plus descending time. |
-| `redux/actions/search.ts:173–181` | Key continuation state by normalized search and options, clear it on changes, and remove reliance on quoted phrase syntax until the engine supports phrases. |
-| `page/claim/internal/claimPageComponent/internal/channelPage/tabs/contentTab/internal/searchResults.tsx:137–139` | Pass the selected channel and the previous continuation to the integration layer. |
-| `effects/use-search.ts:21` and `page/claim/internal/claimPageComponent/internal/channelPage/tabs/homeTab/internal/homeTabSection/view.tsx:180` | Adapt first-page ID consumers to the new response shape. |
-
-A direct production switch would drop behavior. Multi-channel Following,
-OR groups, language, price, mature-content policy, media type, date and
-duration ranges, exclusions, alternative sorts, unrestricted empty
-listings and typo/phrase semantics require server-side equivalents. The
-verified current-upload projection must also be preserved. Never silently
-discard constraints or post-filter a ranked page in React.
+The [caller inventory](search-requests.md) replaces the pre-merge line
+numbers. Change both transports, retain immutable hydration and explicit
+ID resolution, and keep current/previous Lua selection separate. Reset
+per-query cursors on option changes. Map the controls above before
+pagination. Keep the subject ID out of related hits at the server. The
+channel section picker can now ask for its channel directly.
 
 ## Upstream requests against v0.11.1
 
