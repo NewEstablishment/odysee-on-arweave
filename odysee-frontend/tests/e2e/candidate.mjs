@@ -618,7 +618,12 @@ try {
         .first();
       // The results page does not refresh itself and indexing takes seconds: look again until 30 s have passed.
       const deadline = Date.now() + 30000;
-      while (!(await result.waitFor({ timeout: 5000 }).then(() => true, () => false))) {
+      while (
+        !(await result.waitFor({ timeout: 5000 }).then(
+          () => true,
+          () => false
+        ))
+      ) {
         assert(Date.now() < deadline, 'Upload title not in search within 30 s');
         await reload();
       }
