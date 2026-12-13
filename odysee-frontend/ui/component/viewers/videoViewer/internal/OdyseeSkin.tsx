@@ -42,6 +42,8 @@ import { selectClaimForUri } from 'redux/selectors/claims';
 import { generateEmbedUrl, generateEmbedIframeData } from 'util/web';
 import { doToast } from 'redux/actions/notifications';
 
+const CTX_SHARE_DOMAIN = 'https://odysee.com';
+
 // HLS.js attaches these properties to media elements at runtime
 interface HlsMediaElement extends HTMLMediaElement {
   engine?: any;
@@ -1422,10 +1424,10 @@ export default function OdyseeSkin(props) {
   }, [onCastToggle, closeContextMenu]);
 
   const claim = useAppSelector((state) => uri && selectClaimForUri(state, uri));
-  const shareUri = claim ? generateLbryContentUrl(claim) : uri;
+  const shareUri = claim ? generateLbryContentUrl(claim, uri) : uri;
   const ctxCopyUrl = useCallback(() => {
     if (!shareUri) return closeContextMenu();
-    const url = generateShareUrl(window.location.href, shareUri, '', false, false, 0, undefined, undefined as any);
+    const url = generateShareUrl(CTX_SHARE_DOMAIN, shareUri, '', false, false, 0, undefined, undefined as any);
     copyText(url, 'Link copied.', 'Failed to copy link.');
     closeContextMenu();
   }, [shareUri, copyText, closeContextMenu]);
@@ -1433,7 +1435,7 @@ export default function OdyseeSkin(props) {
   const ctxCopyUrlAtTime = useCallback(() => {
     if (!shareUri) return closeContextMenu();
     const t = Math.floor(getCurrentVideo()?.currentTime || 0);
-    const url = generateShareUrl(window.location.href, shareUri, '', false, true, t, undefined, undefined as any);
+    const url = generateShareUrl(CTX_SHARE_DOMAIN, shareUri, '', false, true, t, undefined, undefined as any);
     copyText(url, 'Link with timestamp copied.', 'Failed to copy link.');
     closeContextMenu();
   }, [shareUri, getCurrentVideo, copyText, closeContextMenu]);

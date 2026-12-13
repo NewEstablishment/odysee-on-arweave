@@ -201,7 +201,7 @@ function SocialShare(props: SocialShareProps) {
     function initUrls() {
       dispatch(
         doGenerateShareUrl({
-          domain: window.location.href,
+          domain: SHARE_DOMAIN,
           lbryURI: lbryUrl,
           referralCode: referral,
           startTimeSeconds: startAt,

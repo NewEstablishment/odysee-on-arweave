@@ -12,7 +12,7 @@ import Icon from 'component/common/icon';
 import classnames from 'classnames';
 import React from 'react';
 import { useIsMobile } from 'effects/use-screensize';
-import { formatLbryUrlForWeb } from 'util/url';
+import { formatLbryUrlForWeb, sharePageUrl } from 'util/url';
 import { doChannelMute } from 'redux/actions/blocked';
 import {
   doCommentPin,
@@ -205,7 +205,8 @@ function CommentMenuList(props: Props) {
     const urlParams = new URLSearchParams(search);
     urlParams.delete(LINKED_COMMENT_QUERY_PARAM);
     urlParams.append(LINKED_COMMENT_QUERY_PARAM, commentId);
-    navigator.clipboard.writeText(`${URL}${pathname}?${urlParams.toString()}`).then(() =>
+    const link = sharePageUrl(URL, `${pathname}?${urlParams.toString()}`);
+    navigator.clipboard.writeText(link).then(() =>
       dispatch(
         doToast({
           message: __('Link copied.'),

@@ -238,7 +238,7 @@ function ClaimMenuListInner(props: Props) {
   }
 
   const lbryUrl: string = generateLbryContentUrl(claim);
-  const shareUrl: string = generateShareUrl(window.location.href, lbryUrl, '', false, false, 0, undefined, undefined);
+  const shareUrl: string = generateShareUrl(SHARE_DOMAIN, lbryUrl, '', false, false, 0, undefined, undefined);
   const rssUrl: string = isChannel ? generateRssUrl(SHARE_DOMAIN, claim) : '';
   const isCollectionClaim = claim && claim.value_type === 'collection';
   const collectionNavigateUrl =
@@ -373,7 +373,7 @@ function ClaimMenuListInner(props: Props) {
           if (accessKey === null) {
             throw new Error();
           } else {
-            generateShortShareUrl(window.location.href, lbryUrl, null, null, false, null, null, accessKey)
+            generateShortShareUrl(SHARE_DOMAIN, lbryUrl, null, null, false, null, null, accessKey)
               .then((result) => {
                 copyToClipboard(result, 'Unlisted link copied.', 'Failed to copy link.');
               })

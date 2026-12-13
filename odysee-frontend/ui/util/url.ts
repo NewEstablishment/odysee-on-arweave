@@ -1,6 +1,8 @@
 // Can't use aliases here because we're doing exports/require
 import { DOMAIN } from 'config';
 import * as URLParams from 'constants/urlParams';
+import ShortUrl from '../services/shortUrl';
+import { isServedFromManifest } from './manifest-prefix';
 import * as PAGES from '../constants/pages';
 import { parseURI, buildURI } from '../util/lbryURI';
 import * as COLLECTIONS_CONSTS from '../constants/collections';
@@ -96,7 +98,13 @@ export const generateInitialUrl = (hash: string): string => {
 
   return url;
 };
-export const generateLbryContentUrl = (claim: Claim): string => {
+const hashRouter = isServedFromManifest();
+
+export const sharePageUrl = (domain: string, path: string): string =>
+  hashRouter ? window.location.href.split('#')[0] + '#' + path : domain + path;
+
+export const generateLbryContentUrl = (claim: Claim, uri?: string): string => {
+  if (!hashRouter) return uri || claim.canonical_url || claim.permanent_url;
   return (
     (claim.value_type === 'stream' && hyperbeamImmutableUriFromClaim(claim)) ||
     claim.canonical_url ||
@@ -128,7 +136,7 @@ export const generateEncodedLbryURL = (
   return `${domain}/${encodedPart}`;
 };
 export const generateShareUrl = (
-  pageUrl: string,
+  domain: string,
   lbryUrl: string,
   referralCode: string,
   rewardsApproved: boolean,
@@ -180,11 +188,13 @@ export const generateShareUrl = (
         }
       : {}),
   };
-  const route = formatLbryUrlForWeb(buildURI(uriParts));
-  return `${pageUrl.split('#')[0]}#${route}` + (urlParamsString ? `?${urlParamsString}` : '');
+  const route = hashRouter
+    ? formatLbryUrlForWeb(buildURI(uriParts))
+    : '/' + generateLbryWebUrl(buildURI(uriParts, false, false));
+  return sharePageUrl(domain, route) + (urlParamsString ? `?${urlParamsString}` : '');
 };
 export const generateShortShareUrl = async (
-  pageUrl: string,
+  domain: string,
   lbryUrl: string,
   referralCode: string,
   rewardsApproved: boolean,
@@ -193,8 +203,25 @@ export const generateShortShareUrl = async (
   listId: string | undefined,
   uriAccessKey?: UriAccessKey
 ): Promise<string> => {
+  if (!hashRouter) {
+    const url = new URL(generateShareUrl(domain, lbryUrl, '', false, false, 0, undefined, undefined));
+    if (uriAccessKey) {
+      url.searchParams.set('signature', uriAccessKey.signature);
+      url.searchParams.set('signature_ts', uriAccessKey.signature_ts);
+    }
+    if (listId) url.searchParams.set(COLLECTIONS_CONSTS.COLLECTION_ID, listId);
+    if (referralCode && rewardsApproved) url.searchParams.set('r', referralCode);
+
+    const shortUrl = await ShortUrl.createFrom(url.toString())
+      .then((result) => result.shortUrl || result.short_url || url.toString())
+      .catch(() => url.toString());
+    const finalUrl = new URL(shortUrl);
+    if (includeStartTime) finalUrl.searchParams.set('t', startTime.toString());
+    return finalUrl.toString();
+  }
+
   return generateShareUrl(
-    pageUrl,
+    domain,
     lbryUrl,
     referralCode,
     rewardsApproved,
