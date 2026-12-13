@@ -61,8 +61,8 @@ Static manifest browser
 
 1. **Upstream HyperBEAM is a dependency.** Keep product code in this
    application; do not vendor or casually patch the runtime.
-2. **Reads are stores.** Historical resolution and media reads go through the
-   configured store stack and generic cache/message routes.
+2. **Historical reads use devices.** Ask `odysee-store@1.0` for legacy
+   evidence. Keep the stock store stack for native messages and Arweave IDs.
 3. **Writes are generic committed messages.** Do not add application upload,
    comment, account, reaction, playlist, subscription, preference-persistence,
    or moderation devices when a signed message plus exact query expresses the
@@ -142,7 +142,7 @@ Use this ownership table before implementing a fix:
 | Concern | Correct location |
 | --- | --- |
 | LBRY evidence construction or verification | `src/dev_lbry.erl` and the shared `src/lib_lbry_*.erl` libraries. |
-| Historical lookup, playback bytes, cache warming, or source normalization | `src/dev_odysee_store*.erl` and `src/lib_odysee_*.erl`. Keep the kernel adapter generic. |
+| Historical lookup, playback bytes, cache warming, or source normalization | `src/dev_odysee_store*.erl` and `src/lib_odysee_*.erl`. Use stock HyperBEAM. |
 | Node store stack, cookie hook, match index, or manifest publishing | `src/hb_odysee_node.erl`, `src/hb_odysee_ui.erl`, and `config.json`. |
 | Generic local full-text behavior | `src/dev_search.erl` and `src/dev_search_engine.erl`. |
 | Authenticated preference encryption/decryption | `src/dev_odysee_preference.erl`; persistence and reference projection remain generic writes plus frontend hydration. |
@@ -438,8 +438,7 @@ Backend baseline:
 
 ```sh
 rebar3 compile
-scripts/kernel-patches.sh apply
-rebar3 compile
+scripts/kernel-patches.sh status
 rebar3 device package
 rebar3 device verify
 scripts/check-device-packages.escript

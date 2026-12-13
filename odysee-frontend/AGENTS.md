@@ -85,8 +85,7 @@ a bundle served away from its node, and what a manifest build leaves out.
   owner/reference evidence without a page reload or TTL wait.
 
 - The node's `cookie@1.0` provider mints identity on the first committed write.
-- Its private non-volatile wallet store lets the same cookie recover the same
-  committer across node restarts.
+- On stock v0.11.1 a restart can lose the hosted wallet.
 - Signup asks only for a display name and commits a channel-profile message.
 - The cookie signer owns later uploads, comments, reactions, playlists,
   subscriptions, and encrypted preference snapshots.
@@ -106,7 +105,7 @@ same-owner ancestry and preserve exact historical routes. See
 `../decisions/native-profile-revisions.md`. Do not route edits to legacy channel
 updates or modify Google authentication for this feature.
 
-Historical reads use store paths through generic cache/message routes. Native
+Historical reads use `~odysee-store@1.0/read` and `list`. Native
 reads use exact committed IDs. Mutable names and claim IDs are locators only.
 
 - Preserve immutable IDs through Redux and navigation.
@@ -380,7 +379,7 @@ normal-flow request reaches a legacy host.
   are not implemented.
 - Upload conflicts stop at the last unambiguous version; automatic merging of
   genuinely conflicting edits is not supported.
-- Only single HTTP byte ranges are supported; multipart range responses are not.
+- Do not assume the stock HTTP layer will serve ranges.
 - The cookie identity is node/browser-local and is not yet portable or
   recoverable. Preference recovery consequently remains local to the same hosted
   wallet until a portable identity or secret-sync contract exists.

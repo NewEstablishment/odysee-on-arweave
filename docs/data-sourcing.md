@@ -77,10 +77,10 @@ fact. Native content discovery uses `~query@1.0`'s exact-match index instead.
 
 ## Sources in `odysee-store@1.0`
 
-Each remote store entry selects one source with its `source` key. The adapter
-returns the device's answer because the operator trusts it for path lookups.
-The readers use HyperBEAM's HTTP client. Misses return `{error, not_found}`
-so the stack can fall through. Transient failures can trigger a retry.
+The source device maps its `read` argument to one of the readers below.
+Missing objects return HTTP 404. The `descriptor` and `blob` keys serve the
+verified bytes of one whole object. The node selects the device, so a
+client relying on the result trusts that implementation.
 
 ### `transaction`
 
@@ -155,6 +155,5 @@ so the stack can fall through. Transient failures can trigger a retry.
   or locators. The source can report stale results. Reassembled media is
   derived from checked blobs. See the [ClaimTrie gap](lbry-data-model.md#known-gaps).
 
-Placement of these stores in a node's store stack, and how serving nodes
-replicate their output without running them, is covered in
+Preloading the source and verifier on a stock node is covered in
 [node-operators.md](node-operators.md).

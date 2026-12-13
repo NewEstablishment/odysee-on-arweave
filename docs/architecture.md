@@ -74,12 +74,10 @@ native LBRY identifier itself (base64url of the outpoint/txid/hash bytes), not
 a signature by any wallet. No node vouches for the data; the data vouches for
 itself, and `verify` re-runs the byte recipe from the committed raw bytes.
 
-### 2. Read-only source stores
+### 2. Read-only source device
 
-After local caches, five remote entries use the generic `hb_store_device`
-adapter and one Forge device, `odysee-store@1.0`. Each call uses
-`hb_ao:raw` with the store as the base and the store request as the request.
-The base's `source` selects a reader in the archive.
+The UI and the homepage computation resolve `odysee-store@1.0` explicitly.
+The Forge archive contains five readers.
 
 1. `odysee` owns the `odysee/...` namespace, classifies bare keys, looks
    up names and claim IDs, and delegates to the native readers. It also
@@ -89,9 +87,9 @@ The base's `source` selects a reader in the archive.
 4. `descriptor` parses descriptors by SHA-384.
 5. `blob` reads encrypted bytes by SHA-384.
 
-All five accept `read`. None implements `match` or writes. Separate bases
-preserve the kernel's normal fallthrough and per-source options. The adapter
-removes bases for the same device from the nested store stack. The source
+The public keys are `read`, `list`, `descriptor` and `blob`. The last two
+serve whole bytes by hash. The device offers no match or write operation.
+Native reads use the kernel's usual stores and match index. The source
 and verifier archives each include private copies of the shared `lib_lbry_*`
 libraries. See [the decision](../decisions/store-devices.md) and
 [verification by source](data-sourcing.md).
@@ -106,8 +104,8 @@ client-side routing. No web server, proxy, or SSR tier exists.
 
 The UI talks to nodes over two channels:
 
-- **Reads** use `GET` against message IDs or `/~cache@1.0/read` for
-  store paths. The browser can request bundled JSON. Transport signatures
+- **Reads** use `/~cache@1.0/read` for AO IDs and `/~odysee-store@1.0/read`
+  for historical evidence. The browser can request bundled JSON. Transport signatures
   alone provide no evidence of a valid LBRY channel signature.
 - **Writes** are `POST` requests carrying `?!=true` (or an inline `&!` path
   flag), which the stock `~auth-hook@1.0` request hook intercepts and signs
@@ -122,19 +120,13 @@ contracts exist.
 
 ## Node roles
 
-**Seed nodes** need the generic adapter (an upstream proposal on v0.11.1)
-and the `odysee-store@1.0` and `lbry@1.0` archives. Only seeds need access
-to the legacy SDK proxy and blob CDNs. Neither archive needs application
-modules installed on the Erlang code path.
+**Seed nodes** preload the source and verifier on stock HyperBEAM. They
+need access to a legacy SDK proxy and blob sources. Nodes serving the web
+client need these device keys for fresh historical lookups too.
 
-**Serving nodes** run stock HyperBEAM with two configuration entries: a
-`trusted-devices` pin for `lbry@1.0` (or a `trusted-device-signers` entry
-naming the publisher's address), and one or more `hb_store_remote_node`
-entries pointed at seed peers. They replicate evidence messages from seeds via
-`/~cache@1.0/read`, verify them through `lbry@1.0`, cache locally, and serve
-clients. A serving node never contacts legacy infrastructure and needs no code
-from this repository — the device loads from its published Forge archive.
-Config recipes for both roles: [node-operators.md](node-operators.md).
+**Replication-only nodes** may obtain existing messages by ID from seed
+peers. They cannot serve arbitrary fresh legacy paths via the stock cache.
+See [node operators](node-operators.md).
 
 **TEE routing nodes.** This is how end-user trust is actually established.
 Serving nodes run inside attested trusted-execution environments and terminate
@@ -150,9 +142,7 @@ fan-out, regional replication) without expanding the trust surface.
 ## Trust model
 
 The operator selects executable archives via the preload index or device
-trust configuration. Separately, `trusted: true` lets the adapter return
-the device's answer to any path or list request without comparing its
-AO ID with the request. A reader trusts the node and its selected device.
+trust configuration. A reader trusts the node and its selected device.
 
 The SDK can supply stale locators. The verifier can check raw bytes against
 a known txid or SHA-384 and check signed stream envelopes against embedded
@@ -218,15 +208,9 @@ satisfies HyperBEAM's `?IS_ID` macro, which accepts binaries of byte size
 none of these, so `GET /9cc7f0e3de8db3b2ffd6dc0b4f1a0f0ca48a6b49` does not
 trigger single-ID resolution on a stock node.
 
-Two mitigations, in order of preference today:
-
-- **Namespaced store paths work now**: the stock `~cache@1.0` device reads
-  arbitrary store paths, so `GET /~cache@1.0/read?read=odysee/claim-id/<40hex>`
-  reaches the facade store on any node that stacks it. All UI read paths use
-  this form.
-- **Anticipated upstream extension**: `?IS_ID` extended to accept 40-byte hex
-  identifiers, enabling bare `GET /<claim-id>`. This is an upstream HyperBEAM
-  change with its own justification, not part of this repository.
+Pass the claim ID as data in
+`GET /~odysee-store@1.0/read?read=odysee/claim-id/<40hex>`. The same
+device accepts the bare claim ID as the `read` parameter.
 
 ## Writes
 
@@ -252,11 +236,10 @@ ordinary committed messages, using stock HyperBEAM machinery end to end:
    application message with a real RSA-PSS commitment. Transport, credential,
    browser fetch, and commit-control fields are removed before that commitment.
    The user never handles key material.
-2. The node persists verified signed inbound messages to a dedicated
-   `cache-http` filesystem store (`store-all-signed`, default on); every
-   cache write also populates the `~match@1.0` reverse index in its target
-   store, so query-serving nodes include `cache-http` in their `store` and
-   `match-index` stacks.
+2. The demo enables `store-all-signed`. Stock v0.11.1 keeps an extra
+   copy of signed inbound messages under `cache-mainnet/http`
+   (`hb_http_server.erl`, lines 1652–1663). The normal stores and match
+   index inherit their defaults. This extra HTTP store is outside both.
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
    author) returns matching message paths — and hydrate them with exact
@@ -351,18 +334,11 @@ reference before a valid save can complete. The frontend retains the newest
 exact-verified state per owner, so queued saves during index lag continue the
 same reference chain rather than creating another init.
 
-HTTP delivery supports one RFC 7233 byte range. Range-aware cache/source stores
-receive the requested bounds directly; locally materialized immutable bodies
-are sliced at the HTTP boundary and returned as an unsigned derived `206`
-representation, leaving the exact whole message as the verification surface.
-For historical LBRY media, an open-ended browser range remains bounded to one
-plaintext source blob by default and ends on the verified descriptor's blob
-boundary when possible. The next request therefore starts at the next source
-blob instead of refetching an overlap. Explicit closed ranges and the final
-end-of-file window remain exact, and every fetched encrypted blob is still
-hash-verified before decryption. The frontend does not synthesize scrub-preview
-sprites from HyperBEAM media, because doing so would create a hidden second
-player that competes with playback by seeking across the external source.
+Stock v0.11.1 does not guarantee seekable HTTP byte ranges. The source
+device still includes the decrypted media bridge. For browser decryption,
+request `/~odysee-store@1.0/descriptor?hash=<sd-hash>`, then retrieve
+whole encrypted blobs from `/~odysee-store@1.0/blob?hash=<blob-hash>`.
+Both operations verify the object's SHA-384 before returning its bytes.
 
 Generic `search@1.0` provides ranked locator discovery for homepage, category,
 and text-search requests. The frontend maps filters and sort before the query,

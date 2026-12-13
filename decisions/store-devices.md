@@ -1,6 +1,9 @@
 # Serve legacy reads from Forge archives
 
-## Task
+The [stock deployment](#stock-v0111-supersedes-the-adapter-deployment)
+supersedes the original plan. No kernel patches are part of the build.
+
+## Original task
 
 Run the seed read path on HyperBEAM v0.11.1 with only the proposed generic
 adapter added to the kernel. Keep the HTTP contract, the order of reads,
@@ -44,9 +47,8 @@ precedence, and each source can still have its own options. Only the
 facade lists. The adapter removes all bases of its device from the options
 during a call. Internal reads use private helpers, as the old stores did.
 
-Carry just the upstream store sources and tests from 2ef834121 and
-25f61ee78 in one patch through the existing script. Remove it once the
-dependency contains the adapter. A stock v0.11.1 kernel lacks it.
+The first build carried the upstream store sources and tests from
+2ef834121 and 25f61ee78. The stock build removes that patch entirely.
 
 ## Trust
 
@@ -93,6 +95,18 @@ analytics reads its own records and the file view importer queries totals
 through its own client. None of those three fetches claim evidence through
 the store stack.
 
+### Implementation review
+
+Three checks changed the implementation. The frontend's general ID test
+also accepts hex txids and SHA-384 hashes. Only a 43-character AO ID
+uses the cache route. A live list request returned numbered keys and
+accepted `page-size`, so the development web helper decodes those keys.
+Finally, running a descriptor alias through the facade warmed its
+commitment a second time, replacing stream evidence at the same native
+ID in the fixed sequence. Send `lbry/` aliases to their original readers.
+That preserves the old write behavior. A later descriptor read can still
+change the evidence selected by the shared ID. The codec is unchanged.
+
 ### If the adapter lands upstream
 
 An operator could append these five bases to the stock stores. Each would
@@ -100,6 +114,7 @@ use the upstream `hb_store_device` module. This is a future option only.
 The path trust described above applies only to that configuration.
 
 ```erlang
+Adapter = hb_store_device,
 [
     #{
         <<"store-module">> => Adapter,

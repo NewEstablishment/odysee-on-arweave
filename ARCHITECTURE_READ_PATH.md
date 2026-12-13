@@ -3,10 +3,11 @@
 What executes when a browser asks this node for an Odysee video, with code
 references. Traced against the running demo, not from memory.
 
-Worked example, the request the demo actually issues:
+The existing media bridge uses this request. Stock range playback is outside
+the [read comparison](docs/store-device-validation.md).
 
 ```
-GET /~cache@1.0/read?read=odysee%2Fmedia%2Fstream-id%2F0e1b0b33...%3A0
+GET /~odysee-store@1.0/read?read=odysee%2Fmedia%2Fstream-id%2F0e1b0b33...%3A0
 ```
 
 Paths below are relative to the repo root. HyperBEAM dependency sources are
@@ -23,17 +24,11 @@ under `_build/default/lib/hb/src`, shown as `hb/...`.
 | 3 | The full relative ref is rebuilt as `<path>?<qs>`. **Headers and query keys merge into one flat message**, AO-Core treats them as the same namespace. | `hb/core/http/hb_http.erl:917` |
 | 4 | `from_path/1` percent-decodes, splits at the first depth-aware `?`, then splits the path on `/`. The `/` characters inside the encoded `read=` value survive as **one opaque store path**. This is why the store path must be a query value, not path segments. | `hb/core/resolver/hb_singleton.erl:170` |
 | 5 | A browser GET has no `content-type`, so the wire codec is `httpsig@1.0`. | `hb_http.erl:927` |
-| 6 | `dev_meta:handle/2` turns the singleton into an ordered list of executable steps. `~cache@1.0` parses to `{as, cache@1.0, ...}`. | `hb/preloaded/node/dev_meta.erl:86`, `hb_singleton.erl:137` |
+| 6 | `dev_meta:handle/2` turns the singleton into an ordered list of executable steps. `~odysee-store@1.0` parses to `{as, odysee-store@1.0, ...}`. | `hb/preloaded/node/dev_meta.erl:86`, `hb_singleton.erl:137` |
 | 7 | Node `http-extra-opts` merge in. The demo sets `cache-control => [no-store]`, without it the resolution cache pins mutable objects at constant addresses. | `dev_meta.erl:241`, `src/hb_odysee_node.erl:149` |
-| 8 | `hb_ao:resolve_many/2` folds the steps. Stage 1 binds the device, stage 2 checks the resolution cache, stage 5 resolves `read` to `dev_cache:read/3`. | `hb/core/resolver/hb_ao.erl:244`, `:307` |
-| 9 | `dev_cache:read/3` calls `hb_cache:read/2`, which walks the **ordered store list**: first success wins, `not_found` falls through. | `hb/preloaded/node/dev_cache.erl:24`, `hb/core/store/hb_store.erl` |
+| 8 | `hb_ao:resolve_many/2` folds the steps. Stage 1 binds the device, stage 2 checks the resolution cache, the resolver executes `read` on the source device. | `hb/core/resolver/hb_ao.erl` |
 
-## Layer 2: the store facade decides what the key means
-
-`hb_store_device:read/3` calls `hb_ao:raw` with `odysee-store@1.0`,
-the key `read`, the configured store message and the request. Each of the
-five remote entries selects a different `source`. The adapter returns
-the answer unchanged because these paths require `trusted: true`.
+## Layer 2. The source device classifies the key
 
 In `src/dev_odysee_store.erl`, the first source, `odysee`, classifies the
 key. Bare SHA-384 hashes address blobs, txids address transactions,
@@ -41,7 +36,9 @@ key. Bare SHA-384 hashes address blobs, txids address transactions,
 output. A fixture hit skips warming. On live reads, `read_live/4` routes
 media through stream evidence before reassembly. SDK lookups use
 `lib_odysee_client`. Native reads call helpers within the archive.
-A store miss can still reach the four lower bases in order.
+Unknown keys return a miss. The device also serves whole checked objects
+via `/~odysee-store@1.0/descriptor?hash=<hash>` and
+`/~odysee-store@1.0/blob?hash=<hash>`.
 
 ## Layer 3: evidence
 

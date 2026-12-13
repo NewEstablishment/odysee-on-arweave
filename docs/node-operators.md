@@ -9,63 +9,34 @@ device, and for hosting the UI. Node options are shown as Erlang maps in
 ## Seed node
 
 The seed loads `odysee-store@1.0` and `lbry@1.0` from Forge archives.
-No application ebin directory is needed on its code path. For the demo,
-[apply the kernel proposals](../README.md#local-validation) before building
-the preload. A v0.11.1 kernel serving just these reads needs only the
-[adapter proposal](../patches/README.md#9-hb-store-devicepatch-upstream-proposal).
-
-For a kernel build with Forge and the adapter, point `SOURCE` at this
-repository's `src` directory and build the two archives into the preload.
+Use an unmodified v0.11.1 build. Point `SOURCE` at this repository's
+`src` directory and `PRELOAD` at a new local directory. In the kernel
+build, run
 
 ```sh
-rebar3 device preload --device-src "$SOURCE" --devices dev_odysee_store,dev_lbry
+rebar3 compile
+rebar3 device preload --device-src "$SOURCE" --devices dev_odysee_store,dev_lbry \
+  --output-dir "$PRELOAD"
+export HB_PRELOADED_STORE="$PRELOAD"
 ```
 
-Start with that preload via `HB_PRELOADED_STORE`. The full demo config
-also references devices outside the read path. For a minimal seed, use
-the following stack without those hooks.
+Boot the node with this environment. The Forge index supplies both
+implementations. No application ebin directory or remote signer is needed.
+The full demo also uses application hooks, so preload all of `src` for that
+configuration. A two-device seed can omit the homepage job, reply-ID
+and search hooks. Leave `store` and `match-index` at their kernel defaults.
 
-```erlang
-#{
-    <<"store">> => [
-        #{ <<"store-module">> => hb_store_lmdb, <<"name">> => <<"cache-mainnet">> }
-    ] ++ [
-        #{
-            <<"store-module">> => hb_store_device,
-            <<"device">> => <<"odysee-store@1.0">>,
-            <<"source">> => Source,
-            <<"scope">> => remote,
-            <<"access">> => [<<"read">>],
-            <<"trusted">> => true
-        }
-     ||
-        Source <- [
-            <<"odysee">>, <<"claim-output">>, <<"transaction">>,
-            <<"descriptor">>, <<"blob">>
-        ]
-    ]
-}
-```
-
-- In JSON, preserve the sorted `ao-types` field from [config.json](../config.json)
-  to decode both `scope` and `store-module` as atoms. Local reads exclude
-  the remote sources. A miss continues down the list in order.
-- The preload index or configured signer determines which code runs.
-  Separately, `trusted: true` tells the adapter to return what that code
-  says. Without it, the adapter only admits matching ID reads. A path,
-  listing or locator has no such AO ID to check. See [data sourcing](data-sourcing.md)
-  for the native checks and their limits.
-- `odysee-default-range-size` is the strict byte cap for an open-ended
-  historical-media response. It defaults to `2097151` bytes (one standard
-  LBRY plaintext blob); the store rounds the response down to a verified
-  descriptor blob boundary when possible. Lower values reduce per-viewer
-  transient memory at the cost of more browser and source requests. Explicit
-  closed ranges are unaffected.
-- For deployments using signed implementations, make both devices available
-  to the loader independently of this store. The adapter excludes all bases
-  of the same device while resolving it.
+Ask `/~odysee-store@1.0/read?read=odysee%2Fclaim-id%2F<id>` for evidence,
+or `/~odysee-store@1.0/list?list=<channel-id>%2Fclaims` for locators.
+The operator selects the device code. Readers rely on the node for path
+answers. See [source checks](data-sourcing.md) for the limits of native
+proof. Use `/descriptor?hash=` and `/blob?hash=` on the same device to
+retrieve entire objects independently of HTTP range support.
 
 ## Serving node
+
+A replication-only peer can serve already stored IDs. For fresh legacy
+lookups or the complete web client, load both devices as above.
 
 Stock HyperBEAM. No code from this repository. Two pieces of configuration:
 trust for `lbry@1.0`, and replication from seed peers.
