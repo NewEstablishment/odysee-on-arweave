@@ -380,13 +380,10 @@ function App() {
         );
       }
     } else if (reloadRequired) {
-      const msg =
-        reloadRequired === 'newVersionFound' ? 'A new version of Odysee is available.' : 'Oops! Something went wrong.';
-      assert(reloadRequired === 'newVersionFound' || reloadRequired === 'lazyImportFailed');
       return (
         <Nag
           {...({
-            message: __(msg),
+            message: __('Oops! Something went wrong.'),
             actionText: __('Refresh'),
             onClick: () => window.location.reload(),
           } as any)}

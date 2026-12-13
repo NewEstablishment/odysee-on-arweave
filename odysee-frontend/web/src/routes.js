@@ -10,7 +10,6 @@ const { getHomepage } = require('./homepageApi');
 
 const { getHtml } = require('./html');
 
-const { getMinVersion } = require('./minVersion');
 
 const { getOEmbed } = require('./oEmbed');
 
@@ -1499,7 +1498,6 @@ router.get(`/$/favicon`, async (ctx) => {
   ctx.body = '';
 });
 
-router.get(`/$/minVersion/v1/get`, async (ctx) => getMinVersion(ctx));
 router.get(`/$/api/auth-token/v1/get`, async (ctx) => {
   const cookieHeader = ctx.get('cookie');
   const authToken = ctx.cookies.get(AUTH_TOKEN_COOKIE) || getCookieValue(cookieHeader, AUTH_TOKEN_COOKIE);

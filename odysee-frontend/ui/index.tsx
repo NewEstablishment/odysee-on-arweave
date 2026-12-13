@@ -63,7 +63,7 @@ import SnackBar from 'component/snackBar';
 import * as MODALS from 'constants/modal_types';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
-import { doDaemonReady, doOpenModal, doHideModal, doToggle3PAnalytics, doMinVersionSubscribe } from 'redux/actions/app';
+import { doDaemonReady, doOpenModal, doHideModal, doToggle3PAnalytics } from 'redux/actions/app';
 import Lbry, { apiCall } from 'lbry';
 import {
   doFetchDevStrings,
@@ -289,7 +289,6 @@ function AppWrapper() {
         analytics.event.startup(Date.now());
       });
       const cancelIdle = scheduleWhenIdle(() => {
-        app.store.dispatch(doMinVersionSubscribe());
         app.store.dispatch(doFetchDevStrings());
       }, 5000);
 

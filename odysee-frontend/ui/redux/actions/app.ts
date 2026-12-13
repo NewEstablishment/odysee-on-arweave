@@ -1,4 +1,3 @@
-import { MINIMUM_VERSION, IGNORE_MINIMUM_VERSION, URL } from 'config';
 import * as ACTIONS from 'constants/action_types';
 import * as MODALS from 'constants/modal_types';
 import * as SETTINGS from 'constants/settings';
@@ -211,36 +210,6 @@ export function doCheckUpgradeSubscribe() {
         checkUpgradeTimer,
       },
     });
-  };
-}
-export function doMinVersionCheck() {
-  return (dispatch: Dispatch) => {
-    fetch(`${URL}/$/minVersion/v1/get`)
-      .then((response) => response.json())
-      .then((json) => (json?.status === 'success' && json?.data ? Number(json.data) : undefined))
-      .then((liveMinimumVersion) => {
-        if (liveMinimumVersion > MINIMUM_VERSION) {
-          dispatch({
-            type: ACTIONS.RELOAD_REQUIRED,
-            data: {
-              reason: 'newVersionFound',
-              extra: liveMinimumVersion,
-            },
-          });
-        }
-      })
-      .catch((err) => assert(false, 'minVersion failed', err));
-  };
-}
-export function doMinVersionSubscribe() {
-  return (dispatch: Dispatch) => {
-    if (IGNORE_MINIMUM_VERSION === 'true') {
-      return;
-    }
-
-    dispatch(doMinVersionCheck());
-    const CHECK_UPGRADE_INTERVAL_MS = 60 * 60 * 1000;
-    setInterval(() => dispatch(doMinVersionCheck()), CHECK_UPGRADE_INTERVAL_MS);
   };
 }
 export function doCheckDaemonVersion() {

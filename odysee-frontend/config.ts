@@ -2,8 +2,6 @@
 // For server-side usage (web/index.ts, web/src/html.ts), config.js is used instead.
 
 const config: Record<string, any> = {
-  MINIMUM_VERSION: process.env.MINIMUM_VERSION,
-  IGNORE_MINIMUM_VERSION: process.env.IGNORE_MINIMUM_VERSION,
   WEBPACK_WEB_PORT: process.env.WEBPACK_WEB_PORT,
   WEBPACK_ELECTRON_PORT: process.env.WEBPACK_ELECTRON_PORT,
   WEB_SERVER_PORT: process.env.WEB_SERVER_PORT,
@@ -123,8 +121,6 @@ export default config;
 
 // Named exports for destructuring imports
 export const {
-  MINIMUM_VERSION,
-  IGNORE_MINIMUM_VERSION,
   WEBPACK_WEB_PORT,
   WEBPACK_ELECTRON_PORT,
   WEB_SERVER_PORT,

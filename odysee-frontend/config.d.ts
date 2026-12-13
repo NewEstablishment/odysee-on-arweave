@@ -1,6 +1,4 @@
 interface Config {
-  MINIMUM_VERSION: string | undefined;
-  IGNORE_MINIMUM_VERSION: string | undefined;
   WEBPACK_WEB_PORT: string | undefined;
   WEBPACK_ELECTRON_PORT: string | undefined;
   WEB_SERVER_PORT: string | undefined;
