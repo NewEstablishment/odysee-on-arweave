@@ -35,7 +35,7 @@ Forward byte-range request fields (`start`/`end`, or an RFC-7233 `range`)
 from `~cache@1.0/read` to the store. Without it, `dev_cache:read/3` passes
 only the location to `hb_cache:read/2`, so a store-backed media read never
 sees the range and reassembles the whole object — a 653 MB video timed out.
-`hb_store:read` already accepts a request map and `hb_store_odysee`'s
+`hb_store:read` already accepts a request map and `odysee-store@1.0`'s
 `request_range/2` already honors the fields; this only wires the range
 through. Ranged media then returns 206 with a *targeted blob fetch* instead of
 a full-object read. The application separately keeps open-ended reads bounded:
@@ -143,6 +143,6 @@ pins the merged revision.
 
 The generic adapter lets a store name a device. The patch carries the
 unchanged `src/core/store` diffs of 2ef834121 and 25f61ee78, including the
-test vectors and remote store exports, in order. Apply it before starting
+test vectors and remote store exports, in one patch. Apply it before starting
 a seed node on v0.11.1. Remove it when a pinned release provides the
 adapter. See [the store decision](../decisions/store-devices.md).

@@ -40,12 +40,15 @@ Do this before the audience arrives. The checked-in demo configuration allows
 10,000 requests/minute per IP so the roughly 1,000-asset cold manifest load does
 not exhaust the stock bucket. Avoid unnecessary refresh loops all the same.
 
-Package the runtime once after a pull or any device change. Playlists use the
-external reference device; private-playlist cryptography stays in the browser:
+Package the runtime after a pull or device change. The preload includes the
+legacy store and LBRY verifier. The pinned kernel supplies the reference device.
 
 ```sh
+rebar3 compile
+scripts/kernel-patches.sh apply
+rebar3 compile
 HB_PORT=18734 rebar3 device preload \
-  --device-src src,_build/default/lib/reference_1_0/src \
+  --device-src src \
   --output-dir _build/device-local-store \
   --verbose
 ```

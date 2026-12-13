@@ -141,8 +141,8 @@ Use this ownership table before implementing a fix:
 
 | Concern | Correct location |
 | --- | --- |
-| LBRY evidence construction or verification | `src/dev_lbry*.erl` and their supporting modules. |
-| Historical lookup, playback bytes, cache warming, or source normalization | `src/hb_store_*.erl` and `src/hb_odysee_*.erl`. |
+| LBRY evidence construction or verification | `src/dev_lbry.erl` and the shared `src/lib_lbry_*.erl` libraries. |
+| Historical lookup, playback bytes, cache warming, or source normalization | `src/dev_odysee_store*.erl` and `src/lib_odysee_*.erl`. Keep the kernel adapter generic. |
 | Node store stack, cookie hook, match index, or manifest publishing | `src/hb_odysee_node.erl`, `src/hb_odysee_ui.erl`, and `config.json`. |
 | Generic local full-text behavior | `src/dev_search.erl` and `src/dev_search_engine.erl`. |
 | Authenticated preference encryption/decryption | `src/dev_odysee_preference.erl`; persistence and reference projection remain generic writes plus frontend hydration. |
@@ -438,8 +438,12 @@ Backend baseline:
 
 ```sh
 rebar3 compile
-HB_PORT=0 rebar3 eunit
-rebar3 device test --with-core
+scripts/kernel-patches.sh apply
+rebar3 compile
+rebar3 device package
+rebar3 device verify
+scripts/check-device-packages.escript
+HB_PORT=0 rebar3 device test --with-core
 ```
 
 Frontend baseline:

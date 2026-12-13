@@ -25,6 +25,8 @@ The current implementation follows these decisions:
   upstream HyperBEAM revision instead of vendoring the runtime.
 - [`decisions/store-first-no-app-devices.md`](decisions/store-first-no-app-devices.md):
   reads are store reads; native writes are generic committed messages.
+- [`decisions/store-devices.md`](decisions/store-devices.md) explains how the
+  generic adapter dispatches legacy reads to one Forge device.
 - [`decisions/single-commitment-device.md`](decisions/single-commitment-device.md):
   one `lbry@1.0` verification device covers all LBRY evidence kinds.
 - [`decisions/content-restrictions.md`](decisions/content-restrictions.md):
@@ -50,8 +52,8 @@ code, this store-first architecture wins.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `analytics@1.0`, `reply-id@1.0`, `odysee-auth@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`, `homepage-materializer@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
-| `src/hb_store_*.erl`, `src/hb_odysee_*.erl` | Node-side modules that are not devices: the source stores, stream reassembly and the seed-node helpers. They run only on a node started from this repository. |
+| `src/dev_<name>.erl` | The devices: `odysee-store@1.0`, `lbry@1.0`, `search@1.0`, `analytics@1.0`, `reply-id@1.0`, `odysee-auth@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`, `homepage-materializer@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
+| `src/hb_odysee_node.erl` | Optional helpers for configuring a seed or serving node. |
 | `odysee-frontend/` | The static React application and its HyperBEAM integration layer. It builds and deploys on its own. |
 | `docs/` | Architecture, data sourcing, evidence model, search, and node-operation documentation. |
 | `decisions/` | Durable architectural decisions and their tradeoffs. |
@@ -72,6 +74,7 @@ The application minimizes custom device surface:
 
 | Device | Role |
 | --- | --- |
+| `odysee-store@1.0` | Reads legacy sources through `hb_store_device` and lists channel claims and outpoints. |
 | `lbry@1.0` | Verifies transactions, claim outputs, channels, streams, descriptors, blobs, and attestations from their native evidence. |
 | `search@1.0` | Generic local full-text indexing and lookup. It is not an Odysee SDK proxy. |
 | `analytics@1.0` | Generic page analytics, qualified engagement counters, and authenticated baseline import. |
@@ -88,16 +91,20 @@ not executable device endpoints.
 
 ### Stores
 
-| Store | Role |
-| --- | --- |
-| `hb_store_odysee` | Classifies Odysee/LBRY keys, performs mutable locator lookups, constructs evidence, and warms local addresses. |
-| `hb_store_lbry_transaction` | Fetches and verifies raw transactions. |
-| `hb_store_lbry_claim_output` | Materializes immutable outpoint evidence. |
-| `hb_store_lbry_stream_descriptor` | Fetches and verifies stream descriptors by SHA-384. |
-| `hb_store_lbry_blob` | Fetches and verifies encrypted blobs by SHA-384. |
+Local caches come first. The next five entries all use `hb_store_device`
+and `odysee-store@1.0`, in this order.
 
-Local stores come first. Source stores fill misses and return committed evidence;
-they are not alternate UI APIs.
+| `source` | Role |
+| --- | --- |
+| `odysee` | Classifies keys, locates mutable names, builds evidence and warms local addresses. |
+| `claim-output` | Materializes immutable outpoint evidence. |
+| `transaction` | Fetches and verifies raw transactions. |
+| `descriptor` | Fetches and verifies stream descriptors by SHA-384. |
+| `blob` | Fetches and verifies encrypted blobs by SHA-384. |
+
+A seed needs the adapter and the two read-path archives. The node accepts
+the device's answers for these paths because `trusted` is true. See the
+[operator guide](docs/node-operators.md#seed-node) for setup and trust limits.
 
 ## Identity
 
@@ -463,6 +470,8 @@ Devices (`HB_PORT` keeps the test node off the default port):
 
 ```sh
 rebar3 compile
+scripts/kernel-patches.sh apply
+rebar3 compile
 rebar3 device package
 rebar3 device verify
 scripts/check-device-packages.escript    # every archive is self-contained
@@ -472,9 +481,9 @@ HB_CONFIG=config.json rebar3 device local
 rebar3 device publish --key wallet.json
 ```
 
-The build uses HyperBEAM v0.11.1 as published. Four changes this repository
-proposes upstream are in [`patches/`](patches/README.md); a node that plays
-legacy video needs them until they land:
+The build fetches HyperBEAM v0.11.1. The manual step above applies five
+[upstream proposals](patches/README.md). Only the adapter is required to
+load the legacy sources. The other four support separate features.
 
 ```sh
 scripts/kernel-patches.sh status|apply|revert
@@ -482,6 +491,7 @@ scripts/kernel-patches.sh status|apply|revert
 
 | Patch | Without it |
 | --- | --- |
+| `hb-store-device` | The v0.11.1 kernel cannot dispatch stores to devices. |
 | `hb-http-single-range` | A `Range` request gets the whole body with `200`, so a video cannot seek. |
 | `dev-cache-forward-range` | `~cache@1.0/read` does not pass the range to the store, which reassembles the whole stream for every request. |
 | `secret-default-persist` | Hosted wallets live in memory only: a cookie resolves to a different wallet after a restart. |

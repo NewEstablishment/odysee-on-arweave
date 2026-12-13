@@ -8,59 +8,62 @@ device, and for hosting the UI. Node options are shown as Erlang maps in
 
 ## Seed node
 
-A seed node runs this repository as a rebar3 application (it depends on
-HyperBEAM; see `rebar.config`), which puts the store modules and the
-`lbry@1.0` device on the code path. Its job: source from legacy Odysee
-infrastructure ([data-sourcing.md](data-sourcing.md)), verify, cache, serve.
+The seed loads `odysee-store@1.0` and `lbry@1.0` from Forge archives.
+No application ebin directory is needed on its code path. For the demo,
+[apply the kernel proposals](../README.md#local-validation) before building
+the preload. A v0.11.1 kernel serving just these reads needs only the
+[adapter proposal](../patches/README.md#9-hb-store-devicepatch-upstream-proposal).
+
+For a kernel build with Forge and the adapter, point `SOURCE` at this
+repository's `src` directory and build the two archives into the preload.
+
+```sh
+rebar3 device preload --device-src "$SOURCE" --devices dev_odysee_store,dev_lbry
+```
+
+Start with that preload via `HB_PRELOADED_STORE`. The full demo config
+also references devices outside the read path. For a minimal seed, use
+the following stack without those hooks.
 
 ```erlang
 #{
     <<"store">> => [
-        %% Local caches first: a verified fact is fetched from legacy
-        %% infrastructure once, then served from disk with its commitments.
-        #{ <<"store-module">> => hb_store_lmdb, <<"name">> => <<"cache-mainnet">> },
-        %% The facade: `odysee/...` namespaced paths and bare LBRY-shaped
-        %% keys; performs SDK locator lookups and delegates to the stores
-        %% below.
-        #{ <<"store-module">> => hb_store_odysee },
-        %% Immutable sources. Descriptor before blob: both accept 96-hex
-        %% keys; the descriptor store answers only descriptor-shaped blobs
-        %% and returns not_found otherwise, falling through to the raw blob
-        %% store.
-        #{ <<"store-module">> => hb_store_lbry_transaction },
+        #{ <<"store-module">> => hb_store_lmdb, <<"name">> => <<"cache-mainnet">> }
+    ] ++ [
         #{
-            <<"store-module">> => hb_store_lbry_claim_output,
-            <<"walk-ancestry">> => true,
-            <<"ancestry-depth-limit">> => 128
-        },
-        #{ <<"store-module">> => hb_store_lbry_stream_descriptor },
-        #{ <<"store-module">> => hb_store_lbry_blob }
+            <<"store-module">> => hb_store_device,
+            <<"device">> => <<"odysee-store@1.0">>,
+            <<"source">> => Source,
+            <<"scope">> => remote,
+            <<"access">> => [<<"read">>],
+            <<"trusted">> => true
+        }
+     ||
+        Source <- [
+            <<"odysee">>, <<"claim-output">>, <<"transaction">>,
+            <<"descriptor">>, <<"blob">>
+        ]
     ]
 }
 ```
 
-Notes:
-
-- List order is the read order: first success wins, `not_found` falls
-  through. The LBRY stores are `remote`-scoped, so scope-filtered operations
-  (commitment listing, lazy-link loads) consult only the local cache — a slow
-  legacy endpoint is never probed for internal bookkeeping.
-- Store opts cross the wire JSON-encoded: booleans and integers may arrive as
-  binaries (`<<"true">>`, `<<"128">>`). The store modules normalize; any new
-  opt must too.
+- In JSON, preserve the sorted `ao-types` field from [config.json](../config.json)
+  to decode both `scope` and `store-module` as atoms. Local reads exclude
+  the remote sources. A miss continues down the list in order.
+- The preload index or configured signer determines which code runs.
+  Separately, `trusted: true` tells the adapter to return what that code
+  says. Without it, the adapter only admits matching ID reads. A path,
+  listing or locator has no such AO ID to check. See [data sourcing](data-sourcing.md)
+  for the native checks and their limits.
 - `odysee-default-range-size` is the strict byte cap for an open-ended
   historical-media response. It defaults to `2097151` bytes (one standard
   LBRY plaintext blob); the store rounds the response down to a verified
   descriptor blob boundary when possible. Lower values reduce per-viewer
   transient memory at the cost of more browser and source requests. Explicit
   closed ranges are unaffected.
-- Device availability: for development, `rebar3 device local` runs a node
-  with the working-tree device compiled in; deployed seed nodes should pin
-  the *published* implementation exactly as serving nodes do (below), so
-  every node in the network runs a byte-identical `lbry@1.0`.
-- Write-through caching is automatic: reads resolved over HTTP are cached per
-  the node's `http-extra-opts` (see the caveat under "Serving node" — it
-  applies to seeds too).
+- For deployments using signed implementations, make both devices available
+  to the loader independently of this store. The adapter excludes all bases
+  of the same device while resolving it.
 
 ## Serving node
 
@@ -117,14 +120,9 @@ serving node's cache with well-shaped forgeries. Close the gap with one of:
     <<"paranoid-verify">> => true
 ```
 
-or verify explicitly after replication with
-`hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, Opts)` —
-the `commitment-ids => all` selection is required, because content-addressed
-`lbry@1.0` commitments have no committer and are skipped by both the default
-and the committer-based selections
-([architecture.md](architecture.md#trust-model)). End users are protected
-regardless (the browser re-verifies); this setting protects your cache and
-your peers.
+or explicitly check for the expected native commitments and verify them
+with `hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, Opts)`.
+See [the trust model](architecture.md#trust-model) for limitations.
 
 **`http-extra-opts` and mutable surfaces.** The stock default is
 
