@@ -72,7 +72,7 @@ test('materializes search locators only after exact reads succeed', async (t) =>
   assert.equal(generated, manifestHomepageModule([firstId, secondId]));
 });
 
-test('hydrates legacy outpoints through the immutable store route', async (t) => {
+test('hydrates legacy outpoints through the source device', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'odysee-manifest-homepage-outpoint-'));
   const outputPath = path.join(directory, 'index.ts');
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -90,7 +90,7 @@ test('hydrates legacy outpoints through the immutable store route', async (t) =>
   });
 
   const hydrationUrl = new URL(requests[1]);
-  assert.equal(hydrationUrl.pathname, '/~cache@1.0/read');
+  assert.equal(hydrationUrl.pathname, '/~odysee-store@1.0/read');
   assert.equal(hydrationUrl.searchParams.get('read'), `odysee/outpoint/${'ab'.repeat(32)}/0`);
   assert.equal(hydrationUrl.searchParams.get('accept-bundle'), 'true');
 });

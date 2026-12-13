@@ -147,6 +147,7 @@ const NATIVE_COMMENT_TARGET_OWNER_CACHE_MS = 30 * 1000;
 const NATIVE_COMMENT_READ_CONCURRENCY = 4;
 const QUERY_DEVICE = '~query@1.0';
 const CACHE_DEVICE = '~cache@1.0';
+const LEGACY_READ = '~odysee-store@1.0/read';
 const SEARCH_DEVICE = '~search@1.0';
 const PREFERENCE_DEVICE = '~odysee-preference@1.0';
 const SECRET_DEVICE = '~secret@1.0';
@@ -5028,18 +5029,18 @@ async function fetchStoreJsonOrNull(path: string, preferJson: boolean = true): P
   // requests cannot rely on wildcard-exposed custom response headers. The
   // node response still includes the evidence bytes and commitments. Native
   // multipart remains available to callers that explicitly request it.
-  const cacheReadTarget = longCacheReadTarget(path);
-  const url = cacheReadTarget
-    ? `${buildDeviceUrl(baseUrl, `${CACHE_DEVICE}/read`)}?accept-bundle=true`
+  const longRead = longLegacyReadTarget(path);
+  const url = longRead
+    ? `${buildDeviceUrl(baseUrl, LEGACY_READ)}?accept-bundle=true`
     : `${buildDeviceUrl(baseUrl, path)}${path.includes('?') ? '&' : '?'}accept-bundle=true`;
   try {
     const response = await fetch(url, {
-      method: cacheReadTarget ? 'POST' : 'GET',
+      method: longRead ? 'POST' : 'GET',
       headers: {
         ...(preferJson ? { accept: 'application/json' } : {}),
-        ...(cacheReadTarget ? { 'content-type': 'application/json' } : {}),
+        ...(longRead ? { 'content-type': 'application/json' } : {}),
       },
-      ...(cacheReadTarget ? { body: JSON.stringify({ read: cacheReadTarget }) } : {}),
+      ...(longRead ? { body: JSON.stringify({ read: longRead }) } : {}),
       signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
     });
     const parsed = await parseStoreResponse(response);
@@ -5050,8 +5051,8 @@ async function fetchStoreJsonOrNull(path: string, preferJson: boolean = true): P
   }
 }
 
-function longCacheReadTarget(path: string): string | null {
-  const prefix = `${CACHE_DEVICE}/read?`;
+function longLegacyReadTarget(path: string): string | null {
+  const prefix = `${LEGACY_READ}?`;
   if (path.length < 4_096 || !path.startsWith(prefix)) return null;
   return new URLSearchParams(path.slice(prefix.length)).get('read');
 }
@@ -5061,12 +5062,10 @@ function fetchCachedStoreJsonOrNull(path: string, preferJson: boolean = true): P
   return cachedNativeRead(storeReadCache, key, () => fetchStoreJsonOrNull(path, preferJson), HYPERBEAM_READ_CACHE_MS);
 }
 
-// Stock HyperBEAM does not resolve bare store paths; arbitrary store paths
-// are served by the cache device (`~cache@1.0/read?read=<path>`), the same
-// shape hb_store_remote_node uses. Every odysee/* read builds its request
-// path here, so a node-side bare-path surface would be a one-line change.
+// Legacy keys go to the source device. Exact AO IDs belong to the node's cache.
 export function hyperbeamStoreReadPath(path: string): string {
-  return `${CACHE_DEVICE}/read?read=${encodeURIComponent(path)}`;
+  const device = isNativeMessageId(path) ? `${CACHE_DEVICE}/read` : LEGACY_READ;
+  return `${device}?read=${encodeURIComponent(path)}`;
 }
 
 function storePath(prefix: string, value: string): string {
@@ -5074,7 +5073,7 @@ function storePath(prefix: string, value: string): string {
 }
 
 function isCompatibilityStorePath(path: string): boolean {
-  const readPrefix = `${CACHE_DEVICE}/read?read=`;
+  const readPrefix = `${LEGACY_READ}?read=`;
   const targetPath = path.startsWith(readPrefix) ? decodeURIComponent(path.slice(readPrefix.length)) : path;
   return [
     'odysee/claim/',
@@ -5705,8 +5704,7 @@ const BUNDLE_META_HEADERS = new Set([
   'signature-input',
 ]);
 
-// Legacy outpoints read the store's immutable stream/outpoint routes; native
-// immutable ids read the bare message store. `accept-bundle` inlines the
+// Resolve outpoints with the source device. `accept-bundle` inlines the
 // node-decoded native `value` sub-message so the client reads `claim.value.*`
 // the same way for legacy and native content.
 async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
@@ -5716,12 +5714,12 @@ async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
     return fetchStoreJsonOrNull(storePath('odysee/outpoint', id));
   }
   if (!isStandaloneImmutableId(id)) return null;
-  return fetchStoreJsonOrNull(encodeDataPath(id));
+  return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id));
 }
 
 function fetchImmutableBundleOrNull(id: string): Promise<any | null> {
   if (!isStandaloneImmutableId(id)) return Promise.resolve(null);
-  return fetchStoreJsonOrNull(encodeDataPath(id), false);
+  return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id), false);
 }
 
 function fetchCachedImmutableChannelJsonOrNull(id: string): Promise<any | null> {
@@ -5738,7 +5736,7 @@ function fetchCachedImmutableChannelJsonOrNull(id: string): Promise<any | null> 
               : Promise.resolve(null);
           })()
         : isStandaloneImmutableId(id)
-          ? fetchStoreJsonOrNull(encodeDataPath(id))
+          ? fetchStoreJsonOrNull(hyperbeamStoreReadPath(id))
           : fetchStoreJsonOrNull(storePath('odysee/channel', id)),
     HYPERBEAM_READ_CACHE_MS
   );
