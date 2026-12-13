@@ -714,4 +714,66 @@ claim_admission_test() ->
     {ok, _} = hb_cache:write(Msg, Opts),
     ?assertEqual([<<(maps:get(<<"txid">>, Msg))/binary, ":0">>], search(Q, Opts)).
 
+
+%% @doc Verify replacement on the cache path, including foreign, gapped
+%% and competing revisions, an old version reference and a deleted tip.
+revisions_test_() -> {timeout, 30, fun revisions/0}.
+revisions() ->
+    Opts = candidate(),
+    Root = upload(),
+    ID = write(Root, Opts),
+    Binding = maps:with([<<"schema">>, <<"name">>, <<"timestamp">>, <<"data-id">>], Root),
+    Edit = Binding#{
+        <<"type">> => <<"upload">>, <<"revision-of">> => ID, <<"previous-version">> => ID,
+        <<"revision">> => 1, <<"operation">> => <<"edit">>, <<"title">> => <<"Changed">>,
+        <<"tags">> => [], <<"version-ref">> => <<"old-ref">>
+    },
+    Ask = fun(Text) -> search(#{<<"q">> => Text}, Opts) end,
+    write(Edit, Opts#{<<"priv-wallet">> := ar_wallet:new()}),
+    write(Edit#{<<"name">> := <<"other">>}, Opts),
+    write(Edit#{<<"revision">> := 3}, Opts),
+    write(Edit#{<<"previous-version">> := <<"no">>}, Opts),
+    write(Edit#{<<"state">> => <<"deleted">>}, Opts),
+    ?assertEqual([ID], Ask(<<"botanical">>)),
+    ?assertEqual([], Ask(<<"changed">>)),
+    V1 = write(Edit, Opts),
+    ?assertEqual([V1], Ask(<<"changed gardens">>)),
+    ?assertEqual([], Ask(<<"botanical">>)),
+    ?assertEqual([], search(#{<<"tag">> => <<"green">>}, Opts)),
+    Alias = write(Edit#{<<"note">> => <<"unrelated">>}, Opts),
+    ?assertEqual([min(Alias, V1)], Ask(<<"changed">>)),
+    Next = Edit#{<<"revision">> := <<"2">>, <<"title">> := <<"Final">>,
+        <<"previous-version">> := <<"old-ref">>, <<"version-ref">> := <<"new-ref">>},
+    V2 = write(Next, Opts),
+    ?assertEqual([V2], Ask(<<"final">>)),
+    ?assertEqual([], Ask(<<"changed">>)),
+    Delete = Next#{<<"revision">> := 3, <<"previous-version">> := V2,
+        <<"operation">> := <<"delete">>, <<"state">> => <<"deleted">>},
+    Tombstone = write(Delete, Opts),
+    write(Next#{<<"revision">> := 4, <<"previous-version">> := Tombstone}, Opts),
+    ?assertEqual([], Ask(<<"gardens">>)),
+    ?assertMatch({ok, _}, hb_cache:read(V2, Opts)),
+    write(Edit#{<<"title">> := <<"Second child">>}, Opts),
+    ?assertEqual([ID], Ask(<<"botanical">>)),
+    ?assertEqual([], Ask(<<"second">>)).
+
+%% @doc Do not use the page itself as the pool for withdrawal filtering.
+withdraw_test() ->
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    Tail = hb_test_utils:test_store(hb_store_lmdb),
+    Terms = #{<<"wknown">> => 2, <<"gfirst">> => 0},
+    build(Store, [{-4, <<"a">>, Terms}, {-3, <<"b">>, Terms}, {-2, <<"c">>, Terms}]),
+    Opts = #{<<"search-index-store">> => Tail, <<"search-index-segments">> => [Store],
+        <<"search-index-withdrawals">> => true},
+    Q = #{<<"q">> => <<"known">>, <<"limit">> => 1},
+    ok = dev_search_index_live:publish(Tail, 5, <<"live">>, Terms, {-1, 0, <<>>}, Opts),
+    ?assertEqual([<<"live">>], search(Q, Opts)),
+    ok = dev_search_index_versions:withdraw(Tail, <<"live">>),
+    ?assertEqual([<<"a">>], search(Q, Opts)),
+    ok = dev_search_index_versions:withdraw(Tail, <<"a">>),
+    ?assertEqual([<<"b">>, <<"c">>], pages(Q, Opts)),
+    ?assertEqual([<<"b">>], search(Q#{<<"where">> => <<"{\"since\":1}">>}, Opts)),
+    ?assertMatch({error, #{<<"status">> := 422}},
+        request(Q, Opts#{<<"search-index-max-calls">> => 4})).
+
 -endif.

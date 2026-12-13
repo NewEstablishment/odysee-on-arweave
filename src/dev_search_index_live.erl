@@ -156,12 +156,18 @@ candidate(Ctx, Row, T, ID, P = #{sort := Sort, weights := Weights}, Top) ->
     case dev_search_index_query:read(Ctx, record_key(Row)) of
         missing -> Top;
         Bin ->
-            {Vector, {D, A, Text}} = binary_to_term(Bin, [safe]),
+            {Vector, Details} = binary_to_term(Bin, [safe]),
+            {D, A, Text, Root} = case Details of
+                {Duration, Amount, Words} -> {Duration, Amount, Words, none};
+                _ -> Details
+            end,
             Score = dev_search_index_plan:score(Weights, Vector),
             Hit = {dev_search_index_plan:order(Sort, Score, T, A), -T, ID},
             dev_search_index_plan:keep(Hit, P, Top, fun() ->
                 dev_search_index_plan:matches(P, Vector) andalso
                     dev_search_index_select:duration(D, P) andalso
-                    dev_search_index_select:phrase(Text, P)
+                    dev_search_index_select:phrase(Text, P) andalso
+                    dev_search_index_versions:current(Ctx, Root, ID) andalso
+                    dev_search_index_versions:visible(dev_search_index_versions:overlay(Ctx), ID)
             end)
     end.

@@ -144,7 +144,8 @@ collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
     ]),
     Key = {dev_search_index_plan:order(Sort, S, -T, Amount), T, ID},
     Next = dev_search_index_plan:keep(Key, P, Top, fun() ->
-        duration(Duration, P) andalso exact(Ctx, ID, P)
+        duration(Duration, P) andalso exact(Ctx, ID, P) andalso
+            dev_search_index_versions:visible(dev_search_index_versions:overlay(Ctx), ID)
     end),
     collect(M bxor Bit, N, Words, Rows, Numbers, Ctx, P, Next).
 

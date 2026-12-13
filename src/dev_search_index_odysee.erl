@@ -12,10 +12,8 @@ project(<<"odysee-upload">>, Store, ID, Owner, Msg, Opts) when is_binary(Owner) 
         <<"license">>, <<"license-url">>],
     Upload = maps:map(fun(K, V) -> value(K, load(V, Opts)) end, maps:with(Fields, Msg)),
     case root(Upload) of
-        false -> ok;
-        true ->
-            Doc = native(ID, Owner, Upload, Opts),
-            dev_search_index_live:index(Store, ID, Owner, Doc, Opts)
+        true -> publish(Store, ID, ID, Owner, 0, Upload, Upload, Opts);
+        false -> revise(Store, ID, Owner, Upload, Opts)
     end;
 project(<<"lbry-claim">>, Store, _, _, Msg, Opts) ->
     claim(Store, Msg, Opts);
@@ -59,6 +57,45 @@ root(#{<<"type">> := Type, <<"data-id">> := Data} = Msg) ->
         andalso lists:member(Type, [<<"upload">>, <<"video">>, <<"music">>,
             <<"image">>, <<"blog-post">>, <<"social-post">>]);
 root(_) -> false.
+
+%% @doc Only edits and withdrawals bound to a published version under
+%% the same owner and original media identity can advance an upload.
+revise(Store, ID, Owner, #{<<"type">> := <<"upload">>, <<"revision-of">> := Root,
+        <<"previous-version">> := Prev, <<"revision">> := Number,
+        <<"operation">> := Op} = Msg, Opts) ->
+    Rev = revision(Number),
+    State = maps:get(<<"state">>, Msg, <<"active">>),
+    maybe
+        true ?= (Op =:= <<"edit">> andalso State =:= <<"active">>) orelse
+            (Op =:= <<"delete">> andalso State =:= <<"deleted">>),
+        {upload, Owner, Parent} ?= dev_search_index_versions:parent(Store, Root, Rev, Prev, Opts),
+        Bound = [<<"name">>, <<"channel-id">>, <<"data-id">>, <<"timestamp">>],
+        true ?= maps:with(Bound, Msg) =:= maps:with(Bound, Parent),
+        Metadata = [<<"title">>, <<"description">>, <<"thumbnail-url">>, <<"tags">>,
+            <<"languages">>, <<"license">>, <<"license-url">>, <<"release-time">>],
+        Effective = maps:merge(Parent, maps:with(Metadata, Msg)),
+        Change = maps:without([<<"video-duration">>, <<"audio-duration">>, <<"content-type">>],
+            Msg#{<<"revision">> := Rev, <<"state">> => State}),
+        publish(Store, Root, ID, Owner, Rev, Effective, Change, Opts)
+    end;
+revise(_, _, _, _, _) -> ok.
+
+revision(N) when is_integer(N) -> N;
+revision(B) when is_binary(B), byte_size(B) =< 3 ->
+    try binary_to_integer(B) catch error:_ -> 0 end;
+revision(_) -> 0.
+
+publish(Store, Root, ID, Owner, Rev, Effective, Change, Opts) ->
+    case maps:get(<<"state">>, Change, <<"active">>) of
+        <<"deleted">> -> ok;
+        _ ->
+            Doc = native(Root, Owner, Effective, Opts),
+            {Terms, {D, A, Text}} = dev_search_index_text:project(Doc, Opts),
+            T = dev_search_index_text:time(maps:get(<<"timestamp">>, Doc)),
+            Vector = dev_search_index_text:signer(Owner, Terms),
+            ok = dev_search_index_live:publish(Store, T, ID, Vector, {D, A, Text, Root}, Opts)
+    end,
+    dev_search_index_versions:publish(Store, Root, ID, Rev, Owner, Effective, Change, Opts).
 
 native(ID, Owner, Msg, Opts) ->
     Tags = maps:get(<<"tags">>, Msg, []),

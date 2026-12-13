@@ -4,7 +4,7 @@
 -module(dev_search_index_rank).
 -export([search/5, lower_bound/4, seek/2, match/3]).
 
--record(top, {left, hits, floor = -1, ceiling, cut, budget}).
+-record(top, {left, hits, floor = -1, ceiling, cut, budget, ctx, overlay}).
 
 %% @doc Each stream has a weight, root key and a directory ordered by
 %% window number. The last page ends at the segment boundary.
@@ -17,7 +17,8 @@ search(Ctx, Count, Streams, Limit, Cursor) ->
     ]),
     Top = #top{
         left = Limit, hits = gb_sets:empty(), ceiling = Max,
-        cut = {Score, Start}, budget = element(2, Ctx)
+        cut = {Score, Start}, budget = element(2, Ctx),
+        ctx = Ctx, overlay = dev_search_index_versions:overlay(Ctx)
     },
     First = case Max of 0 -> Start div 16384; _ -> 0 end,
     Hits = scan(First, (Count + 16383) div 16384, Streams, Top, Ctx),
@@ -190,7 +191,15 @@ value(Bit, L, H) ->
 %% required order, so a full heap only accepts strictly greater ones.
 offer(N, S, Top = #top{ cut = {Score, Start}, floor = Floor })
         when S > Score; S =:= Score, N < Start; S =< Floor -> Top;
-offer(N, S, Top = #top{ hits = Hits, left = Left }) ->
+offer(N, S, Top = #top{overlay = none}) -> keep(N, S, Top);
+offer(N, S, Top = #top{ctx = Ctx, overlay = Overlay}) ->
+    {_, ID} = locate(Ctx, N),
+    case dev_search_index_versions:visible(Overlay, ID) of
+        true -> keep(N, S, Top);
+        false -> Top
+    end.
+
+keep(N, S, Top = #top{ hits = Hits, left = Left }) ->
     Keep = case Left of
         0 -> element(2, gb_sets:take_smallest(Hits));
         _ -> Hits
