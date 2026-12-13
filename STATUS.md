@@ -180,3 +180,14 @@ hashes again when generating the final tables.
 - The packed producer is building the 44M raw images with 12 workers.
   Interleave fresh 10M trials, validate every page and mixed HTTP before
   removing each store, then report the whole raw matrix separately.
+
+## First full raw 44M check
+
+The first build from raw text with per-occurrence Unicode analysis took
+4,930.969 seconds including setup, 4,893.435 seconds excluding it. The
+29,776,330,752-byte file had 68,009,017 terms and 6,537,738,458 postings.
+All 916 page comparisons and the HTTP continuation passed. Sampled disk
+usage across inputs, spills and output peaked at 34,153,443,328 bytes.
+The common pair and natural disjoint p95 were 27.538 and 79.726 ms.
+The first image has been removed. The remaining raw runs are sequenced
+by repeat-raw-later.sh in scratch.
