@@ -1,6 +1,6 @@
 import type Hls from 'hls.js';
 import type { LoaderCallbacks, LoaderConfiguration, LoaderContext } from 'hls.js';
-import { hyperbeamStoreReadPath } from 'util/hyperbeam';
+import { fetchVerifiedNativeMessage, hyperbeamStoreReadPath } from 'util/hyperbeam';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import { sha256 } from 'util/nativeHls';
 
@@ -14,11 +14,19 @@ function playlistItems(text: string) {
   return entries;
 }
 
-async function readItem(id: string, digest: string, signal?: AbortSignal) {
-  const url = `${hyperbeamNodeBase()}/${hyperbeamStoreReadPath(id)}`;
-  const response = await fetch(url, { signal, redirect: 'error' });
-  if (response.status !== 200) throw new Error('Missing video item');
-  const data = await response.arrayBuffer();
+async function readItem(id: string, digest: string, signal?: AbortSignal, playlist = false) {
+  let data: ArrayBuffer;
+  if (playlist) {
+    // A plain read can wrap the playlist and its signed tags in multipart.
+    const item = await fetchVerifiedNativeMessage(id, signal);
+    if (!item) throw new Error('Invalid signed video playlist');
+    data = new Uint8Array(item.rawData).buffer;
+  } else {
+    const url = `${hyperbeamNodeBase()}/${hyperbeamStoreReadPath(id)}`;
+    const response = await fetch(url, { signal, redirect: 'error' });
+    if (response.status !== 200) throw new Error('Missing video item');
+    data = await response.arrayBuffer();
+  }
   if ((await sha256(data)) !== digest) throw new Error('Video item checksum mismatch');
   return data;
 }
@@ -51,7 +59,7 @@ export function verifiedHlsLoader(HlsClass: typeof Hls, source: string, digest: 
 
       stats.loading.start = performance.now();
       const timeout = setTimeout(fail, config.timeout);
-      readItem(id, hash, controller.signal)
+      readItem(id, hash, controller.signal, playlist)
         .then((bytes) => {
           if (controller.signal.aborted) return;
           stats.loading.first = stats.loading.end = performance.now();
@@ -72,7 +80,7 @@ export function verifiedHlsLoader(HlsClass: typeof Hls, source: string, digest: 
 // Without MediaSource, native HLS owns its requests and cannot check hashes.
 // Give the native element a local fMP4 only after checking every piece.
 export async function verifiedVideoBlob(source: string, digest: string, signal?: AbortSignal) {
-  const playlist = await readItem(new URL(source).pathname.slice(1), digest, signal);
+  const playlist = await readItem(new URL(source).pathname.slice(1), digest, signal, true);
   const parts: ArrayBuffer[] = [];
   for (const [id, hash] of playlistItems(new TextDecoder().decode(playlist))) {
     parts.push(await readItem(id, hash, signal));

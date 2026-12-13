@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLocation } from 'react-router-dom';
 import { lazyImport } from 'util/lazyImport';
 import FileTitleSection from 'component/fileTitleSection';
 import Empty from 'component/common/empty';
@@ -63,7 +64,7 @@ export default function VideoFullscreenActions(props: Props) {
 
   const dispatch = useAppDispatch();
 
-  const search = window.location.search || '';
+  const { search } = useLocation();
   const urlParams = new URLSearchParams(search);
   const isShortContext =
     Boolean(isShort) ||

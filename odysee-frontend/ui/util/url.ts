@@ -1,11 +1,16 @@
 // Can't use aliases here because we're doing exports/require
 import { DOMAIN } from 'config';
 import * as URLParams from 'constants/urlParams';
-import ShortUrl from 'services/shortUrl';
+import ShortUrl from '../services/shortUrl';
+import { isServedFromManifest } from './manifest-prefix';
 import * as PAGES from '../constants/pages';
 import { parseURI, buildURI } from '../util/lbryURI';
 import * as COLLECTIONS_CONSTS from '../constants/collections';
-import { hyperbeamImmutableIdFromUri, hyperbeamImmutableWebPath } from './hyperbeam-route';
+import {
+  hyperbeamImmutableIdFromUri,
+  hyperbeamImmutableUriFromClaim,
+  hyperbeamImmutableWebPath,
+} from './hyperbeam-route';
 
 function encodeWithSpecialCharEncode(string: string): string {
   // encodeURIComponent doesn't encode `'` and others
@@ -93,8 +98,18 @@ export const generateInitialUrl = (hash: string): string => {
 
   return url;
 };
-export const generateLbryContentUrl = (canonicalUrl: string, permanentUrl: string): string => {
-  return canonicalUrl ? canonicalUrl.split('lbry://')[1] : permanentUrl.split('lbry://')[1];
+const hashRouter = isServedFromManifest();
+
+export const sharePageUrl = (domain: string, path: string): string =>
+  hashRouter ? window.location.href.split('#')[0] + '#' + path : domain + path;
+
+export const generateLbryContentUrl = (claim: Claim, uri?: string): string => {
+  if (!hashRouter) return uri || claim.canonical_url || claim.permanent_url;
+  return (
+    (claim.value_type === 'stream' && hyperbeamImmutableUriFromClaim(claim)) ||
+    claim.canonical_url ||
+    claim.permanent_url
+  );
 };
 export const generateLbryWebUrl = (lbryUrl: string): string => {
   return lbryUrl.replace(/#/g, ':');
@@ -173,10 +188,10 @@ export const generateShareUrl = (
         }
       : {}),
   };
-  const encodedUrl = buildURI(uriParts, false, false);
-  const lbryWebUrl = encodedUrl.replace(/#/g, ':');
-  const url = `${domain}/${lbryWebUrl}` + (urlParamsString === '' ? '' : `?${urlParamsString}`);
-  return url;
+  const route = hashRouter
+    ? formatLbryUrlForWeb(buildURI(uriParts))
+    : '/' + generateLbryWebUrl(buildURI(uriParts, false, false));
+  return sharePageUrl(domain, route) + (urlParamsString ? `?${urlParamsString}` : '');
 };
 export const generateShortShareUrl = async (
   domain: string,
@@ -188,72 +203,33 @@ export const generateShortShareUrl = async (
   listId: string | undefined,
   uriAccessKey?: UriAccessKey
 ): Promise<string> => {
-  type Params = Array<[string, string | null | undefined]>;
-  const paramsToShorten: Params = [
-    ['signature', uriAccessKey ? uriAccessKey.signature : null],
-    ['signature_ts', uriAccessKey ? uriAccessKey.signature_ts : null],
-    [COLLECTIONS_CONSTS.COLLECTION_ID, listId || null],
-    ['r', referralCode && rewardsApproved ? referralCode : null],
-  ];
-  const paramsToRetain: Params = [['t', includeStartTime ? startTime.toString() : null]];
-  // -- Build base URL with claim gists:
-  const { streamName, streamClaimId, channelName, channelClaimId } = parseURI(lbryUrl);
-  const uriParts = {
-    ...(streamName
-      ? {
-          streamName: encodeWithSpecialCharEncode(streamName),
-        }
-      : {}),
-    ...(streamClaimId
-      ? {
-          streamClaimId,
-        }
-      : {}),
-    ...(channelName
-      ? {
-          channelName: encodeWithSpecialCharEncode(channelName),
-        }
-      : {}),
-    ...(channelClaimId
-      ? {
-          channelClaimId,
-        }
-      : {}),
-  };
-  const encodedUrl = buildURI(uriParts, false, false);
-  const lbryWebUrl = encodedUrl.replace(/#/g, ':');
-  const baseUrl = `${domain}/${lbryWebUrl}`;
-  // -- Append params that we want to shorten:
-  const urlToShorten = new URL(baseUrl);
-  paramsToShorten.forEach((p) => {
-    if (p[1]) {
-      urlToShorten.searchParams.set(p[0], p[1]);
+  if (!hashRouter) {
+    const url = new URL(generateShareUrl(domain, lbryUrl, '', false, false, 0, undefined, undefined));
+    if (uriAccessKey) {
+      url.searchParams.set('signature', uriAccessKey.signature);
+      url.searchParams.set('signature_ts', uriAccessKey.signature_ts);
     }
-  });
-  // -- Fetch the short url:
-  const shortUrl = await ShortUrl.createFrom(urlToShorten.toString())
-    .then((res: ShortUrlResponse) => {
-      const normalizedShortUrl = res.shortUrl || res.short_url;
+    if (listId) url.searchParams.set(COLLECTIONS_CONSTS.COLLECTION_ID, listId);
+    if (referralCode && rewardsApproved) url.searchParams.set('r', referralCode);
 
-      if (!normalizedShortUrl) {
-        throw new Error('ShortUrl response missing url');
-      }
+    const shortUrl = await ShortUrl.createFrom(url.toString())
+      .then((result) => result.shortUrl || result.short_url || url.toString())
+      .catch(() => url.toString());
+    const finalUrl = new URL(shortUrl);
+    if (includeStartTime) finalUrl.searchParams.set('t', startTime.toString());
+    return finalUrl.toString();
+  }
 
-      return normalizedShortUrl;
-    })
-    .catch((err) => {
-      assert(false, 'ShortUrl api failed, returning original', err);
-      return urlToShorten.toString();
-    });
-  // -- Put remaining params that we want in original form:
-  const finalUrl = new URL(shortUrl);
-  paramsToRetain.forEach((p) => {
-    if (p[1]) {
-      finalUrl.searchParams.set(p[0], p[1]);
-    }
-  });
-  // -- Profit
-  return finalUrl.toString();
+  return generateShareUrl(
+    domain,
+    lbryUrl,
+    referralCode,
+    rewardsApproved,
+    includeStartTime,
+    startTime,
+    listId,
+    uriAccessKey && { signature: uriAccessKey.signature, signing_ts: uriAccessKey.signature_ts }
+  );
 };
 export const generateRssUrl = (
   domain: string,

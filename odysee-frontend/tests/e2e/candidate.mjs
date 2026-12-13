@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { GATEWAY_WALLET_PATH, STORE_ITEM_PATH, STORE_VIDEO_PATH, BYTE_WRITE_PATH } from '../../ui/util/nativeWrite.mjs';
 import { checkBundler } from '../scripts/stock-bundler.mjs';
 import { injectWallet } from '../scripts/injected-wallet.mjs';
-import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
+import { committerAddress, verifyNativeMessage } from '../../ui/util/nativeMessageVerification.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -548,7 +548,11 @@ try {
     await nativePage();
     await play(evidence, upload.data['data-id']);
     await expect.poll(() => received.size, { timeout: 45000 }).toBe(pieces.length + 1);
-    assert.equal(received.get(upload.data['data-id']).toString(), playlist);
+    const item = await verifyNativeMessage(upload.data['data-id'], {
+      loadItem: async (id) => new Uint8Array(received.get(id)).buffer,
+    });
+    assert(item, 'Invalid signed playlist response');
+    assert.deepEqual(Buffer.from(item.rawData), Buffer.from(playlist));
     for (const request of current.network) {
       assert(!request.range, 'Unexpected Range request to ' + request.url);
       if (received.has(new URL(request.url).searchParams.get('read'))) {
@@ -631,10 +635,12 @@ try {
   });
 
   await step('search', async (evidence) => {
-    async function search(term) {
-      await searchInput.fill(term);
-      await searchInput.press('Enter');
-      await page.waitForURL((url) => decodeURIComponent(url.hash.replaceAll('+', ' ')).includes(term));
+    async function search(term, remaining = () => undefined) {
+      await searchInput.fill(term, { timeout: remaining() });
+      await searchInput.press('Enter', { timeout: remaining() });
+      await page.waitForURL((url) => decodeURIComponent(url.hash.replaceAll('+', ' ')).includes(term), {
+        timeout: remaining(),
+      });
     }
     await attempt('keyword', async () => {
       await search('bitcoin');
@@ -651,24 +657,49 @@ try {
       await screenshot('09-keyword');
     });
     await attempt('upload title', async () => {
-      await search(title);
+      const deadline = Date.now() + 30000;
+      const remaining = () => Math.max(1, deadline - Date.now());
+      let finished = false;
       const result = page
-        .locator('.claim-preview__wrapper')
+        .locator('.search .claim-preview__wrapper[data-hyperbeam-claim-id="' + upload.id + '"]:visible')
         .filter({ has: page.getByText(title, { exact: true }) })
         .first();
-      // The results page does not refresh itself and indexing takes seconds: look again until 30 s have passed.
-      const deadline = Date.now() + 30000;
-      while (
-        !(await result.waitFor({ timeout: 5000 }).then(
-          () => true,
-          () => false
-        ))
-      ) {
-        assert(Date.now() < deadline, 'Upload title not in search within 30 s');
-        await reload();
+      try {
+        await search(title, remaining);
+        while (Date.now() < deadline) {
+          const found = await result.waitFor({ timeout: Math.min(5000, remaining()) }).then(
+            () => true,
+            () => false
+          );
+          if (found) break;
+          // Search publishes IDs before their claims finish resolving.
+          const uris = await page.evaluate((term) => {
+            if (!window.store) return;
+            const { search, claims } = window.store.getState();
+            const key = Object.keys(search.resultsByQuery).find((key) => {
+              const query = new URLSearchParams(key);
+              return query.get('s')?.trim() === term.trim() && !query.has('related_to');
+            });
+            if (!key || key in search.activeRequestIdsByQuery) return;
+            const { uris } = search.resultsByQuery[key];
+            if (!uris.some((uri) => claims.resolvingUris.includes(uri))) return uris;
+          }, title);
+          if (!uris) continue;
+          finished = true;
+          if (uris.includes('lbry://immutable_' + upload.id) || (await result.isVisible())) continue;
+          if (Date.now() < deadline) await page.reload({ waitUntil: 'domcontentloaded', timeout: remaining() });
+        }
+      } catch (error) {
+        if (error.name !== 'TimeoutError') throw error;
       }
-      evidence.native = await result.getAttribute('data-hyperbeam-claim-id');
-      assert.equal(evidence.native, upload.id);
+      // A card can appear between the last visibility poll and its timeout.
+      evidence.native = await result.evaluateAll(([card]) => card?.dataset.hyperbeamClaimId);
+      if (evidence.native === upload.id) return;
+      assert.fail(
+        finished
+          ? 'Search finished without the upload within 30 s'
+          : 'Search results never finished loading within 30 s'
+      );
     });
   });
 

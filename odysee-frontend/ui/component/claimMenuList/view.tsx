@@ -237,8 +237,8 @@ function ClaimMenuListInner(props: Props) {
     return null;
   }
 
-  const lbryUrl: string = generateLbryContentUrl(claim.canonical_url, claim.permanent_url);
-  const shareUrl: string = generateShareUrl(SHARE_DOMAIN, lbryUrl, '', false, false, 0, undefined, undefined as any);
+  const lbryUrl: string = generateLbryContentUrl(claim);
+  const shareUrl: string = generateShareUrl(SHARE_DOMAIN, lbryUrl, '', false, false, 0, undefined, undefined);
   const rssUrl: string = isChannel ? generateRssUrl(SHARE_DOMAIN, claim) : '';
   const isCollectionClaim = claim && claim.value_type === 'collection';
   const collectionNavigateUrl =

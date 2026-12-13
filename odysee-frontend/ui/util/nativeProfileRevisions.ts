@@ -31,7 +31,7 @@ export function validProfileMetadata(input: any): input is ProfileMetadata {
 export function normalizeProfileVersion(payload: any, id: string, owner: string): ProfileVersion | null {
   const metadata = {
     title: payload.title,
-    description: payload.description ?? payload.body,
+    description: payload.description ?? payload.body ?? payload.data,
     avatar_id: payload['avatar-id'],
     banner_id: payload['banner-id'],
   };

@@ -114,6 +114,11 @@ export async function uploadHls(
     '#EXT-X-ENDLIST',
     '',
   ].join('\n');
+  const topics = new Map<string, string>();
+  for (const topic of metadata.tags || []) {
+    const key = topic.toLowerCase();
+    if (!topics.has(key)) topics.set(key, topic);
+  }
   const message = {
     body: playlist,
     'content-type': HLS_TYPE,
@@ -126,7 +131,7 @@ export async function uploadHls(
       .join(''),
     // Spaces and + introduce types, dots scope keys in the singleton parser.
     ...Object.fromEntries(
-      (metadata.tags || []).map((topic) => [`Topic:${encodeURIComponent(topic).replaceAll('.', '%2E')}`, topic])
+      Array.from(topics.values(), (topic) => [`Topic:${encodeURIComponent(topic).replaceAll('.', '%2E')}`, topic])
     ),
   };
   return { message, digest: await sha256(new TextEncoder().encode(playlist).buffer) };

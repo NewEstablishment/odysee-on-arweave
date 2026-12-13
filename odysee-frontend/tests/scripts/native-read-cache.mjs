@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { cachedNativeRead } from '../../ui/util/nativeReadCache.ts';
 import { verifyNativeMessage } from '../../ui/util/nativeMessageVerification.ts';
 
@@ -10,22 +11,25 @@ try {
   const read = (load, key = 'owner') => cachedNativeRead(cache, key, load, 30000);
   let online = false;
   let attempts = 0;
+  const profile = 'Qa0Au9iRIvRa2MwtxdddcPTv2wSXEmlGLkK9-HQMyfY';
   const ownerRead = async () => {
     attempts++;
-    const evidence = await verifyNativeMessage('p'.repeat(43), {
-      loadPayload: async () => {
+    const evidence = await verifyNativeMessage(profile, {
+      loadItem: async () => {
         if (!online) throw new Error('offline');
-        return { type: 'channel' };
+        return readFileSync(new URL(`../fixtures/native/${profile}.ans104`, import.meta.url));
       },
-      verifyCommitment: async () => online,
-      loadCommitter: async () => (online ? 'o'.repeat(43) : null),
     });
     return evidence?.owner || null;
   };
   assert.equal(await read(ownerRead), null);
   assert.equal(cache.has('owner'), false, 'offline verification must not poison owner cache');
   online = true;
-  assert.equal(await read(ownerRead), 'o'.repeat(43), 'immediate online retry rereads with no clock advance');
+  assert.equal(
+    await read(ownerRead),
+    'lBdZtRu7TbxWJO7RsWjgw5qijUikjckg00xN4c6sE6k',
+    'immediate online retry rereads with no clock advance'
+  );
   assert.equal(attempts, 2);
   await read(ownerRead);
   assert.equal(attempts, 2, 'positive evidence still cached');

@@ -23,6 +23,8 @@ const first = normalizeProfileVersion(
   root.owner
 );
 assert.ok(first);
+const { description, ...fields } = profileRevisionMessage(root, { ...root, description: 'x'.repeat(400) });
+assert.equal(normalizeProfileVersion({ ...fields, data: description }, id('b'), root.owner).description, description);
 const second = normalizeProfileVersion(
   profileRevisionMessage(first, { ...first, title: 'Final', description: '', avatar_id: '' }),
   id('c'),

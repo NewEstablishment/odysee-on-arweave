@@ -1,6 +1,7 @@
 import * as React from 'react';
 import Empty from 'component/common/empty';
 import FileTitleSection from 'component/fileTitleSection';
+import { useLocation } from 'react-router-dom';
 import { lazyImport } from 'util/lazyImport';
 import { useAppSelector } from 'redux/hooks';
 import { LINKED_COMMENT_QUERY_PARAM, THREAD_COMMENT_QUERY_PARAM } from 'constants/comment';
@@ -33,7 +34,7 @@ type Props = {
 };
 export default function MarkdownPostPage(props: Props) {
   const { uri, accessStatus } = props;
-  const { search } = location;
+  const { search } = useLocation();
   const urlParams = new URLSearchParams(search);
   const claim = useAppSelector((state) => selectClaimForUri(state, uri));
   const claimId = claim?.claim_id;

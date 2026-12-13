@@ -177,7 +177,7 @@ function updateIfClaimChanged(original, delta, key, newClaim) {
 
 function preserveExistingMediaMeta(originalClaim, newClaim) {
   const originalAudio = originalClaim?.value?.audio;
-  if (!originalAudio || !newClaim?.value) return newClaim;
+  if (!originalAudio || !newClaim?.value || newClaim.hyperbeam?.commitment_verification === 'verified') return newClaim;
 
   return {
     ...newClaim,
@@ -194,6 +194,8 @@ function preserveExistingMediaMeta(originalClaim, newClaim) {
 function preserveExistingChannelMeta(originalClaim, newClaim) {
   if (!originalClaim || !newClaim || newClaim.value_type !== 'channel') return newClaim;
 
+  if (newClaim.hyperbeam?.commitment_verification === 'verified' && newClaim.meta?.claims_in_channel !== undefined)
+    return newClaim;
   const originalClaimsInChannel = Number(originalClaim.meta?.claims_in_channel || 0);
   const newClaimsInChannel = Number(newClaim.meta?.claims_in_channel || 0);
   if (!originalClaimsInChannel || newClaimsInChannel >= originalClaimsInChannel) return newClaim;
@@ -855,7 +857,7 @@ reducers[ACTIONS.UPDATE_CONFIRMED_CLAIMS] = (state: ClaimsState, action: any): C
     let newClaim = claim;
     const oldClaim = state.byId[claimId];
 
-    if (oldClaim && oldClaim.canonical_url) {
+    if (oldClaim && oldClaim.canonical_url && (claim as any).hyperbeam?.commitment_verification !== 'verified') {
       newClaim = mergeClaim(oldClaim, claim);
     }
 

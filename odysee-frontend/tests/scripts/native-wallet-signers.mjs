@@ -427,9 +427,9 @@ async function run(mode) {
       page.waitForResponse((response) => {
         const url = new URL(response.url());
         return (
-          url.pathname === '/~cache@1.0/read/verify' &&
+          url.pathname === '/~cache@1.0/read' &&
           url.searchParams.get('read') === account.id &&
-          url.searchParams.get('ids') === account.id &&
+          response.request().headers().accept === 'application/ans104' &&
           response.ok()
         );
       })
