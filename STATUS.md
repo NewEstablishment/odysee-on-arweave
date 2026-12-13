@@ -22,3 +22,16 @@ writes, production changes, kernel patches or frontend edits.
   COMMIT_EDITMSG and HEAD.lock all rejected writes. The commits and a
   verified incremental bundle are in the allowed agent-search-engine
   scratch folder. The checkout holds the same files.
+
+## Packaged reader
+
+- Port 19400, stock v0.11.1, Forge reports 22 tests passed. HTTP on a
+  port-zero test node merged frozen and signed live IDs. Coverage includes
+  score ties, Unicode, live publication, exact filters, budgets, 16
+  concurrent signed writers, two frozen segments and window boundaries.
+- All three real 100k, synthetic 100k and 1M builds are closed. Larger
+  builds, the independent exhaustive reference and the prototype
+  comparison are in flight. Timed queries must match IDs and scores.
+- Scratch has scripts build.sh, bench.sh, ref.sh, proto.sh and test.sh.
+  The input and stores live only in search-bench/engine. The scratch
+  save script commits and updates the bundle with no other worktree.

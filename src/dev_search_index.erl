@@ -1,91 +1,32 @@
-%%% @doc `search-index@1.0': keyword search over the messages a node writes,
-%%% with the node's own store as the index. There is no search server.
-%%%
-%%% Indexing is a handler of the kernel's `cache-write' hook, beside the
-%%% `~match@1.0' index:
+%%% @doc Full-text discovery over immutable store segments and a writable
+%%% tail. Configure `search-index-segments' with frozen stores and
+%%% `search-index-store' with one writable store. To index signed public
+%%% writes add this handler to `on/cache-write':
 %%%
 %%% ```
 %%% #{ <<"device">> => <<"search-index@1.0">>, <<"path">> => <<"index">> }
 %%% '''
 %%%
-%%% The index is kept in the node's `search-index-store': a store, or a list
-%%% of stores. A node without the option indexes nothing and finds nothing.
-%%%
-%%% A message is indexed under each of its signed IDs. A write without one,
-%%% such as a nested message that the cache stores on its own, is not a
-%%% result: its words are found through the signed message that links to it.
-%%%
-%%% The words of a message are those of its text values, however deeply they
-%%% are nested: links are followed through the node's local stores. Names of
-%%% keys, `commitments', private keys, numbers, atoms, values that are not
-%%% UTF-8 and values over 64 KiB carry no words. A text is normalized (NFKC),
-%%% case folded, and split at everything but letters, digits and marks. A word
-%%% is between 2 and 64 bytes. An identifier is not a word: a run of 32 or more
-%%% of `a-z', `0-9', `_' and `-', 16 or more of them letters and digits in a
-%%% row, as an ID or a hash is. `~match@1.0' finds a message by a value that it
-%%% holds. A message is indexed by the first 1,000 distinct words found in it.
-%%%
-%%% The index is two kinds of key:
-%%%
-%%% ```
-%%% ~search-index@1.0/word/<word>/<size><id> => <<>>
-%%% ~search-index@1.0/size/<id>              => <size>
-%%% '''
-%%%
-%%% `<size>' is the number of distinct words the message is indexed by, as
-%%% four digits. The keys of a message are one store write, and writing them
-%%% again changes nothing. The keys of a word sort by size and then by ID,
-%%% which is the order of results: a message of fewer words comes first, as
-%%% the words of a query are more of it.
-%%%
-%%% `GET /~search-index@1.0/query?q=<words>&limit=<n>&after=<id>' returns the
-%%% signed IDs of the messages that hold every word of `q': at most `limit' of
-%%% them (20 unless given, and never more than 100), after the message of
-%%% `after', which is the last ID of the page before. Each word's keys are
-%%% listed one at a time, from the least key the other words have reached, so a
-%%% page costs the keys that it steps over rather than the keys of its words.
-%%%
-%%% A result is an ID and nothing more. The index holds every signed message
-%%% that the node writes, whoever signed it, so a caller reads the message and
-%%% decides by its committers whether to trust it.
+%%% `GET /~search-index@1.0/query?q=green+tea&tag=drinks&limit=20'
+%%% returns ordered `ids', their integer `scores' and, for a full page,
+%%% a `cursor' to pass to the next query. Every word and filter must match.
+%%% `channel', `tag', `type' and `signer' are exact fields. A filtered
+%%% listing without text defaults to `sort=newest'. Text queries default
+%%% to `sort=relevance'. Hydrate and verify the IDs independently.
 -module(dev_search_index).
 -implements(<<"search-index@1.0">>).
 -export([info/1, index/3, query/3]).
--include_lib("hb/include/hb.hrl").
 
-%%% The paths of the two kinds of key.
--define(WORD_PREFIX, <<"~search-index@1.0/word/">>).
--define(SIZE_PREFIX, <<"~search-index@1.0/size/">>).
-%%% A run of the characters that words and identifiers are made of, and a
-%%% run that is an identifier if it is long enough.
--define(RUN, <<"[\\p{L}\\p{N}\\p{M}_-]+">>).
--define(IDENTIFIER, <<"^[a-z0-9_-]*[a-z0-9]{16}[a-z0-9_-]*$">>).
--define(MIN_IDENTIFIER_SIZE, 32).
-%%% The bounds of a text, of a word, and of the words of a message.
--define(MAX_TEXT_SIZE, 65536).
--define(MIN_WORD_SIZE, 2).
--define(MAX_WORD_SIZE, 64).
--define(MAX_WORDS, 1000).
--define(SIZE_DIGITS, 4).
-%%% The bounds of a page of results.
--define(DEFAULT_LIMIT, 20).
--define(MAX_LIMIT, 100).
-
-%% @doc The keys of the device.
 info(_Opts) ->
     #{ exports => [<<"index">>, <<"query">>] }.
 
-%%% Writing the index.
-
-%% @doc Index the message in the request's `body' under each signed ID that the
-%% request gives, and return the request as it came, for the hook's next
-%% handler. Only the kernel's `cache-write' hook is served: it marks its
-%% request in a private key, which a request over HTTP cannot carry.
+%% @doc Only the cache hook can supply the private kernel marker.
 index(_Base, Req, Opts) ->
     case hb_private:get(<<"hook-caller">>, Req, Opts) of
         <<"kernel">> ->
-            index_message(
+            dev_search_index_live:write(
                 hb_maps:get(<<"signed-ids">>, Req, [], Opts),
+                dev_search_index_live:stores(Opts),
                 Req,
                 Opts
             );
@@ -98,192 +39,9 @@ index(_Base, Req, Opts) ->
             }
     end.
 
-%% @doc Unsigned messages have no IDs to index; a signed message writes its
-%% size and a key for each of its words, per ID, in one store write. A node
-%% without a store that takes the keys writes nothing.
-index_message([], Req, _Opts) ->
-    {ok, Req};
-index_message(IDs, Req, Opts) ->
-    Msg =
-        hb_message:convert(
-            hb_private:reset(hb_maps:get(<<"body">>, Req, #{}, Opts)),
-            <<"structured@1.0">>,
-            tabm,
-            Opts
-        ),
-    Words = maps:keys(words(Msg, #{}, hb_store:scope(Opts, local))),
-    Size = hb_util:bin(io_lib:format("~*..0B", [?SIZE_DIGITS, length(Words)])),
-    Keys =
-        maps:from_list(
-            [
-                {<<?SIZE_PREFIX/binary, ID/binary>>, Size}
-            ||
-                ID <- IDs
-            ] ++
-            [
-                {
-                    <<
-                        ?WORD_PREFIX/binary, Word/binary, "/",
-                        Size/binary, ID/binary
-                    >>,
-                    <<>>
-                }
-            ||
-                ID <- IDs,
-                Word <- Words
-            ]
-        ),
-    case hb_store:write(store(Opts), Keys, Opts) of
-        ok -> {ok, Req};
-        {error, not_found} -> {ok, Req};
-        Error -> Error
-    end.
-
-%% @doc The stores of the index: none unless the node names them.
-store(Opts) ->
-    hb_opts:get(<<"search-index-store">>, [], Opts).
-
-%%% The words of a message.
-
-%% @doc Add the words of a value to the distinct words found so far, until
-%% they are as many as a message is indexed by. The keys of a message are
-%% walked in order, so the words that a large message is indexed by are the
-%% same each time it is written.
-words(_Value, Words, _Opts) when map_size(Words) >= ?MAX_WORDS ->
-    Words;
-words(Msg, Words, Opts) when is_map(Msg) ->
-    maps:fold(
-        fun(_Key, Value, Acc) -> words(Value, Acc, Opts) end,
-        Words,
-        maps:iterator(hb_message:uncommitted(Msg, Opts), ordered)
-    );
-words(List, Words, Opts) when is_list(List) ->
-    lists:foldl(fun(Value, Acc) -> words(Value, Acc, Opts) end, Words, List);
-words({link, URI, _LinkOpts}, Words, Opts) ->
-    case linked(URI, Opts) of
-        {ok, Value} -> words(Value, Words, Opts);
-        _ -> Words
-    end;
-words(Text, Words, _Opts)
-        when is_binary(Text), byte_size(Text) =< ?MAX_TEXT_SIZE ->
-    lists:foldl(
-        fun(Word, Acc) when map_size(Acc) < ?MAX_WORDS -> Acc#{ Word => [] };
-           (_Word, Acc) -> Acc
-        end,
-        Words,
-        split(Text)
-    );
-words(_Value, Words, _Opts) ->
-    Words.
-
-%% @doc Read what a link names: a message by its ID, or a value by its hash.
-%% A link that the stores given do not hold has no words, and neither does any
-%% other URI: reading one runs the device of its scheme.
-linked(<<"ao:", ID/binary>>, Opts) when ?IS_ID(ID) ->
-    hb_cache:read(ID, Opts);
-linked(<<"ni:", _/binary>> = Name, Opts) ->
-    hb_cache:read(Name, Opts);
-linked(_URI, _Opts) ->
-    {error, not_found}.
-
-%% @doc The words of a text, in the order they are found. A text that is not
-%% UTF-8 has none.
-split(Text) ->
-    case unicode:characters_to_nfkc_binary(Text) of
-        Normalized when is_binary(Normalized) ->
-            [
-                Word
-            ||
-                Run <- runs(string:casefold(Normalized)),
-                not identifier(Run),
-                Word <- binary:split(Run, [<<"-">>, <<"_">>], [global]),
-                byte_size(Word) >= ?MIN_WORD_SIZE,
-                byte_size(Word) =< ?MAX_WORD_SIZE
-            ];
-        _ ->
-            []
-    end.
-
-%% @doc The runs of a text.
-runs(Text) ->
-    case re:run(Text, ?RUN, [unicode, global, {capture, first, binary}]) of
-        {match, Runs} -> lists:append(Runs);
-        nomatch -> []
-    end.
-
-%% @doc Whether a run is an identifier.
-identifier(Run) ->
-    byte_size(Run) >= ?MIN_IDENTIFIER_SIZE andalso
-        re:run(Run, ?IDENTIFIER, [{capture, none}]) =:= match.
-
-%%% Reading the index.
-
-%% @doc Return the signed IDs of the messages that hold every word of the
-%% request's `q', in the order of their keys: at most `limit' of them, after
-%% the message that `after' names.
+%% @doc Read all configured segments under one query budget.
 query(_Base, Req, Opts) ->
-    Words = maps:keys(words(hb_maps:get(<<"q">>, Req, <<>>, Opts), #{}, Opts)),
-    Limit =
-        min(
-            hb_util:int(hb_maps:get(<<"limit">>, Req, ?DEFAULT_LIMIT, Opts)),
-            ?MAX_LIMIT
-        ),
-    maybe
-        {ok, From} ?= from(hb_maps:find(<<"after">>, Req, Opts), Opts),
-        Keys =
-            matches(
-                [ <<?WORD_PREFIX/binary, Word/binary>> || Word <- Words ],
-                From,
-                Limit,
-                Opts
-            ),
-        {ok, [ ID || <<_:?SIZE_DIGITS/binary, ID/binary>> <- Keys ]}
-    end.
-
-%% @doc The key that a page starts from: the least of all, or the one just
-%% past the key of the message that the page comes after.
-from(error, _Opts) ->
-    {ok, <<>>};
-from({ok, ID}, Opts) when ?IS_ID(ID) ->
-    maybe
-        {ok, Size} ?=
-            hb_store:read(
-                store(Opts),
-                <<?SIZE_PREFIX/binary, ID/binary>>,
-                Opts
-            ),
-        {ok, <<Size/binary, ID/binary, 0>>}
-    end;
-from({ok, _ID}, _Opts) ->
-    {error, not_found}.
-
-%% @doc The keys that every group holds, in order from a key, up to a count.
-%% A query without words matches nothing.
-matches([], _From, _Limit, _Opts) ->
-    [];
-matches(_Groups, _From, Limit, _Opts) when Limit =< 0 ->
-    [];
-matches(Groups, From, Limit, Opts) ->
-    case leap(Groups, From, 0, Opts) of
-        {ok, Key} ->
-            [Key | matches(Groups, <<Key/binary, 0>>, Limit - 1, Opts)];
-        _ ->
-            []
-    end.
-
-%% @doc The least key at or after `From' that every group holds. Each group
-%% in turn lists its least key at or after the key the group before it gave;
-%% a key that as many groups in a row give as there are groups is in all of
-%% them.
-leap(Groups, Key, Agreed, _Opts) when Agreed =:= length(Groups) ->
-    {ok, Key};
-leap([Group | Groups], From, Agreed, Opts) ->
-    Req = #{ <<"list">> => Group, <<"from">> => From, <<"limit">> => 1 },
-    case hb_store:list(store(Opts), Req, Opts) of
-        {ok, [From]} -> leap(Groups ++ [Group], From, Agreed + 1, Opts);
-        {ok, [Key]} -> leap(Groups ++ [Group], Key, 1, Opts);
-        _ -> {error, not_found}
-    end.
+    dev_search_index_query:run(Req, Opts).
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
@@ -317,19 +75,21 @@ write(Msg, Opts) ->
 
 %% @doc The results of a query, resolved through AO-Core.
 search(Req, Opts) ->
-    {ok, IDs} =
-        hb_ao:resolve(
-            #{ <<"device">> => <<"search-index@1.0">> },
-            Req#{ <<"path">> => <<"query">> },
-            Opts
-        ),
+    {ok, #{ <<"ids">> := IDs }} = request(Req, Opts),
     IDs.
+
+request(Req, Opts) ->
+    hb_ao:resolve(
+        #{ <<"device">> => <<"search-index@1.0">> },
+        Req#{ <<"path">> => <<"query">> },
+        Opts
+    ).
 
 %% @doc A message is found by a word of a value, in any case.
 single_word_test() ->
     Opts = test_opts(),
     ID = write(#{ <<"title">> => <<"The Quick brown fox">> }, Opts),
-    _ = write(#{ <<"title">> => <<"A lazy dog">> }, Opts),
+    write(#{ <<"title">> => <<"A lazy dog">> }, Opts),
     ?assertEqual([ID], search(#{ <<"q">> => <<"quick">> }, Opts)),
     ?assertEqual([ID], search(#{ <<"q">> => <<"QUICK">> }, Opts)).
 
@@ -345,8 +105,8 @@ all_words(Opts) ->
             #{ <<"title">> => <<"apple pie">>, <<"note">> => <<"with cream">> },
             Opts
         ),
-    _ = write(#{ <<"title">> => <<"apple tart">> }, Opts),
-    _ = write(#{ <<"title">> => <<"cream cheese">> }, Opts),
+    write(#{ <<"title">> => <<"apple tart">> }, Opts),
+    write(#{ <<"title">> => <<"cream cheese">> }, Opts),
     ?assertEqual([Both], search(#{ <<"q">> => <<"apple cream">> }, Opts)),
     ?assertEqual([Both], search(#{ <<"q">> => <<"cream pie apple">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"apple cheese">> }, Opts)).
@@ -376,7 +136,7 @@ nested_word(Opts) ->
     ?assertEqual([ID], search(#{ <<"q">> => <<"listed twice">> }, Opts)),
     ?assertEqual([ID], search(#{ <<"q">> => <<"lazily outer">> }, Opts)).
 
-%% @doc Commitments, private keys, numbers, names of keys and identifiers are
+%% @doc Commitments, private keys, typed numbers and identifiers are
 %% not words of a message.
 skipped_values_test() ->
     Opts = test_opts(),
@@ -395,32 +155,30 @@ skipped_values_test() ->
     ?assertEqual([], search(#{ <<"q">> => <<"httpsig">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"concealed">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"4242">> }, Opts)),
-    ?assertEqual([], search(#{ <<"q">> => <<"heading">> }, Opts)),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"heading">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"abcdefgh">> }, Opts)).
 
 %% @doc A word that no message holds, and a query without words, find nothing.
 unknown_word_test() ->
     Opts = test_opts(),
-    _ = write(#{ <<"title">> => <<"something here">> }, Opts),
+    write(#{ <<"title">> => <<"something here">> }, Opts),
     ?assertEqual([], search(#{ <<"q">> => <<"absent">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"something absent">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"? !">> }, Opts)),
     ?assertEqual([], search(#{}, Opts)).
 
-%% @doc Results come in order of the number of distinct words of a message,
-%% the fewest first.
+%% @doc Context and capped frequency outrank a planted one-word message.
 ranking_test() ->
     Opts = test_opts(),
-    Long = write(#{ <<"title">> => <<"tea with milk and two sugars">> }, Opts),
-    Short = write(#{ <<"title">> => <<"tea">> }, Opts),
-    Middle = write(#{ <<"title">> => <<"green tea leaves">> }, Opts),
+    Long = write(#{ <<"title">> => <<"tea tea tea with milk and sugar">> }, Opts),
+    Short = write(#{ <<"title">> => <<"tea tea tea tea tea tea">> }, Opts),
+    Middle = write(#{ <<"title">> => <<"green tea leaves grow">> }, Opts),
     ?assertEqual(
-        [Short, Middle, Long],
+        [Long, Middle, Short],
         search(#{ <<"q">> => <<"tea">> }, Opts)
     ).
 
-%% @doc A limit cuts a page, and the last ID of a page starts the next, on
-%% each kind of store.
+%% @doc Search-after must preserve the same total order through ties.
 paging_test() ->
     paging(test_opts()).
 paging_lmdb_test() ->
@@ -442,13 +200,17 @@ paging(Opts) ->
     All = search(Query, Opts),
     ?assertEqual(lists:sort(IDs), lists:sort(All)),
     [First, Second, Third, Fourth, Fifth] = All,
-    ?assertEqual([First, Second], search(Query#{ <<"limit">> => 2 }, Opts)),
-    ?assertEqual(
-        [Third, Fourth],
-        search(Query#{ <<"limit">> => <<"2">>, <<"after">> => Second }, Opts)
-    ),
-    ?assertEqual([Fifth], search(Query#{ <<"after">> => Fourth }, Opts)),
-    ?assertEqual([], search(Query#{ <<"after">> => Fifth }, Opts)).
+    {ok, #{ <<"ids">> := A, <<"cursor">> := C1 }} =
+        request(Query#{ <<"limit">> => 2 }, Opts),
+    ?assertEqual([First, Second], A),
+    {ok, #{ <<"ids">> := B, <<"cursor">> := C2 }} =
+        request(Query#{ <<"limit">> => <<"2">>, <<"cursor">> => C1 }, Opts),
+    ?assertEqual([Third, Fourth], B),
+    ?assertEqual([Fifth], search(Query#{ <<"cursor">> => C2 }, Opts)),
+    ?assertMatch(
+        {error, #{ <<"status">> := 400 }},
+        request(#{ <<"q">> => <<"turner">>, <<"cursor">> => C1 }, Opts)
+    ).
 
 %% @doc Writing a message again leaves one key for each of its words.
 reindex_test() ->
@@ -459,8 +221,8 @@ reindex_test() ->
     ID = hb_message:id(Signed, signed, Opts),
     ?assertEqual([ID], search(#{ <<"q">> => <<"twice">> }, Opts)),
     ?assertEqual(
-        {ok, [<<"0002", ID/binary>>]},
-        hb_store:list(Store, <<?WORD_PREFIX/binary, "twice">>, Opts)
+        {ok, [<<"999999999999999", ID/binary>>]},
+        hb_store:list(Store, <<"s1/live/", (hb_util:encode(<<"wtwice">>))/binary>>, Opts)
     ).
 
 %% @doc An unsigned message is not indexed, and neither is any message on a
@@ -470,7 +232,7 @@ unindexed_test() ->
     {ok, _} = hb_cache:write(#{ <<"title">> => <<"unsigned words">> }, Opts),
     ?assertEqual([], search(#{ <<"q">> => <<"unsigned">> }, Opts)),
     Without = maps:remove(<<"search-index-store">>, Opts),
-    _ = write(#{ <<"title">> => <<"unsigned words">> }, Without),
+    write(#{ <<"title">> => <<"unsigned words">> }, Without),
     ?assertEqual([], search(#{ <<"q">> => <<"unsigned">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"unsigned">> }, Without)).
 
@@ -496,10 +258,14 @@ unreadable_link_test() ->
 %% also -- and changes nothing in the index.
 http_test() ->
     Opts = #{ <<"search-index-store">> := Store } = test_opts(),
+    Static = hb_test_utils:test_store(hb_store_lmdb),
+    Frozen = hb_util:human_id(crypto:strong_rand_bytes(32)),
+    build(Static, [{-1, Frozen, #{ <<"wofficial">> => 0 }}]),
     Node =
         hb_http_server:start_node(
             Opts#{
                 <<"port">> => 0,
+                <<"search-index-segments">> => [Static],
                 <<"match-index">> => [Store],
                 <<"on">> =>
                     #{
@@ -517,7 +283,7 @@ http_test() ->
                     }
             }
         ),
-    ID = write(#{ <<"title">> => <<"official words">> }, Opts),
+    ID = write(#{ <<"title">> => <<"official words">>, <<"timestamp">> => 2 }, Opts),
     Query =
         fun(Words) ->
             {ok, Res} =
@@ -526,9 +292,9 @@ http_test() ->
                     <<"/~search-index@1.0/query?q=", Words/binary>>,
                     #{}
                 ),
-            hb_util:message_to_ordered_list(maps:remove(<<"status">>, Res))
+            hb_util:message_to_ordered_list(hb_maps:get(<<"ids">>, Res))
         end,
-    ?assertEqual([ID], Query(<<"official">>)),
+    ?assertEqual([ID, Frozen], Query(<<"official">>)),
     ?assertEqual([ID], Query(<<"words+official">>)),
     ?assertMatch(
         {error, #{ <<"status">> := 401 }},
@@ -545,10 +311,202 @@ http_test() ->
         )
     ),
     ?assertEqual([], Query(<<"planted">>)),
-    ?assertEqual([ID], Query(<<"official">>)),
+    ?assertEqual([ID, Frozen], Query(<<"official">>)),
     ?assertEqual(
         {error, not_found},
-        hb_store:list(Store, <<?WORD_PREFIX/binary, "planted">>, Opts)
+        hb_store:list(Store, <<"s1/live/", (hb_util:encode(<<"wplanted">>))/binary>>, Opts)
+    ).
+
+%% @doc Build a genuine immutable segment in an isolated test store.
+build(Store, Rows) ->
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    dev_search_index_build:build(
+        Store, Dir, length(Rows),
+        fun(Offset, N) -> lists:sublist(Rows, Offset + 1, N) end,
+        2
+    ).
+
+%% @doc Unicode normalization covers compatibility forms and multi-codepoint
+%% folds. Unsegmented text is an exact run.
+unicode_test() ->
+    Opts = test_opts(),
+    ID = write(#{ <<"title">> => <<"Ｓtraße 東京駅"/utf8>> }, Opts),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"STRASSE">> }, Opts)),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"東京駅"/utf8>> }, Opts)),
+    ?assertEqual([], search(#{ <<"q">> => <<"東京"/utf8>> }, Opts)).
+
+%% @doc Filters are exact, do not split phrases, and derive the signer
+%% from the selected commitment even when the body makes another claim.
+filters_test() ->
+    Opts = test_opts(),
+    Signed = hb_message:commit(
+        #{
+            <<"title">> => <<"music to relax">>,
+            <<"type">> => <<"stream">>,
+            <<"channel">> => <<"CaseSensitive">>,
+            <<"tags">> => [<<"New Wave">>, <<"other">>],
+            <<"signer">> => <<"impostor">>,
+            <<"timestamp">> => 10
+        },
+        Opts
+    ),
+    {ok, _} = hb_cache:write(Signed, Opts),
+    ID = hb_message:id(Signed, signed, Opts),
+    Signer = hb_util:deep_get(
+        [ID, <<"committer">>], maps:get(<<"commitments">>, Signed), Opts
+    ),
+    ?assert(is_binary(Signer)),
+    New = write(#{ <<"tag">> => <<"new wave">>, <<"timestamp">> => 20 }, Opts),
+    Tag = #{ <<"tag">> => <<"NEW WAVE">> },
+    ?assertEqual([New, ID], search(Tag, Opts)),
+    ?assertEqual([], search(#{ <<"tag">> => <<"wave">> }, Opts)),
+    ?assertEqual([], search(#{ <<"channel">> => <<"casesensitive">> }, Opts)),
+    ?assertEqual([], search(#{ <<"signer">> => <<"impostor">> }, Opts)),
+    ?assertEqual(
+        [ID],
+        search(
+            Tag#{
+                <<"q">> => <<"relax">>,
+                <<"type">> => <<"stream">>,
+                <<"channel">> => <<"CaseSensitive">>,
+                <<"signer">> => Signer
+            },
+            Opts
+        )
+    ).
+
+%% @doc Neither a partial publication nor an interrupted generation is
+%% a complete result. A configured incomplete segment fails the page.
+publication_test() ->
+    Opts = #{ <<"search-index-store">> := Store } = test_opts(),
+    Key = hb_util:encode(<<"worphan">>),
+    ID = hb_util:encode(crypto:strong_rand_bytes(32)),
+    Path = <<"s1/live/", Key/binary, "/999999999999999", ID/binary>>,
+    ok = hb_store:write(Store, #{ Path => <<>> }, Opts),
+    ?assertEqual([], search(#{ <<"q">> => <<"orphan">> }, Opts)),
+    ok = hb_store:write(Store, #{ <<"s1/state">> => <<"building">> }, Opts),
+    ?assertMatch(
+        {error, #{ <<"status">> := 503 }},
+        request(#{ <<"q">> => <<"word">> }, Opts#{ <<"search-index-segments">> => Store })
+    ).
+
+%% @doc Require the last locator read to fit, even when positions are known.
+budget_test() ->
+    Static = hb_test_utils:test_store(),
+    build(Static, [{-1, <<"first">>, #{ <<"wbudget">> => 2 }}]),
+    Opts = #{ <<"search-index-segments">> => [Static] },
+    Req = #{ <<"q">> => <<"budget">> },
+    ?assertEqual([<<"first">>], search(Req, Opts)),
+    ?assertMatch(
+        {error, #{ <<"status">> := 422, <<"body">> := <<"query-budget-exceeded">> }},
+        request(Req, Opts#{ <<"search-index-max-calls">> => 2 })
+    ).
+
+%% @doc Reject an expensive query before lookup. A binary containing a
+%% million tokens cannot crowd out a separate small title.
+input_bounds_test() ->
+    Opts = test_opts(),
+    lists:foreach(
+        fun(Req) ->
+            ?assertMatch({error, #{ <<"status">> := 400 }}, request(Req, Opts))
+        end,
+        [
+            #{ <<"q">> => binary:copy(<<"abc ">>, 500) },
+            #{ <<"q">> => binary:copy(<<"x">>, 2049) },
+            #{ <<"limit">> => <<"NaN">> },
+            #{ <<"limit">> => 0 },
+            #{ <<"limit">> => 101 },
+            #{ <<"sort">> => <<"price">> },
+            #{ <<"tag">> => <<>> }
+        ]
+    ),
+    Terms = dev_search_index_text:document(
+        #{
+            <<"body">> => binary:copy(<<"oversized ">>, 1000000),
+            <<"title">> => <<"surviving title">>,
+            <<"broken">> => <<255>>
+        },
+        #{}
+    ),
+    ?assertNot(is_map_key(<<"woversized">>, Terms)),
+    ?assert(is_map_key(<<"wsurviving">>, Terms)),
+    Short = iolist_to_binary([[integer_to_binary(N), 32] || N <- lists:seq(10, 3010)]),
+    Limited = dev_search_index_text:document(#{ <<"body">> => Short }, #{}),
+    ?assertEqual(1001, map_size(Limited)).
+
+%% @doc Each simultaneous signed writer contributes exactly one result.
+concurrent_test_() -> {timeout, 60, fun concurrent/0}.
+concurrent() ->
+    Opts = test_opts(hb_test_utils:test_store(hb_store_lmdb)),
+    Parent = self(),
+    Pids = [
+        spawn_monitor(
+            fun() ->
+                ID = write(#{ <<"title">> => <<"shared">>, <<"n">> => I }, Opts),
+                Parent ! {self(), ID}
+            end
+        )
+    ||
+        I <- lists:seq(1, 16)
+    ],
+    IDs = [
+        receive
+            {Pid, ID} -> erlang:demonitor(Ref, [flush]), ID;
+            {'DOWN', Ref, process, Pid, Reason} -> error(Reason)
+        end
+    ||
+        {Pid, Ref} <- Pids
+    ],
+    ?assertEqual(lists:sort(IDs), search(#{ <<"q">> => <<"shared">> }, Opts)).
+
+%% @doc An exact multi-segment page can straddle score and time ties.
+merged_test() ->
+    A = hb_test_utils:test_store(),
+    B = hb_test_utils:test_store(),
+    Terms = #{ <<"wacross">> => 0, <<"gfirst">> => 0 },
+    build(A, [{-4, <<"a">>, Terms}, {-2, <<"b">>, Terms}]),
+    build(B, [{-4, <<"z">>, Terms}, {-1, <<"c">>, Terms#{ <<"wacross">> := 2 }}]),
+    Opts = (test_opts())#{ <<"search-index-segments">> => [A, B] },
+    ID = write(#{ <<"title">> => <<"across">>, <<"timestamp">> => 3 }, Opts),
+    Q = #{ <<"q">> => <<"across">>, <<"limit">> => 2 },
+    {ok, #{ <<"ids">> := First, <<"cursor">> := Cursor }} = request(Q, Opts),
+    ?assertEqual([<<"c">>, <<"a">>], First),
+    ?assertEqual([<<"z">>, ID], search(Q#{ <<"cursor">> => Cursor }, Opts)),
+    ?assertEqual([<<"a">>, <<"z">>], search(Q#{ <<"sort">> => <<"newest">> }, Opts)),
+    ?assertEqual(
+        [<<"a">>, <<"z">>, <<"b">>, <<"c">>],
+        search(#{ <<"tag">> => <<"first">> }, Opts)
+    ).
+
+%% @doc Cross 64-bit lanes, two leaf boundaries and an empty middle
+%% window. A late high score must displace every early low score.
+blocks_test_() -> {timeout, 90, fun blocks/0}.
+blocks() ->
+    Store = hb_test_utils:test_store(hb_store_lmdb),
+    ID = fun(N) -> integer_to_binary(100000 + N) end,
+    Rows = [
+        begin
+            Base = #{ <<"wfull">> => N rem 4, <<"tvideo">> => 0 },
+            Terms = case N rem 777 =:= 0 andalso N div 16384 =/= 1 of
+                true -> Base#{ <<"wsparse">> => N div 16384 };
+                false -> Base
+            end,
+            {N - 34000, ID(N), Terms}
+        end
+    ||
+        N <- lists:seq(0, 33999)
+    ],
+    build(Store, Rows),
+    Opts = #{ <<"search-index-segments">> => [Store] },
+    Q = #{ <<"q">> => <<"full">>, <<"type">> => <<"video">> },
+    ?assertEqual([ID(N) || N <- lists:seq(3, 79, 4)], search(Q, Opts)),
+    ?assertEqual(
+        [ID(33411), ID(0), ID(777)],
+        search(
+            #{ <<"q">> => <<"sparse">>, <<"type">> => <<"video">>, <<"limit">> => 3 },
+            Opts
+        )
     ).
 
 -endif.
