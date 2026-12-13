@@ -3764,13 +3764,15 @@ async function fetchStoreClaimByAnyId(id: string): Promise<Array<Claim>> {
     return claim ? [claim] : [];
   }
   if (!isOutpointId(id) && !isStandaloneImmutableId(id)) return [];
-  const claims = await fetchHyperbeamImmutableClaim(id);
-  if (claims.length) return claims;
+  if (isAoId(id)) {
+    const claims = await fetchHyperbeamImmutableClaim(id);
+    if (claims.length) return claims;
+  }
   // Native upload records serve their media bytes at `GET /<id>` with the
   // claim fields in headers, so the JSON-body read above yields nothing.
   // Fall back to the headers-aware immutable-route builder.
-  const nativeClaim = await resolveImmutableClaimById(id).catch(() => null);
-  return nativeClaim ? [nativeClaim] : [];
+  const claim = await resolveImmutableClaimById(id).catch(() => null);
+  return claim ? [claim] : [];
 }
 
 async function fetchHyperbeamImmutableClaim(claimId: string): Promise<Array<Claim>> {
@@ -4889,9 +4891,7 @@ function immutableClaimFromHyperbeam(
       value(valueSource, 'url')
   );
   const directMediaUrl =
-    !String(storeId).includes(':') && isMediaContentType(mediaType)
-      ? `${hyperbeamBaseUrl()}/${encodeDataPath(storeId)}`
-      : '';
+    isAoId(storeId) && isMediaContentType(mediaType) ? `${hyperbeamBaseUrl()}/${encodeDataPath(storeId)}` : '';
   const mediaUrl = explicitMediaUrl || hyperbeamMediaUrl(outpoint, sdHash) || directMediaUrl;
   const immutableCanonicalUrl = immutableUri(storeId);
   const nativeChannelCanonicalUrl = isNativeChannelProfile ? nativeChannelUri(name, storeId) : undefined;
@@ -5000,7 +5000,7 @@ function immutableClaimFromHyperbeam(
       ...(isObject(value(claim, 'hyperbeam')) ? value(claim, 'hyperbeam') : {}),
       immutable_id: String(storeId),
       'immutable-id': String(storeId),
-      'store-path': `/${encodeDataPath(String(storeId))}`,
+      'store-path': `/${hyperbeamStoreReadPath(String(storeId))}`,
       'source-claim-id': sourceClaimId,
       txid,
       nout,
@@ -5062,9 +5062,14 @@ function fetchCachedStoreJsonOrNull(path: string, preferJson: boolean = true): P
   return cachedNativeRead(storeReadCache, key, () => fetchStoreJsonOrNull(path, preferJson), HYPERBEAM_READ_CACHE_MS);
 }
 
+// The broader immutable-ID pattern also accepts 64- and 96-digit LBRY hashes.
+function isAoId(id: string): boolean {
+  return /^[A-Za-z0-9_-]{43}$/.test(id);
+}
+
 // Legacy keys go to the source device. Exact AO IDs belong to the node's cache.
 export function hyperbeamStoreReadPath(path: string): string {
-  const device = isNativeMessageId(path) ? `${CACHE_DEVICE}/read` : LEGACY_READ;
+  const device = isAoId(path) ? `${CACHE_DEVICE}/read` : LEGACY_READ;
   return `${device}?read=${encodeURIComponent(path)}`;
 }
 

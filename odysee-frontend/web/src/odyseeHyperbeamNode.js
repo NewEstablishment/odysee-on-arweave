@@ -1082,9 +1082,7 @@ function immutableClaimFromHyperbeam(result, immutableId, fallbackName) {
       value(valueSource, 'url')
   );
   const directMediaUrl =
-    !String(storeId).includes(':') && isMediaContentType(mediaType)
-      ? `${hyperbeamNodeBase()}/${encodeDataPath(storeId)}`
-      : '';
+    isAoId(storeId) && isMediaContentType(mediaType) ? `${hyperbeamNodeBase()}/${encodeDataPath(storeId)}` : '';
   const claimMediaUrl =
     name && isClaimId(sourceClaimId)
       ? `${hyperbeamNodeBase()}/${HYPERBEAM_DEVICE_STREAM}/media?claim-name=${encodeURIComponent(name)}&claim-id=${encodeURIComponent(String(sourceClaimId))}`
@@ -1174,7 +1172,7 @@ function immutableClaimFromHyperbeam(result, immutableId, fallbackName) {
       ...(isObject(value(claim, 'hyperbeam')) ? value(claim, 'hyperbeam') : {}),
       immutable_id: String(storeId),
       'immutable-id': String(storeId),
-      'store-path': `/${encodeDataPath(String(storeId))}`,
+      'store-path': `/${readPath(String(storeId))}`,
       'source-claim-id': sourceClaimId,
       txid,
       nout,
@@ -1489,10 +1487,10 @@ async function hyperbeamNodeChannelClaimSearch(params, extraHeaders) {
       await Promise.all(
         channelIds.map(async (channelId) => {
           const result = await hyperbeamNodeFetchJson(
-            hyperbeamLegacyListUrl(`${channelId}/claim-outputs`, { page, page_size: pageSize }),
+            hyperbeamLegacyListUrl(`${channelId}/claim-outputs`, { page, 'page-size': pageSize }),
             extraHeaders
           );
-          return Array.isArray(result?.items) ? result.items : [];
+          return indexedValues(result);
         })
       )
     ).flat();
@@ -1501,10 +1499,10 @@ async function hyperbeamNodeChannelClaimSearch(params, extraHeaders) {
         await Promise.all(
           channelIds.map(async (channelId) => {
             const result = await hyperbeamNodeFetchJson(
-              hyperbeamLegacyListUrl(`${channelId}/claims`, { page, page_size: pageSize }),
+              hyperbeamLegacyListUrl(`${channelId}/claims`, { page, 'page-size': pageSize }),
               extraHeaders
             );
-            return Array.isArray(result?.items) ? result.items : [];
+            return indexedValues(result);
           })
         )
       ).flat();
@@ -1584,8 +1582,12 @@ function hyperbeamLegacyListUrl(path, params = {}) {
   return `${base}/${HYPERBEAM_DEVICE_STORE}/list?${urlParams.toString()}`;
 }
 
+function isAoId(id) {
+  return /^[A-Za-z0-9_-]{43}$/.test(id);
+}
+
 function readPath(id) {
-  const device = /^[A-Za-z0-9_-]{43}$/.test(id) ? HYPERBEAM_DEVICE_CACHE : HYPERBEAM_DEVICE_STORE;
+  const device = isAoId(id) ? HYPERBEAM_DEVICE_CACHE : HYPERBEAM_DEVICE_STORE;
   return `${device}/read?read=${encodeURIComponent(id)}`;
 }
 
