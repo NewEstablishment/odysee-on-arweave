@@ -88,7 +88,7 @@ async function postItem(base: string, item: DataItem, label: string, local: bool
   );
   // A bundler may have accepted the bytes even if payment failed. Never retry.
   if (response.status === 402) throw new Error('The free upload allowance is used up.');
-  if (!response.ok) throw new Error(`Signed ${label} failed (${response.status}).`);
+  if (!response.ok) throw new Error(`Could not save the ${label} (${response.status}). Try again.`);
   const receipt = await response.json();
   if ((local ? receipt.body : receipt.id) !== id) throw new Error('The node returned a different data item ID.');
   return id;
