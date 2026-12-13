@@ -36,6 +36,8 @@ run() ->
     Done = erlang:monotonic_time(millisecond),
     Sampler ! stop,
     Size = filelib:file_size(search_corpus:path(Name ++ "/data.mdb")),
+    io:format("prefix|~s|~p|~p|~p~n", [Name, maps:get(prefixes, Stats),
+        maps:get(prefix_bytes, Stats), maps:get(prefix_ms, Stats)]),
     io:format("built|~s|~p|~p|~p|~p|~p|~p|~s", [
         Name, N, maps:get(terms, Stats), maps:get(postings, Stats),
         Size, Done - Ready, Done - Start, os:cmd("uptime")

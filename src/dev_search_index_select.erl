@@ -13,8 +13,8 @@ search(Ctx, Count, Roots, P = #{sort := Sort, weights := Weights}) ->
     Reverse = Sort =:= <<"oldest">>,
     Order = fun(X) -> case Reverse of true -> lists:reverse(X); false -> X end end,
     Streams = maps:map(fun(_, {_, Pages}) -> Order(bounds(Pages, Count)) end, Roots),
-    Max = lists:sum([
-        Q * (1 + lists:max([0 | [M || {_, M, _} <- Pages]]))
+    Max = dev_search_index_plan:score(P, [
+        {K, Q * (1 + lists:max([0 | [M || {_, M, _} <- Pages]]))}
     ||
         {K, Q} <- Weights, Q > 0, {_, Pages} <- [maps:get(K, Roots)]
     ]),
@@ -63,7 +63,7 @@ scan([W | Rest], Streams, Ctx, P, Top) ->
     After = case Bits of
         0 -> Top;
         _ ->
-            Words = [{Q, B} || {K, Q} <- maps:get(weights, P), Q > 0,
+            Words = [{K, Q, B} || {K, Q} <- maps:get(weights, P), Q > 0,
                 {_, B} <- [maps:get(K, Data)], B =/= missing],
             Lanes = case maps:get(reverse, P) of
                 true -> lists:seq(255, 0, -1);
@@ -136,10 +136,10 @@ collect(M, N, Words, Rows, Numbers, Ctx, P = #{sort := Sort}, Top) ->
             <<_:(I * 12)/binary, D:48, A:48, _/binary>> = Numbers,
             {D - 1, A}
     end,
-    S = lists:sum([
-        IScore * Q
+    S = dev_search_index_plan:score(P, [
+        {K, IScore * Q}
     ||
-        {Q, B} <- Words,
+        {K, Q, B} <- Words,
         IScore <- [dev_search_index_rank:match(N + I, [B], 0)],
         IScore =/= miss
     ]),

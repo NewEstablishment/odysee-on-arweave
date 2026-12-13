@@ -1,0 +1,33 @@
+# Suggestions over a large dictionary
+
+The page sends a prefix after each pause in typing. A limit on matching
+dictionary entries makes the most common requests fail before looking
+at any postings. Raising that limit makes the work proportional to the
+vocabulary. Taking the first few words in byte order on a frozen corpus
+overrepresents unusual spellings.
+
+Keep the 129-key probe per store. Up to 128 matches are exact. For a
+broader frozen prefix retain the literal and eight longer words by local
+document frequency, breaking ties by normalized bytes. Eight leaves room
+for several interpretations of a short stem. A final pass over ordered
+word keys can reduce a whole subtree to its population and nine best
+words, dropping the literal when writing the eight. Emit a summary for
+every broad prefix including those between branch points. Publish the
+new format marker only after flushing summaries. Measure the pass
+separately. There is no new posting per document.
+
+The writable dictionary has no atomic counters and no single writer.
+For more than 128 matches in that store take the literal and the first
+eight longer words by byte order. Union the selected words across stores
+before searching and apply filters afterwards. This makes the answer
+reproducible without pretending that a locally frequent completion is
+globally frequent. Rebuilding the frozen image can change selection.
+
+Treat completions as alternatives for one position. Use the strongest
+matching impact and the weight of the most common selected word. This
+keeps a rare spelling from dominating every suggestion and supplies a
+reachable upper bound for the existing top-K scan. Earlier words remain
+required. Bind the cursor to the original query and frozen generations.
+Keep every read within the existing budget. A filter, deep page or
+many competing segments may still exhaust it. Measure those separately
+from dictionary breadth. No new service, cache, lock or application rule.

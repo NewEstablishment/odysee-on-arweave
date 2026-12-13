@@ -202,8 +202,7 @@ transport commitments when decoding those fields.
 
 A 400 means invalid input, including unsupported predicates inside
 `where`, old filter expressions or offsets. A 422 means the exact result
-exceeded a budget, including excessive prefix expansion. Narrow the
-request. A 503 means unavailable index data. None is an empty page.
+exceeded a shared work budget. Narrow the request. A 503 means unavailable index data. None is an empty page.
 A caller must surface failures and never retry without a constraint.
 All time comparisons use integer seconds. Unfiltered blank requests
 return no results. Use an explicit predicate for lists.
@@ -221,7 +220,7 @@ looser backend is a separate measurement. Nothing below changes the page.
 | T2 | Different | Any words with type, media, fee, nsfw, language and not-claim-id. A partial match can score even when the first tag is absent. |
 | T3 | Different | Same with stream and max-duration 180. No aspect or creator deboost reached the old index. |
 | T4 | Different | Channel plus media, nsfw, duration and release bounds. Numeric sorts are primary. Relevance uses the new scorer. |
-| T5 | Different | Prefix mode, 5 or 20. No typo fallback. Excessively broad prefixes are refused. |
+| T5 | Different | Prefix mode, 5 or 20. No typo fallback. Broad stems select frequent completions. |
 | T6 | Different | Prefix mode, 10, with the same restrictions. |
 | T7 | Different | Prefix mode, 15. Add type=channel if the caller wants only channels. |
 | T8 | Different | Text and channel, 20. Filtering before selection can recover hits the global picker missed. |
@@ -277,6 +276,32 @@ The frozen segments supply both population and frequencies, shared with
 the live tail. A live-only node therefore weights all words equally.
 Refresh the frozen corpus to recalibrate.
 
+### Prefix suggestions
+
+Tokenize first. Require every earlier word and at least one selected
+completion of the last word. Select independently in each store before
+applying any filter. Count distinct dictionary words starting with the
+normalized stem, including the literal if present.
+
+* At most 128 words in that store means use them all.
+* Above 128, keep the literal when present. In a frozen image add the
+  eight strictly longer words with the highest document frequency in
+  that image. Break ties by ascending normalized UTF-8 bytes. In the
+  live dictionary add the first eight strictly longer words in that
+  byte order. Live posting keys include superseded versions.
+* Search the union of the selections in **every** store. A document
+  matching only a rare, unselected completion of a broad stem cannot
+  appear, even when the filter excludes all selected completions.
+  Within that selection the results are exact.
+
+For relevance count the alternatives once. Multiply the largest
+matching impact plus one by the smallest inverse document weight among
+the selected terms, using combined frozen frequencies. Add the ordinary
+score of each distinct preceding term outside that selection. A preceding
+term inside the selection is still required. Break ties by newest time,
+then ascending ID. A live write can change selection without invalidating
+an existing cursor. Continuations are positions, not snapshots.
+
 ## Bounds and failures
 
 * Per message, visit at most 1,024 fields or list items, 12 levels and
@@ -306,8 +331,8 @@ Refresh the frozen corpus to recalibrate.
   possible remaining score, date and locator determine when to stop.
   One high-frequency word can finish in one list and K vector reads
   before visibility checks. Deep cursors, long intersections, excluded
-  hits and competing versions can still exhaust the budget. A prefix
-  expanding beyond 128 words returns 422. No additional cache is used.
+  hits and competing versions can still exhaust the budget. Dictionary
+  breadth alone never triggers a refusal. No additional cache is used.
 
 ## Building, recovery and rotation
 
@@ -331,8 +356,10 @@ reader. Its source supplies a fourth element `{Duration, Amount, Text}`
 from `dev_search_index_text:project/2`. Release times are nonnegative
 Unix seconds, with zero denoting missing and sorting last for newest.
 Missing durations use −1. Use the exact same policy at build and query
-time. The format marker distinguishes generic from configured images
-but does not validate that two operator policies are identical.
+time. Rebuild configured images with format 4. A final ordered pass over
+word roots writes the frequent completions under `~search-index@1.0/s4/top`
+before publishing the marker. Generic images keep format 1. The marker
+does not validate that two operator policies are identical.
 
 At most 16 workers invert windows of 16,384 rows. A term's entire spelling
 survives the hash into one of 256 disposable merge runs. At most four

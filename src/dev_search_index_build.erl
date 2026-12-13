@@ -35,11 +35,14 @@ build(Store, Scratch, Count, Source, Workers, Options)
     ok = file:del_dir(Scratch),
     ok = hb_store:flush(Store, #{}),
     ID = crypto:strong_rand_bytes(16),
-    Format = case Extended of true -> 3; false -> 1 end,
+    {Format, Stats} = case Extended of
+        true -> {4, dev_search_index_prefix:build(Store)};
+        false -> {1, #{}}
+    end,
     Meta = <<Format, Count:32, ID/binary>>,
     ok = hb_store:write(Store, #{ ?STATE => Meta }, #{}),
     ok = hb_store:flush(Store, #{}),
-    #{ documents => Count, terms => Terms, postings => Postings }.
+    Stats#{documents => Count, terms => Terms, postings => Postings}.
 
 %% @doc Keep at most Workers results in flight and consume in input order.
 parallel(Items, Workers, Work, Accept, Acc) ->

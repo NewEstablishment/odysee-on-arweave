@@ -136,6 +136,9 @@ collect([{Name, Keys, Mode} | Rest], Fields, {T, _} = Row, D, Text, Acc) ->
     collect(Rest, Fields, Row, D, Text, New).
 
 weighted(_, Mode, _, _) when Mode =:= newest; Mode =:= channels; Mode =:= tag -> 0;
+weighted(Sig, prefix, Counts, N) ->
+    DF = lists:max([D || {K, D} <- maps:to_list(Counts), prefix(K)]),
+    (1 + lists:max(maps:values(Sig))) * max(1, round(256 * math:log((N + 1) / (DF + 0.5))));
 weighted(Sig, _, Counts, N) ->
     lists:sum([
         (Impact + 1) * max(1, round(256 * math:log((2 * N + 2) / (2 * DF + 1))))

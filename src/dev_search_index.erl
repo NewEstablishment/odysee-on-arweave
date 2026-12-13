@@ -1162,8 +1162,122 @@ publication_order_test() ->
     ok = hb_store:write(Tail, Extra, #{}),
     ?assertMatch({error, #{<<"status">> := 422}}, request(Q, Opts)).
 
-%% @doc A truncated dictionary could silently omit the best completion.
-%% Also bind group values to the cursor independently of time and sort.
+%% @doc Include an exact word below the frequency cutoff. The two
+%% lexically last completions outnumber all the other longer words.
+suggestions(N, Stem) ->
+    Word = fun(I) -> <<Stem/binary, (hb_util:bin(100000 + I))/binary>> end,
+    Words = [Stem, Word(N), Word(N - 1) | [Word(I) || I <- lists:seq(1, N)]],
+    Rows = lists:enumerate(Words),
+    Counts = lists:foldl(fun(W, M) -> M#{W => maps:get(W, M, 0) + 1} end, #{}, Words),
+    ByCount = lists:sort([{-D, W} || {W, D} <- maps:to_list(Counts), W =/= Stem]),
+    Chosen = [Stem | [W || {_, W} <- lists:sublist(ByCount, 8)]],
+    ID = fun(I) -> <<Stem/binary, (hb_util:bin(I))/binary>> end,
+    Expected = [ID(I) || {I, W} <- Rows, lists:member(W, Chosen)],
+    Source = fun(Offset, Count) ->
+        [
+            {I - 100000, ID(I), #{
+                <<$w, W/binary>> => I rem 4,
+                dev_search_index_text:filter(<<"type">>, hb_util:bin(I rem 2)) => 0,
+                dev_search_index_text:filter(<<"nsfw">>, hb_util:bin(I rem 3)) => 0
+            }, {-1, 0, <<0, W/binary, 0>>}}
+        ||
+            {I, W} <- lists:sublist(Rows, Offset + 1, Count)
+        ]
+    end,
+    Fields = #{<<"search-index-fields">> => [<<"title">>],
+        <<"search-index-filters">> => [<<"nsfw">>]},
+    Store = test_lmdb(),
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    dev_search_index_build:build(Store, Dir, length(Rows), Source, 2, Fields),
+    Q = #{<<"q">> => Stem, <<"mode">> => <<"prefix">>, <<"sort">> => <<"newest">>},
+    {Q, Fields#{<<"search-index-segments">> => [Store]}, Expected}.
+
+prefix_129_test() -> broad(129).
+prefix_1000_test() -> broad(1000).
+prefix_50000_test_() -> {timeout, 120, fun() -> broad(50000) end}.
+
+broad(N) ->
+    {Q, Opts, Expected} = suggestions(N, <<"alpha">>),
+    % "alpha" is a longer completion here and takes one of the eight places.
+    ?assertEqual(lists:sublist(Expected, 8) ++ lists:nthtail(9, Expected),
+        pages(Q#{<<"q">> := <<"al">>}, Opts)).
+
+prefix_exact_test() ->
+    {Q, Opts, [Exact | _]} = suggestions(129, <<"al">>),
+    ?assert(lists:member(Exact, pages(maps:remove(<<"sort">>, Q), Opts))).
+
+prefix_selection_test() ->
+    {Q, Opts, Expected} = suggestions(129, <<"al">>),
+    ?assertEqual(Expected, pages(Q#{<<"limit">> => 3}, Opts)),
+    Ranked = [{-(hb_util:int(I) rem 4 + 1), hb_util:int(I), ID}
+        || <<"al", I/binary>> = ID <- Expected],
+    {ok, Page} = request(maps:remove(<<"sort">>, Q), Opts),
+    ?assertEqual([ID || {_, _, ID} <- lists:sort(Ranked)], maps:get(<<"ids">>, Page)),
+    Weight = round(256 * math:log(133 / 2.5)),
+    ?assertEqual([-V * Weight || {V, _, _} <- lists:sort(Ranked)], maps:get(<<"scores">>, Page)).
+
+prefix_filtered_test() ->
+    {Q, Opts, _} = suggestions(129, <<"al">>),
+    W = where(#{<<"type">> => <<"1">>, <<"nsfw">> => 0}),
+    ?assertEqual([<<"al3">>, <<"al9">>], pages(maps:merge(Q, W), Opts)).
+
+prefix_images_test() ->
+    {Q, Opts, A} = suggestions(129, <<"ala">>),
+    {_, More, B} = suggestions(1000, <<"alb">>),
+    Stores = lists:append([maps:get(<<"search-index-segments">>, O) || O <- [Opts, More]]),
+    % At "al" neither of the two longer stems is an exact word.
+    Top = lists:append([[X, Y] || {X, Y} <- lists:zip(lists:sublist(A, 8), lists:sublist(B, 8))]),
+    ?assertEqual(Top ++ lists:nthtail(9, A) ++ lists:nthtail(9, B),
+        pages(Q#{<<"q">> := <<"al">>, <<"limit">> => 2},
+            Opts#{<<"search-index-segments">> := Stores})).
+
+%% @doc Live selection has no shared frequency counter. A full word
+%% and the first eight strictly longer words survive a broad probe.
+prefix_live_selection_test() ->
+    Tail = test_lmdb(),
+    Opts = #{<<"search-index-fields">> => [<<"title">>], <<"search-index-store">> => Tail},
+    IDs = [<<"al">> | [<<"al", (hb_util:bin(I))/binary>> || I <- lists:seq(100, 228)]],
+    lists:foreach(fun(ID) ->
+        ok = dev_search_index_live:publish(Tail, 100, ID, #{<<$w, ID/binary>> => 1},
+            {-1, 0, <<>>}, Opts)
+    end, IDs),
+    Q = #{<<"q">> => <<"al">>, <<"mode">> => <<"prefix">>},
+    ?assertEqual(lists:sublist(IDs, 9), pages(Q, Opts)).
+
+%% @doc A required word can also complete the prefix. Its own impact
+%% is no upper bound on the other completion in the same vector.
+prefix_overlap_test() ->
+    Tail = test_lmdb(),
+    Opts = #{<<"search-index-fields">> => [<<"title">>], <<"search-index-store">> => Tail},
+    ok = dev_search_index_live:publish(Tail, 101, <<"first">>, #{<<"walo">> => 2},
+        {-1, 0, <<>>}, Opts),
+    ok = dev_search_index_live:publish(Tail, 100, <<"both">>, #{<<"walo">> => 0, <<"waloe">> => 3},
+        {-1, 0, <<>>}, Opts),
+    Q = #{<<"q">> => <<"alo al">>, <<"mode">> => <<"prefix">>, <<"limit">> => 1},
+    ?assertEqual([<<"both">>, <<"first">>], pages(Q, Opts)).
+
+prefix_tail_test() ->
+    {Q, Opts, Expected} = suggestions(129, <<"al">>),
+    Tail = test_lmdb(),
+    Both = Opts#{<<"search-index-store">> => Tail},
+    ok = dev_search_index_live:publish(Tail, 101000, <<"live">>, #{<<"walpaca">> => 1},
+        {-1, 0, <<>>}, Both),
+    ?assertEqual([<<"live">> | Expected], pages(Q, Both)).
+
+prefix_after_write_test() ->
+    {Q, Opts, [_ | Rest]} = suggestions(129, <<"al">>),
+    Tail = test_lmdb(),
+    Both = Opts#{<<"search-index-store">> => Tail},
+    {ok, #{<<"cursor">> := Cursor}} = request(Q#{<<"limit">> => 1}, Both),
+    More = Q#{<<"cursor">> => Cursor},
+    ?assertEqual(Rest, search(More, Both)),
+    ok = dev_search_index_live:publish(Tail, 101000, <<"live">>, #{<<"walpaca">> => 1},
+        {-1, 0, <<>>}, Both),
+    ?assertEqual(Rest, search(More, Both)).
+
+%% @doc A broad live prefix still searches its selected completions.
+%% Bind group values to the cursor independently of time and sort.
 expansion_test() ->
     Opts = candidate(),
     [Tail] = dev_search_index_live:stores(Opts),
@@ -1172,7 +1286,7 @@ expansion_test() ->
     ]),
     ok = dev_search_index_live:publish(Tail, 100, <<"a">>, Words, {-1, 0, <<>>}, Opts),
     Q = #{<<"q">> => <<"completion">>, <<"mode">> => <<"prefix">>},
-    ?assertMatch({error, #{<<"status">> := 422}}, request(Q, Opts)),
+    ?assertEqual([<<"a">>], search(Q, Opts)),
     write(upload(), Opts),
     Page = #{<<"limit">> => 1, <<"where">> => <<"{\"tag\":[\"green\",\"blue\"]}">>},
     {ok, #{<<"cursor">> := Cursor}} = request(Page, Opts),
