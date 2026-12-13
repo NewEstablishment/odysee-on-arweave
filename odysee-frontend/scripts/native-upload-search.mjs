@@ -83,7 +83,7 @@ export async function readVerifiedUpload(node, id, request = fetch) {
   };
   const [payload, check, committer] = await Promise.all([
     get(id),
-    get(`${id}/verify?commitment-ids=${id}`),
+    get(`${id}/verify?ids=${id}`),
     get(`${id}/commitments/${id}/committer`),
   ]);
   const body = (value) => value?.body ?? value;

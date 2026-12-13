@@ -10,6 +10,7 @@ import {
   hasLbryOutpointCommitment,
   lbryEvidenceCommitmentId,
   lbryOutpointCommitmentId,
+  verifyLbryOutpoint,
 } from '../../ui/util/lbryCommitment.ts';
 
 const messageId = 'a'.repeat(43);
@@ -97,6 +98,32 @@ assert.equal(
   'FPMHvXDpjRgTr8Mvx22MPWljZtKhdH2cigPst1FrKSE'
 );
 assert.equal(await lbryOutpointCommitmentId('3b5a', 0), null);
+
+// A positive response cannot rescue an empty proof, a different outpoint,
+// or transaction bytes that fail the browser's own digest check.
+const txid = '58636c3ec08c12d55aedda056d602d5bcca72d8df6a69b519b72d32dc2428b4f';
+const id = await lbryOutpointCommitmentId(txid, 0);
+const proof = {
+  'commitment-device': 'lbry@1.0',
+  'native-id-type': 'outpoint',
+  'native-id': txid + '00000000',
+  evidence: 'claim',
+  committed: ['txid', 'nout', 'raw-transaction'],
+};
+const output = { txid, nout: 0, 'raw-transaction': 'YWJj' };
+const candidate = { ...output, commitments: { [id]: proof }, extra: 'uncommitted' };
+for (const change of [{ commitments: {} }, { nout: 1 }, { 'raw-transaction': 'YWJk' }]) {
+  assert.equal(await verifyLbryOutpoint({ ...candidate, ...change }, id, assert.fail), null);
+}
+let replayed;
+assert.equal(
+  await verifyLbryOutpoint(candidate, id, async (request) => {
+    replayed = request;
+    return false;
+  }),
+  null
+);
+assert.deepEqual(replayed, { 'outpoint-id': id, output, proof });
 
 const referenceA = nativeMessageVersionRef();
 const referenceB = nativeMessageVersionRef();

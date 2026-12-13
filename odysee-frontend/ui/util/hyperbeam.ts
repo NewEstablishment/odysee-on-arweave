@@ -1,6 +1,5 @@
 import { HYPERBEAM_BASE_URL, ODYSEE_HYPERBEAM_NODE_API } from 'config';
 import { SORT_BY } from 'constants/comment';
-import { pushHyperbeamDebug } from 'util/hyperbeamDebug';
 import { allowHyperbeamCompatibilityReads } from 'util/hyperbeamMode';
 import { hyperbeamNodeOverride, resolveHyperbeamNodeBase } from 'util/hyperbeamNode';
 import { resolveHyperbeamPayloadOutpoint } from 'util/hyperbeamOutpoint';
@@ -30,7 +29,12 @@ import {
   type NativeUploadRevision,
 } from 'util/nativeUploadRevisions';
 import { buildURI, parseURI } from 'util/lbryURI';
-import { hasLbryOutpointCommitment, lbryEvidenceCommitmentId, lbryOutpointCommitmentId } from 'util/lbryCommitment';
+import {
+  hasLbryOutpointCommitment,
+  lbryEvidenceCommitmentId,
+  lbryOutpointCommitmentId,
+  verifyLbryOutpoint,
+} from 'util/lbryCommitment';
 import {
   collapseNativeCommentRevisions,
   isNextNativeCommentRevision,
@@ -362,20 +366,20 @@ async function fetchUploadClaimByName(uri: string): Promise<any | null> {
 }
 
 async function fetchStoreClaimForUri(uri: string): Promise<any | null> {
-  const result = await fetchCachedStoreJsonOrNull(storePath('odysee/claim', uri)).catch(() => null);
+  const result = await fetchLegacyOutput('claim', uri).catch(() => null);
   if (isContentRestriction(result)) return contentRestrictionClaim(uri, result);
   return storeClaimEntry(result);
 }
 
 async function fetchStoreClaimById(claimId: string): Promise<any | null> {
-  const result = await fetchCachedStoreJsonOrNull(storePath('odysee/claim-id', claimId)).catch(() => null);
+  const result = await fetchLegacyOutput('claim-id', claimId).catch(() => null);
   if (isContentRestriction(result)) return contentRestrictionClaim(`lbry://restricted#${claimId}`, result, claimId);
   return storeClaimEntry(result);
 }
 
 async function fetchStoreChannelClaimForUri(uri: string): Promise<any | null> {
   const claimId = claimIdFromChannelUri(uri);
-  const result = await fetchCachedStoreJsonOrNull(storePath('odysee/channel', claimId || uri)).catch(() => null);
+  const result = await fetchLegacyOutput('channel', claimId || uri).catch(() => null);
   if (isContentRestriction(result)) return contentRestrictionClaim(uri, result, claimId || undefined, true);
   return storeClaimFromHyperbeam(storePayload(result));
 }
@@ -389,7 +393,7 @@ async function storeClaimEntry(result: any): Promise<any | null> {
 
   const decoded = decodeClaimMetadata(payload);
   const channelResult = decoded?.signedChannelId
-    ? await fetchCachedStoreJsonOrNull(storePath('odysee/channel', decoded.signedChannelId)).catch(() => null)
+    ? await fetchLegacyOutput('channel', decoded.signedChannelId).catch(() => null)
     : null;
   return storeClaimFromHyperbeam(payload, storePayload(channelResult));
 }
@@ -428,13 +432,13 @@ export async function fetchHyperbeamGet(params: any): Promise<any | null> {
 }
 
 export async function fetchStoreStreamEvidenceForUri(uri: string): Promise<any | null> {
-  const result = await fetchCachedStoreJsonOrNull(storePath('odysee/stream', uri)).catch(() => null);
+  const result = await fetchLegacyOutput('stream', uri).catch(() => null);
   return storePayload(result);
 }
 
 async function fetchStoreStreamEvidenceForOutpoint(outpoint: string): Promise<any | null> {
   if (!isOutpointId(outpoint)) return null;
-  const result = await fetchCachedStoreJsonOrNull(storePath('odysee/stream-id', outpoint)).catch(() => null);
+  const result = await fetchLegacyOutput('stream-id', outpoint).catch(() => null);
   return storePayload(result);
 }
 
@@ -3668,214 +3672,8 @@ async function fetchStoreClaimByAnyId(id: string): Promise<Array<Claim>> {
     return claim ? [claim] : [];
   }
   if (!isOutpointId(id) && !isStandaloneImmutableId(id)) return [];
-  if (isAoId(id)) {
-    const claims = await fetchHyperbeamImmutableClaim(id);
-    if (claims.length) return claims;
-  }
-  // Native upload records serve their media bytes at `GET /<id>` with the
-  // claim fields in headers, so the JSON-body read above yields nothing.
-  // Fall back to the headers-aware immutable-route builder.
   const claim = await resolveImmutableClaimById(id).catch(() => null);
   return claim ? [claim] : [];
-}
-
-async function fetchHyperbeamImmutableClaim(claimId: string): Promise<Array<Claim>> {
-  const baseUrl = hyperbeamBaseUrl();
-  if (!baseUrl) return [];
-
-  try {
-    const url = `${baseUrl}/${encodeURIComponent(claimId)}`;
-    const requestHeaders = {
-      accept: 'application/json',
-    };
-    const callId = `immutable-read-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    const immutablePath = `/${claimId}`;
-    pushHyperbeamDebug(
-      'request',
-      {
-        ...debugPageContext(),
-        callId,
-        method: 'GET',
-        url,
-        urlParts: urlParts(url),
-        devicePath: immutablePath,
-        deviceLayer: 'store',
-        sourceLayer: 'store',
-        nativeSource: 'store',
-        requestHeaders,
-        requestKey: `claim:${claimId}`,
-      },
-      'info'
-    );
-    const response = await fetch(url, {
-      method: 'GET',
-      credentials: hyperbeamFetchCredentials(baseUrl),
-      headers: requestHeaders,
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    });
-    const json = await response.json().catch(() => null);
-    const claimPayload = responsePayload(json);
-    const expandedClaim = await expandHyperbeamImmutableClaim(baseUrl, claimId, cacheReadClaim(claimPayload));
-    pushHyperbeamDebug(
-      'response',
-      {
-        ...debugPageContext(),
-        callId,
-        method: 'GET',
-        status: response.status,
-        ok: response.ok,
-        url,
-        urlParts: urlParts(url),
-        devicePath: immutablePath,
-        deviceLayer: 'store',
-        sourceLayer: 'store',
-        nativeSource: 'store',
-        requestHeaders,
-        responseHeaders: debugResponseHeaders(response),
-        contentType: response.headers.get('content-type'),
-        contentLength: response.headers.get('content-length'),
-        requestKey: `claim:${claimId}`,
-        claimKeys: claimId,
-        body: expandedClaim || json,
-      },
-      response.ok ? 'ok' : 'error'
-    );
-    if (!response.ok || !json) return [];
-
-    const claim = sdkClaimFromHyperbeam(expandedClaim || cacheReadClaim(claimPayload), claimId);
-    return claim?.claim_id ? [claim] : [];
-  } catch {
-    return [];
-  }
-}
-
-async function expandHyperbeamImmutableClaim(baseUrl: string, claimId: string, claim: any) {
-  if (!claim || typeof claim !== 'object') return claim;
-  const needsHyperbeam = !claim.hyperbeam && Boolean(value(claim, 'hyperbeam+link', 'hyperbeam-link'));
-  const needsValue = !claim.value && Boolean(value(claim, 'value+link', 'value-link'));
-  const needsMeta = !claim.meta && Boolean(value(claim, 'meta+link', 'meta-link'));
-  const needsSigningChannel =
-    !claim.signing_channel && Boolean(value(claim, 'signing_channel+link', 'signing-channel+link'));
-  const existingValue = claim.value;
-  const needsSource = Boolean(
-    existingValue &&
-    !existingValue.source &&
-    (value(existingValue, 'source+link', 'source-link') || value(claim, 'value+link', 'value-link'))
-  );
-  const needsThumbnail = Boolean(
-    existingValue &&
-    !existingValue.thumbnail &&
-    (value(existingValue, 'thumbnail+link', 'thumbnail-link') || value(claim, 'value+link', 'value-link'))
-  );
-  const needsCover = Boolean(
-    existingValue &&
-    !existingValue.cover &&
-    (value(existingValue, 'cover+link', 'cover-link') || value(claim, 'value+link', 'value-link'))
-  );
-  if (
-    !needsHyperbeam &&
-    !needsValue &&
-    !needsMeta &&
-    !needsSigningChannel &&
-    !needsSource &&
-    !needsThumbnail &&
-    !needsCover
-  )
-    return claim;
-
-  const [hyperbeam, claimValue0, meta, signingChannel0] = await Promise.all([
-    needsHyperbeam ? fetchHyperbeamImmutableSubmessage(baseUrl, claimId, 'hyperbeam') : Promise.resolve(null),
-    needsValue ? fetchHyperbeamImmutableSubmessage(baseUrl, claimId, 'value') : Promise.resolve(null),
-    needsMeta ? fetchHyperbeamImmutableSubmessage(baseUrl, claimId, 'meta') : Promise.resolve(null),
-    needsSigningChannel
-      ? fetchHyperbeamImmutableSubmessage(baseUrl, claimId, 'signing_channel')
-      : Promise.resolve(null),
-  ]);
-  const claimValue = claimValue0 || existingValue;
-  const signingChannel = signingChannel0 ? await expandHyperbeamLinkedChannel(baseUrl, claimId, signingChannel0) : null;
-  const source =
-    claimValue && !claimValue.source && value(claimValue, 'source+link', 'source-link')
-      ? await fetchHyperbeamImmutableSubmessage(baseUrl, claimId, 'value/source')
-      : null;
-  const thumbnail =
-    claimValue && !claimValue.thumbnail && value(claimValue, 'thumbnail+link', 'thumbnail-link')
-      ? await fetchHyperbeamImmutableSubmessage(baseUrl, claimId, 'value/thumbnail')
-      : null;
-  const cover =
-    claimValue && !claimValue.cover && value(claimValue, 'cover+link', 'cover-link')
-      ? await fetchHyperbeamImmutableSubmessage(baseUrl, claimId, 'value/cover')
-      : null;
-  const expandedValue = claimValue
-    ? {
-        ...claimValue,
-        ...(source ? { source } : {}),
-        ...(thumbnail ? { thumbnail } : {}),
-        ...(cover ? { cover } : {}),
-      }
-    : null;
-
-  return {
-    ...claim,
-    ...(hyperbeam ? { hyperbeam } : {}),
-    ...(meta ? { meta } : {}),
-    ...(signingChannel ? { signing_channel: signingChannel } : {}),
-    ...(expandedValue ? { value: expandedValue } : {}),
-  };
-}
-
-async function expandHyperbeamLinkedChannel(baseUrl: string, claimId: string, channel: any) {
-  if (!channel || typeof channel !== 'object') return channel;
-  if (channel.value || !value(channel, 'value+link', 'value-link')) return channel;
-
-  const channelValue = await fetchHyperbeamImmutableSubmessage(baseUrl, claimId, 'signing_channel/value');
-  return channelValue ? { ...channel, value: channelValue } : channel;
-}
-
-async function fetchHyperbeamImmutableSubmessage(baseUrl: string, claimId: string, path: string) {
-  try {
-    const response = await fetch(`${baseUrl}/${encodeURIComponent(claimId)}/${path}`, {
-      method: 'GET',
-      credentials: hyperbeamFetchCredentials(baseUrl),
-      headers: { accept: 'application/json' },
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    });
-    if (!response.ok) return null;
-    return responsePayload(await response.json().catch(() => null));
-  } catch {
-    return null;
-  }
-}
-
-function debugPageContext() {
-  if (typeof window === 'undefined') return {};
-  return {
-    pageUrl: window.location.href,
-    pagePath: `${window.location.pathname}${window.location.search}${window.location.hash}`,
-  };
-}
-
-function urlParts(url: string) {
-  try {
-    const parsed = new URL(url, typeof window !== 'undefined' ? window.location.href : undefined);
-    return {
-      origin: parsed.origin,
-      path: parsed.pathname,
-      query: Object.fromEntries(parsed.searchParams.entries()),
-    };
-  } catch {
-    return { path: url };
-  }
-}
-
-function debugResponseHeaders(response: Response) {
-  const responseHeaders: Record<string, string> = {};
-  response.headers.forEach((value, key) => {
-    responseHeaders[key] = value;
-  });
-  if (Object.keys(responseHeaders).length === 0) {
-    responseHeaders['capture-note'] = 'No response headers are exposed to frontend JavaScript for this response.';
-  }
-  return responseHeaders;
 }
 
 export async function fetchHyperbeamResolveClaimIds(params: ClaimSearchOptions): Promise<ClaimSearchResponse | null> {
@@ -3905,7 +3703,7 @@ export async function fetchHyperbeamChannel(claim: Claim | null | undefined): Pr
   const target = isClaimId(channelId) ? String(channelId) : value(channelClaim || {}, 'permanent_url', 'canonical_url');
   if (!target) return null;
 
-  const result = await fetchCachedStoreJsonOrNull(storePath('odysee/channel', String(target))).catch(() => null);
+  const result = await fetchLegacyOutput('channel', String(target)).catch(() => null);
   const payload = storePayload(result);
   return payload ? channelFromHyperbeam(payload) : null;
 }
@@ -4213,12 +4011,6 @@ function claimOutpoint(txid: any, nout: any): string | null {
   return `${txid}:${nout}`;
 }
 
-function cacheReadClaim(result: any): any {
-  if (Array.isArray(result?.items) && result.items.length) return result.items[0];
-  if (Array.isArray(result?.claims) && result.claims.length) return result.claims[0];
-  return result;
-}
-
 // Maps a store claim/channel evidence message (hyphenated wire keys:
 // claim-id, claim-name, txid, nout, sd-hash, value, public-key...) onto the
 // SDK claim shape the UI expects.
@@ -4259,7 +4051,7 @@ function storeClaimFromHyperbeam(payload: any, channelPayload?: any, fallbackNam
     timestamp: value(payload, 'timestamp'),
     confirmations: toNumber(value(payload, 'confirmations'), 1),
     meta: normalizeHyperbeamClaimMeta(isObject(value(payload, 'meta')) ? value(payload, 'meta') : {}),
-    is_channel_signature_valid: signingChannel ? true : undefined,
+    is_channel_signature_valid: signingChannel && payload['channel-evidence'] ? true : undefined,
     signing_channel: signingChannel,
     ...(mediaUrl ? { streaming_url: mediaUrl, download_url: mediaUrl } : {}),
     value: compactParams({
@@ -4414,13 +4206,13 @@ async function resolveImmutableClaimById(
     return contentRestrictionClaim(immutableUri(immutableId) || `lbry://immutable_${immutableId}`, result, immutableId);
   }
   const payload = storePayload(result);
-  const canonicalImmutableId = lbryClaimCommitmentId(payload) || immutableId;
+  if (!payload) return null;
+  const canonicalImmutableId = isOutpointId(immutableId) ? lbryClaimCommitmentId(payload) || immutableId : immutableId;
   if (value(payload, 'schema') === NATIVE_PROFILE_SCHEMA) return exactProfileRevision(canonicalImmutableId);
   const decodedClaim = decodeClaimMetadata(payload);
   const nativeSigningChannelId = value(payload, 'channel-id', 'channel_id');
   const signingChannelId = immutableSigningChannelId || nativeSigningChannelId || decodedClaim?.signedChannelId;
-  const isNativeRecord =
-    isNativeMessageId(canonicalImmutableId) && !hasLbryOutpointCommitment(payload, canonicalImmutableId);
+  const isNativeRecord = isNativeMessageId(immutableId) && !hasLbryOutpointCommitment(payload, immutableId);
   const nativeRecord = isNativeRecord
     ? await fetchVerifiedNativeMessage(canonicalImmutableId, payload).catch(() => null)
     : null;
@@ -4479,6 +4271,7 @@ async function resolveImmutableClaimById(
         .then(responsePayload)
         .catch(() => null)
     : null;
+  if (!isNativeRecord && signingChannel && !lbryEvidenceCommitmentId(signingChannel, 'channel')) signingChannel = null;
   if (isNativeRecord && nativeSigningChannelId && signingChannel) {
     const profile = await fetchVerifiedNativeMessage(String(nativeSigningChannelId), storePayload(signingChannel));
     if (
@@ -4585,7 +4378,7 @@ async function fetchNativeMessageCommitmentVerification(messageId: string): Prom
 
   try {
     const encodedId = encodeURIComponent(messageId);
-    const response = await fetch(`${baseUrl}/${encodedId}/verify?commitment-ids=${encodedId}`, {
+    const response = await fetch(`${baseUrl}/${encodedId}/verify?ids=${encodedId}`, {
       method: 'GET',
       credentials: hyperbeamFetchCredentials(baseUrl),
       headers: { accept: 'application/json' },
@@ -4851,9 +4644,10 @@ function immutableClaimFromHyperbeam(
     confirmations: toNumber(value(claim, 'confirmations'), 1),
     meta: normalizeHyperbeamClaimMeta(value(claim, 'meta')),
     is_my_output: value(claim, 'is_my_output', 'is-my-output'),
-    is_channel_signature_valid: signingChannel
-      ? true
-      : value(claim, 'is_channel_signature_valid', 'is-channel-signature-valid'),
+    is_channel_signature_valid:
+      signingChannel && (!payload['raw-transaction'] || payload['channel-evidence'])
+        ? true
+        : value(claim, 'is_channel_signature_valid', 'is-channel-signature-valid'),
     signing_channel: signingChannel || value(claim, 'signing_channel', 'signing-channel'),
     streaming_url: mediaUrl || value(claim, 'streaming_url', 'streaming-url'),
     download_url: mediaUrl || value(claim, 'download_url', 'download-url'),
@@ -4948,8 +4742,14 @@ async function fetchStoreJsonOrNull(path: string, preferJson: boolean = true): P
       signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
     });
     const parsed = await parseStoreResponse(response);
-    if (response.ok) return parsed;
-    return normalizeContentRestrictionResponse(parsed, response.status);
+    if (!response.ok) return normalizeContentRestrictionResponse(parsed, response.status);
+    if (isAoId(path) && (parsed?.['raw-transaction'] || hasLbryOutpointCommitment(parsed, path))) {
+      return await verifyLbryOutpoint(parsed, path, async (proof) => {
+        const answer = await fetchPublicDeviceJson('~lbry@1.0/verify-outpoint', proof);
+        return answer?.body === true || answer?.body === 'true';
+      });
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -4973,8 +4773,8 @@ function isAoId(id: string): boolean {
 
 // Legacy keys go to the source device. Exact AO IDs belong to the node's cache.
 export function hyperbeamStoreReadPath(path: string): string {
-  const device = isAoId(path) ? `${CACHE_DEVICE}/read` : LEGACY_READ;
-  return `${device}?read=${encodeURIComponent(path)}`;
+  // An AO-Core invocation normalizes away unsigned LBRY proofs.
+  return isAoId(path) ? path : `${LEGACY_READ}?read=${encodeURIComponent(path)}`;
 }
 
 function storePath(prefix: string, value: string): string {
@@ -5613,14 +5413,28 @@ const BUNDLE_META_HEADERS = new Set([
   'signature-input',
 ]);
 
-// Resolve outpoints with the source device. `accept-bundle` inlines the
-// node-decoded native `value` sub-message so the client reads `claim.value.*`
-// the same way for legacy and native content.
+// The source locates and stores the output. Use its exact proof for the page,
+// including when the discovery locator was a mutable claim ID or name.
+async function fetchLegacyOutput(kind: string, key: string): Promise<any | null> {
+  const located = await fetchCachedStoreJsonOrNull(storePath(`odysee/${kind}`, key));
+  if (!located || isContentRestriction(located)) return located;
+  const { txid, nout } = located;
+  const point = outpointParts(key);
+  if (point && (point.txid.toLowerCase() !== txid || point.nout !== nout)) return null;
+  const id = await lbryOutpointCommitmentId(txid, nout);
+  if (!id) return null;
+  const result = await fetchCachedImmutableJsonOrNull(id);
+  if (!hasLbryOutpointCommitment(result, id)) return null;
+  if (isClaimId(key) && result['claim-id'] !== key.toLowerCase()) return null;
+  if (kind === 'channel' && result.commitments[id].evidence !== 'channel') return null;
+  if (located['channel-evidence'] && !result['channel-evidence']) return null;
+  return result;
+}
+
 async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
   if (isOutpointId(id)) {
-    const stream = await fetchStoreJsonOrNull(storePath('odysee/stream-id', id));
-    if (stream) return stream;
-    return fetchStoreJsonOrNull(storePath('odysee/outpoint', id));
+    const stream = await fetchLegacyOutput('stream-id', id);
+    return stream || fetchLegacyOutput('outpoint', id);
   }
   if (!isStandaloneImmutableId(id)) return null;
   return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id));
@@ -5632,23 +5446,9 @@ function fetchImmutableBundleOrNull(id: string): Promise<any | null> {
 }
 
 function fetchCachedImmutableChannelJsonOrNull(id: string): Promise<any | null> {
-  const key = `immutable-channel:${id}`;
-  return cachedNativeRead(
-    storeReadCache,
-    key,
-    () =>
-      isOutpointId(id)
-        ? (() => {
-            const outpoint = outpointParts(id);
-            return outpoint
-              ? fetchStoreJsonOrNull(hyperbeamStoreReadPath(`odysee/claim-output/${outpoint.txid}/${outpoint.nout}`))
-              : Promise.resolve(null);
-          })()
-        : isStandaloneImmutableId(id)
-          ? fetchStoreJsonOrNull(hyperbeamStoreReadPath(id))
-          : fetchStoreJsonOrNull(storePath('odysee/channel', id)),
-    HYPERBEAM_READ_CACHE_MS
-  );
+  if (isOutpointId(id)) return fetchLegacyOutput('claim-output', id);
+  if (isStandaloneImmutableId(id)) return fetchCachedImmutableJsonOrNull(id);
+  return fetchLegacyOutput('channel', id);
 }
 
 function timeoutSignal(ms: number): AbortSignal | undefined {
