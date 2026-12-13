@@ -30,3 +30,30 @@ the generic default and the playback identity always uses the peer and UA.
 Keep the existing site setting and defer caller address selection to the
 stock server for both paths. The tracker sends page heartbeats every 15
 seconds and playback heartbeats every 10 seconds. Measure both.
+
+## Second pass against the running nodes
+
+I repeated the design review separately after testing both builds. Three
+observations changed the implementation or its operating instructions.
+
+- Base called the loopback count provider and then failed with
+  `missing_node_wallet`. Even a native-only lookup returned zero for a
+  mixed-case ID with a qualified play. Keep the join unsigned and cover the
+  exact native spelling, a stale imported field, a missing row and an
+  invalid value with real LMDB tests.
+- Stock HTTP encoded list-valued cache headers as multipart responses.
+  Chromium could neither execute the tracker nor parse a JSON count this
+  way. Using binary cache headers restored JavaScript and JSON responses
+  without changing the page.
+- Both count fields were zero on every usable search document. A direct
+  cache read cannot distinguish a missing mount from an absent ID. Require
+  operators to check known nonzero rows and keep the mount opt-in so a
+  fresh installation does not require an external snapshot.
+
+The benchmark rules out fixing scale with one more lock. The site-wide
+salt locks delay unrelated viewers, but the daily JSON is updated outside
+those locks. Serializing that update would protect increments at the cost
+of serializing an increasingly expensive rewrite. Keep the tracker for
+beta, treat daily reports as approximate, and separate the high-cardinality
+dimensions before using it on a large site. See the
+[capacity measurements](../docs/analytics-capacity.md).
