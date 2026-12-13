@@ -36,7 +36,7 @@ signed_stream_fixture(ChannelPrivKey, SignerPrivKey) ->
     Compressed = ar_wallet:compress_ecdsa_pubkey(ChannelPub),
     ChannelClaim = <<0, (proto_field(2, proto_field(1, Compressed)))/binary>>,
     ChannelTx = create_claim_tx(<<0:256>>, <<"@chan">>, ChannelClaim),
-    {ok, ParsedChannelTx} = dev_lbry_tx:parse(ChannelTx),
+    {ok, ParsedChannelTx} = lib_lbry_tx:parse(ChannelTx),
     [ChannelOutput | _] = maps:get(<<"outputs">>, ParsedChannelTx),
     ChannelHash = maps:get(<<"claim-hash">>, ChannelOutput),
     StreamProto =
@@ -66,7 +66,7 @@ unsigned_stream_fixture() ->
     Compressed = ar_wallet:compress_ecdsa_pubkey(ChannelPub),
     ChannelClaim = <<0, (proto_field(2, proto_field(1, Compressed)))/binary>>,
     ChannelTx = create_claim_tx(<<0:256>>, <<"@chan">>, ChannelClaim),
-    {ok, ParsedChannelTx} = dev_lbry_tx:parse(ChannelTx),
+    {ok, ParsedChannelTx} = lib_lbry_tx:parse(ChannelTx),
     StreamProto =
         proto_field(1,
             proto_field(1,
@@ -85,20 +85,20 @@ unsigned_stream_fixture() ->
 %% the stream claim itself stays a hash-derived create.
 ancestor_channel_stream_fixture() ->
     Descriptor = {_, DescriptorHash, _, _} = sample_descriptor(),
-    {ChannelPrivKey, Compressed, _} = dev_lbry_ancestry:test_key(),
+    {ChannelPrivKey, Compressed, _} = lib_lbry_ancestry:test_key(),
     ChannelClaim = <<0, (proto_field(2, proto_field(1, Compressed)))/binary>>,
-    ChannelCreate = dev_lbry_ancestry:test_create_tx(<<"@chan">>, ChannelClaim),
-    {ok, ParsedCreate} = dev_lbry_tx:parse(ChannelCreate),
+    ChannelCreate = lib_lbry_ancestry:test_create_tx(<<"@chan">>, ChannelClaim),
+    {ok, ParsedCreate} = lib_lbry_tx:parse(ChannelCreate),
     [CreateOutput | _] = maps:get(<<"outputs">>, ParsedCreate),
     ChannelClaimID = maps:get(<<"claim-id">>, CreateOutput),
     ChannelUpdate =
-        dev_lbry_ancestry:test_update_tx(
+        lib_lbry_ancestry:test_update_tx(
             <<"@chan">>,
             ChannelClaimID,
             [{ChannelCreate, 0}],
             #{ <<"claim">> => ChannelClaim }
         ),
-    {ok, ParsedUpdate} = dev_lbry_tx:parse(ChannelUpdate),
+    {ok, ParsedUpdate} = lib_lbry_tx:parse(ChannelUpdate),
     [UpdateOutput | _] = maps:get(<<"outputs">>, ParsedUpdate),
     ChannelHash = maps:get(<<"claim-hash">>, UpdateOutput),
     StreamProto =
@@ -124,13 +124,13 @@ ancestor_channel_stream_fixture() ->
         ),
     Fixture#{
         extra_txs => #{
-            dev_lbry_tx:txid(ChannelCreate) => hb_util:to_hex(ChannelCreate)
+            lib_lbry_tx:txid(ChannelCreate) => hb_util:to_hex(ChannelCreate)
         }
     }.
 
 fixture_from_txs(Descriptor, ChannelTx, ParsedChannelTx, StreamTx, PublicKeyHex) ->
     [ChannelOutput | _] = maps:get(<<"outputs">>, ParsedChannelTx),
-    {ok, ParsedStreamTx} = dev_lbry_tx:parse(StreamTx),
+    {ok, ParsedStreamTx} = lib_lbry_tx:parse(StreamTx),
     [StreamOutput | _] = maps:get(<<"outputs">>, ParsedStreamTx),
     #{
         descriptor => Descriptor,
@@ -296,14 +296,14 @@ sample_descriptor(Plaintext) ->
             pkcs7_pad(Plaintext),
             true
         ),
-    BlobHash = dev_lbry_stream_descriptor:blob_hash(BlobBytes),
+    BlobHash = lib_lbry_stream_descriptor:blob_hash(BlobBytes),
     RawDescriptor =
         hb_json:encode(#{
             <<"stream_type">> => <<"lbryfile">>,
             <<"stream_name">> => hb_util:to_hex(<<"sample.mp4">>),
             <<"key">> => hb_util:to_hex(Key),
             <<"suggested_file_name">> => hb_util:to_hex(<<"sample.mp4">>),
-            <<"stream_hash">> => dev_lbry_stream_descriptor:blob_hash(<<"stream">>),
+            <<"stream_hash">> => lib_lbry_stream_descriptor:blob_hash(<<"stream">>),
             <<"blobs">> => [
                 #{
                     <<"length">> => byte_size(BlobBytes),
@@ -318,7 +318,7 @@ sample_descriptor(Plaintext) ->
                 }
             ]
         }),
-    DescriptorHash = dev_lbry_stream_descriptor:blob_hash(RawDescriptor),
+    DescriptorHash = lib_lbry_stream_descriptor:blob_hash(RawDescriptor),
     {RawDescriptor, DescriptorHash, BlobHash, BlobBytes}.
 
 pkcs7_pad(Plaintext) ->

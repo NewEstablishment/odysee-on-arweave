@@ -5,14 +5,14 @@
 
 stream_descriptor_roundtrip_test() ->
     {Raw, SDHash} = sample_descriptor(),
-    {ok, Descriptor} = dev_lbry_commitment:descriptor_message(Raw, SDHash),
+    {ok, Descriptor} = lib_lbry_commitment:descriptor_message(Raw, SDHash),
     ?assertEqual(SDHash, maps:get(<<"sd-hash">>, Descriptor)),
     ?assertEqual(Raw, maps:get(<<"raw">>, Descriptor)),
     ?assertNot(maps:is_key(<<"device">>, Descriptor)).
 
 stream_descriptor_attaches_native_commitment_test() ->
     {Raw, SDHash} = sample_descriptor(),
-    {ok, Descriptor} = dev_lbry_commitment:descriptor_message(Raw, SDHash),
+    {ok, Descriptor} = lib_lbry_commitment:descriptor_message(Raw, SDHash),
     Commitments = maps:get(<<"commitments">>, Descriptor),
     [Commitment] = maps:values(hb_cache:ensure_all_loaded(Commitments, opts())),
     ?assertEqual(<<"lbry@1.0">>, maps:get(<<"commitment-device">>, Commitment)),
@@ -25,7 +25,7 @@ stream_descriptor_attaches_native_commitment_test() ->
 
 stream_descriptor_verify_rejects_tampered_raw_test() ->
     {Raw, SDHash} = sample_descriptor(),
-    {ok, Descriptor} = dev_lbry_commitment:descriptor_message(Raw, SDHash),
+    {ok, Descriptor} = lib_lbry_commitment:descriptor_message(Raw, SDHash),
     {OtherRaw, _} = other_descriptor(),
     Tampered = Descriptor#{ <<"raw">> => OtherRaw },
     ?assertEqual(
@@ -35,7 +35,7 @@ stream_descriptor_verify_rejects_tampered_raw_test() ->
 
 stream_descriptor_verify_rejects_sd_hash_field_mismatch_test() ->
     {Raw, SDHash} = sample_descriptor(),
-    {ok, Descriptor} = dev_lbry_commitment:descriptor_message(Raw, SDHash),
+    {ok, Descriptor} = lib_lbry_commitment:descriptor_message(Raw, SDHash),
     Tampered = Descriptor#{
         <<"sd-hash">> => hb_util:to_hex(crypto:hash(sha384, <<"other">>))
     },
@@ -46,8 +46,8 @@ stream_descriptor_verify_rejects_sd_hash_field_mismatch_test() ->
 
 blob_roundtrip_and_verify_test() ->
     Bytes = <<"encrypted blob payload">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
-    Blob = dev_lbry_commitment:blob_message(Hash, Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
+    Blob = lib_lbry_commitment:blob_message(Hash, Bytes),
     ?assertEqual(Hash, maps:get(<<"blob-hash">>, Blob)),
     ?assertEqual(Bytes, maps:get(<<"data">>, Blob)),
     ?assertNot(maps:is_key(<<"device">>, Blob)),
@@ -62,12 +62,12 @@ blob_roundtrip_and_verify_test() ->
 
 blob_rejects_hash_mismatch_test() ->
     Bytes = <<"encrypted blob payload">>,
-    WrongHash = dev_lbry_stream_descriptor:blob_hash(<<"other payload">>),
+    WrongHash = lib_lbry_stream_descriptor:blob_hash(<<"other payload">>),
     ?assertMatch(
         {error, {hash_mismatch, WrongHash, _}},
-        dev_lbry_stream_descriptor:verify_blob_hash(WrongHash, Bytes)
+        lib_lbry_stream_descriptor:verify_blob_hash(WrongHash, Bytes)
     ),
-    Forged = dev_lbry_commitment:blob_message(WrongHash, Bytes),
+    Forged = lib_lbry_commitment:blob_message(WrongHash, Bytes),
     ?assertEqual(
         false,
         hb_message:verify(Forged, #{ <<"ids">> => <<"all">> }, opts())
@@ -75,14 +75,14 @@ blob_rejects_hash_mismatch_test() ->
 
 transaction_roundtrip_test() ->
     RawTx = minimal_tx(),
-    {ok, Tx} = dev_lbry_commitment:transaction_message(RawTx),
+    {ok, Tx} = lib_lbry_commitment:transaction_message(RawTx),
     ?assertEqual(hb_util:encode(RawTx), maps:get(<<"raw">>, Tx)),
     ?assertNot(maps:is_key(<<"device">>, Tx)),
     Commitments = maps:get(<<"commitments">>, Tx),
     [Commitment] = maps:values(hb_cache:ensure_all_loaded(Commitments, opts())),
     ?assertEqual(<<"lbry@1.0">>, maps:get(<<"commitment-device">>, Commitment)),
     ?assertEqual(<<"transaction">>, maps:get(<<"evidence">>, Commitment)),
-    {ok, TxFromHex} = dev_lbry_tx:parse_hex(hb_util:to_hex(RawTx)),
+    {ok, TxFromHex} = lib_lbry_tx:parse_hex(hb_util:to_hex(RawTx)),
     ?assertEqual(maps:get(<<"txid">>, Tx), maps:get(<<"txid">>, TxFromHex)).
 
 claim_envelope_roundtrip_test() ->
@@ -90,7 +90,7 @@ claim_envelope_roundtrip_test() ->
     Signature = <<2:512>>,
     Message = <<"claim protobuf">>,
     Raw = <<1, ChannelHash/binary, Signature/binary, Message/binary>>,
-    {ok, Envelope} = dev_lbry_tx:parse_claim_envelope(Raw),
+    {ok, Envelope} = lib_lbry_tx:parse_claim_envelope(Raw),
     ?assertEqual(true, maps:get(<<"signed">>, Envelope)),
     ?assertEqual(Raw, maps:get(<<"raw">>, Envelope)),
     ?assertEqual(ChannelHash, maps:get(<<"signing-channel-hash">>, Envelope)),
@@ -100,20 +100,20 @@ claim_envelope_roundtrip_test() ->
 
 channel_identity_derivation_test() ->
     Channel = sample_channel(),
-    {ok, ChannelHash} = dev_lbry_attestation:channel_hash(Channel),
+    {ok, ChannelHash} = lib_lbry_attestation:channel_hash(Channel),
     ?assertEqual(
         maps:get(<<"claim_id">>, Channel),
         hb_util:to_hex(reverse(ChannelHash))
     ),
-    {ok, PublicKey} = dev_lbry_attestation:channel_public_key(Channel),
+    {ok, PublicKey} = lib_lbry_attestation:channel_public_key(Channel),
     ?assertEqual(
         maps:get(<<"public_key">>, maps:get(<<"value">>, Channel)),
         hb_util:to_hex(PublicKey)
     ).
 
 stream_claim_uses_signed_claim_sd_hash_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    {ok, Stream} = dev_lbry_commitment:stream_claim_message(Raw, 0),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    {ok, Stream} = lib_lbry_commitment:stream_claim_message(Raw, 0),
     ?assertEqual(
         <<"3da16b833f169c21caeb62ca66111227413f30f63c9d2f52f2a787643e086c334ee6949e05875cfe94a816aba02e492e">>,
         maps:get(<<"sd-hash">>, Stream)
@@ -127,7 +127,7 @@ stream_claim_uses_signed_claim_sd_hash_test() ->
 stream_rejects_malformed_claim_envelope_test() ->
     ?assertEqual(
         {error, truncated_fixed64},
-        dev_lbry_claim_proto:stream_sd_hash(<<1, 2, 3>>)
+        lib_lbry_claim_proto:stream_sd_hash(<<1, 2, 3>>)
     ).
 
 sample_channel() ->

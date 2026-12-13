@@ -32,7 +32,7 @@ read(StoreOpts, #{ <<"read">> := Key }, NodeOpts) ->
     end.
 
 descriptor_message(Hash, Bytes, Mode) ->
-    case dev_lbry_commitment:descriptor_message(Bytes, Hash) of
+    case lib_lbry_commitment:descriptor_message(Bytes, Hash) of
         {ok, Msg} ->
             {ok, Msg};
         {error, _} = Error ->
@@ -191,7 +191,7 @@ direct_hash_http_get_exposes_native_signature_input_test() ->
 
 bare_non_descriptor_hash_returns_not_found_test() ->
     Bytes = <<"encrypted blob, not descriptor json">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
     Store = #{
         <<"store-module">> => ?MODULE,
         <<"fixtures">> => #{ Hash => Bytes }
@@ -200,7 +200,7 @@ bare_non_descriptor_hash_returns_not_found_test() ->
 
 explicit_non_descriptor_hash_fails_test() ->
     Bytes = <<"encrypted blob, not descriptor json">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
     Store = #{
         <<"store-module">> => ?MODULE,
         <<"fixtures">> => #{ <<"lbry/descriptor/", Hash/binary>> => Bytes }
@@ -212,7 +212,7 @@ explicit_non_descriptor_hash_fails_test() ->
 
 store_stack_falls_back_to_blob_for_non_descriptor_hash_test() ->
     Bytes = <<"encrypted blob, not descriptor json">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
     Store = [
         #{
             <<"store-module">> => ?MODULE,

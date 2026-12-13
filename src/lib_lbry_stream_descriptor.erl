@@ -6,7 +6,7 @@
 %%% non-final data blobs must be exactly the maximum blob size, and the
 %%% terminator must carry no hash. Descriptor and blob identifiers remain
 %%% lowercase hex, as they are LBRY-native display identity.
--module(dev_lbry_stream_descriptor).
+-module(lib_lbry_stream_descriptor).
 -export([
     parse/1, parse/2,
     descriptor_hash/1,

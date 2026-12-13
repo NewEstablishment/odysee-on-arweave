@@ -1,4 +1,4 @@
--module(dev_lbry_claim_proto).
+-module(lib_lbry_claim_proto).
 -export([stream_sd_hash/1, channel_public_key/1, decode_metadata/1]).
 
 %% @doc Decode a stream claim protobuf message into a native, Odysee-shaped
@@ -245,7 +245,7 @@ valid_hash(Hash) ->
 -include_lib("eunit/include/eunit.hrl").
 
 stream_sd_hash_from_task0_claim_test() ->
-    {ok, Tx} = dev_lbry_tx:parse_hex(dev_lbry_tx:task0_tx_hex()),
+    {ok, Tx} = lib_lbry_tx:parse_hex(lib_lbry_tx:task0_tx_hex()),
     [ClaimOutput | _] = maps:get(<<"outputs">>, Tx),
     Envelope = maps:get(<<"claim-envelope">>, ClaimOutput),
     ?assertEqual(

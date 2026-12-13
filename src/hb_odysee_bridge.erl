@@ -12,7 +12,7 @@ reassemble_stream(SDHash, Opts) ->
             fun(Hash) ->
                 read_blob(Hash, Opts)
             end,
-        {ok, Bytes} ?= dev_lbry_stream_descriptor:reassemble(Descriptor, Fetch),
+        {ok, Bytes} ?= lib_lbry_stream_descriptor:reassemble(Descriptor, Fetch),
         {ok, #{
             <<"sd-hash">> => hb_util:to_lower(SDHash),
             <<"byte-size">> => byte_size(Bytes),
@@ -89,7 +89,7 @@ range_blobs(Descriptor, Start, End, Stride) ->
 descriptor(SDHash, Opts) ->
     case read_blob(SDHash, Opts) of
         {ok, RawDescriptor} ->
-            dev_lbry_stream_descriptor:parse(RawDescriptor, SDHash);
+            lib_lbry_stream_descriptor:parse(RawDescriptor, SDHash);
         Error ->
             Error
     end.
@@ -139,7 +139,7 @@ read_decrypted_blob(Blob, KeyHex, Opts) ->
         {ok, Ciphertext} ->
             case byte_size(Ciphertext) of
                 ExpectedLength ->
-                    dev_lbry_stream_descriptor:decrypt_blob(KeyHex, Blob, Ciphertext);
+                    lib_lbry_stream_descriptor:decrypt_blob(KeyHex, Blob, Ciphertext);
                 ActualLength ->
                     {error, {length_mismatch, Hash, ExpectedLength, ActualLength}}
             end;

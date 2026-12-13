@@ -384,7 +384,7 @@ kind_output(Kind, TxID, Nout, StoreOpts, NodeOpts) ->
 %% @doc Bind the channel attestation to a signed stream claim. The channel
 %% is located by the claim envelope's embedded signing-channel id -- never
 %% by SDK signing-channel hints -- and fetched as verified channel-output
-%% evidence, so `dev_lbry_commitment:with_attestation_commitment/2' verifies
+%% evidence, so `lib_lbry_commitment:with_attestation_commitment/2' verifies
 %% the claim signature against the raw channel public key before the
 %% commitment is attached. A signed claim whose channel evidence cannot be
 %% fetched fails the read; unsigned claims pass through unchanged.
@@ -411,7 +411,7 @@ attach_attestation(StreamMsg, StoreOpts, NodeOpts) ->
                         StoreOpts,
                         NodeOpts
                     ),
-                dev_lbry_commitment:with_attestation_commitment(StreamMsg, ChannelMsg)
+                lib_lbry_commitment:with_attestation_commitment(StreamMsg, ChannelMsg)
             end
     end.
 
@@ -1231,7 +1231,7 @@ restore_uri_scheme(URI) -> URI.
 %% outpoints, txids, and hashes need no alias or index scheme.
 ao_prefixed_key_resolves_like_bare_test() ->
     Bytes = <<"ao addressed blob payload">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
     Store = hb_test_utils:test_store(),
     Opts = #{ <<"store">> => [Store] },
     SourceStore = #{
@@ -1287,7 +1287,7 @@ decoded_store_uri_preserves_claim_id_test() ->
 
 bare_sha384_read_returns_native_blob_test() ->
     Bytes = <<"encrypted blob payload">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
     Store = #{
         <<"store-module">> => ?MODULE,
         <<"fixtures">> => #{ <<"lbry/blob/", Hash/binary>> => Bytes }
@@ -1297,7 +1297,7 @@ bare_sha384_read_returns_native_blob_test() ->
     ?assertEqual(Hash, maps:get(<<"blob-hash">>, Msg)),
     ?assertEqual(Bytes, maps:get(<<"data">>, Msg)),
     ?assertEqual(
-        dev_lbry_commitment:content_digest_sha384(Bytes),
+        lib_lbry_commitment:content_digest_sha384(Bytes),
         maps:get(<<"content-digest">>, Msg)
     ),
     [Commitment] = maps:values(maps:get(<<"commitments">>, Msg)),
@@ -1325,8 +1325,8 @@ bare_sha384_descriptor_read_returns_native_descriptor_test() ->
     ).
 
 bare_txid_read_returns_native_transaction_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    {ok, TxMsg} = dev_lbry_commitment:transaction_message(Raw),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    {ok, TxMsg} = lib_lbry_commitment:transaction_message(Raw),
     TxID = maps:get(<<"txid">>, TxMsg),
     Store = #{
         <<"store-module">> => ?MODULE,
@@ -1346,8 +1346,8 @@ bare_txid_read_returns_native_transaction_test() ->
     ).
 
 bare_claim_id_read_returns_committed_claim_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    {ok, ClaimOutput} = dev_lbry_commitment:claim_output_message(Raw, 0),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    {ok, ClaimOutput} = lib_lbry_commitment:claim_output_message(Raw, 0),
     ClaimID = maps:get(<<"claim-id">>, ClaimOutput),
     Store = #{
         <<"store-module">> => ?MODULE,
@@ -1369,9 +1369,9 @@ bare_claim_id_read_returns_committed_claim_test() ->
     ).
 
 claim_output_path_aliases_return_native_claim_output_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    TxID = dev_lbry_tx:txid(Raw),
-    {ok, ClaimOutput} = dev_lbry_commitment:claim_output_message(Raw, 0),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    TxID = lib_lbry_tx:txid(Raw),
+    {ok, ClaimOutput} = lib_lbry_commitment:claim_output_message(Raw, 0),
     Store = #{
         <<"store-module">> => ?MODULE,
         <<"fixtures">> => #{
@@ -1396,8 +1396,8 @@ claim_output_path_aliases_return_native_claim_output_test() ->
     ?assertEqual(0, maps:get(<<"nout">>, BareMsg)).
 
 direct_txid_get_returns_native_transaction_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    {ok, TxMsg} = dev_lbry_commitment:transaction_message(Raw),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    {ok, TxMsg} = lib_lbry_commitment:transaction_message(Raw),
     TxID = maps:get(<<"txid">>, TxMsg),
     Store = #{
         <<"store-module">> => ?MODULE,
@@ -1452,10 +1452,10 @@ source_claim_search_forwards_product_filters_test() ->
     end.
 
 direct_outpoint_get_returns_native_claim_output_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    TxID = dev_lbry_tx:txid(Raw),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    TxID = lib_lbry_tx:txid(Raw),
     Outpoint = <<TxID/binary, ":0">>,
-    {ok, ClaimOutput} = dev_lbry_commitment:claim_output_message(Raw, 0),
+    {ok, ClaimOutput} = lib_lbry_commitment:claim_output_message(Raw, 0),
     Store = #{
         <<"store-module">> => ?MODULE,
         <<"fixtures">> => #{
@@ -1491,7 +1491,7 @@ live_claim_id_read_builds_native_claim_evidence_test() ->
     TxResponse =
         hb_json:encode(#{
             <<"jsonrpc">> => <<"2.0">>,
-            <<"result">> => #{ <<"hex">> => dev_lbry_tx:task0_tx_hex() },
+            <<"result">> => #{ <<"hex">> => lib_lbry_tx:task0_tx_hex() },
             <<"id">> => 1
         }),
     {ok, Server, Handle} = hb_mock_server:start([
@@ -1528,7 +1528,7 @@ live_outpoint_read_returns_stream_evidence_test() ->
     TxResponse =
         hb_json:encode(#{
             <<"jsonrpc">> => <<"2.0">>,
-            <<"result">> => #{ <<"hex">> => dev_lbry_tx:task0_tx_hex() },
+            <<"result">> => #{ <<"hex">> => lib_lbry_tx:task0_tx_hex() },
             <<"id">> => 1
         }),
     {ok, Server, Handle} = hb_mock_server:start([
@@ -1682,8 +1682,8 @@ direct_media_hash_is_disabled_with_policy_providers_test() ->
     ).
 
 signed_stream_media_metadata_includes_channel_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    {ok, Stream} = dev_lbry_commitment:stream_claim_message(Raw, 0),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    {ok, Stream} = lib_lbry_commitment:stream_claim_message(Raw, 0),
     {ok, Source} = stream_media_source(Stream, #{}),
     ChannelID = maps:get(<<"signing-channel-id">>, Stream),
     ?assertEqual(ChannelID, maps:get(<<"signing-channel-id">>, Source)),
@@ -1745,10 +1745,10 @@ bare_channel_id_claim_outputs_list_returns_immutable_outpoints_test() ->
 %% path's alias id (which is what makes the object addressable by a plain id
 %% on any node).
 bare_outpoint_warm_cache_links_local_store_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    TxID = dev_lbry_tx:txid(Raw),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    TxID = lib_lbry_tx:txid(Raw),
     Outpoint = <<TxID/binary, ":0">>,
-    {ok, ClaimOutput} = dev_lbry_commitment:claim_output_message(Raw, 0),
+    {ok, ClaimOutput} = lib_lbry_commitment:claim_output_message(Raw, 0),
     Timestamp = integer_to_binary(erlang:unique_integer([positive, monotonic])),
     LocalStore = #{
         <<"store-module">> => hb_store_fs,
@@ -1888,7 +1888,7 @@ claim_id_read_rejects_locator_claim_id_mismatch_test() ->
     ClaimResponse =
         hb_lbry_test_fixtures:proxy_result(#{ <<"items">> => [Claim] }),
     TxResponse =
-        hb_lbry_test_fixtures:proxy_result(#{ <<"hex">> => dev_lbry_tx:task0_tx_hex() }),
+        hb_lbry_test_fixtures:proxy_result(#{ <<"hex">> => lib_lbry_tx:task0_tx_hex() }),
     {ok, Server, Handle} = hb_mock_server:start([
         {"/api/v1/proxy", proxy, fun(Req) ->
             case maps:get(<<"qs">>, Req) of

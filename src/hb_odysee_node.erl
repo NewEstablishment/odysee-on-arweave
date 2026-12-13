@@ -270,7 +270,7 @@ lbry_commitment_ids(Msg, Opts) ->
 %% caller who wants proof asks by commitment id or by canonical path.
 skeleton_blob_serves_and_addresses_test() ->
     Bytes = <<"walking skeleton blob payload">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
     Path = <<"odysee/blob/", Hash/binary>>,
     {Node, Store} = skeleton_node(#{ <<"lbry/blob/", Hash/binary>> => Bytes }),
     Opts = #{ <<"store">> => [Store] },
@@ -301,8 +301,8 @@ skeleton_descriptor_serves_test() ->
 %% The txid is recomputed from raw bytes, so a lying source cannot
 %% substitute a different transaction.
 skeleton_transaction_serves_test() ->
-    Raw = binary:decode_hex(dev_lbry_tx:task0_tx_hex()),
-    {ok, TxMsg} = dev_lbry_commitment:transaction_message(Raw),
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    {ok, TxMsg} = lib_lbry_commitment:transaction_message(Raw),
     TxID = maps:get(<<"txid">>, TxMsg),
     Path = <<"odysee/transaction/", TxID/binary>>,
     {Node, Store} = skeleton_node(#{ Path => TxMsg }),
@@ -314,7 +314,7 @@ skeleton_transaction_serves_test() ->
 %% Tampering fails closed at the HTTP boundary, not just inside the store.
 skeleton_tampered_source_is_not_served_test() ->
     Bytes = <<"honest payload">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Bytes),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
     Path = <<"odysee/blob/", Hash/binary>>,
     {Node, _Store} =
         skeleton_node(#{ <<"lbry/blob/", Hash/binary>> => <<"tampered payload">> }),
@@ -327,7 +327,7 @@ skeleton_descriptor() ->
     Pad = 16 - (byte_size(Plaintext) rem 16),
     Padded = <<Plaintext/binary, (binary:copy(<<Pad>>, Pad))/binary>>,
     Ciphertext = crypto:crypto_one_time(aes_128_cbc, Key, IV, Padded, true),
-    BlobHash = dev_lbry_stream_descriptor:blob_hash(Ciphertext),
+    BlobHash = lib_lbry_stream_descriptor:blob_hash(Ciphertext),
     Descriptor =
         #{
             <<"stream_type">> => <<"lbryfile">>,
@@ -335,7 +335,7 @@ skeleton_descriptor() ->
             <<"key">> => hb_util:to_hex(Key),
             <<"suggested_file_name">> => hb_util:to_hex(<<"skeleton.mp4">>),
             <<"stream_hash">> =>
-                dev_lbry_stream_descriptor:blob_hash(<<"skeleton stream hash">>),
+                lib_lbry_stream_descriptor:blob_hash(<<"skeleton stream hash">>),
             <<"blobs">> => [
                 #{
                     <<"length">> => byte_size(Ciphertext),
@@ -351,7 +351,7 @@ skeleton_descriptor() ->
             ]
         },
     Raw = hb_json:encode(Descriptor),
-    {Raw, dev_lbry_stream_descriptor:descriptor_hash(Raw)}.
+    {Raw, lib_lbry_stream_descriptor:descriptor_hash(Raw)}.
 
 
 %%% The write loop: a node built by `upload_opts/1', driven over HTTP the way

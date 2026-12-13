@@ -8,7 +8,7 @@
 %%% compressed, uncompressed, and legacy DER/SPKI encodings and normalized to
 %%% the 33-byte compressed form; off-curve points and non-canonical field
 %%% elements fail closed.
--module(dev_lbry_attestation).
+-module(lib_lbry_attestation).
 -export([
     verify/3,
     signature_digest/2,
@@ -367,7 +367,7 @@ verify_checks_channel_hash_binding_test() ->
     ?assertEqual(true, maps:get(<<"valid">>, Attestation)).
 
 real_lbry_signature_verifies_task0_test() ->
-    {ok, Tx} = dev_lbry_tx:parse_hex(dev_lbry_tx:task0_tx_hex()),
+    {ok, Tx} = lib_lbry_tx:parse_hex(lib_lbry_tx:task0_tx_hex()),
     [FirstInput] = maps:get(<<"inputs">>, Tx),
     [ClaimOutput | _] = maps:get(<<"outputs">>, Tx),
     Envelope = maps:get(<<"claim-envelope">>, ClaimOutput),

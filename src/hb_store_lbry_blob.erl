@@ -67,9 +67,9 @@ read(StoreOpts, #{ <<"read">> := Key }, NodeOpts) ->
 read_live(StoreOpts, NormalizedHash, NodeOpts) ->
     case request(<<"GET">>, StoreOpts, NormalizedHash, NodeOpts) of
       {ok, 200, _Headers, Body} ->
-          case dev_lbry_stream_descriptor:verify_blob_hash(NormalizedHash, Body) of
+          case lib_lbry_stream_descriptor:verify_blob_hash(NormalizedHash, Body) of
               ok ->
-                  Msg = dev_lbry_commitment:blob_message(NormalizedHash, Body),
+                  Msg = lib_lbry_commitment:blob_message(NormalizedHash, Body),
                   lib_odysee_util:cache_linked(
                       StoreOpts,
                       Msg,
@@ -97,8 +97,8 @@ verify_cached_blob(StoreOpts, Hash, Msg, NodeOpts) ->
         Loaded = hb_cache:ensure_all_loaded(Msg, CacheOpts),
         case blob_bytes(Loaded, CacheOpts) of
             Bytes when is_binary(Bytes) ->
-                case dev_lbry_stream_descriptor:verify_blob_hash(Hash, Bytes) of
-                    ok -> {ok, dev_lbry_commitment:blob_message(Hash, Bytes)};
+                case lib_lbry_stream_descriptor:verify_blob_hash(Hash, Bytes) of
+                    ok -> {ok, lib_lbry_commitment:blob_message(Hash, Bytes)};
                     _ -> not_found
                 end;
             _ ->
@@ -122,8 +122,8 @@ fixture(StoreOpts, Hash, Opts) ->
                 end,
             case blob_bytes(Msg, Opts) of
                 Bytes when is_binary(Bytes) ->
-                    case dev_lbry_stream_descriptor:verify_blob_hash(Hash, Bytes) of
-                        ok -> {ok, dev_lbry_commitment:blob_message(Hash, Bytes)};
+                    case lib_lbry_stream_descriptor:verify_blob_hash(Hash, Bytes) of
+                        ok -> {ok, lib_lbry_commitment:blob_message(Hash, Bytes)};
                         Error -> Error
                     end;
                 _ ->
@@ -203,7 +203,7 @@ normalize_hash_key(_) ->
 read_returns_committed_blob_message_test() ->
     application:ensure_all_started(inets),
     Body = <<"encrypted bytes">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Body),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Body),
     {ok, Server, Handle} = hb_mock_server:start([{"/blob", blob, {200, Body}}]),
     try
         Store = #{ <<"store-module">> => ?MODULE, <<"node">> => Server },
@@ -222,7 +222,7 @@ read_returns_committed_blob_message_test() ->
 cache_read_returns_blob_message_test() ->
     application:ensure_all_started(inets),
     Body = <<"encrypted bytes">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Body),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Body),
     {ok, Server, Handle} = hb_mock_server:start([{"/blob", blob, {200, Body}}]),
     try
         Store = #{
@@ -243,7 +243,7 @@ read_serves_cached_blob_without_server_test_() ->
 read_serves_cached_blob_without_server(DeviceOpts) ->
     application:ensure_all_started(inets),
     Body = <<"encrypted bytes">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Body),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Body),
     Cache = #{
         <<"store-module">> => hb_store_volatile,
         <<"name">> => <<"lbry-blob-cache-test">>
@@ -276,7 +276,7 @@ read_refetches_on_corrupted_blob_cache_entry_test_() ->
 read_refetches_on_corrupted_blob_cache_entry(DeviceOpts) ->
     application:ensure_all_started(inets),
     Body = <<"encrypted bytes">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Body),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Body),
     Cache = #{
         <<"store-module">> => hb_store_volatile,
         <<"name">> => <<"lbry-blob-corrupt-cache-test">>
@@ -305,7 +305,7 @@ read_refetches_on_corrupted_blob_cache_entry(DeviceOpts) ->
 read_rejects_hash_mismatch_test() ->
     application:ensure_all_started(inets),
     Body = <<"encrypted bytes">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(<<"expected bytes">>),
+    Hash = lib_lbry_stream_descriptor:blob_hash(<<"expected bytes">>),
     {ok, Server, Handle} = hb_mock_server:start([{"/blob", blob, {200, Body}}]),
     try
         Store = #{ <<"store-module">> => ?MODULE, <<"node">> => Server },
@@ -319,7 +319,7 @@ read_rejects_hash_mismatch_test() ->
 
 edge_token_is_query_encoded_test() ->
     Body = <<"encrypted bytes">>,
-    Hash = dev_lbry_stream_descriptor:blob_hash(Body),
+    Hash = lib_lbry_stream_descriptor:blob_hash(Body),
     {ok, Server, Handle} = hb_mock_server:start([
         {"/blob", blob, {200, Body}}
     ]),

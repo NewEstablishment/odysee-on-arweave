@@ -54,7 +54,7 @@ do_fetch_transaction(StoreOpts, TxID, NodeOpts) ->
             lib_odysee_client:transaction_show(TxID, proxy_opts(StoreOpts, NodeOpts)),
         {ok, Hex} ?= lib_odysee_util:raw_tx_hex(TxResult),
         {ok, Raw} ?= decode_tx_hex(Hex),
-        {ok, Msg} ?= dev_lbry_commitment:transaction_message(Raw),
+        {ok, Msg} ?= lib_lbry_commitment:transaction_message(Raw),
         ok ?= matching_txid(TxID, Msg),
         lib_odysee_util:cache_linked(StoreOpts, Msg, [TxID]),
         {ok, Msg}
@@ -98,7 +98,7 @@ valid_txid(TxID) ->
 read_returns_committed_transaction_message_test() ->
     application:ensure_all_started(inets),
     TxID = <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
-    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(dev_lbry_tx:task0_tx_hex()),
+    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
     try
         Store = store(Server),
         {ok, Msg} =
@@ -108,7 +108,7 @@ read_returns_committed_transaction_message_test() ->
         ?assertEqual(<<"lbry@1.0">>, maps:get(<<"commitment-device">>, Commitment)),
         ?assertEqual(<<"transaction">>, maps:get(<<"evidence">>, Commitment)),
         ?assertEqual(
-            hb_util:encode(binary:decode_hex(dev_lbry_tx:task0_tx_hex())),
+            hb_util:encode(binary:decode_hex(lib_lbry_tx:task0_tx_hex())),
             maps:get(<<"raw">>, Msg)
         ),
         ?assert(verify_lbry_message(Msg))
@@ -122,7 +122,7 @@ read_rejects_txid_mismatch_test() ->
         <<"0000000000000000000000000000000000000000000000000000000000000000">>,
     ActualTxID =
         <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
-    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(dev_lbry_tx:task0_tx_hex()),
+    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
     try
         Store = store(Server),
         ?assertEqual(

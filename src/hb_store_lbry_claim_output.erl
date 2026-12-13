@@ -55,7 +55,7 @@ fetch_output(StoreOpts, TxID, Nout, NodeOpts) ->
                 #{ <<"read">> => TxID },
                 NodeOpts
             ),
-        {ok, Raw} ?= dev_lbry_commitment:evidence_decode(maps:get(<<"raw">>, TxMsg)),
+        {ok, Raw} ?= lib_lbry_commitment:evidence_decode(maps:get(<<"raw">>, TxMsg)),
         {ok, Ancestry} ?= output_ancestry(StoreOpts, Raw, Nout, NodeOpts),
         %% The raw transaction is in hand and txid-verified by this point, so
         %% a constructor rejection is a property of the claim itself, not of
@@ -64,16 +64,16 @@ fetch_output(StoreOpts, TxID, Nout, NodeOpts) ->
         case kind(StoreOpts, NodeOpts) of
             <<"channel">> ->
                 kind_result(
-                    dev_lbry_commitment:channel_output_message(Raw, Nout, Ancestry),
+                    lib_lbry_commitment:channel_output_message(Raw, Nout, Ancestry),
                     not_a_channel_claim
                 );
             <<"stream">> ->
                 kind_result(
-                    dev_lbry_commitment:stream_claim_message(Raw, Nout, Ancestry),
+                    lib_lbry_commitment:stream_claim_message(Raw, Nout, Ancestry),
                     not_a_stream_claim
                 );
             _ ->
-                dev_lbry_commitment:claim_output_message(Raw, Nout, Ancestry)
+                lib_lbry_commitment:claim_output_message(Raw, Nout, Ancestry)
         end
     end.
 
@@ -94,7 +94,7 @@ output_ancestry(StoreOpts, Raw, Nout, NodeOpts) ->
 
 walk_ancestry(StoreOpts, Raw, Nout, NodeOpts) ->
     Result =
-        dev_lbry_ancestry:build(
+        lib_lbry_ancestry:build(
             Raw,
             Nout,
             transaction_fetcher(StoreOpts, NodeOpts),
@@ -112,7 +112,7 @@ walk_ancestry(StoreOpts, Raw, Nout, NodeOpts) ->
     end.
 
 depth_limit(StoreOpts, NodeOpts) ->
-    dev_lbry_ancestry:depth_limit(
+    lib_lbry_ancestry:depth_limit(
         hb_maps:get(<<"ancestry-depth-limit">>, StoreOpts, undefined, NodeOpts)
     ).
 
@@ -131,7 +131,7 @@ fetch_parent_transaction(TxID, StoreOpts, NodeOpts, Attempts) ->
         )
     of
         {ok, TxMsg} ->
-            {ok, Raw} = dev_lbry_commitment:evidence_decode(maps:get(<<"raw">>, TxMsg)),
+            {ok, Raw} = lib_lbry_commitment:evidence_decode(maps:get(<<"raw">>, TxMsg)),
             {ok, Raw};
         _Error when Attempts > 1 ->
             timer:sleep(300),
@@ -171,7 +171,7 @@ valid_txid(TxID) ->
 read_returns_committed_claim_output_test() ->
     application:ensure_all_started(inets),
     TxID = <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
-    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(dev_lbry_tx:task0_tx_hex()),
+    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
     try
         Store = store(Server),
         {ok, Msg} =
@@ -201,7 +201,7 @@ read_returns_committed_claim_output_test() ->
 read_rejects_non_claim_output_test() ->
     application:ensure_all_started(inets),
     TxID = <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
-    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(dev_lbry_tx:task0_tx_hex()),
+    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
     try
         Store = store(Server),
         ?assertEqual(
@@ -219,7 +219,7 @@ read_rejects_non_claim_output_test() ->
 read_rejects_channel_kind_for_stream_claim_test() ->
     application:ensure_all_started(inets),
     TxID = <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
-    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(dev_lbry_tx:task0_tx_hex()),
+    {ok, Server, Handle} = hb_lbry_test_fixtures:proxy_server(lib_lbry_tx:task0_tx_hex()),
     try
         Store = (store(Server))#{ <<"kind">> => <<"channel">> },
         %% The label matters more than the underlying protobuf reason: callers
@@ -250,11 +250,11 @@ read_rejects_invalid_outpoint_test() ->
 
 read_walks_ancestry_for_updates_test() ->
     application:ensure_all_started(inets),
-    {CreateRaw, [UpdateRaw], ClaimID} = dev_lbry_ancestry:test_chain(1),
+    {CreateRaw, [UpdateRaw], ClaimID} = lib_lbry_ancestry:test_chain(1),
     {ok, Server, Handle} = chain_proxy_server([CreateRaw, UpdateRaw]),
     try
         Store = (store(Server))#{ <<"walk-ancestry">> => true },
-        UpdateTxID = dev_lbry_tx:txid(UpdateRaw),
+        UpdateTxID = lib_lbry_tx:txid(UpdateRaw),
         {ok, Msg} =
             read(
                 Store,
@@ -284,11 +284,11 @@ read_degrades_to_asserted_without_ancestry_test() ->
     % The create transaction is not available from the backend: the update
     % keeps its honest asserted label instead of failing or overclaiming.
     application:ensure_all_started(inets),
-    {_CreateRaw, [UpdateRaw], _ClaimID} = dev_lbry_ancestry:test_chain(1),
+    {_CreateRaw, [UpdateRaw], _ClaimID} = lib_lbry_ancestry:test_chain(1),
     {ok, Server, Handle} = chain_proxy_server([UpdateRaw]),
     try
         Store = (store(Server))#{ <<"walk-ancestry">> => true },
-        UpdateTxID = dev_lbry_tx:txid(UpdateRaw),
+        UpdateTxID = lib_lbry_tx:txid(UpdateRaw),
         {ok, Msg} =
             read(
                 Store,
@@ -312,7 +312,7 @@ read_degrades_to_asserted_without_ancestry_test() ->
 chain_proxy_server(Raws) ->
     Index =
         maps:from_list(
-            [{dev_lbry_tx:txid(Raw), hb_util:to_hex(Raw)} || Raw <- Raws]
+            [{lib_lbry_tx:txid(Raw), hb_util:to_hex(Raw)} || Raw <- Raws]
         ),
     Handler =
         fun(Req) ->
