@@ -36,7 +36,7 @@ if __name__ == '__main__':
         import parity
         selections = list(cases(channels))
         for name, spec in parity.cases().items():
-            if name.startswith(('L', 'T')) or name == 'phrase':
+            if name.startswith(('L', 'T')) or name in ('phrase', 'prefix-words'):
                 req = {key: value for key, value in spec.items() if key not in ('where', 'pages')}
                 req['where'] = json.dumps(spec['where'], separators=(',', ':'))
                 selections.append((name, req))

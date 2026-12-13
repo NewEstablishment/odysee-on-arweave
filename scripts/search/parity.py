@@ -83,6 +83,7 @@ def cases():
     listing('L17', 8, type=FILES, language='en', tag=TAGS, not_tag=BLOCK)
     listing('L18', 100, type='stream')
     add('phrase', 'music video', mode='phrase')
+    add('prefix-words', 'the photosynthesi', mode='prefix')
     add('typo', 'musci')
     add('amount', 'amount')
     add('odycdn', 'odycdn')

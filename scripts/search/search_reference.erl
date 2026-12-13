@@ -3,7 +3,7 @@
 %%% engine. Retain all sampled walks and up to forty rows per equal score
 %%% signature for the first two pages of each high-frequency query.
 -module(search_reference).
--export([run/0, check/0]).
+-export([run/0, check/0, ties/0]).
 
 run() ->
     Mode = os:getenv("CORPUS"),
@@ -185,13 +185,83 @@ where(Fields) -> #{<<"where">> => iolist_to_binary(json:encode(Fields))}.
 
 pages(Req, Opts, Want, I) ->
     {ok, Page = #{<<"ids">> := IDs, <<"scores">> := Scores}} = search_bench:query(Req, Opts),
-    {Hits, Rest} = lists:split(min(17, length(Want)), Want),
+    Limit = maps:get(<<"limit">>, Req),
+    {Hits, Rest} = lists:split(min(Limit, length(Want)), Want),
     Hits = lists:zip(IDs, Scores),
     case maps:find(<<"cursor">>, Page) of
         {ok, Cursor} ->
-            17 = length(Hits),
+            Limit = length(Hits),
             pages(Req#{<<"cursor">> => Cursor}, Opts, Rest, I + 1);
         error ->
             [] = Rest,
             I
     end.
+
+%% @doc Adversarial calendar independent of the release-time distribution.
+%% Each frozen segment spans two windows. Select only the marked rows and
+%% sort the original tuples, with a fixed IDF from the two frozen images.
+ties() ->
+    search_bench:start(),
+    rand:seed(exsss, {44, 27, 3}),
+    Policy = search_legacy:options(),
+    [A, B, Live] = [search_build:store("ties-" ++ X) || X <- ["a", "b", "live"]],
+    ok = hb_store:start([A, B, Live]),
+    Frozen = lists:append([tie_image(S, Policy) || S <- [A, B]]),
+    Tail = [tie_row() || _ <- lists:seq(1, 100)],
+    Opts = Policy#{<<"search-index-segments">> => [A, B], <<"search-index-store">> => Live},
+    lists:foreach(
+        fun({T, ID, Impact, Amount}) ->
+            ok = dev_search_index_live:publish(Live, -T, ID,
+                #{<<"wleaf">> => Impact}, {-1, Amount, <<0, "leaf", 0>>}, Opts)
+        end,
+        Tail
+    ),
+    Weight = round(256 * math:log(33001 / (length(Frozen) + 0.5))),
+    lists:foreach(
+        fun({Sort, Order}) ->
+            Expected = lists:sort([
+                {Order(T, Amount, Score), T, ID, Score}
+            ||
+                {T, ID, I, Amount} <- Frozen ++ Tail,
+                Score <- [case Sort of <<"relevance">> -> (I + 1) * Weight; _ -> 0 end]
+            ]),
+            Want = [{ID, Score} || {_, _, ID, Score} <- Expected],
+            lists:foreach(
+                fun(N) ->
+                    Q = #{<<"q">> => <<"leaf">>, <<"sort">> => Sort, <<"limit">> => N},
+                    Count = pages(Q, Opts, Want, 1),
+                    io:format("ties|~s|~p|~p|~p~n", [Sort, N, Count, length(Want)])
+                end,
+                [1, 2, 7, 24, 100]
+            )
+        end,
+        [
+            {<<"relevance">>, fun(_, _, S) -> -S end},
+            {<<"oldest">>, fun(T, _, _) -> -T end},
+            {<<"newest">>, fun(T, _, _) -> T end},
+            {<<"amount-desc">>, fun(_, Value, _) -> -Value end},
+            {<<"amount-asc">>, fun(_, Value, _) -> Value end}
+        ]
+    ),
+    ok = hb_store:stop([A, B, Live]).
+
+tie_row() ->
+    {-rand:uniform(5), hb_util:encode(rand:bytes(12)), rand:uniform(4) - 1, rand:uniform(5)}.
+
+tie_image(Store, Policy) ->
+    Rows = lists:sort([tie_row() || _ <- lists:seq(1, 16500)]),
+    Selected = [R || {N, R} <- lists:enumerate(Rows), N rem 165 =:= 0],
+    IDs = maps:from_keys([ID || {_, ID, _, _} <- Selected], true),
+    Source = fun(Offset, Count) ->
+        [
+            case is_map_key(ID, IDs) of
+                true -> {T, ID, #{<<"wleaf">> => I}, {-1, A, <<0, "leaf", 0>>}};
+                false -> {T, ID, #{<<"wstone">> => I}, {-1, A, <<0, "stone", 0>>}}
+            end
+        ||
+            {T, ID, I, A} <- lists:sublist(Rows, Offset + 1, Count)
+        ]
+    end,
+    Dir = hb_util:list(maps:get(<<"name">>, Store)) ++ "-runs",
+    dev_search_index_build:build(Store, Dir, length(Rows), Source, 2, Policy),
+    Selected.

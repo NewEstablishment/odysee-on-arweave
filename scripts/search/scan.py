@@ -43,7 +43,7 @@ def analyse(doc):
             parts.append(' ' + ' '.join(words) + ' ')
             for word in words:
                 if len(counts) >= 1000 and word not in counts:
-                    break
+                    continue
                 counts[word] = min(8, counts.get(word, 0) + (2 if field == 'title' else 1))
     return counts, parts
 
@@ -68,11 +68,23 @@ def matcher(where):
     return lambda d: all(test(d) for test in tests)
 
 
+def matching_words(mode, query, selected, parts):
+    if mode == 'prefix':
+        required = set(query[:-1])
+        expanded = {word for word in selected if word.startswith(query[-1])}
+        return required | expanded if expanded and required <= selected else set()
+    if mode == 'any':
+        return selected.intersection(query)
+    if mode == 'phrase' and not any(' ' + ' '.join(query) + ' ' in part for part in parts):
+        return set()
+    return set(query) if selected.issuperset(query) else set()
+
+
 def scan():
     specs = cases()
-    queries = {k: (set(tokens(s['q'])), matcher(s['where'])) for k, s in specs.items()}
-    words = set.union(*(x[0] for x in queries.values()))
-    prefixes = tuple(s['q'] for s in specs.values() if s['mode'] == 'prefix')
+    queries = {k: (tuple(tokens(s['q'])), matcher(s['where'])) for k, s in specs.items()}
+    words = set().union(*(x[0] for x in queries.values()))
+    prefixes = tuple(queries[k][0][-1] for k, s in specs.items() if s['mode'] == 'prefix')
     frequency = collections.Counter()
     results = collections.defaultdict(list)
     n = 0
@@ -99,13 +111,7 @@ def scan():
                     spec = specs[k]
                     present = ()
                     if terms:
-                        if spec['mode'] == 'prefix':
-                            present = [w for w in selected if w.startswith(spec['q'])]
-                        elif spec['mode'] == 'any':
-                            present = selected.intersection(terms)
-                        elif terms <= selected:
-                            if spec['mode'] != 'phrase' or any(' '+spec['q']+' ' in p for p in parts):
-                                present = terms
+                        present = matching_words(spec['mode'], terms, selected, parts)
                         if not present:
                             continue
                     if accepts(d):
