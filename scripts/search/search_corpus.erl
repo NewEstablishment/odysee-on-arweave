@@ -1,7 +1,7 @@
 %%% @doc Offline measurement input. Each page is an unmodified GET result
 %%% from the local documents endpoint. Never store the raw pages in git.
 -module(search_corpus).
--export([fetch/0, prepare/0, read/1, message/1, path/1, files/0, raw/1]).
+-export([fetch/0, prepare/0, read/1, message/1, path/1, files/0, raw/1, pack/1]).
 
 path(Name) -> filename:join(os:getenv("SEARCH_BENCH"), Name).
 
@@ -68,7 +68,7 @@ prepare(Files, N, T) ->
 
 page(F) ->
     Rows = [
-        {T, ID, vector(dev_search_index_text:document(Msg, #{}))}
+        pack({T, ID, maps:to_list(dev_search_index_text:document(Msg, #{}))})
     ||
         {T, ID, Msg} <- raw(F)
     ],
@@ -105,5 +105,6 @@ row(D) ->
     Time = dev_search_index_text:time(maps:get(<<"sort_time">>, D, 0)),
     {-Time, ID, message(D)}.
 
-vector(Terms) ->
-    << <<(byte_size(K)):16, I, K/binary>> || K := I <- Terms >>.
+%% @doc Keep the entire term spelling and its original impact in each row.
+pack({Time, ID, Pairs}) ->
+    {Time, ID, << <<(byte_size(K)):16, I, K/binary>> || {K, I} <- Pairs >>}.

@@ -42,7 +42,9 @@ run_search_benchmark -s search_sample run -s init stop
 
 Use `CORPUS=real` for the first 100k, `all` for every real row, or a
 decimal count for a deterministic synthetic population. With
-`ANALYZE=1`, every occurrence goes through Unicode analysis. With
+`ANALYZE=1`, every generated occurrence goes through Unicode analysis. While
+analyzing a window the producer holds the existing compact term vector
+for each row. It expands them only when the window is ready. With
 `ANALYZE=0`, construction starts from the measured field vectors.
 `built` records name, rows, distinct terms, postings, closed file size in
 bytes, milliseconds from store startup through store shutdown, milliseconds

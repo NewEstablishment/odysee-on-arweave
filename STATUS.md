@@ -149,3 +149,22 @@ hashes again when generating the final tables.
   at 23:08 EST captured 650,595 claims and nine other messages. All 652
   pages were analyzed in 120.393 s. Its complete comparison and the
   supplemental per-document raw analysis controls are running.
+
+## Supplemental checks and raw producer
+
+- The second 650,604-row real snapshot yielded 96,215,327 postings.
+  It closed at 796,131,328 bytes and passed 916 reference pages and
+  mixed HTTP. Its local input and stores were removed.
+- Pivoting from a full window of retained Erlang pair lists to a packed
+  binary per generated row during analysis because the same 16,384
+  templates took 44.901 / 46.417 / 50.131 seconds with the original
+  representation and 8.127 / 8.518 / 9.929 seconds with packed rows.
+  The row is expanded before inversion. No result is reused and there
+  is no change to the serving or builder format.
+- Exact comparison passed on 49,152 synthetic rows covering the first
+  window, population wrap and last window at 44M. A further 2,653 real
+  records matched the original extracted vector maps.
+- Raw runs continue separately. The original 10M control remains active
+  to completion. The current producer runs carry names million31–33,
+  ten31–33 and large4–6. Scratch repeat-raw-later.sh sequences larger
+  runs after raw-loop.sh and million-raw.log have completed.

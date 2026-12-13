@@ -21,13 +21,18 @@ source(Count, Mode) ->
             Fit
         )
     || Cycle <- lists:seq(1, (Count + N - 1) div N)]),
+    Row = fun(I) -> row(Tab, I, N, Count, Growth) end,
     {Count, fun(Offset, Size) ->
-        [
-            row(Tab, I, N, Count, Growth)
-        ||
-            I <- lists:seq(Offset, Offset + Size - 1)
-        ]
+        window(Mode, Row, lists:seq(Offset, Offset + Size - 1))
     end}.
+
+%% @doc A full window holds millions of pairs. Keep a single binary per
+%% row during Unicode processing, then expand the pairs for inversion.
+%% No generated row is reused across windows.
+window(vectors, Row, Indices) -> [Row(I) || I <- Indices];
+window(raw, Row, Indices) ->
+    Packed = [search_corpus:pack(Row(I)) || I <- Indices],
+    [search_sample:read(V) || V <- Packed].
 
 gcd(A, 0) -> A;
 gcd(A, B) -> gcd(B, A rem B).
