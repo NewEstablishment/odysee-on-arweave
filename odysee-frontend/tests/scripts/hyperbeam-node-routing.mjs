@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 
 import {
   hyperbeamNodeOverride,
+  hyperbeamStoreReadPath,
+  resolveHyperbeamMediaUrl,
   resolveHyperbeamNodeBase,
   resolveHyperbeamNodeOverride,
 } from '../../ui/util/hyperbeamNode.ts';
@@ -42,6 +44,35 @@ for (const unsafe of ['javascript:alert(1)', 'node.example', '//node.example', '
   assert.equal(resolveHyperbeamNodeOverride(unsafe), '', `${unsafe} is not a node origin`);
 }
 assert.equal(hyperbeamNodeOverride(), '', 'there is no override outside a browser');
+
+// Under a name a node resolves the first part of a path inside the page's
+// manifest, so no read starts with an ID.
+const messageId = 'i'.repeat(43);
+const node = 'http://name.node.example';
+assert.equal(hyperbeamStoreReadPath(messageId), `~cache@1.0/read?read=${messageId}`);
+assert.equal(hyperbeamStoreReadPath(messageId, 'verify'), `~cache@1.0/read/verify?read=${messageId}`);
+assert.equal(
+  hyperbeamStoreReadPath(messageId, `commitments/${messageId}/committer`),
+  `~cache@1.0/read/commitments/${messageId}/committer?read=${messageId}`
+);
+assert.equal(
+  hyperbeamStoreReadPath('odysee/media/stream-id/ab:0'),
+  '~cache@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Fab%3A0'
+);
+assert.equal(
+  resolveHyperbeamMediaUrl(node, `/${messageId}`),
+  `${node}/~cache@1.0/read/body?read=${messageId}`,
+  "a native upload's stored `/<id>` is the body of that message"
+);
+assert.equal(
+  resolveHyperbeamMediaUrl(node, '/~cache@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Fab%3A0'),
+  `${node}/~cache@1.0/read?read=odysee%2Fmedia%2Fstream-id%2Fab%3A0`,
+  'a device path is kept'
+);
+assert.equal(resolveHyperbeamMediaUrl(node, 'https://cdn.example/a.mp4'), 'https://cdn.example/a.mp4');
+assert.equal(resolveHyperbeamMediaUrl('', `/${messageId}`), `/${messageId}`, 'without a node nothing is rewritten');
+assert.equal(resolveHyperbeamMediaUrl(node, ''), '');
+assert.equal(resolveHyperbeamMediaUrl(node, null), '');
 
 // The manifest prefix is read from the page's path once, at module load.
 async function manifestPrefixAt(pathname) {

@@ -1,3 +1,4 @@
+import { hyperbeamStoreReadPath } from 'util/hyperbeam';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 
 // A thumbnail is just bytes. Store it through the same committed-write endpoint
@@ -30,5 +31,5 @@ export default async function uploadThumbnail(data: FormData): Promise<any> {
     throw new Error(`Thumbnail upload failed (${response.status}).`);
   }
 
-  return { type: 'success', message: `${base}/${id}` };
+  return { type: 'success', message: `${base}/${hyperbeamStoreReadPath(id)}`, id };
 }

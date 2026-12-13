@@ -1,4 +1,4 @@
-import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
+import { absoluteHyperbeamUrl, hyperbeamBytesUrl } from 'util/hyperbeam';
 
 export function localHyperbeamUploadFileInfo(
   claim: Claim | null | undefined,
@@ -13,8 +13,8 @@ export function localHyperbeamUploadFileInfo(
   const mediaUrl =
     (claim as any).streaming_url ||
     (claim as any).download_url ||
-    uploadReadUrl(uploadId) ||
-    (claim as any).hyperbeam?.read_path;
+    hyperbeamBytesUrl(uploadId || '') ||
+    absoluteHyperbeamUrl((claim as any).hyperbeam?.read_path);
   if (!mediaUrl) return null;
 
   const size = Number(source.size || (claim as any).hyperbeam_upload?.size || 0);
@@ -46,10 +46,4 @@ export function localHyperbeamUploadFileInfo(
       source,
     },
   } as any;
-}
-
-// Native uploads read straight from the node's message store by immutable id.
-function uploadReadUrl(uploadId: string | null | undefined) {
-  const node = hyperbeamNodeBase();
-  return node && uploadId ? `${node}/${encodeURIComponent(uploadId)}` : '';
 }

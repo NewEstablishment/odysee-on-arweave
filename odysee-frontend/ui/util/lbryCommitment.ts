@@ -1,13 +1,8 @@
-export function hasLbryOutpointCommitment(payload: any, immutableId: string): boolean {
-  const commitments = payload?.commitments;
-  if (!commitments || typeof commitments !== 'object' || Array.isArray(commitments)) return false;
-
-  const commitment = commitments[immutableId];
-  return (
-    commitment?.['commitment-device'] === 'lbry@1.0' &&
-    commitment?.['native-id-type'] === 'outpoint' &&
-    typeof commitment?.['native-id'] === 'string'
-  );
+// Whether `immutableId` is the `lbry@1.0` outpoint commitment of the claim
+// output that this evidence names. The reply to a read through a device
+// carries only signed commitments, so the commitment itself is not in it.
+export async function hasLbryOutpointCommitment(payload: any, immutableId: string): Promise<boolean> {
+  return (await lbryOutpointCommitmentId(String(payload?.txid || ''), Number(payload?.nout))) === immutableId;
 }
 
 export function lbryEvidenceCommitmentId(payload: any, evidence: 'claim' | 'channel'): string | null {

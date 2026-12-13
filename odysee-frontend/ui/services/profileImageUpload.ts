@@ -22,8 +22,7 @@ export async function uploadProfileImage(file: File): Promise<string> {
   if (!valid) throw new Error('Image dimensions must be at most 8192 × 8192.');
   const data = new FormData();
   data.set('file-input', file);
-  const result = await uploadThumbnail(data);
-  const id = new URL(result.message).pathname.split('/').pop() || '';
+  const { id } = await uploadThumbnail(data);
   if (!/^[A-Za-z0-9_-]{43}$/.test(id)) throw new Error('Image upload returned an invalid ID.');
   return id;
 }

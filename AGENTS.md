@@ -273,8 +273,9 @@ same generic message/event pattern and authority checks.
 
 ## Frontend rules
 
-- `ODYSEE_HYPERBEAM_NODE_API` selects the node; it is not a Legacy/HyperBEAM
-  mode switch.
+- A manifest build's node is the origin that served it.
+  `ODYSEE_HYPERBEAM_NODE_API` names the node of the dev server and of an
+  ordinary build only; it is not a Legacy/HyperBEAM mode switch.
 - Install the host-level legacy fetch guard before application imports.
 - Fail legacy-only SDK methods before transport and disable Sockety,
   Odysee livestream API/signaling/WHIP, and short-URL calls in HyperBEAM mode

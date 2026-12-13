@@ -120,6 +120,11 @@ reads use exact committed IDs. Mutable names and claim IDs are locators only.
   `odysee-upload@1.0` index message and hydrating its immutable record ID.
 - Playback reads historical stream/media paths or a native upload's immutable
   data ID; it does not call a custom stream device.
+- No request path starts with an ID. Under a name a node resolves the first
+  part of a path inside the page's manifest, so `/<ID>` there is the page.
+  Build every read by ID with `hyperbeamStoreReadPath`
+  (`~cache@1.0/read[/<key>]?read=<ID>`); an upload's bytes are its `body`.
+  That reply carries only signed commitments.
 - Mutable reads send `cache-control: no-store, no-cache`.
 - Response parsing must preserve HyperBEAM header/multipart fields and exact
   commitment identity.

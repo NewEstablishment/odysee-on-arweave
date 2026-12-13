@@ -22,7 +22,7 @@ import { getStripeEnvironment } from 'util/stripe';
 import { getChannelIdFromClaim, isClaimUnlisted } from 'util/claim';
 import { toHex } from 'util/hex';
 import { fetchHyperbeamPlaybackUrl } from 'util/hyperbeam-playback';
-import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
+import { absoluteHyperbeamUrl } from 'util/hyperbeam';
 const stripeEnvironment = getStripeEnvironment();
 
 async function getOwnedClaimAccessKey(
@@ -185,11 +185,7 @@ export const doFileGetForUri = (uri: string, opt?: FileGetOptions | null, onSucc
 
     const claim = selectClaimForUri(getState(), uri);
     const rawClaimStreamingUrl = claim?.streaming_url || claim?.download_url || claim?.value?.source?.url;
-    const nodeBase = hyperbeamNodeBase();
-    const claimStreamingUrl =
-      typeof rawClaimStreamingUrl === 'string' && rawClaimStreamingUrl.startsWith('/') && nodeBase
-        ? `${nodeBase}${rawClaimStreamingUrl}`
-        : rawClaimStreamingUrl;
+    const claimStreamingUrl = absoluteHyperbeamUrl(rawClaimStreamingUrl) || rawClaimStreamingUrl;
     const immutableId =
       claim?.hyperbeam?.immutable_id ||
       claim?.hyperbeam?.['immutable-id'] ||

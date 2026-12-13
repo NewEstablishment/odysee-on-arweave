@@ -9,7 +9,12 @@ import {
 } from 'constants/tags';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import { getHyperbeamAccount } from 'util/hyperbeamAccount';
-import { fetchHyperbeamResolve, fetchHyperbeamUploadDelete, fetchHyperbeamUploadUpdate } from 'util/hyperbeam';
+import {
+  absoluteHyperbeamUrl,
+  fetchHyperbeamResolve,
+  fetchHyperbeamUploadDelete,
+  fetchHyperbeamUploadUpdate,
+} from 'util/hyperbeam';
 
 const METADATA_KEYS = [
   'title',
@@ -338,7 +343,6 @@ function publishedUriFromClaim(
 }
 
 function mediaUrlFromResponse(json: any) {
-  const base = hyperbeamNodeBase();
   const recordId =
     json?.['record-id'] ||
     json?.record_id ||
@@ -353,7 +357,7 @@ function mediaUrlFromResponse(json: any) {
       : responsePath || (recordId ? `/${recordId}` : '');
   if (!path) return '';
   if (/^https?:\/\//.test(path)) return path;
-  return `${base}${path.startsWith('/') ? '' : '/'}${path}`;
+  return absoluteHyperbeamUrl(path.startsWith('/') ? path : `/${path}`);
 }
 
 function uploadRecordId(json: any, claim: any) {

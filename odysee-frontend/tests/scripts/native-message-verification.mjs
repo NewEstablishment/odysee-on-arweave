@@ -22,22 +22,16 @@ const dependencies = {
 
 assert.equal(isNativeMessageId(messageId), true);
 assert.equal(isNativeMessageId('short'), false);
+// A claim output read through a device: its reply names the outpoint and
+// carries no `lbry@1.0` commitment.
+const claimOutput = { txid: '3b5a057dfad128657c858125f430821c3b2e908ec0e42a1e2abe5a4720fa4815', nout: '0' };
+assert.equal(await hasLbryOutpointCommitment(claimOutput, 'FPMHvXDpjRgTr8Mvx22MPWljZtKhdH2cigPst1FrKSE'), true);
+assert.equal(await hasLbryOutpointCommitment(claimOutput, messageId), false);
 assert.equal(
-  hasLbryOutpointCommitment(
-    {
-      commitments: {
-        [messageId]: {
-          'commitment-device': 'lbry@1.0',
-          'native-id': `${'b'.repeat(64)}00000000`,
-          'native-id-type': 'outpoint',
-        },
-      },
-    },
-    messageId
-  ),
-  true
+  await hasLbryOutpointCommitment({ ...claimOutput, nout: 1 }, 'FPMHvXDpjRgTr8Mvx22MPWljZtKhdH2cigPst1FrKSE'),
+  false
 );
-assert.equal(hasLbryOutpointCommitment({ commitments: {} }, messageId), false);
+assert.equal(await hasLbryOutpointCommitment({ commitments: {} }, messageId), false);
 assert.equal(
   lbryEvidenceCommitmentId(
     {

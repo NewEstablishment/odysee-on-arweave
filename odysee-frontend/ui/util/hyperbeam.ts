@@ -2,7 +2,12 @@ import { HYPERBEAM_BASE_URL, ODYSEE_HYPERBEAM_NODE_API } from 'config';
 import { SORT_BY } from 'constants/comment';
 import { pushHyperbeamDebug } from 'util/hyperbeamDebug';
 import { allowHyperbeamCompatibilityReads } from 'util/hyperbeamMode';
-import { hyperbeamNodeOverride, resolveHyperbeamNodeBase } from 'util/hyperbeamNode';
+import {
+  hyperbeamNodeOverride,
+  hyperbeamStoreReadPath,
+  resolveHyperbeamMediaUrl,
+  resolveHyperbeamNodeBase,
+} from 'util/hyperbeamNode';
 import { resolveHyperbeamPayloadOutpoint } from 'util/hyperbeamOutpoint';
 import { isServedFromManifest } from 'util/manifest-prefix';
 import { hyperbeamClaimSearchRequest, type HyperbeamSearchRequest } from 'util/hyperbeamSearch';
@@ -832,7 +837,7 @@ async function currentProfileVersion(root: ProfileVersion): Promise<ProfileVersi
 }
 
 function overlayProfile(claim: any, version: ProfileVersion): any {
-  const image = (id: string) => (id ? { url: `${hyperbeamBaseUrl()}/${id}` } : undefined);
+  const image = (id: string) => (id ? { url: `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(id)}` } : undefined);
   return {
     ...claim,
     value: {
@@ -3777,7 +3782,7 @@ async function fetchHyperbeamImmutableClaim(claimId: string): Promise<Array<Clai
   if (!baseUrl) return [];
 
   try {
-    const url = `${baseUrl}/${encodeURIComponent(claimId)}`;
+    const url = `${baseUrl}/${hyperbeamStoreReadPath(claimId)}`;
     const requestHeaders = {
       accept: 'application/json',
     };
@@ -3926,7 +3931,7 @@ async function expandHyperbeamLinkedChannel(baseUrl: string, claimId: string, ch
 
 async function fetchHyperbeamImmutableSubmessage(baseUrl: string, claimId: string, path: string) {
   try {
-    const response = await fetch(`${baseUrl}/${encodeURIComponent(claimId)}/${path}`, {
+    const response = await fetch(`${baseUrl}/${hyperbeamStoreReadPath(claimId, path)}`, {
       method: 'GET',
       credentials: hyperbeamFetchCredentials(baseUrl),
       headers: { accept: 'application/json' },
@@ -4251,8 +4256,8 @@ function sdkClaimFromHyperbeam(result: any, requestedClaimId?: string): any {
     name: value(claim, 'name', 'claim-name') || claim.name,
     ...(nativeUpload
       ? {
-          streaming_url: `${hyperbeamBaseUrl()}/${encodeDataPath(String(claimId))}`,
-          download_url: `${hyperbeamBaseUrl()}/${encodeDataPath(String(claimId))}`,
+          streaming_url: hyperbeamBytesUrl(String(claimId)),
+          download_url: hyperbeamBytesUrl(String(claimId)),
         }
       : {}),
     canonical_url: nativeUpload
@@ -4513,7 +4518,7 @@ async function resolveImmutableClaimById(
   const nativeSigningChannelId = value(payload, 'channel-id', 'channel_id');
   const signingChannelId = immutableSigningChannelId || nativeSigningChannelId || decodedClaim?.signedChannelId;
   const isNativeRecord =
-    isNativeMessageId(canonicalImmutableId) && !hasLbryOutpointCommitment(payload, canonicalImmutableId);
+    isNativeMessageId(canonicalImmutableId) && !(await hasLbryOutpointCommitment(payload, canonicalImmutableId));
   const nativeRecord = isNativeRecord
     ? await fetchVerifiedNativeMessage(canonicalImmutableId, payload).catch(() => null)
     : null;
@@ -4677,8 +4682,8 @@ async function fetchNativeMessageCommitmentVerification(messageId: string): Prom
   if (!baseUrl) return false;
 
   try {
-    const encodedId = encodeURIComponent(messageId);
-    const response = await fetch(`${baseUrl}/${encodedId}/verify?commitment-ids=${encodedId}`, {
+    const verifyPath = hyperbeamStoreReadPath(messageId, 'verify');
+    const response = await fetch(`${baseUrl}/${verifyPath}&commitment-ids=${encodeURIComponent(messageId)}`, {
       method: 'GET',
       credentials: hyperbeamFetchCredentials(baseUrl),
       headers: { accept: 'application/json' },
@@ -4703,12 +4708,12 @@ async function fetchNativeMessageCommitter(messageId: string): Promise<string | 
   if (!baseUrl) return null;
 
   try {
-    const encodedId = encodeURIComponent(messageId);
     // Bind authority to the exact verified commitment named by the query
     // path. `/<id>/committers/1` is shorter, but byte-identical messages may
     // be co-signed and share a stored content group; selecting the first
     // group committer could then attribute a record to the wrong owner.
-    const response = await fetch(`${baseUrl}/${encodedId}/commitments/${encodedId}/committer`, {
+    const committerKey = `commitments/${encodeURIComponent(messageId)}/committer`;
+    const response = await fetch(`${baseUrl}/${hyperbeamStoreReadPath(messageId, committerKey)}`, {
       method: 'GET',
       credentials: hyperbeamFetchCredentials(baseUrl),
       headers: { accept: 'application/json' },
@@ -4736,10 +4741,7 @@ function playbackPayloadFromUploadClaim(claim: any): any | null {
   const dataId = value(hyperbeam, 'data-id', 'data_id') || value(source, 'sd_hash', 'sd-hash', 'source');
   const recordId = value(hyperbeam, 'record-id', 'record_id') || value(claim, 'claim_id', 'claim-id');
   const explicitMediaUrl = absoluteHyperbeamUrl(claim.streaming_url || claim.download_url || source.url);
-  const mediaUrl =
-    explicitMediaUrl ||
-    (recordId ? `${hyperbeamBaseUrl()}/${encodeDataPath(String(recordId))}` : '') ||
-    (dataId ? `${hyperbeamBaseUrl()}/${encodeDataPath(String(dataId))}` : '');
+  const mediaUrl = explicitMediaUrl || hyperbeamBytesUrl(String(recordId || dataId || ''));
   if (!mediaUrl) return null;
 
   return {
@@ -4888,9 +4890,7 @@ function immutableClaimFromHyperbeam(
       value(valueSource, 'url')
   );
   const directMediaUrl =
-    !String(storeId).includes(':') && isMediaContentType(mediaType)
-      ? `${hyperbeamBaseUrl()}/${encodeDataPath(storeId)}`
-      : '';
+    !String(storeId).includes(':') && isMediaContentType(mediaType) ? hyperbeamBytesUrl(String(storeId)) : '';
   const mediaUrl = explicitMediaUrl || hyperbeamMediaUrl(outpoint, sdHash) || directMediaUrl;
   const immutableCanonicalUrl = immutableUri(storeId);
   const nativeChannelCanonicalUrl = isNativeChannelProfile ? nativeChannelUri(name, storeId) : undefined;
@@ -5061,12 +5061,10 @@ function fetchCachedStoreJsonOrNull(path: string, preferJson: boolean = true): P
   return cachedNativeRead(storeReadCache, key, () => fetchStoreJsonOrNull(path, preferJson), HYPERBEAM_READ_CACHE_MS);
 }
 
-// Stock HyperBEAM does not resolve bare store paths; arbitrary store paths
-// are served by the cache device (`~cache@1.0/read?read=<path>`), the same
-// shape hb_store_remote_node uses. Every odysee/* read builds its request
-// path here, so a node-side bare-path surface would be a one-line change.
-export function hyperbeamStoreReadPath(path: string): string {
-  return `${CACHE_DEVICE}/read?read=${encodeURIComponent(path)}`;
+export { hyperbeamStoreReadPath };
+
+export function hyperbeamBytesUrl(id: string): string {
+  return id ? absoluteHyperbeamUrl(`/${id}`) : '';
 }
 
 function storePath(prefix: string, value: string): string {
@@ -5098,11 +5096,8 @@ function encodeDataPath(id: string): string {
     .join('/');
 }
 
-function absoluteHyperbeamUrl(url: any): string {
-  if (typeof url !== 'string' || !url) return '';
-  if (/^https?:\/\//.test(url)) return url;
-  const baseUrl = hyperbeamBaseUrl();
-  return baseUrl && url.startsWith('/') ? `${baseUrl}${url}` : url;
+export function absoluteHyperbeamUrl(url: any): string {
+  return resolveHyperbeamMediaUrl(hyperbeamBaseUrl(), url);
 }
 
 function parseDeviceJson(text: string): any {
@@ -5706,7 +5701,7 @@ const BUNDLE_META_HEADERS = new Set([
 ]);
 
 // Legacy outpoints read the store's immutable stream/outpoint routes; native
-// immutable ids read the bare message store. `accept-bundle` inlines the
+// immutable ids read the message store by ID. `accept-bundle` inlines the
 // node-decoded native `value` sub-message so the client reads `claim.value.*`
 // the same way for legacy and native content.
 async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
@@ -5716,12 +5711,12 @@ async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
     return fetchStoreJsonOrNull(storePath('odysee/outpoint', id));
   }
   if (!isStandaloneImmutableId(id)) return null;
-  return fetchStoreJsonOrNull(encodeDataPath(id));
+  return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id));
 }
 
 function fetchImmutableBundleOrNull(id: string): Promise<any | null> {
   if (!isStandaloneImmutableId(id)) return Promise.resolve(null);
-  return fetchStoreJsonOrNull(encodeDataPath(id), false);
+  return fetchStoreJsonOrNull(hyperbeamStoreReadPath(id), false);
 }
 
 function fetchCachedImmutableChannelJsonOrNull(id: string): Promise<any | null> {
@@ -5738,7 +5733,7 @@ function fetchCachedImmutableChannelJsonOrNull(id: string): Promise<any | null> 
               : Promise.resolve(null);
           })()
         : isStandaloneImmutableId(id)
-          ? fetchStoreJsonOrNull(encodeDataPath(id))
+          ? fetchStoreJsonOrNull(hyperbeamStoreReadPath(id))
           : fetchStoreJsonOrNull(storePath('odysee/channel', id)),
     HYPERBEAM_READ_CACHE_MS
   );
