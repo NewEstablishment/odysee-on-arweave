@@ -120,3 +120,18 @@ writes, production changes, kernel patches or frontend edits.
 - The build identity now covers author and committer metadata for every
   unpublished candidate commit. The original base and file trees stayed
   unchanged. The verified bundle and shared branch point to the same tip.
+
+## First 44 million document result
+
+The first sorted vector-input run completed in 2,569.097 seconds on
+stock v0.11.1. It wrote 6,537,738,458 postings for 68,009,017 distinct
+terms in a 29,930,504,192 byte closed file. The LMDB live tree was
+29,492,314,112 bytes. All 916 first and continuation pages matched.
+The common word, common pair, rare pair, natural disjoint and dense
+disjoint p95 observations were 0.749, 36.818, 8.134, 110.847 and
+50.118 ms. Newest in the selected channel and tag measured 0.657 and
+0.607 ms. Three paired write trials averaged 142 µs of added work.
+The mixed HTTP continuation test passed. That image was removed after
+the checks. Two further interleaved cycles and raw input control
+measurements follow. The scratch formatter report.py verifies all page
+hashes again when generating the final tables.
