@@ -595,10 +595,12 @@ try {
   });
 
   await step('search', async (evidence) => {
-    async function search(term) {
-      await searchInput.fill(term);
-      await searchInput.press('Enter');
-      await page.waitForURL((url) => decodeURIComponent(url.hash.replaceAll('+', ' ')).includes(term));
+    async function search(term, remaining = () => undefined) {
+      await searchInput.fill(term, { timeout: remaining() });
+      await searchInput.press('Enter', { timeout: remaining() });
+      await page.waitForURL((url) => decodeURIComponent(url.hash.replaceAll('+', ' ')).includes(term), {
+        timeout: remaining(),
+      });
     }
     await attempt('keyword', async () => {
       await search('bitcoin');
@@ -615,24 +617,50 @@ try {
       await screenshot('09-keyword');
     });
     await attempt('upload title', async () => {
-      await search(title);
+      const deadline = Date.now() + 30000;
+      const remaining = () => Math.max(1, deadline - Date.now());
+      let finished = false;
       const result = page
-        .locator('.claim-preview__wrapper')
+        .locator('.search .claim-preview__wrapper')
         .filter({ has: page.getByText(title, { exact: true }) })
         .first();
-      // The results page does not refresh itself and indexing takes seconds: look again until 30 s have passed.
-      const deadline = Date.now() + 30000;
-      while (
-        !(await result.waitFor({ timeout: 5000 }).then(
-          () => true,
-          () => false
-        ))
-      ) {
-        assert(Date.now() < deadline, 'Upload title not in search within 30 s');
-        await reload();
+      try {
+        await search(title, remaining);
+        while (Date.now() < deadline) {
+          const found = await result.waitFor({ timeout: Math.min(5000, remaining()) }).then(
+            () => true,
+            () => false
+          );
+          if (found) {
+            evidence.native = await result.getAttribute('data-hyperbeam-claim-id', { timeout: remaining() });
+            assert.equal(evidence.native, upload.id);
+            return;
+          }
+          // Search publishes IDs before their claims finish resolving.
+          const uris = await page.evaluate((term) => {
+            if (!window.store) return;
+            const { search, claims } = window.store.getState();
+            const key = Object.keys(search.resultsByQuery).find((key) => {
+              const query = new URLSearchParams(key);
+              return query.get('s')?.trim() === term.trim() && !query.has('related_to');
+            });
+            if (!key || key in search.activeRequestIdsByQuery) return;
+            const { uris } = search.resultsByQuery[key];
+            if (!uris.some((uri) => claims.resolvingUris.includes(uri))) return uris;
+          }, title);
+          if (!uris) continue;
+          finished = true;
+          if (uris.includes('lbry://immutable_' + upload.id) || (await result.isVisible())) continue;
+          if (Date.now() < deadline) await page.reload({ waitUntil: 'domcontentloaded', timeout: remaining() });
+        }
+      } catch (error) {
+        if (error.name !== 'TimeoutError') throw error;
       }
-      evidence.native = await result.getAttribute('data-hyperbeam-claim-id');
-      assert.equal(evidence.native, upload.id);
+      assert.fail(
+        finished
+          ? 'Search finished without the upload within 30 s'
+          : 'Search results never finished loading within 30 s'
+      );
     });
   });
 
