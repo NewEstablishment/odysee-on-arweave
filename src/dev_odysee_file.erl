@@ -271,7 +271,8 @@ peer_test() ->
     Hash = viewer(<<"1">>, A, Opts),
     ?assertEqual(Hash, viewer(<<"1">>, Forged, Opts)),
     ?assertNotEqual(Hash, viewer(<<"1">>, B, Opts)),
-    ?assertNotEqual(Hash, viewer(<<"2">>, A, Opts)).
+    ?assertNotEqual(Hash, viewer(<<"2">>, A, Opts)),
+    ?assertNotEqual(Hash, viewer(<<"1">>, A#{ <<"user-agent">> => <<"other">> }, Opts)).
 
 %% @doc An old reader finishes after a late arrival and a newer reader.
 rollover_test() ->
@@ -294,16 +295,43 @@ rollover_test() ->
 
 parallel_test() ->
     Opts = maps:remove(<<"view-store">>, test_opts()),
-    Workers = [
-        spawn_monitor(fun() ->
+    parallel(
+        fun(I) ->
             A = #{ <<"claim-id">> => ?NATIVE, <<"user-agent">> => hb_util:bin(I) },
             {200, _} = request(<<"view">>, A, Opts),
             {200, _} = request(<<"view">>, #{ <<"claim-id">> => ?CLAIM }, Opts),
             totals([?NATIVE, ?CLAIM], Opts)
-        end)
-    ||
-        I <- lists:seq(1, 64)
-    ],
+        end
+    ),
+    ?assertEqual([{?NATIVE, 64}, {?CLAIM, 1}], totals([?NATIVE, ?CLAIM], Opts)),
+    ok = hb_store:stop(Opts).
+
+%% @doc Inject adjacent UTC days at the store boundary. Half the first
+%% day's requests finish after the second day has begun.
+midnight_test() ->
+    Opts = test_opts(),
+    Live = store_opts(Opts),
+    Play =
+        fun(Day, I) ->
+            Req = #{ <<"user-agent">> => hb_util:bin(I) },
+            ok = record(?NATIVE, Day, viewer(Day, Req, Opts), Live)
+        end,
+    lists:foreach(fun(I) -> Play(<<"1">>, I) end, lists:seq(1, 32)),
+    ?assertEqual([{?NATIVE, 32}], totals([?NATIVE], Opts)),
+    parallel(
+        fun(I) ->
+            Play(<<"2">>, I),
+            Play(<<"1">>, I),
+            Play(<<"2">>, I),
+            [{?NATIVE, N}] = totals([?NATIVE], Opts),
+            ?assert(N >= 33 andalso N =< 128)
+        end
+    ),
+    ?assertEqual([{?NATIVE, 128}], totals([?NATIVE], Opts)),
+    close(Opts).
+
+parallel(Fun) ->
+    Workers = [spawn_monitor(fun() -> Fun(I) end) || I <- lists:seq(1, 64)],
     lists:foreach(
         fun({Pid, Ref}) ->
             receive
@@ -311,8 +339,6 @@ parallel_test() ->
             end
         end,
         Workers
-    ),
-    ?assertEqual([{?NATIVE, 64}, {?CLAIM, 1}], totals([?NATIVE, ?CLAIM], Opts)),
-    ok = hb_store:stop(Opts).
+    ).
 
 -endif.
