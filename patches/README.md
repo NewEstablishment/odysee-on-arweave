@@ -1,21 +1,13 @@
 # Proposed upstream HyperBEAM changes
 
-The build uses HyperBEAM as published and applies none of these.
-`scripts/kernel-patches.sh apply` puts the five that are rebased to v0.11.1 on
-the fetched dependency, `revert` takes them off, `status` lists them. Each
-should become its own pull request against HyperBEAM; when one lands, bump the
-ref in `rebar.config` and delete the file. Any
-proposal beyond this list must take the form of a terse (<= 20 lines, test +
-fix) branch on a dependency worktree, and only for defects demonstrably owned
-by that dependency rather than this application.
-An explicitly accepted generic upstream feature may be larger when it preserves
-backward compatibility and includes its complete dependency and test surface.
-Sections state when a staged patch is not yet activated by this application.
+Build and run on stock v0.11.1. These files are proposals only.
+Use `scripts/kernel-patches.sh status` to check the fetched dependency.
+All four entries should report stock.
 
-On HyperBEAM v0.11.1 the script applies five of these, each rebased:
-`hb-http-single-range`, `dev-cache-forward-range`, `secret-default-persist`,
+On HyperBEAM v0.11.1 the script tracks four rebased proposals,
+`hb-http-single-range`, `dev-cache-forward-range`, `secret-default-persist` and
 `reference-message-operations` (now against the core
-`src/preloaded/name/dev_reference.erl`) and `hb-store-device`. The other four files
+`src/preloaded/name/dev_reference.erl`). The other four files
 (`hyperbeam-is-id-lbry-claim-ids`, `dev-query-match-error-tuple`,
 `hyperbeam-hb-beamr-otp29`, `blacklist-content-restrictions`) are not rebased
 to v0.11.1 and are not applied; their sections below describe the pre-v0.11.1
@@ -26,7 +18,7 @@ dependency.
 Extend `?IS_ID` to accept 40-character (20-byte hex) LBRY claim IDs, so
 bare `GET /<claim-id>` resolves as a single-ID store read. Applies
 cleanly to current `edge` (`git apply --check` verified). Without it,
-claim reads use `GET /~cache@1.0/read?read=odysee/claim-id/<id>`, which
+claim reads use `GET /~odysee-store@1.0/read?read=odysee/claim-id/<id>`, which
 works on stock nodes unmodified.
 
 ## 2. `dev-cache-forward-range.patch`
@@ -138,11 +130,3 @@ locations, country-source selection, global short-circuiting, trusted-proxy
 handling, generation replacement, and one-million-rule parsing. The feature is
 not activated in `config.json` until upstream merges it and this repository
 pins the merged revision.
-
-## 9. `hb-store-device.patch` (upstream proposal)
-
-The generic adapter lets a store name a device. The patch carries the
-unchanged `src/core/store` diffs of 2ef834121 and 25f61ee78, including the
-test vectors and remote store exports, in one patch. Apply it before starting
-a seed node on v0.11.1. Remove it when a pinned release provides the
-adapter. See [the store decision](../decisions/store-devices.md).
