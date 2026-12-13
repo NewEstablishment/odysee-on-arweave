@@ -121,8 +121,7 @@ import {
   type NativeSubscription,
   type NativeSubscriptionOperation,
 } from 'util/nativeSubscriptions';
-import { getHyperbeamAccount } from 'util/hyperbeamAccount';
-import { sessionRejected } from 'util/hyperbeamSession';
+import { activeWalletSigner, getHyperbeamAccount } from 'util/hyperbeamAccount';
 import { normalizeContentRestrictionResponse } from 'util/hyperbeamContentRestriction';
 import {
   hasNativeCommentControlAuthority,
@@ -154,12 +153,7 @@ const SEARCH_MAX_LIMIT = 100;
 const LEGACY_UNSET_RELEASE_TIME = 2_147_483_647;
 const HYPERBEAM_AUTH_DEVICE_PROXY_BASE = '/$/api/hyperbeam-auth-device/v1';
 const HYPERBEAM_PUBLIC_DEVICE_PROXY_BASE = '/$/api/hyperbeam-public-device/v1';
-const HYPERBEAM_NATIVE_WRITE_PROXY_PATH = '/$/api/hyperbeam-native-message/v1/write';
 const NATIVE_UPLOAD_SCHEMA = 'odysee-upload@1.0';
-// Scope the auth-hook commit flag to stage 0 (the posted message). A global
-// `!` also commits resolver stages, producing multiple locators for one
-// semantic write and nondeterministic discovery.
-const HYPERBEAM_NATIVE_WRITE_PATH = '/id?committers=all&%21';
 const storeReadCache = new Map<string, { expiresAt: number; promise: Promise<any | null> }>();
 const nativeCommentQueryCache = new Map<string, { expiresAt: number; promise: Promise<Array<any>> }>();
 const nativeCommentControlQueryCache = new Map<
@@ -494,25 +488,7 @@ export async function fetchHyperbeamCommentCreate(params: CommentCreateParams): 
 }
 
 async function writeNativeMessage(message: Record<string, any>, label: string): Promise<string> {
-  const baseUrl = hyperbeamBaseUrl();
-  if (!baseUrl) throw new Error('HyperBEAM node is not configured');
-
-  const response = await fetch(`${baseUrl}/${HYPERBEAM_NATIVE_WRITE_PATH}`, {
-    method: 'POST',
-    credentials: hyperbeamFetchCredentials(baseUrl),
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify(message),
-    signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-  });
-  const result = await responseJsonWithHeaders(response);
-  if (!response.ok) throw new Error(`HyperBEAM native ${label} write failed with ${response.status}`);
-
-  const commentId = nativeWriteId(result);
-  if (!commentId) throw new Error(`HyperBEAM native ${label} write did not return an ID`);
-  return commentId;
+  return activeWalletSigner().write(message, label);
 }
 
 export function hyperbeamPreferencesEnabled(): boolean {
@@ -520,7 +496,7 @@ export function hyperbeamPreferencesEnabled(): boolean {
 }
 
 export async function fetchHyperbeamPreferenceGet(params: { key?: string } = {}): Promise<Record<string, any>> {
-  if (!getHyperbeamAccount()) return params.key ? { [String(params.key)]: null } : {};
+  if (!getHyperbeamAccount() || getHyperbeamAccount()?.wallet) return params.key ? { [String(params.key)]: null } : {};
   const owner = await fetchNativePreferenceOwner();
   if (!owner) throw new Error('The HyperBEAM preference wallet could not be authenticated');
 
@@ -592,23 +568,10 @@ async function writeNativePreference(key: string, preferenceValue: any): Promise
   return { [key]: preferenceValue };
 }
 
-// Null means the node rejected the session (util/hyperbeamSession); every
-// other failure propagates so callers can tell transient from final.
-async function fetchNativePreferenceOwnerStrict(): Promise<string | null> {
-  try {
-    const result = await fetchPreferenceDeviceJson('owner', {});
-    const owner = String(value(result, 'owner', 'body') || '');
-    return isNativeMessageId(owner) ? owner : null;
-  } catch (error) {
-    if (sessionRejected(error)) return null;
-    throw error;
-  }
-}
-
 async function fetchNativePreferenceOwner(): Promise<string | null> {
   const accountId = getHyperbeamAccount()?.id || '';
   return cachedNativeQuery(nativePreferenceOwnerCache, accountId, async () => {
-    const owner = await fetchNativePreferenceOwnerStrict();
+    const owner = await activeWalletSigner().owner();
     if (!owner) throw new Error('The HyperBEAM session has no owner');
     return owner;
   }).catch(() => null);
@@ -715,36 +678,16 @@ function nativePreferenceEnvelope(result: any): NativePreferenceEnvelope | null 
 }
 
 async function writeNativePreferenceMessage(message: Record<string, any>, label: string): Promise<string> {
-  const baseUrl = hyperbeamBaseUrl();
-  if (!baseUrl) throw new Error('HyperBEAM node is not configured');
-  const direct = typeof window === 'undefined' || isServedFromManifest();
-  const response = await fetch(
-    direct ? `${baseUrl}/${HYPERBEAM_NATIVE_WRITE_PATH}` : HYPERBEAM_NATIVE_WRITE_PROXY_PATH,
-    {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        accept: 'application/json',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(message),
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    }
-  );
-  const result = await responseJsonWithHeaders(response);
-  if (!response.ok) throw new Error(`HyperBEAM native ${label} write failed with ${response.status}`);
-  const id = nativeWriteId(result);
-  if (!id) throw new Error(`HyperBEAM native ${label} write did not return an ID`);
-  return id;
+  if (getHyperbeamAccount()?.wallet) throw new Error('Private preferences require Gateway Wallet.');
+  return writeNativeMessage(message, label);
 }
 
 export async function recoverHyperbeamAccountProfile(
-  saved?: { name: string; id: string } | null
+  saved: { name: string; id: string } | null,
+  owner: string
 ): Promise<{ name: string; id: string } | null> {
-  const owner = await fetchNativePreferenceOwnerStrict();
-  if (!owner) return null;
   // The saved profile proves itself by its own id; only an unknown or stale
-  // profile falls back to discovering the cookie's channels through the index.
+  // profile falls back to discovering the wallet's channels through the index.
   if (saved && (await verifyHyperbeamAccountProfile(saved, owner))) return saved;
 
   const paths = await fetchHyperbeamQueryPaths({ type: 'channel' });
@@ -2645,7 +2588,8 @@ async function fetchPublicDeviceJson(path: string, body: Record<string, any>): P
   return parseDeviceJson(text);
 }
 
-function fetchPreferenceDeviceJson(method: 'owner' | 'seal' | 'open', body: Record<string, any>): Promise<any> {
+function fetchPreferenceDeviceJson(method: 'seal' | 'open', body: Record<string, any>): Promise<any> {
+  if (getHyperbeamAccount()?.wallet) throw new Error('Private settings require Gateway Wallet.');
   return fetchAuthDeviceJson(PREFERENCE_DEVICE, method, body);
 }
 
@@ -2657,6 +2601,7 @@ function fetchPreferenceDeviceJson(method: 'owner' | 'seal' | 'open', body: Reco
 const walletKeyfiles = new Map<string, Promise<WalletKeyfile>>();
 
 function ownerWalletKeyfile(owner: string): Promise<WalletKeyfile> {
+  if (getHyperbeamAccount()?.wallet) throw new Error('Private playlists require Gateway Wallet.');
   let pending = walletKeyfiles.get(owner);
   if (!pending) {
     pending = fetchAuthDeviceJson(SECRET_DEVICE, 'export', {}, { 'accept-bundle': 'true' }).then((exported) => {
@@ -2733,27 +2678,6 @@ function queryPayload(response: any): any {
   } catch {
     return payload;
   }
-}
-
-function nativeWriteId(result: any): string {
-  const payload = responsePayload(result);
-  const id =
-    value(result, 'message-id', 'path', 'id', 'read-path', 'read_path', 'url', 'body') ||
-    value(payload, 'message-id', 'path', 'id', 'read-path', 'read_path', 'url', 'body') ||
-    (typeof payload === 'string' ? payload : '');
-  return typeof id === 'string' ? id.replace(/^\/+/, '') : '';
-}
-
-function responseJsonWithHeaders(response: Response): Promise<any> {
-  return response.text().then((text) => {
-    const parsed = parseDeviceJson(text);
-    const result = isObject(parsed) ? parsed : { body: parsed };
-    ['message-id', 'id', 'path', 'read-path', 'url'].forEach((name) => {
-      const header = response.headers.get(name);
-      if (header) result[name] = header;
-    });
-    return result;
-  });
 }
 
 function dedupeComments(comments: Array<any>): Array<any> {
