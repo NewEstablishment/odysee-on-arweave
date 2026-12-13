@@ -37,7 +37,6 @@ interface Config {
   THUMBNAIL_QUALITY: string | undefined;
   THUMBNAIL_CDN_SIZE_LIMIT_BYTES: string | undefined;
   PLAYER_SERVER: string | undefined;
-  HYPERBEAM_PLAYBACK_URL: string | undefined;
   HYPERBEAM_BASE_URL: string | undefined;
   HYPERBEAM_ALLOW_COMPATIBILITY_READS: boolean;
   SITE_TITLE: string | undefined;

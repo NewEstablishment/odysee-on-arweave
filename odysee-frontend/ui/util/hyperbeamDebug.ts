@@ -1,4 +1,5 @@
 import { isHyperbeamPublicReadDevice } from 'util/hyperbeamRouting';
+import { isLegacyPlaybackUrl } from 'util/hyperbeam-playback';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 
 export type HyperbeamDebugLevel = 'info' | 'ok' | 'warn' | 'error';
@@ -252,7 +253,7 @@ function isFileResourceUrl(url: string, initiatorType: string, nodeBase: string)
 
     if (path.startsWith('/$/api/hyperbeam-upload/v1/read/')) return true;
     if (path.includes('/~cache@1.0/read')) return true;
-    if (path.includes('/~odysee-stream@1.0/media') || path.includes('/~lbry-stream@1.0/media')) return true;
+    if (isLegacyPlaybackUrl(url)) return true;
     if (nodeBase && url.startsWith(nodeBase) && mediaInitiator(initiatorType)) return true;
     if (
       mediaInitiator(initiatorType) &&
@@ -474,9 +475,7 @@ function resourceNativePath(url: string, initiatorType: string) {
     if (path.includes('/~cache@1.0/read')) {
       return `cache:${parsed.searchParams.get('id') || parsed.searchParams.get('path') || parsed.searchParams.get('key') || 'read'}`;
     }
-    if (path.includes('/~odysee-stream@1.0/media') || path.includes('/~lbry-stream@1.0/media')) {
-      return `media:${parsed.searchParams.get('id') || parsed.searchParams.get('claim_id') || parsed.searchParams.get('uri') || path}`;
-    }
+    if (isLegacyPlaybackUrl(url)) return `media:${path.split('/').pop()}`;
     return `${initiatorType || 'resource'}:${parsed.hostname}${path}`;
   } catch (_error) {
     return `${initiatorType || 'resource'}:${limitDebugString(String(url || ''), 120)}`;
@@ -598,16 +597,7 @@ function nativeSourceParts(url: string) {
           undefined,
       };
     }
-    if (path.includes('/~odysee-stream@1.0/media') || path.includes('/~lbry-stream@1.0/media')) {
-      return {
-        kind: 'media',
-        value:
-          parsed.searchParams.get('id') ||
-          parsed.searchParams.get('claim_id') ||
-          parsed.searchParams.get('uri') ||
-          undefined,
-      };
-    }
+    if (isLegacyPlaybackUrl(url)) return { kind: 'media', value: path.split('/').pop() };
     if (path.endsWith('/~odysee-claim@1.0/transaction')) {
       return {
         kind: 'transaction',

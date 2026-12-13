@@ -323,7 +323,7 @@ function VideoJsInner(props: Props) {
     });
   }, [isLivestream, p2pEnabled]);
 
-  const resolvedSource = useResolvedSource(
+  const { resolved: resolvedSource, error: playbackError } = useResolvedSource(
     source,
     sourceType,
     isLivestreamClaim,
@@ -1126,6 +1126,14 @@ function VideoJsInner(props: Props) {
     setReload(Date.now());
     setTapToRetryVisible(false);
   }, []);
+
+  if (playbackError) {
+    return (
+      <div className="video-js-parent" role="alert">
+        {playbackError}
+      </div>
+    );
+  }
 
   return (
     <div

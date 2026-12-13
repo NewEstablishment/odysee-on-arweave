@@ -1,9 +1,12 @@
+import { base64UrlToBytes, claimEnvelope, hexToBytes, protoLengthField } from 'util/lbryClaim';
 import { HYPERBEAM_BASE_URL, ODYSEE_HYPERBEAM_NODE_API } from 'config';
 import { SORT_BY } from 'constants/comment';
 import { pushHyperbeamDebug } from 'util/hyperbeamDebug';
 import { allowHyperbeamCompatibilityReads } from 'util/hyperbeamMode';
 import { hyperbeamNodeOverride, resolveHyperbeamNodeBase } from 'util/hyperbeamNode';
 import { resolveHyperbeamPayloadOutpoint } from 'util/hyperbeamOutpoint';
+import { legacyPlaybackUrl } from 'util/hyperbeam-playback';
+import { readStreamRecord } from 'util/lbryReads';
 import { isServedFromManifest } from 'util/manifest-prefix';
 import { hyperbeamClaimSearchRequest, type HyperbeamSearchRequest } from 'util/hyperbeamSearch';
 import { isClaimNsfw, isHyperbeamUploadClaim } from 'util/claim';
@@ -413,34 +416,14 @@ export async function fetchHyperbeamGet(params: any): Promise<any | null> {
   const id = params?.id || params?.outpoint || params?.immutable_id || params?.immutableId;
   if (!uri && !id) return null;
 
-  if (uri) {
-    const immutablePayload = playbackPayloadFromUploadClaim(
-      await fetchHyperbeamImmutableResolve(uri).catch(() => null)
-    );
-    if (immutablePayload) return immutablePayload;
-  }
-
-  const evidence = uri
-    ? await fetchStoreStreamEvidenceForUri(uri)
-    : await fetchStoreStreamEvidenceForOutpoint(String(id));
-  const payload = playbackPayloadFromStoreStream(evidence);
-  if (payload) return payload;
-
-  // The stream evidence route can lag behind the claim route; fall back to
-  // the resolved claim's outpoint/sd-hash media URL.
-  const claim = uri ? await resolveStoreClaimForUri(uri).catch(() => null) : null;
-  return playbackPayloadFromStoreStream(claim ? { ...claim, 'sd-hash': claim.value?.source?.sd_hash } : null);
-}
-
-export async function fetchStoreStreamEvidenceForUri(uri: string): Promise<any | null> {
-  const result = await fetchCachedStoreJsonOrNull(storePath('odysee/stream', uri)).catch(() => null);
-  return storePayload(result);
-}
-
-async function fetchStoreStreamEvidenceForOutpoint(outpoint: string): Promise<any | null> {
-  if (!isOutpointId(outpoint)) return null;
-  const result = await fetchCachedStoreJsonOrNull(storePath('odysee/stream-id', outpoint)).catch(() => null);
-  return storePayload(result);
+  const claim = uri
+    ? await resolveStoreClaimForUri(uri)
+    : isOutpointId(id) && (await fetchCachedImmutableJsonOrNull(id));
+  if (!claim) return null;
+  const outpoint = claimOutpoint(claim.txid, claim.nout);
+  if (isOutpointId(id) && outpoint !== id) return null;
+  if (isOutpointId(outpoint)) return playbackPayloadFromStoreStream(claim);
+  return isClaimId(claim.claim_id) ? null : playbackPayloadFromUploadClaim(claim);
 }
 
 type HyperbeamChannel = {
@@ -4003,16 +3986,6 @@ export async function fetchHyperbeamChannel(claim: Claim | null | undefined): Pr
   return payload ? channelFromHyperbeam(payload) : null;
 }
 
-export async function fetchHyperbeamStreamVerification(
-  claim: Claim | null | undefined,
-  uri: string
-): Promise<any | null> {
-  if (!claim || isHyperbeamUploadClaim(claim)) return null;
-
-  const outpoint = claimOutpoint(claim.txid, claim.nout);
-  return outpoint ? fetchStoreStreamEvidenceForOutpoint(outpoint) : fetchStoreStreamEvidenceForUri(uri);
-}
-
 function isFetchTimeoutOrNetworkError(error: any) {
   const name = String(error?.name || '');
   const message = String(error?.message || error || '');
@@ -4330,7 +4303,7 @@ function storeClaimFromHyperbeam(payload: any, channelPayload?: any, fallbackNam
   const mediaType = value(source, 'media_type', 'media-type');
   const isChannel = Boolean(value(payload, 'public-key', 'public_key')) || String(name || '').startsWith('@');
   const signingChannel = !isChannel && channelPayload ? storeClaimFromHyperbeam(channelPayload) : undefined;
-  const mediaUrl = !isChannel ? hyperbeamMediaUrl(outpoint, sdHash) : '';
+  const mediaUrl = !isChannel ? hyperbeamMediaUrl(outpoint) : '';
   const url = name ? claimUrl(String(name), String(claimId)) : undefined;
   const thumbnail = value(claimValue, 'thumbnail');
 
@@ -4386,9 +4359,9 @@ function playbackPayloadFromStoreStream(payload: any): any | null {
   const source = isObject(value(claimValue, 'source')) ? value(claimValue, 'source') : {};
   const txid = value(payload, 'txid');
   const nout = value(payload, 'nout');
-  const outpoint = value(payload, 'outpoint') || claimOutpoint(txid, nout);
+  const outpoint = claimOutpoint(txid, nout);
   const sdHash = value(payload, 'sd-hash', 'sd_hash') || value(source, 'sd_hash', 'sd-hash');
-  const mediaUrl = hyperbeamMediaUrl(outpoint, sdHash);
+  const mediaUrl = hyperbeamMediaUrl(outpoint);
   if (!mediaUrl) return null;
 
   return compactParams({
@@ -4507,6 +4480,12 @@ async function resolveImmutableClaimById(
     return contentRestrictionClaim(immutableUri(immutableId) || `lbry://immutable_${immutableId}`, result, immutableId);
   }
   const payload = storePayload(result);
+  const outpoint = claimOutpoint(payload?.txid, payload?.nout);
+  if (isOutpointId(immutableId) && outpoint !== immutableId) return null;
+  if (isNativeMessageId(immutableId) && isOutpointId(outpoint)) {
+    const expected = await lbryOutpointCommitmentId(payload.txid, Number(payload.nout));
+    if (expected !== immutableId) return null;
+  }
   const canonicalImmutableId = lbryClaimCommitmentId(payload) || immutableId;
   if (value(payload, 'schema') === NATIVE_PROFILE_SCHEMA) return exactProfileRevision(canonicalImmutableId);
   const decodedClaim = decodeClaimMetadata(payload);
@@ -4835,8 +4814,6 @@ function immutableClaimFromHyperbeam(
     value(payload, 'claim_id', 'claim-id') ||
     value(claim, 'claim_id', 'claim-id') ||
     claimIdFromSignatureInput(value(payload, 'signature-input'));
-  // Keeping output zero here makes wrapped legacy evidence use the verified
-  // `odysee/media/stream-id/<txid>:0` store route, not its evidence-message ID.
   const { txid, nout } = resolveHyperbeamPayloadOutpoint(
     value(payload, 'txid'),
     value(payload, 'nout'),
@@ -4891,7 +4868,9 @@ function immutableClaimFromHyperbeam(
     !String(storeId).includes(':') && isMediaContentType(mediaType)
       ? `${hyperbeamBaseUrl()}/${encodeDataPath(storeId)}`
       : '';
-  const mediaUrl = explicitMediaUrl || hyperbeamMediaUrl(outpoint, sdHash) || directMediaUrl;
+  // A legacy claim cannot override its outpoint with a supplied URL.
+  const legacy = isOutpointId(outpoint) || isClaimId(sourceClaimId);
+  const mediaUrl = legacy ? hyperbeamMediaUrl(outpoint) : explicitMediaUrl || directMediaUrl;
   const immutableCanonicalUrl = immutableUri(storeId);
   const nativeChannelCanonicalUrl = isNativeChannelProfile ? nativeChannelUri(name, storeId) : undefined;
   const canonicalUrl =
@@ -4950,8 +4929,8 @@ function immutableClaimFromHyperbeam(
       ? true
       : value(claim, 'is_channel_signature_valid', 'is-channel-signature-valid'),
     signing_channel: signingChannel || value(claim, 'signing_channel', 'signing-channel'),
-    streaming_url: mediaUrl || value(claim, 'streaming_url', 'streaming-url'),
-    download_url: mediaUrl || value(claim, 'download_url', 'download-url'),
+    streaming_url: mediaUrl,
+    download_url: mediaUrl,
     value: compactParams({
       ...existingValue,
       title,
@@ -4992,7 +4971,7 @@ function immutableClaimFromHyperbeam(
           value(decodedSource, 'size') ||
           value(payload, 'byte-size', 'source-size'),
         hash: value(payloadSource, 'hash') || value(valueSource, 'hash') || value(decodedSource, 'hash'),
-        url: mediaUrl || value(payloadSource, 'url') || value(valueSource, 'url'),
+        url: mediaUrl,
       }),
     }),
     hyperbeam: compactParams({
@@ -5080,13 +5059,10 @@ function isCompatibilityStorePath(path: string): boolean {
     'odysee/claim/',
     'odysee/claim-id/',
     'odysee/channel/',
-    'odysee/stream/',
-    'odysee/stream-id/',
     'odysee/outpoint/',
     'odysee/transaction/',
     'odysee/descriptor/',
     'odysee/blob/',
-    'odysee/media/stream-id/',
   ].some((prefix) => targetPath.startsWith(prefix));
 }
 
@@ -5443,92 +5419,6 @@ function protoStringField(message: Uint8Array, fieldNumber: number): string | un
   return bytes ? new TextDecoder().decode(bytes) : undefined;
 }
 
-function protoLengthField(message: Uint8Array, fieldNumber: number): Uint8Array | undefined {
-  let offset = 0;
-  while (offset < message.length) {
-    const key = readProtoVarint(message, offset);
-    if (!key) return undefined;
-    offset = key.offset;
-    const number = key.value >>> 3;
-    const wireType = key.value & 7;
-    if (wireType === 0) {
-      const item = readProtoVarint(message, offset);
-      if (!item) return undefined;
-      offset = item.offset;
-    } else if (wireType === 1) {
-      offset += 8;
-    } else if (wireType === 2) {
-      const size = readProtoVarint(message, offset);
-      if (!size || size.offset + size.value > message.length) return undefined;
-      const bytes = message.slice(size.offset, size.offset + size.value);
-      if (number === fieldNumber) return bytes;
-      offset = size.offset + size.value;
-    } else if (wireType === 5) {
-      offset += 4;
-    } else {
-      return undefined;
-    }
-  }
-  return undefined;
-}
-
-function readProtoVarint(message: Uint8Array, start: number): { value: number; offset: number } | undefined {
-  let value = 0;
-  let shift = 0;
-  let offset = start;
-  while (offset < message.length && shift < 35) {
-    const byte = message[offset++];
-    value += (byte & 0x7f) * 2 ** shift;
-    if ((byte & 0x80) === 0) return { value, offset };
-    shift += 7;
-  }
-  return undefined;
-}
-
-function claimEnvelope(bytes: Uint8Array): { message: Uint8Array; signedChannelId?: string } {
-  if (bytes[0] === 0 && bytes.length > 1) {
-    return { message: bytes.slice(1) };
-  }
-
-  if (bytes[0] === 1 && bytes.length > 85) {
-    return {
-      signedChannelId: bytesToHex(Array.from(bytes.slice(1, 21)).reverse()),
-      message: bytes.slice(85),
-    };
-  }
-
-  return { message: bytes };
-}
-
-function hexToBytes(value: any): Uint8Array | null {
-  if (typeof value !== 'string' || value.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(value)) return null;
-  const bytes = new Uint8Array(value.length / 2);
-  for (let index = 0; index < bytes.length; index += 1) {
-    bytes[index] = Number.parseInt(value.slice(index * 2, index * 2 + 2), 16);
-  }
-  return bytes;
-}
-
-function base64UrlToBytes(value: any): Uint8Array | null {
-  if (typeof value !== 'string' || !/^[0-9A-Za-z_-]+$/.test(value)) return null;
-  try {
-    const padded = value
-      .replace(/-/g, '+')
-      .replace(/_/g, '/')
-      .padEnd(Math.ceil(value.length / 4) * 4, '=');
-    const decoded = atob(padded);
-    return Uint8Array.from(decoded, (character) => character.charCodeAt(0));
-  } catch {
-    return null;
-  }
-}
-
-function bytesToHex(value: Uint8Array | Array<number>): string {
-  return Array.from(value)
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
-}
-
 function safeClaimName(name: any): string {
   const cleaned = String(name || '')
     .replace(/^lbry:\/\//, '')
@@ -5686,14 +5576,8 @@ function claimIdFromChannelUri(uri: string): string | null {
   return match ? match[1] : null;
 }
 
-// Decrypted legacy media is addressed through stream evidence so node policy
-// can evaluate the claim and signing channel before bytes are returned.
-function hyperbeamMediaUrl(outpoint: any, _sdHash: any): string {
-  const baseUrl = hyperbeamBaseUrl();
-  if (!baseUrl || !allowHyperbeamCompatibilityReads()) return '';
-
-  if (isOutpointId(outpoint)) return `${baseUrl}/${storePath('odysee/media/stream-id', String(outpoint))}`;
-  return '';
+function hyperbeamMediaUrl(outpoint: string | null): string {
+  return allowHyperbeamCompatibilityReads() ? legacyPlaybackUrl(hyperbeamBaseUrl(), outpoint) : '';
 }
 
 const BUNDLE_META_HEADERS = new Set([
@@ -5711,8 +5595,13 @@ const BUNDLE_META_HEADERS = new Set([
 // the same way for legacy and native content.
 async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
   if (isOutpointId(id)) {
-    const stream = await fetchStoreJsonOrNull(storePath('odysee/stream-id', id));
-    if (stream) return stream;
+    const node = hyperbeamBaseUrl();
+    if (!node || !allowHyperbeamCompatibilityReads()) return null;
+    const response = await readStreamRecord(node, id);
+    const parsed = await parseStoreResponse(response);
+    if (response.ok) return parsed;
+    const restriction = normalizeContentRestrictionResponse(parsed, response.status);
+    if (restriction) return restriction;
     return fetchStoreJsonOrNull(storePath('odysee/outpoint', id));
   }
   if (!isStandaloneImmutableId(id)) return null;

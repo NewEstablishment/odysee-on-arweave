@@ -36,37 +36,6 @@ type ResolveSourceOptions = {
   isCancelled?: () => boolean;
 };
 
-export function isSignedOdycdnPlaybackUrl(src: string | null | undefined): boolean {
-  if (!src) return false;
-
-  try {
-    const baseUrl = typeof window !== 'undefined' ? window.location.href : undefined;
-    const url = new URL(src, baseUrl);
-    const host = url.hostname.toLowerCase();
-
-    return (
-      (host === 'secure.odycdn.com' || host.endsWith('.secure.odycdn.com')) &&
-      (url.searchParams.has('hash77') || /^\/[^/]+,\d+\//.test(url.pathname))
-    );
-  } catch {
-    return false;
-  }
-}
-
-export function isDirectOdycdnPlaybackUrl(src: string | null | undefined): boolean {
-  if (!src) return false;
-
-  try {
-    const baseUrl = typeof window !== 'undefined' ? window.location.href : undefined;
-    const url = new URL(src, baseUrl);
-    const host = url.hostname.toLowerCase();
-
-    return host === 'player.odycdn.com' && url.pathname.startsWith('/v6/streams/');
-  } catch {
-    return false;
-  }
-}
-
 export function isHlsManifestPlaybackUrl(src: string | null | undefined, contentType?: string | null): boolean {
   if (contentType && HLS_CONTENT_TYPES.has(contentType.toLowerCase())) return true;
   if (!src) return false;
@@ -87,30 +56,13 @@ export function isHyperbeamPlaybackUrl(src: string | null | undefined): boolean 
     const baseUrl = typeof window !== 'undefined' ? window.location.href : undefined;
     const url = new URL(src, baseUrl);
     return (
-      url.pathname.includes('/odysee/media/') ||
-      isHyperbeamCacheMediaUrl(url) ||
-      url.pathname.includes('/~lbry-stream@1.0/media') ||
-      url.pathname.includes('/~odysee-stream@1.0/media') ||
+      /\/lbry\/[0-9a-f]{64}:\d+$/.test(url.pathname) ||
       url.pathname.startsWith('/$/api/hyperbeam-upload/v1/read/') ||
       isConfiguredHyperbeamNodeUrl(url)
     );
   } catch {
-    return (
-      src.includes('/odysee/media/') ||
-      src.includes('odysee%2Fmedia%2F') ||
-      src.includes('~lbry-stream@1.0/media') ||
-      src.includes('~odysee-stream@1.0/media') ||
-      src.includes('/$/api/hyperbeam-upload/v1/read/')
-    );
+    return false;
   }
-}
-
-// Media served through the cache device carries the store path in the
-// `read` query param rather than the pathname.
-function isHyperbeamCacheMediaUrl(url: URL): boolean {
-  return (
-    url.pathname.includes('/~cache@1.0/read') && String(url.searchParams.get('read') || '').startsWith('odysee/media/')
-  );
 }
 
 function isConfiguredHyperbeamNodeUrl(url: URL) {
@@ -153,11 +105,8 @@ export function shouldSkipHeadProbeForSource(
 ): boolean {
   if (!src) return false;
 
-  const signedOdycdnSource = isSignedOdycdnPlaybackUrl(src);
-  const directOdycdnSource = isDirectOdycdnPlaybackUrl(src);
-  const hyperbeamSource = isHyperbeamPlaybackUrl(src);
   const hlsManifest = isHlsManifestPlaybackUrl(src, contentType);
-  if (hyperbeamSource || signedOdycdnSource || directOdycdnSource) return true;
+  if (isHyperbeamPlaybackUrl(src)) return true;
   if (isProtectedContent && hlsManifest) return true;
 
   return Boolean(isProtectedContent && isHlsPlaybackUrl(src));
@@ -277,10 +226,6 @@ export async function resolveNonLivestreamSource(options: ResolveSourceOptions):
 }
 
 export function getOriginalPlaybackUrl(src: string) {
-  if (isSignedOdycdnPlaybackUrl(src)) {
-    return src;
-  }
-
   try {
     const baseUrl = typeof window !== 'undefined' ? window.location.href : undefined;
     const url = new URL(src, baseUrl);

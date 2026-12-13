@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { isLegacyPlaybackUrl, requirePlaybackWorker } from 'util/hyperbeam-playback';
 import Lbry from 'lbry';
 import { Lbryio } from 'lbryinc';
 import { getStripeEnvironment } from 'util/stripe';
@@ -22,10 +23,17 @@ export default function useResolvedSource(
   doSetVideoSourceLoaded
 ) {
   const [resolved, setResolved] = useState(null);
+  const [error, setError] = useState('');
   const playerServerRef = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
+    setError('');
+    const failed = (event: MessageEvent) => {
+      if (event.data?.type === 'lbry-error' && event.data.url === source) {
+        setError(__('Playback stopped. Could not load and verify this stream.'));
+      }
+    };
 
     async function resolve() {
       const isLivestream = isLivestreamClaim && userClaimId;
@@ -81,6 +89,21 @@ export default function useResolvedSource(
         return;
       }
 
+      if (isLegacyPlaybackUrl(source)) {
+        setResolved(null);
+        try {
+          await requirePlaybackWorker();
+        } catch {
+          if (!cancelled) setError(__('Verified playback requires a secure connection and service workers.'));
+          return;
+        }
+        if (cancelled) return;
+        navigator.serviceWorker.addEventListener('message', failed);
+        setResolved({ src: source, type: sourceType, isHls: false });
+        doSetVideoSourceLoaded(uri);
+        return;
+      }
+
       const resolvedSource = await resolveNonLivestreamSource({
         source,
         sourceType,
@@ -109,9 +132,10 @@ export default function useResolvedSource(
 
     return () => {
       cancelled = true;
+      navigator.serviceWorker?.removeEventListener('message', failed);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, sourceType, isLivestreamClaim, userClaimId, userId]);
 
-  return resolved;
+  return { resolved, error };
 }

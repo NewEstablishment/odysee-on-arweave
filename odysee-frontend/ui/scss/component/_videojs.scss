@@ -10,6 +10,14 @@ $control-bar-height-mobile: 44px;
   overflow: hidden;
   background: #000;
 
+  &[role='alert'] {
+    display: grid;
+    place-items: center;
+    padding: var(--spacing-m);
+    color: #fff;
+    text-align: center;
+  }
+
   &--ios {
     -webkit-overflow-scrolling: touch;
   }
