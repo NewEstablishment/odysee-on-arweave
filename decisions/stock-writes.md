@@ -1,8 +1,35 @@
 # Signed writes on HyperBEAM v0.11.1
 
-Use one stock commit per write. A separate signup request asks for a
-client-held Gateway Wallet. The browser can recover the same profile after a
-node restart without putting its private key in the operator's store.
+## Where a write goes
+
+Use the same stock device paths on plain and named hosts. This decision
+supersedes the earlier local-bundler and HTTPSig experiments below.
+
+* **Metadata.** Send the unchanged signed item without cookies as
+  `Content-Type: application/ans104` to
+  `POST /~arweave@2.9/tx?cache-control=no-cache,store`. Require the receipt
+  `id` to match SHA-256 of the signature. Without the cache directive the
+  forward succeeded but both exact read and query returned 404. With it
+  the original signature, bytes and indexed fields were available immediately.
+  The node sends a multipart `POST /~bundler@1.0/tx` with `bundler-subject: body`.
+* **Gateway signing.** Set `commitment-device` to `ans104@1.0`. First
+  `POST /~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,no-store`
+  with the wallet cookies, JSON or multipart `payload` and
+  `Accept: application/ans104`. Forward the reply as above. Chaining
+  `/tx~arweave@2.9&arweave-subject=base&method=POST` returned 400
+  (no commitment). Existing HTTPSig records still verified after restart.
+* **Video.** Post signed bytes as `application/octet-stream` to
+  `/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all`.
+  Gateway uses the multipart commit above with `no-cache,store` followed
+  by `/id&committers=all` in the same request. Both return the ID in
+  `body`. Neither forwards or queues bytes, including one-time-key items.
+
+Refuse failed saves. A stopped bundler returned 400 (`econnrefused`).
+A 402 after acceptance left the item on the bundler alone. Show the free
+allowance error and never retry automatically. The bundler pays for L1.
+Stock `dev_bundler.erl` meters bytes. The outer request in
+`dev_arweave.erl` is unsigned, so stock request metering establishes no
+per-wallet or shared allowance. The service decides that policy.
 
 ## Request and response
 

@@ -8,7 +8,8 @@ import { createData, ArweaveSigner, DataItem } from 'warp-arbundles';
 import { chromium } from '@playwright/test';
 import { collectUploads, uploadSearchDocuments } from '../../scripts/native-upload-search.mjs';
 import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
-import { GATEWAY_WALLET_PATH } from '../../ui/util/nativeWrite.mjs';
+import { checkBundler } from './stock-bundler.mjs';
+import { GATEWAY_WALLET_PATH, FORWARD_ITEM_PATH, STORE_VIDEO_PATH } from '../../ui/util/nativeWrite.mjs';
 import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 
 const home = new URL(process.env.HYPERBEAM_MANIFEST_URL);
@@ -18,15 +19,7 @@ const video = await readFile(process.env.WALLET_TEST_WEBM);
 const local = (url) => assert.equal(new URL(url).hostname, '127.0.0.1', 'Expected a private loopback test service');
 if (!/(^|\.)localhost$/.test(home.hostname)) local(node);
 local(vite);
-async function setting(name) {
-  const r = await fetch(node + '/~meta@1.0/info/' + name, { redirect: 'error' });
-  assert.ok(r.ok);
-  return r.text();
-}
-local(await setting('bundler-ans104'));
-for (const key of ['max-idle-time', 'max-bundle-dispatch-delay', 'max-items', 'max-size']) {
-  assert.ok(Number(await setting('bundler-' + key)) >= 1000000, 'Use an empty, non-dispatching test node');
-}
+const checkForward = await checkBundler(node);
 
 async function read(path, body) {
   const r = await fetch(node + '/' + path, {
@@ -57,7 +50,7 @@ async function check(id, owner, selectors) {
 
 const routes = Object.values(await read('~meta@1.0/info/arweave-routes'));
 assert.ok(routes.length);
-for (const route of routes) local(route.node.with);
+for (const route of routes) local(route.node.with || route.node.prefix);
 
 async function inject(page, provider) {
   const key = generateWallet();
@@ -165,7 +158,7 @@ async function run(mode) {
         const response = await route.fetch({ url: vite + url.pathname + url.search, maxRedirects: 0 });
         return route.fulfill({ response });
       }
-      if (req.method() === 'POST' && req.headers()['content-type'] === 'application/ans104') {
+      if (req.method() === 'POST' && [FORWARD_ITEM_PATH, STORE_VIDEO_PATH].includes(url.pathname + url.search)) {
         const raw = req.postDataBuffer();
         const id = createHash('sha256').update(raw.subarray(2, 514)).digest('base64url');
         assert.equal((await req.allHeaders()).cookie, undefined);
@@ -254,6 +247,7 @@ async function run(mode) {
     assert.equal(result.likes, 1);
     assert.equal(result.following, 1);
     const upload = await check(result.upload, owner, { schema: 'odysee-upload@1.0', name });
+    await check(result.upload, owner, { schema: 'odysee-upload@1.0', 'channel-id': account.id });
     assert.equal(upload.title, 'Wallet video');
     const media = upload['data-id'];
     const bytes = await fetch(node + '/~cache@1.0/read?read=' + media);
@@ -282,16 +276,20 @@ async function run(mode) {
       const tags = Object.values(upload.commitments[result.upload]['original-tags']);
       assert.ok(tags.some((t) => t.name === 'Type' && t.value === 'video'));
       assert.ok(tags.some((t) => t.name === 'Title' && t.value === 'Wallet video'));
-      for (const id of [account.id, result.comment, result.upload, media, result.reaction, follow, result.edit]) {
-        assert.equal(sent.get(id)?.path, '/~bundler@1.0/item');
-        const raw = await fetch(node + '/~cache@1.0/read?read=' + id, { headers: { accept: 'application/ans104' } });
-        const bytes = Buffer.from(await raw.arrayBuffer());
-        assert.ok(bytes.equals(sent.get(id).raw), 'Data item changed on readback');
-        const item = new DataItem(bytes);
-        assert.equal(createHash('sha256').update(item.rawOwner).digest('base64url'), id === media ? mediaOwner : owner);
-        assert.ok(await ArweaveSigner.verify(item.owner, await item.getSignatureData(), item.rawSignature));
-      }
-    } else assert.equal(sent.size, 0);
+    }
+    for (const id of [account.id, result.comment, result.upload, media, result.reaction, follow, result.edit]) {
+      const video = id === media;
+      await checkForward(id, video, sent.get(id)?.raw);
+      if (!external && video) continue;
+      assert.equal(sent.get(id)?.path, video ? STORE_VIDEO_PATH : FORWARD_ITEM_PATH);
+      const raw = await fetch(node + '/~cache@1.0/read?read=' + id, { headers: { accept: 'application/ans104' } });
+      const bytes = Buffer.from(await raw.arrayBuffer());
+      assert.ok(bytes.equals(sent.get(id).raw), 'Data item changed on readback');
+      const item = new DataItem(bytes);
+      assert.equal(createHash('sha256').update(item.rawOwner).digest('base64url'), id === media ? mediaOwner : owner);
+      assert.ok(await ArweaveSigner.verify(item.owner, await item.getSignatureData(), item.rawSignature));
+    }
+    assert.equal(sent.size, external ? 7 : 6);
     if (external && !web) {
       const count = sent.size;
       const rejected = await page.evaluate(async (target) => {

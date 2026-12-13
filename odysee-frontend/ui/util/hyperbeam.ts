@@ -4819,7 +4819,7 @@ function immutableClaimFromHyperbeam(
   const dataId = value(payload, 'data-id');
   const explicitMediaUrl =
     value(payload, 'schema') === NATIVE_UPLOAD_SCHEMA && dataId
-      ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(dataId, payload.commitments?.[storeId]?.['commitment-device'] === 'ans104@1.0' ? 'data' : 'body')}`
+      ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(dataId, payload['streaming-url'] === '/' + hyperbeamStoreReadPath(dataId, 'data') ? 'data' : 'body')}`
       : absoluteHyperbeamUrl(
           value(payload, 'streaming_url', 'streaming-url', 'download_url', 'download-url') ||
             value(payloadSource, 'url') ||

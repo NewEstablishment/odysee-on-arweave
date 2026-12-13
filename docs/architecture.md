@@ -266,18 +266,14 @@ The [wallet signer](../decisions/wallet-signers.md) owns write transport.
    returns both Secure, HttpOnly cookies on same-origin requests. The key is
    available to the node during signing and stays in the browser across node
    restarts. The request pipeline uses only kernel hooks.
-   The client posts `{"payload": <message>}` to
-   `/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store`.
-   Only the subject is signed. The cache directive forces fresh execution
-   for each wallet and stores the result in the primary indexed store.
-   The subject commitment key identifies the write. Files use a multipart
-   subject and a final `/id&committers=all` stage.
+   The client posts a `payload` subject to `~message@1.0/commit` with
+   `commitment-device=secret@1.0`. The configured ANS-104 signer returns
+   signed metadata without storing it. Gateway video is committed locally.
 2. Browser wallets sign ANS-104 data items. Check the active address, owner,
-   signature, target, payload and tags before sending the original bytes
-   without cookies to `/~bundler@1.0/item`, including video bytes.
-   Validate the receipt against the locally computed ID. The bundler
-   stores and queues the item. Both paths use the [kernel's default stores
-   and match index](../decisions/stock-writes.md#default-stores-on-the-merged-candidate).
+   signature, target, payload and tags before sending the original bytes.
+   [Both signers](../decisions/stock-writes.md#where-a-write-goes) forward
+   signed metadata without cookies through `~arweave@2.9/tx`. Require the
+   locally computed ID in the receipt. Signed video stays on the serving node.
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
    author) returns matching message paths — and hydrate them with exact

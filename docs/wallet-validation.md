@@ -1,7 +1,7 @@
 # Native wallet validation
 
 For the merged page on plain and named hosts, see
-[stock writes](../decisions/stock-writes.md#default-stores-on-the-merged-candidate).
+[stock writes](../decisions/stock-writes.md#where-a-write-goes).
 The original comparison below used unmodified v0.11.1 without product devices.
 See [wire probes and decision](../decisions/wallet-signers.md) and
 [the source inventory](wallet-inventory.md).
@@ -109,24 +109,19 @@ JSON field names were normalized to lowercase. Exact bytes preserved case.
 
 ### How to repeat
 
-1. Start an isolated stock node with a fresh store and test identities.
-   Configure the stock cookie and match hooks in the decision note.
-   Keep the default stores and match index. Point both
-   `bundler-ans104` and every Arweave route at a loopback HTTP 503 listener.
+1. Start two independent stock nodes with fresh identities and stores.
+   Send Arweave and gateway routes on both nodes and the second node's
+   `bundler-ans104` to a loopback sink. Use local stores only for these tests.
+   Set `CANDIDATE_BUNDLER_URL` on the app launcher to the second node's
+   `http://127.0.0.1:<port>` origin. Only the second node needs limits.
    Use an empty queue with `bundler-max-items=100000000`,
    `bundler-max-size=1000000000000000`, and both `bundler-max-idle-time`
    and `bundler-max-bundle-dispatch-delay` set to 4000000000 ms.
-   Stop and discard the test node and queue afterward.
-2. Build the manifest and serve `web/dist/public` on the same origin as
-   that node. Preserve double slashes on proxying. This run used 19300 for
-   initial stock probes, 19301 for the private runtime, 19302 for static
-   files and API forwarding, 19303 for Vite and 19319 for the local sink.
-   Playwright intercepted a simulated HTTPS wallet origin on 19304 without
-   opening a listener. The sink received zero requests. No Meilisearch
-   connection was needed. For homepage materialization only, the scratch
-   server answered the search selector by querying a locally signed fixture
-   with a thumbnail. The signup, signing, read, query, verification and
-   bundler routes went to the real node.
+   Both browser checks compare metadata bytes and IDs on that node and
+   require 404 there for each video. Discard both stores and keys afterward.
+2. Serve the built manifest from the app node. Use its manifest or name URL
+   below. Export the same `HOMEPAGE_SCRIPT_ID` and `HOMEPAGE_PLAN_ID` used
+   in the build for the Vite process.
 3. From `odysee-frontend/` run `HYPERBEAM_STATIC_MANIFEST=true pnpm exec vite --base /public/ --host 127.0.0.1 --port 19303 --strictPort`.
    In a second shell, set the following test inputs. The WebM should be a
    small disposable clip. The single-process option was needed for the
@@ -161,8 +156,8 @@ listing those exact selector keys in `only`.
 3. Publish a short test WebM, approve the video and descriptor, then post a
    comment, like, follow and edit the profile. Check that each signature
    prompt corresponds to the action.
-4. Inspect the credential-free ANS-104 requests. Confirm all items went
-   to `/~bundler@1.0/item`. For video, descriptor and comment, compare the
+4. Check that signed metadata goes to `~arweave@2.9/tx` without cookies
+   and video goes to `~ans104@1.0/deserialize`. Compare the
    signature hashes, receipts, exact reads, owner, query paths and verify
    responses as described above.
 5. Decline a comment and switch wallets. Confirm neither attempt posts as

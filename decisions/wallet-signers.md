@@ -11,9 +11,8 @@ cookie on denial, unavailable API, wallet switch or verification failure.
 Keep the payment connection and Gateway Wallet export out of this path.
 See the [inventory and wallet API sources](../docs/wallet-inventory.md).
 
-Use `signDataItem` for browser writes. Send the signed ANS-104 bytes unchanged,
-without credentials, to the serving node's `/~bundler@1.0/item`, including
-video. This makes every item readable with the [default stores](stock-writes.md#default-stores-on-the-merged-candidate).
+Use `signDataItem` for browser writes. Send signed ANS-104 bytes unchanged,
+without credentials, through the [stock routes](stock-writes.md#where-a-write-goes).
 The browser derives the item ID from SHA-256 of its signature and the address
 from SHA-256 of the RSA modulus. Require a matching receipt and an exact
 verified commitment. Use `ao-data-key=body` for comments, the default ANS-104 data field for
@@ -27,12 +26,9 @@ No default wallet origin or transaction is pinned.
 Gateway signup uses `GET /~secret@1.0/generate?persist=client`. The browser
 keeps the key in an HttpOnly cookie. Verify the owner on either host with
 `POST /~secret@1.0/commit/committers` and an empty JSON object. Use
-[the explicit subject commit](stock-writes.md) to sign and store each
-message. Use its case-sensitive commitment ID for JSON and resolve the
-signed ID in the same sequence for multipart bytes. Both wallets use
+[the explicit subject commit](stock-writes.md#where-a-write-goes) to sign
+metadata before forwarding and to store video locally. Both wallets use
 cache device reads, including verification and the exact committer.
-See [the merged probes](stock-writes.md#selected-wallet-transport) for
-the node settings and the publication experiment.
 
 ## Original wire experiments on a plain host
 

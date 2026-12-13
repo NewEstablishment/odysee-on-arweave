@@ -1,8 +1,9 @@
 // node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh>
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { GATEWAY_WALLET_PATH, NATIVE_WRITE_PATH, BYTE_WRITE_PATH } from '../../ui/util/nativeWrite.mjs';
-import { nativeWriteId, committerAddress } from '../../ui/util/nativeMessageVerification.ts';
+import { GATEWAY_WALLET_PATH, FORWARD_ITEM_PATH, BYTE_WRITE_PATH } from '../../ui/util/nativeWrite.mjs';
+import { checkBundler } from '../scripts/stock-bundler.mjs';
+import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -18,6 +19,7 @@ assert(
     !base.password,
   'Pass the local candidate URL'
 );
+const checkForward = await checkBundler(origin);
 const home = origin + base.pathname.replace(/\/*$/, '/');
 const stamp = Date.now().toString(36);
 const handle = 'viewer-' + stamp;
@@ -82,8 +84,9 @@ async function readBack(write, step) {
     }
   }
   const binary = write.binary;
-  let [payload, verified, signer] = await Promise.all([
-    get(binary ? '' : '&accept-bundle=true'),
+  const payload = await get(binary ? '' : '&accept-bundle=true');
+  write.reference = !binary && payload.device === 'reference@1.0';
+  let [verified, signer] = await Promise.all([
     write.reference ? null : get('/verify'),
     write.reference ? null : get('/commitments/' + id + '/committer'),
   ]);
@@ -150,12 +153,11 @@ context.on('response', (res) => {
   const url = new URL(res.url());
   if (url.origin !== origin) return;
   if (res.headers()['content-range']) entry.contentRange = res.headers()['content-range'];
-  if (req.method() === 'POST' && [NATIVE_WRITE_PATH, BYTE_WRITE_PATH].includes(url.pathname)) {
+  if (req.method() === 'POST' && [FORWARD_ITEM_PATH, BYTE_WRITE_PATH].includes(url.pathname + url.search)) {
     const binary = url.pathname === BYTE_WRITE_PATH;
     const write = {
       binary,
       type: binary ? '*/*' : 'application/json',
-      reference: !binary && req.postDataJSON().payload.device === 'reference@1.0',
     };
     step.writes.push(write);
     capture(
@@ -163,7 +165,7 @@ context.on('response', (res) => {
         assert(res.ok(), 'Write returned HTTP ' + res.status());
         try {
           const signed = await res.json();
-          write.id = binary ? signed.body : nativeWriteId(signed);
+          write.id = binary ? signed.body : signed.id;
         } catch (error) {
           // Chromium may evict a video POST. The verified upload record also names it.
           if (!binary) throw error;
@@ -173,6 +175,8 @@ context.on('response', (res) => {
         }
         entry.id = write.id;
         await readBack(write, step);
+        await checkForward(write.id, binary, binary ? null : req.postDataBuffer());
+        write.forwarded = !binary;
       })(),
       write
     );

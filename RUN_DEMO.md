@@ -19,10 +19,7 @@ The shortest useful description is:
 The architectural points worth emphasizing are:
 
 - The browser has one product data route: the manifest's HyperBEAM origin.
-- Native writes use the generic `/~message@1.0/commit` path; product
-  schemas are messages, not a fleet of product write devices.
-- The browser's Gateway Wallet is the account authority. Email, password, and
-  legacy verified-email state are not required.
+- The selected wallet signs native records. Gateway Wallet is the default.
 - Search and query only discover locators. Exact committed messages remain the
   source of truth.
 - Preferences are AES-256-GCM ciphertext at rest. A narrow authenticated
@@ -31,6 +28,20 @@ The architectural points worth emphasizing are:
 - Historical transactions, claim outputs, descriptors, and blobs are checked
   against their native hashes before they are cached or served.
 - The player reports a qualified play once, to `odysee-file@1.0`.
+
+## Where a write goes
+
+The page sends signed metadata to `~arweave@2.9/tx`. A successful forward
+also stores and indexes it here. The receiving bundler pays for the L1
+transaction and sets its own allowance policy. Video stays local through
+`~ans104@1.0/deserialize` or Gateway's `~message@1.0/commit`.
+
+**The stock default publishes metadata publicly.** Before running
+`scripts/candidate.sh start`, set `CANDIDATE_BUNDLER_URL` to the origin of
+[a separate held test node](docs/wallet-validation.md#how-to-repeat).
+Use the literal `default` only for intentional public forwarding. The launcher
+refuses an unset variable. Direct node launches use `config.json` and bypass
+this guard. Set `bundler-ans104` there for a private demo.
 
 ## Presentation preflight
 
@@ -41,8 +52,7 @@ not exhaust the stock bucket. Avoid unnecessary refresh loops all the same.
 Package the runtime after a pull or device change. The preload includes the
 legacy source device and LBRY verifier. Use stock v0.11.1. Verify every entry reports
 `stock`. A Gateway session survives a node restart with the same stores
-and browser cookies. For local browser-wallet tests use the candidate
-launcher, which holds signed records and video in the bundler queue.
+and browser cookies.
 
 ```sh
 rebar3 compile

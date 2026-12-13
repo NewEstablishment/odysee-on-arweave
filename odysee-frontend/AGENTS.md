@@ -126,10 +126,9 @@ Historical keys use `~odysee-store@1.0`. Read exact 43-character IDs through
 ## Uploads and thumbnails
 
 - The selected signer writes the file before the upload record.
-- For Gateway, send a file as multipart `payload` with wallet cookies. Append
-  `/id&committers=all` after the commit stage to receive its signed ID.
-- Browser wallets send signed ANS-104 records and bytes without cookies to
-  `/~bundler@1.0/item`. Verify the receipt against the signed item ID.
+- Follow [stock writes](../decisions/stock-writes.md#where-a-write-goes).
+  Keep video local and forward signed metadata without credentials.
+  Verify the receipt against the signed item ID.
 - Write a generic `odysee-upload@1.0` record after the data write.
 - The uploads page queries those records rather than `claim_list`.
 - Upload edits are full editable metadata snapshots; preserve explicit empty
@@ -242,7 +241,7 @@ logical comment links. Exact historical message reads remain unchanged.
 ## Subscriptions
 
 - Free follows use generic `odysee-subscription@1.0` messages written through
-  `/~message@1.0/commit`; do not call the legacy `subscription` API,
+  the selected signer. Do not call the legacy `subscription` API,
   wallet sync, or add a subscription device.
 - Build a deterministic owner/channel `subscription-ref` from the verified
   committer and a stable native profile ID or full legacy channel claim ID.

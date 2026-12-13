@@ -113,6 +113,9 @@ case $1 in
     *) usage ;;
 esac
 
+bundler=${CANDIDATE_BUNDLER_URL:-}
+[[ $bundler == default || $bundler =~ ^https?://[^/[:space:]]+$ ]] ||
+    die "Set CANDIDATE_BUNDLER_URL to a bundler origin or 'default' for the public kernel default"
 [[ -z $(listener) ]] || die "Port $port is in use"
 if owned node || owned worker; then die "Candidate processes already running"; fi
 [[ $meili =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || die "Expected local Meilisearch"
@@ -121,16 +124,10 @@ curl -fsS "$meili/indexes/$index" >/dev/null
 mkdir -p "$dir"
 rm -f "$dir/url"
 export HB_CONFIG="$dir/config.json" HB_PORT="$port" HB_KEY="$dir/hyperbeam-key.json"
-# Hold the stock bundler: an item a browser wallet posts is stored and queued,
-# and no bundle is sent to Arweave. Remove the four limits once the node has a
-# funded wallet and a budget.
-jq --arg meili "$meili" --argjson port "$port" '
+jq --arg bundler "$bundler" --arg meili "$meili" --argjson port "$port" '
     .port = $port
     | .["search-backend-url"] = $meili
-    | .["bundler-max-items"] = 100000000
-    | .["bundler-max-size"] = 1000000000000000
-    | .["bundler-max-idle-time"] = 4000000000
-    | .["bundler-max-bundle-dispatch-delay"] = 4000000000
+    | if $bundler == "default" then del(.["bundler-ans104"]) else .["bundler-ans104"] = $bundler end
     | .["priv-key-location"] = env.HB_KEY
 ' config.json > "$HB_CONFIG"
 
