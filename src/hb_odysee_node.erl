@@ -53,17 +53,14 @@ seed_opts(Overrides) ->
 
 %% @doc Seed-node options that also accept committed native writes: uploads,
 %% channel profiles, comments, reactions, playlists, and subscriptions. The
-%% stock auth hook signs any request
-%% carrying the `!' commit flag with a cookie-derived per-user wallet,
-%% `store-all-signed' persists what it signs, and the match index makes
-%% the writes discoverable through `~query@1.0'. Writes land in the
-%% primary (first) store, which must support `match' (LMDB does).
+%% browser uses message@1.0 with the cookie wallet as its commitment
+%% device. The request asks to store the signed result in the primary
+%% store, which must support the match index.
 upload_opts(Overrides) ->
     Opts = #{ <<"store">> := Stores } = seed_opts(Overrides),
     Opts#{
         <<"on">> => cookie_auth_hooks(Opts),
         <<"store-all-signed">> => true,
-        <<"auth-hook-commit-key">> => <<"commit-stage">>,
         <<"match-index">> => [hd(Stores)],
         <<"hook-auth-ignored-keys">> => ?UNSIGNED_REQUEST_KEYS,
         <<"search-index-markers">> =>
@@ -132,14 +129,7 @@ odysee_stores(Opts) ->
     ] ++ hb_opts:get(<<"odysee-extra-stores">>, [], Opts).
 
 %% @doc The node's default `on' hooks, with the `~auth-hook@1.0' request
-%% handler's secret provider swapped to `~cookie@1.0', followed by a
-%% `~reply-id@1.0' stage that surfaces the stored message's ID in the
-%% reply. Browsers then receive a stable anonymous identity
-%% automatically: the first commit-flag request mints a cookie-derived
-%% per-user wallet, every subsequent request with that cookie commits as
-%% the same user, and the committed writes (uploads, comments) persist
-%% via the hook's `store-all-signed' handling. Pass the result as the
-%% node's `on' option.
+%% handler's secret provider swapped to `~cookie@1.0'.
 cookie_auth_hooks(Opts) ->
     Hooks = hb_opts:get(on, #{}, Opts),
     Pipeline = hb_maps:get(<<"request">>, Hooks, [], Opts),
@@ -150,21 +140,14 @@ cookie_auth_hooks(Opts) ->
                 #{ <<"device">> => <<"search@1.0">>, <<"path">> => <<"write">> }
             ],
         <<"request">> =>
-            lists:flatmap(
+            lists:map(
                 fun
                     (Handler = #{ <<"device">> := <<"auth-hook@1.0">> }) ->
-                        [
-                            Handler#{
-                                <<"secret-provider">> =>
-                                    #{ <<"device">> => <<"cookie@1.0">> }
-                            },
-                            #{
-                                <<"device">> => <<"reply-id@1.0">>,
-                                <<"path">> => <<"request">>
-                            }
-                        ];
-                    (Handler) ->
-                        [Handler]
+                        Handler#{
+                            <<"secret-provider">> =>
+                                #{ <<"device">> => <<"cookie@1.0">> }
+                        };
+                    (Handler) -> Handler
                 end,
                 Pipeline
             )
@@ -355,9 +338,8 @@ skeleton_descriptor() ->
 
 
 %%% The write loop: a node built by `upload_opts/1', driven over HTTP the way
-%%% a browser drives it. A POST carrying the `!' commit flag is signed with a
-%%% cookie-derived wallet, persisted, and its signed id returned; everything
-%%% after that is ordinary reads and queries.
+%%% a browser drives it. Generate a client-held wallet, then commit an
+%%% explicit subject and store the result under its signed ID.
 
 upload_node() ->
     Store = hb_test_utils:test_store(),
@@ -369,31 +351,27 @@ upload_node() ->
         })),
     {Node, #{ <<"store">> => [Store] }}.
 
-%% @doc POST a message with the commit flag. Passing a previous reply reuses
-%% its session cookie, so the request commits as the same user; `none' is a
-%% fresh session and therefore a fresh identity.
-commit_post(Node, Msg, PrevReply, Opts) ->
-    Req = Msg#{ <<"path">> => <<"//id?committers=all&!">> },
-    WithCookie =
-        case PrevReply of
-            none -> Req;
-            _ -> with_cookie(Req, PrevReply, Opts)
-        end,
-    {ok, Reply} = hb_http:post(Node, WithCookie, Opts),
-    ID = hb_maps:get(<<"message-id">>, Reply, not_found, Opts),
-    ?assert(is_binary(ID)),
-    {Reply, ID}.
-
-%% What a browser does: each `set-cookie' line's `name=value' pair, joined
-%% into one `cookie' header on the next request.
-with_cookie(Req, PrevReply, Opts) ->
-    SetCookie =
-        case hb_maps:get(<<"set-cookie">>, PrevReply, [], Opts) of
-            Lines when is_list(Lines) -> Lines;
-            Line -> [Line]
-        end,
-    Pairs = [hd(binary:split(L, <<";">>)) || L <- SetCookie],
-    Req#{ <<"cookie">> => iolist_to_binary(lists:join(<<"; ">>, Pairs)) }.
+%% @doc Reuse the generation reply's private cookie on subsequent writes.
+commit_post(Node, Msg, none, Opts) ->
+    {ok, Session} =
+        hb_http:get(Node, <<"/~secret@1.0/generate?persist=client">>, Opts),
+    commit_post(Node, Msg, Session, Opts);
+commit_post(Node, Msg, Session, Opts) ->
+    {ok, ID} =
+        hb_http:post(
+            Node,
+            #{
+                <<"path">> =>
+                    <<"/~message@1.0/commit&message-subject=payload",
+                      "&commitment-device=secret@1.0&cache-control=no-cache,store",
+                      "/id&committers=all">>,
+                <<"payload">> => Msg,
+                <<"priv">> => maps:get(<<"priv">>, Session)
+            },
+            Opts
+        ),
+    ?assertMatch(<<_:344>>, ID),
+    {Session, ID}.
 
 %% @doc The committers of the message as stored, without the transport
 %% signature a served copy also carries.

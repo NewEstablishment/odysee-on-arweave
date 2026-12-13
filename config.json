@@ -1,7 +1,6 @@
 {
   "port": 18801,
   "store-all-signed": true,
-  "auth-hook-commit-key": "commit-stage",
   "rate-limit-requests": 10000,
   "rate-limit-period": 60,
   "rate-limit-max": 10000,
@@ -28,7 +27,6 @@
       "engagement-dedupe-window-ms": 86400000
     }
   ],
-  "secret-default-persist": "non-volatile",
   "hook-auth-ignored-keys": [
     "secret",
     "cookie",
@@ -89,10 +87,7 @@
     "txid"
   ],
   "http-extra-opts": {
-    "force-message": true,
-    "cache-control": [
-      "no-store"
-    ]
+    "force-message": true
   },
   "store": [
     {
@@ -185,10 +180,6 @@
             "!"
           ]
         }
-      },
-      {
-        "device": "reply-id@1.0",
-        "path": "request"
       },
       {
         "device": "name@1.0"

@@ -1,23 +1,19 @@
-// HyperBEAM-native account: identity is a cookie the node's `~cookie@1.0`
-// provider mints on the first committed write. The cookie IS the credential;
-// the browser sends it automatically (credentials: 'include') on every later
-// write, so uploads and comments share one signing identity with no token,
-// password, or web2 backend. localStorage holds only the display name and the
-// profile id for the UI, never anything secret.
+// The node issues the Gateway Wallet in an HttpOnly cookie. Browser
+// storage holds the profile hint only. The node checks ownership on login.
 //
 // Session model:
-//   sign up  -> mint a FRESH cookie identity + a channel profile with the name.
+//   sign up  -> request the client wallet and commit a channel profile.
 //   sign out -> keep the cookie (identity persists); hide the account, keep it
 //               as the login hint.
 //   log in   -> verify the cookie still owns the hinted profile or discover one
 //               it owns; no session shows an error and keeps the hint.
 //   boot     -> same check on a signed-in account; a final 401/403 forgets it.
 
+import { GATEWAY_WALLET_PATH } from 'util/nativeMessageVerification';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 
 const ACCOUNT_KEY = 'hyperbeam-account';
 const SAVED_KEY = 'hyperbeam-account-saved';
-const COOKIE_PREFIX = 'secret-';
 
 export type HyperbeamAccount = { name: string; id: string };
 
@@ -39,38 +35,22 @@ export function isHyperbeamSignedIn(): boolean {
   return Boolean(getHyperbeamAccount());
 }
 
-function clearNodeCookies(): void {
-  if (typeof document === 'undefined') return;
-  document.cookie.split(';').forEach((entry) => {
-    const name = entry.split('=')[0].trim();
-    if (name.startsWith(COOKIE_PREFIX)) {
-      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
-    }
-  });
-}
-
-// Create a fresh identity: drop any existing cookie so the node mints a new
-// one, then commit a channel profile with the given name.
 export async function signUpHyperbeam(name: string): Promise<HyperbeamAccount> {
   const base = hyperbeamNodeBase();
   if (!base) throw new Error('No HyperBEAM node configured.');
   const trimmed = name.trim();
   if (!trimmed) throw new Error('A name is required.');
 
-  clearNodeCookies();
-
-  const response = await fetch(`${base}//id?committers=all&%21`, {
-    method: 'POST',
+  const wallet = await fetch(`${base}${GATEWAY_WALLET_PATH}`, {
     credentials: 'include',
-    headers: { accept: 'application/json', type: 'channel', name: trimmed },
+    headers: { accept: 'application/json' },
+    cache: 'no-store',
   });
-  const id =
-    response.headers.get('message-id') ||
-    (response.ok ? String((await response.json().catch(() => null))?.['message-id'] || '') : '');
-  if (!response.ok || !id) throw new Error(`Sign up failed (${response.status}).`);
+  if (!wallet.ok) throw new Error(`Sign up failed (${wallet.status}).`);
 
+  const { verifyHyperbeamAccountProfile, writeNativeMessage } = await import('util/hyperbeam');
+  const id = await writeNativeMessage({ type: 'channel', name: trimmed }, 'profile');
   const account = { name: trimmed, id };
-  const { verifyHyperbeamAccountProfile } = await import('util/hyperbeam');
   if (!(await verifyHyperbeamAccountProfile(account))) {
     throw new Error('The new HyperBEAM account could not be verified against this browser session.');
   }
