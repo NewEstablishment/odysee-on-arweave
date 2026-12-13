@@ -61,7 +61,7 @@ methods are not part of this system; native writes replace them
 
 ### internal-apis — unverifiable aggregates
 
-`https://api.odysee.com` (`/file/view_count`, `/reaction/list`,
+`https://api.odysee.com` (`/reaction/list`,
 `/subscription/sub_count`, account flows). Server-side counters with no
 verifiable representation. Progressive enhancement only: the UI may display
 them; nothing depends on them, and no store commits them.
