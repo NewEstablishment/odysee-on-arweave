@@ -3,7 +3,8 @@
 The opt-in Forge device `search-index@1.0` runs in a stock node. Its
 reader and cache-write handler only use ordinary store operations. The
 [decision](../decisions/search-engine.md) records the survey, design review
-and targets. See the [measurement guide](../scripts/search/README.md) for
+and targets. The [results](search-index-results.md) include the 44M runs
+and the prototype comparison. See the [measurement guide](../scripts/search/README.md) for
 the real-data loader, generator, offline builder, independent oracle and
 local ARLMDB rehearsal.
 
@@ -77,7 +78,7 @@ no authority and would become stale on rotation. For a full page, pass
 `cursor` unchanged on the next request, preserving the same predicates
 and sort. The last full page can be followed by an empty page. The
 base64url cursor binds the ordering key, predicates and frozen generation
-IDs. It is a position, not a credential. New live rows can appear after
+IDs. It grants no authority. New live rows can appear after
 the cut. There is no snapshot across requests.
 
 ## Analysis and scoring
@@ -151,7 +152,7 @@ and can serve windows concurrently.
 At most 16 workers invert windows of 16,384 rows. A term's entire spelling
 survives the hash into one of 256 disposable merge runs. At most four
 reducers read one partition each. Exceeding 256 MiB in one partition
-aborts the generation. The cap bounds run bytes, not Erlang heap overhead.
+aborts the generation. Erlang heap overhead is additional.
 Split unusually skewed inputs into more segments. Temporary files exist
 only in the offline builder. The serving image needs no auxiliary files
 beyond the chosen store.

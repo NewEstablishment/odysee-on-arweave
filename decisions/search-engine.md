@@ -166,8 +166,8 @@ file cap prevents retaining three 44M images simultaneously. Alternate
 the smaller and larger builds, interleave all nine queries in each
 round, and retire each measured image before starting the next.
 
-Keep the [device contract](../docs/search-index.md) separate from the
-deployed decision below. Consumer wiring, rotation, failure modes and
+The [measurements](../docs/search-index-results.md) and
+[device contract](../docs/search-index.md) cover the opt-in candidate. Consumer wiring, rotation, failure modes and
 the limits on scaling to billions of IDs are documented there.
 
 # Decision: Meilisearch backs `~search@1.0`

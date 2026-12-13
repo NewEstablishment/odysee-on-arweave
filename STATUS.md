@@ -135,3 +135,17 @@ The mixed HTTP continuation test passed. That image was removed after
 the checks. Two further interleaved cycles and raw input control
 measurements follow. The scratch formatter report.py verifies all page
 hashes again when generating the final tables.
+
+## Three complete primary cycles
+
+- Three independent 44M stores closed at 29.931, 29.898 and 29.736 GB.
+  The measured median including vector source setup was 2,158.137 s.
+  All fixed cases met the declared p95 goals and nine paired write
+  samples averaged 140 µs added per write.
+- The standalone Erlang checker and separate scratch script both found
+  zero mismatches across 13,734 pages. All mixed HTTP continuations
+  passed. The large stores are gone. See docs/search-index-results.md.
+- The local indexes grew while benchmarking. A second stable GET snapshot
+  at 23:08 EST captured 650,595 claims and nine other messages. All 652
+  pages were analyzed in 120.393 s. Its complete comparison and the
+  supplemental per-document raw analysis controls are running.
