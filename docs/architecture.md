@@ -1,18 +1,14 @@
 # Architecture
 
-[Stock deployment](../decisions/store-devices.md#stock-v0111-supersedes-the-adapter-deployment)
-supersedes the source store stack described below. Legacy keys now use
-`~odysee-store@1.0`. Read exact AO IDs with `~cache@1.0/read`.
+Seed nodes read legacy Odysee content through a trusted Forge device.
+The LBRY codec can check immutable evidence independently of the data
+source. Discovery, mutable names and display metadata depend on the
+source. A client also depends on the serving node for the UI and for
+which commitments survive the HTTP response.
 
-Odysee on HyperBEAM: the Odysee video platform (built on the LBRY blockchain)
-implemented on AO-Core, such that **any standard HyperBEAM node can help
-serve Odysee trustlessly**. Legacy Odysee infrastructure (SDK proxy, blob
-CDNs, comment server) remains the origin of raw bytes, but every fact served
-to a client is re-derived from those bytes and carried as a content-addressed
-commitment that any peer node can re-verify without trusting the node that
-served it. The browser trusts the manifest code and its delivery. For
-historical playback that code independently verifies the selected output
-and media bytes, including when the data node differs from the app host.
+For historical playback the manifest worker independently verifies the
+selected output and media bytes, even when the data node differs from
+the app host.
 
 Companion documents: [lbry-data-model.md](lbry-data-model.md) (the byte-level
 verification recipes), [data-sourcing.md](data-sourcing.md) (legacy endpoints
@@ -84,11 +80,23 @@ itself, and `verify` re-runs the byte recipe from the committed raw bytes.
 
 ### 2. Read-only source device
 
-The [store device](../decisions/store-devices.md) classifies historical
-keys and returns committed evidence. It checks raw transactions by txid,
-parses the selected claim output and verifies descriptors and encrypted
-blobs by SHA-384. See [data sourcing](data-sourcing.md) for trust limits.
-Stock HyperBEAM supplies the store stack and match index.
+The UI and the homepage computation resolve `odysee-store@1.0` explicitly.
+The Forge archive contains five readers.
+
+1. `odysee` owns the `odysee/...` namespace, classifies bare keys, looks
+   up names and claim IDs, and delegates to the native readers. It also
+   handles `list` for channel claims and outpoints.
+2. `claim-output` reads `<txid>:<nout>`, optionally walking update ancestry.
+3. `transaction` reads a 64-hex txid.
+4. `descriptor` parses descriptors by SHA-384.
+5. `blob` reads encrypted bytes by SHA-384.
+
+The public keys are `read`, `list`, `descriptor` and `blob`. The last two
+serve whole bytes by hash. The device offers no match or write operation.
+Native reads use the kernel's usual stores and match index. The source
+and verifier archives each include private copies of the shared `lib_lbry_*`
+libraries. See [the decision](../decisions/store-devices.md) and
+[verification by source](data-sourcing.md).
 
 ### 3. The UI
 
@@ -101,7 +109,10 @@ client-side routing. No web server, proxy, or SSR tier exists.
 The UI talks to nodes over two channels:
 
 - **Reads** use `GET /~cache@1.0/read` for exact native IDs on plain and
-  named hosts and `/~odysee-store@1.0/` for legacy data. The manifest worker
+  named hosts and `/~odysee-store@1.0/` for legacy locators. Fetch the exact
+  legacy proof with a bundled JSON `GET /<ID>`. The browser checks the
+  transaction and outpoint hashes and asks `/~lbry@1.0/verify-outpoint`
+  to replay the proof against the selected fields. The manifest worker
   independently verifies the stream record, descriptor and blobs for the
   selected outpoint.
 - **Writes** use the [selected signer](../decisions/wallet-signers.md) for
@@ -116,25 +127,17 @@ contracts exist.
 
 ## Node roles
 
-**Seed nodes** run this repository as a rebar3 application on top of the
-HyperBEAM dependency with `odysee-store@1.0` and `lbry@1.0`.
-Only source nodes speak to the SDK proxy or blob CDNs. Their output is ordinary
-committed messages in an ordinary HyperBEAM cache, served over the standard
-HTTP surface.
+**Seed nodes** preload the source and verifier on stock HyperBEAM. They
+need access to a legacy SDK proxy and blob sources. Nodes serving the web
+client need these device keys for fresh historical lookups too.
 
-**Serving nodes** run stock HyperBEAM with two configuration entries: a
-`trusted-devices` pin for `lbry@1.0` (or a `trusted-device-signers` entry
-naming the publisher's address), and one or more `hb_store_remote_node`
-entries pointed at seed peers. They replicate evidence messages from seeds via
-`/~cache@1.0/read`, verify them through `lbry@1.0`, cache locally, and serve
-clients requesting those IDs. Fresh historical lookups and playback also
-require the source device.
-Config recipes for both roles: [node-operators.md](node-operators.md).
+**Replication-only nodes** may obtain existing messages by ID from seed
+peers. They cannot serve arbitrary fresh legacy paths via the stock cache.
+See [node operators](node-operators.md).
 
-**TEE routing nodes.** Serving nodes can terminate TLS inside an attested
-trusted-execution environment. Routing nodes direct client traffic across
-the attested mesh. A trusted manifest matters because a compromised app
-host could replace the browser verifier itself.
+An attested serving node can also protect the delivery of the page and
+execution of the verifier. The browser depends on the code it receives
+and on the node for the codec's answer.
 
 ## Trust model
 
@@ -147,30 +150,20 @@ committed raw bytes (raw transaction, raw claim protobuf, raw blob), and the
 channel public key is always extracted from the raw channel claim — never
 taken from SDK JSON.
 
-Commitments carry no node signature. Consequences:
+LBRY outpoint commitments carry no committer. Stock v0.11.1 removes
+unsigned commitments on device invocation. A cache-device response can
+therefore contain only transport commitments. A further `/verify` step
+can see an empty set and return true. Require a specific commitment with
+`ids` where the commitment is present. For an outpoint, send the selected
+proof as data to the codec. See [the decision](../decisions/legacy-exact-id.md).
 
-- Any node can serve any evidence message; there is nothing to impersonate.
-- On HyperBEAM v0.11.1, `hb_message:verify(Msg)` selects all commitments
-  by default, including those without a committer. Each recipe sees only
-  its own commitment. The source store also checks the [whole evidence
-  message](lbry-data-model.md#anti-forgery-rules) before caching it.
-
-Nodes verify source evidence at two points. The manifest worker also
-checks the bytes it receives for legacy playback.
-
-1. **At construction** (seed nodes): the stores verify raw bytes before any
-   message exists, so a seed's cache contains only self-consistent evidence.
-2. **On the remote-read path** (serving nodes): `hb_store_remote_node` strips
-   the peer's transport commitment and narrows the message to committed keys,
-   but does not itself run cryptography. Operators close the gap by enabling
-   `paranoid-verify` (re-verifies on every cache read/write) or by verifying
-   explicitly after replication, so a malicious seed cannot seed a serving
-   node's cache with forgeries. Because verification dispatches through
-   `commitment-device`, the pinned `lbry@1.0` archive is what does the work.
-
-Both points protect node caches and peers from each other. The commitment
-layer is what lets an operator trust a peer's bytes without trusting the peer;
-the TEE layer is what lets an end user trust a serving node.
+The source checks the [whole evidence message](lbry-data-model.md#anti-forgery-rules)
+before caching it. Each recipe in `hb_message:verify` sees only its own
+commitment. On read, the browser checks the transaction bytes against
+the txid and the txid and output index against the requested ID. The
+codec parses that output, re-derives claim metadata and checks embedded
+channel evidence when present. An outpoint alone
+does not establish channel attestation or current ownership of a name.
 
 ## Content-policy boundary
 
@@ -187,8 +180,8 @@ satisfies HyperBEAM's `?IS_ID` macro, which accepts binaries of byte size
 none of these, so `GET /9cc7f0e3de8db3b2ffd6dc0b4f1a0f0ca48a6b49` does not
 trigger single-ID resolution on a stock node.
 
-Use `GET /~odysee-store@1.0/read?read=odysee/claim-id/<40hex>` to reach
-the source device.
+Use `/~odysee-store@1.0/read?read=odysee%2Fclaim-id%2F<40hex>` to locate
+the current outpoint, then read the exact AO ID.
 
 ## Writes
 
@@ -204,19 +197,15 @@ The [wallet signer](../decisions/wallet-signers.md) owns write transport.
    returns both Secure, HttpOnly cookies on same-origin requests. The key is
    available to the node during signing and stays in the browser across node
    restarts. The request pipeline uses only kernel hooks.
-   The client posts `{"payload": <message>}` to
-   `/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store`.
-   Only the subject is signed. The cache directive forces fresh execution
-   for each wallet and stores the result in the primary indexed store.
-   The subject commitment key identifies the write. Files use a multipart
-   subject and a final `/id&committers=all` stage.
-2. Browser accounts send signed ANS-104 items without cookies. Check the
-   active address, signer, signature, target, payload and tags before
-   sending the original bytes. The node's `/~bundler@1.0/item` stores and
-   queues wallet-signed metadata. Store video and disposable-key thumbnails
-   on the serving node through the [stock ANS-104 codec](../decisions/hls-video.md#where-the-signed-items-go).
-   Validate each receipt against the locally computed ID. All writes use the [kernel's default stores
-   and match index](../decisions/stock-writes.md#default-stores-on-the-merged-candidate).
+   The client posts a `payload` subject to `~message@1.0/commit` with
+   `commitment-device=secret@1.0`. The configured ANS-104 signer returns
+   signed metadata without storing it. Gateway video is committed locally.
+2. Browser wallets sign ANS-104 data items. Check the active address, owner,
+   signature, target, payload and tags before sending the original bytes.
+   [Both signers](../decisions/stock-writes.md#where-a-write-goes) forward
+   signed metadata without cookies through `~arweave@2.9/tx`. Require the
+   locally computed ID in the receipt. HLS playlists go with metadata.
+   Video and disposable-key thumbnails stay on the serving node.
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
    author) returns matching message paths — and hydrate them with exact
@@ -256,8 +245,9 @@ before caching a write. `~query@1.0` remains a dumb locator index rather than
 an authority. The end user trusts the TEE-terminated serving node rather than
 verifying in the browser.
 
-Use `/~cache@1.0/read?read=<ID>` for immutable reads on both host forms.
-A bare ID can select the site manifest on a name host. To verify a reference
+Use `/~cache@1.0/read?read=<ID>` for native reads on both host forms.
+A bare ID can select the site manifest on a name host. The data node must
+serve bare IDs for legacy proofs. To verify a reference
 init or set, select its exact commitment and send the record as the explicit
 subject of `POST /~message@1.0/verify`. Calling `/verify` on the reference
 itself follows the reference to its current value.
@@ -322,7 +312,7 @@ upload data IDs retain their existing delivery path.
 For [fragmentable native MP4](../decisions/hls-video.md), the upload
 record's data ID identifies a wallet-signed HLS VOD playlist. Its relative
 streaming URL pins the playlist SHA-256 in a fragment. A disposable browser
-key or the hosted wallet signs the pieces. The browser checks the playlist
+key signs the pieces. The browser checks the playlist
 and each whole item before playback or assembly into a downloadable fMP4.
 Exact cache reads also work where a name host routes bare IDs to the page.
 For other inputs the data ID identifies the original file.

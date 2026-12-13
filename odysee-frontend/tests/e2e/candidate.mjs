@@ -2,8 +2,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { GATEWAY_WALLET_PATH, NATIVE_WRITE_PATH, BYTE_WRITE_PATH } from '../../ui/util/nativeWrite.mjs';
-import { nativeWriteId, committerAddress } from '../../ui/util/nativeMessageVerification.ts';
+import {
+  GATEWAY_WALLET_PATH,
+  FORWARD_ITEM_PATH,
+  STORE_VIDEO_PATH,
+  BYTE_WRITE_PATH,
+} from '../../ui/util/nativeWrite.mjs';
+import { checkBundler } from '../scripts/stock-bundler.mjs';
+import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -19,6 +25,7 @@ assert(
     !base.password,
   'Pass the local candidate URL'
 );
+const checkForward = await checkBundler(origin);
 const home = origin + base.pathname.replace(/\/*$/, '/');
 const stamp = Date.now().toString(36);
 const handle = 'viewer-' + stamp;
@@ -91,8 +98,9 @@ async function readBack(write, step) {
     }
   }
   const binary = write.binary;
-  let [payload, verified, signer] = await Promise.all([
-    get(binary ? '' : '&accept-bundle=true'),
+  const payload = await get(binary ? '' : '&accept-bundle=true');
+  write.reference = !binary && payload.device === 'reference@1.0';
+  let [verified, signer] = await Promise.all([
     write.reference ? null : get('/verify'),
     write.reference ? null : get('/commitments/' + id + '/committer'),
   ]);
@@ -169,21 +177,27 @@ context.on('response', (res) => {
       entry
     );
   }
-  if (req.method() === 'POST' && [NATIVE_WRITE_PATH, BYTE_WRITE_PATH].includes(url.pathname)) {
-    const binary = url.pathname === BYTE_WRITE_PATH;
+  if (
+    req.method() === 'POST' &&
+    [FORWARD_ITEM_PATH, STORE_VIDEO_PATH, BYTE_WRITE_PATH].includes(url.pathname + url.search)
+  ) {
+    const piece = url.pathname === STORE_VIDEO_PATH;
+    const binary = piece || url.pathname === BYTE_WRITE_PATH;
     const write = {
       binary,
+      piece,
       type: binary ? '*/*' : 'application/json',
-      reference: !binary && req.postDataJSON().payload.device === 'reference@1.0',
     };
     step.writes.push(write);
     capture(
       (async () => {
         assert(res.ok(), 'Write returned HTTP ' + res.status());
         const signed = await res.json();
-        write.id = binary ? signed.body : nativeWriteId(signed);
+        write.id = binary ? signed.body : signed.id;
         entry.id = write.id;
         await readBack(write, step);
+        await checkForward(write.id, binary, binary ? null : req.postDataBuffer());
+        write.forwarded = !binary;
       })(),
       write
     );
@@ -258,7 +272,10 @@ async function step(name, run) {
   current.url = page.url();
   for (const write of current.writes) {
     if (write.error) current.errors.push(write.error);
-    if (account && write.signer !== account.signer) current.errors.push('Wrong signer for ' + write.id);
+    if (account && write.piece && write.signer === account.signer)
+      current.errors.push('Expected a disposable signer for ' + write.id);
+    if (account && !write.piece && write.signer !== account.signer)
+      current.errors.push('Expected the account signer for ' + write.id);
   }
   if (current.errors.length)
     current.text = await page
@@ -474,10 +491,14 @@ try {
     pieces = [...playlist.matchAll(/^(?:#EXT-X-MAP:URI=")?\/([\w-]{43})"?$/gm)].map((match) => match[1]);
     assert(pieces.length >= 7, 'Expected initialization and at least six media segments');
     await Promise.allSettled(pending);
+    assert(video.forwarded);
     assert.deepEqual(
       pieces,
       current.writes.filter((w) => w.type === 'video/mp4').map((w) => w.id)
     );
+    const signers = pieces.map((id) => current.writes.find((w) => w.id === id).signer);
+    assert.equal(new Set(signers).size, 1, 'Expected one disposable signer for all fragments');
+    assert.notEqual(signers[0], account.signer);
     evidence.pieces = pieces;
   });
 

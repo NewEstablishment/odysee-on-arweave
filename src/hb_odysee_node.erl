@@ -218,13 +218,16 @@ skeleton_blob_serves_and_addresses_test() ->
     Served = skeleton_assert_verifies(ViaPath, Opts),
     ?assertEqual(Hash, hb_maps:get(<<"blob-hash">>, Served, not_found, Opts)),
 
-    %% Addressable by a plain id, and it still carries its proof. Select the
-    %% `lbry@1.0' commitment specifically: a served message also carries the
-    %% node's own signature over the response, which is minted per request
-    %% and names nothing in the store.
-    [CommitmentID | _] = lbry_commitment_ids(Served, Opts),
+    % Addressable by a plain id, and it still carries its proof. AO-Core
+    % drops unsigned commitments from a device reply, so the reply above
+    % carries only the node's signature over the response. The caller
+    % derives the `lbry@1.0' commitment id from the content.
+    [CommitmentID] =
+        lbry_commitment_ids(lib_lbry_commitment:blob_message(Hash, Bytes), Opts),
+    ?assertEqual([], lbry_commitment_ids(Served, Opts)),
     {ok, ViaID} = hb_http:get(Node, <<"/", CommitmentID/binary>>, #{}),
     Addressed = skeleton_assert_verifies(ViaID, Opts),
+    ?assertEqual([CommitmentID], lbry_commitment_ids(Addressed, Opts)),
     ?assertEqual(Hash, hb_maps:get(<<"blob-hash">>, Addressed, not_found, Opts)).
 
 %% Descriptor parsed and checked against its sd-hash.

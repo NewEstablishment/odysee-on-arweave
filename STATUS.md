@@ -1,3 +1,16 @@
+# Forward metadata through the configured bundler
+
+[Stock routes and failure policy](decisions/stock-writes.md#where-a-write-goes)
+replace local bundling. The four signers passed on both hosts. All 56 records
+verified after restart. The separate held stock node received 48 identical
+metadata items and none of the eight videos in that run. Two retained Gateway
+sessions signed new profile revisions after restart.
+
+The final browser run passed 9/12 plain and 8/12 named. Both failed load,
+homepage and search. The named legacy range returned 502 and the same step
+passed on repeat. All local test services have stopped. The lead owns staging
+and committing.
+
 # Candidate integration with 33829b4
 
 The nine conflicts are resolved in the working files. The lead owns

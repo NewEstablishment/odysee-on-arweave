@@ -142,14 +142,18 @@ function outputClaim(transaction: Uint8Array, nout: number) {
   return claimEnvelope(claim).message;
 }
 
+export async function transactionId(raw: Uint8Array<ArrayBuffer>): Promise<string> {
+  const hash = await crypto.subtle.digest('SHA-256', await crypto.subtle.digest('SHA-256', raw));
+  return bytesToHex(new Uint8Array(hash).reverse());
+}
+
 export async function verifiedStreamSource(outpoint: string, record: Record<string, unknown>) {
   const raw = base64UrlToBytes(record['raw-transaction']);
   const { txid, nout } = record;
   if (!raw || typeof txid !== 'string' || typeof nout !== 'number' || outpoint !== `${txid}:${nout}`) {
     throw new Error('Wrong LBRY outpoint');
   }
-  const hash = await crypto.subtle.digest('SHA-256', await crypto.subtle.digest('SHA-256', raw));
-  if (bytesToHex(new Uint8Array(hash).reverse()) !== txid) throw new Error('Wrong LBRY transaction');
+  if ((await transactionId(raw)) !== txid) throw new Error('Wrong LBRY transaction');
 
   // Claim.stream (1) -> Stream.source (1) -> Source.sd_hash (6).
   const claim = outputClaim(raw, nout);

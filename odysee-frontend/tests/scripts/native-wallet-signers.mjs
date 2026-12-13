@@ -8,26 +8,21 @@ import { createData, ArweaveSigner, DataItem } from 'warp-arbundles';
 import { chromium } from '@playwright/test';
 import { collectUploads, uploadSearchDocuments } from '../../scripts/native-upload-search.mjs';
 import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
-import { GATEWAY_WALLET_PATH } from '../../ui/util/nativeWrite.mjs';
+import { checkBundler } from './stock-bundler.mjs';
+import { GATEWAY_WALLET_PATH, FORWARD_ITEM_PATH, STORE_VIDEO_PATH } from '../../ui/util/nativeWrite.mjs';
 import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 
 const home = new URL(process.env.HYPERBEAM_MANIFEST_URL);
 const node = home.origin;
 const vite = new URL(process.env.WALLET_VITE_URL).origin;
 const video = await readFile(process.env.WALLET_TEST_WEBM);
-const localItemPath = '/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all';
+const mp4 = await readFile(process.env.WALLET_TEST_MP4);
+const thumbnail = await readFile('ui/component/channelThumbnail/gerbil.png');
+const digest = (bytes) => createHash('sha256').update(bytes).digest('base64url');
 const local = (url) => assert.equal(new URL(url).hostname, '127.0.0.1', 'Expected a private loopback test service');
 if (!/(^|\.)localhost$/.test(home.hostname)) local(node);
 local(vite);
-async function setting(name) {
-  const r = await fetch(node + '/~meta@1.0/info/' + name, { redirect: 'error' });
-  assert.ok(r.ok);
-  return r.text();
-}
-local(await setting('bundler-ans104'));
-for (const key of ['max-idle-time', 'max-bundle-dispatch-delay', 'max-items', 'max-size']) {
-  assert.ok(Number(await setting('bundler-' + key)) >= 1000000, 'Use an empty, non-dispatching test node');
-}
+const checkForward = await checkBundler(node);
 
 async function read(path, body) {
   const r = await fetch(node + '/' + path, {
@@ -58,7 +53,7 @@ async function check(id, owner, selectors) {
 
 const routes = Object.values(await read('~meta@1.0/info/arweave-routes'));
 assert.ok(routes.length);
-for (const route of routes) local(route.node.with);
+for (const route of routes) local(route.node.with || route.node.prefix);
 
 async function inject(page, provider) {
   const key = generateWallet();
@@ -166,12 +161,10 @@ async function run(mode) {
         const response = await route.fetch({ url: vite + url.pathname + url.search, maxRedirects: 0 });
         return route.fulfill({ response });
       }
-      if (
-        req.method() === 'POST' &&
-        (url.pathname === localItemPath || req.headers()['content-type'] === 'application/ans104')
-      ) {
+      if (req.method() === 'POST' && [FORWARD_ITEM_PATH, STORE_VIDEO_PATH].includes(url.pathname + url.search)) {
         const raw = req.postDataBuffer();
-        const id = createHash('sha256').update(raw.subarray(2, 514)).digest('base64url');
+        const id = digest(raw.subarray(2, 514));
+        assert(!sent.has(id), 'Repeated item POST ' + id);
         assert.equal((await req.allHeaders()).cookie, undefined);
         sent.set(id, { path: url.pathname + url.search, raw });
       }
@@ -206,16 +199,27 @@ async function run(mode) {
     // and cookie jar while running the development entry points.
     await page.goto(node + '/test-services');
     const result = await page.evaluate(
-      async ({ name, video, id }) => {
+      async ({ name, video, mp4, thumbnail, id }) => {
         window.process = { env: { NODE_ENV: 'development', HYPERBEAM_STATIC_MANIFEST: 'true', URL: location.origin } };
         window.Buffer = (await import('/public/node_modules/.vite/deps/buffer.js')).Buffer;
         const hb = await import('/public/ui/util/hyperbeam.ts');
         const accounts = await import('/public/ui/util/hyperbeamAccount.ts');
         const uploads = await import('/public/ui/services/hyperbeamUpload.ts');
         if ((await accounts.recoverHyperbeamAccount()).id !== id) throw new Error('Account changed after reload');
-        const file = new File([Uint8Array.from(atob(video), (c) => c.charCodeAt(0))], 'test.webm', {
-          type: 'video/webm',
-        });
+        const fileFrom = (bytes, name, type) =>
+          new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], name, { type });
+        const file = fileFrom(video, 'test.webm', 'video/webm');
+        const picker = new FormData();
+        picker.append('file-input', fileFrom(thumbnail, 'thumbnail.png', 'image/png'));
+        const { default: uploadThumbnail } = await import('/public/ui/services/thumbnailUpload.ts');
+        const image = await uploadThumbnail(picker, true);
+        const [hls] = (
+          await uploads.publishThroughHyperbeam(fileFrom(mp4, 'test.mp4', 'video/mp4'), {
+            name: name + '-hls',
+            title: 'Wallet playlist',
+            thumbnail_url: image.message,
+          })
+        ).outputs;
         const [claim] = (
           await uploads.publishThroughHyperbeam(file, {
             name,
@@ -242,6 +246,8 @@ async function run(mode) {
           banner_id: '',
         });
         return {
+          hls: hls.claim_id,
+          thumbnail: new URL(image.message).searchParams.get('read'),
           upload: target,
           channel: claim.signing_channel?.claim_id,
           comment: comment.hyperbeam_message_id,
@@ -251,13 +257,20 @@ async function run(mode) {
           edit: profile.hyperbeam.profile_version,
         };
       },
-      { name, video: video.toString('base64'), id: account.id }
+      {
+        name,
+        video: video.toString('base64'),
+        mp4: mp4.toString('base64'),
+        thumbnail: thumbnail.toString('base64'),
+        id: account.id,
+      }
     );
 
     assert.equal(result.channel, account.id);
     assert.equal(result.likes, 1);
     assert.equal(result.following, 1);
     const upload = await check(result.upload, owner, { schema: 'odysee-upload@1.0', name });
+    await check(result.upload, owner, { schema: 'odysee-upload@1.0', 'channel-id': account.id });
     assert.equal(upload.title, 'Wallet video');
     const media = upload['data-id'];
     const bytes = await fetch(node + '/~cache@1.0/read?read=' + media);
@@ -286,16 +299,56 @@ async function run(mode) {
       const tags = Object.values(upload.commitments[result.upload]['original-tags']);
       assert.ok(tags.some((t) => t.name === 'Type' && t.value === 'video'));
       assert.ok(tags.some((t) => t.name === 'Title' && t.value === 'Wallet video'));
-      for (const id of [account.id, result.comment, result.upload, media, result.reaction, follow, result.edit]) {
-        assert.equal(sent.get(id)?.path, id === media ? localItemPath : '/~bundler@1.0/item');
-        const raw = await fetch(node + '/~cache@1.0/read?read=' + id, { headers: { accept: 'application/ans104' } });
-        const bytes = Buffer.from(await raw.arrayBuffer());
-        assert.ok(bytes.equals(sent.get(id).raw), 'Data item changed on readback');
-        const item = new DataItem(bytes);
-        assert.equal(createHash('sha256').update(item.rawOwner).digest('base64url'), id === media ? mediaOwner : owner);
-        assert.ok(await ArweaveSigner.verify(item.owner, await item.getSignatureData(), item.rawSignature));
+    }
+    const hls = await check(result.hls, owner, { schema: 'odysee-upload@1.0', 'channel-id': account.id });
+    assert.equal(new URL(hls['thumbnail-url'], node).searchParams.get('read'), result.thumbnail);
+    const playlist = hls['data-id'];
+    const list = await check(playlist, owner, { title: 'Wallet playlist', type: 'video' });
+    const text = list.data ?? list.body;
+    assert.equal(list['content-type'], 'application/vnd.apple.mpegurl');
+    assert.equal(hls['streaming-url'], '/' + playlist + '#sha256=' + digest(text));
+    const pieces = [...text.matchAll(/^(?:#EXT-X-MAP:URI=")?\/([\w-]{43})"?$/gm)].map((m) => m[1]);
+    const hashes = [...text.matchAll(/^#SHA256:([\w-]{43})$/gm)].map((m) => m[1]);
+    assert(pieces.length >= 3, 'Expected init and multiple media segments');
+    assert.equal(hashes.length, pieces.length);
+    const forwarded = [
+      account.id,
+      result.comment,
+      result.upload,
+      result.reaction,
+      follow,
+      result.edit,
+      playlist,
+      result.hls,
+    ];
+    const local = [media, result.thumbnail, ...pieces];
+    const partOwners = new Set();
+    for (const id of [...forwarded, ...local]) {
+      const video = local.includes(id);
+      await checkForward(id, video, sent.get(id)?.raw);
+      if (external || id !== media) {
+        assert.equal(sent.get(id)?.path, video ? STORE_VIDEO_PATH : FORWARD_ITEM_PATH);
       }
-    } else assert.equal(sent.size, 0);
+      const raw = await fetch(node + '/~cache@1.0/read?read=' + id, { headers: { accept: 'application/ans104' } });
+      assert.equal(raw.status, 200);
+      const bytes = Buffer.from(await raw.arrayBuffer());
+      if (sent.has(id)) assert.ok(bytes.equals(sent.get(id).raw), 'Data item changed on readback');
+      const item = new DataItem(bytes);
+      assert.equal(await item.id, id);
+      assert.ok(await ArweaveSigner.verify(item.owner, await item.getSignatureData(), item.rawSignature));
+      const signer = digest(item.rawOwner);
+      if (pieces.includes(id) || id === result.thumbnail) {
+        assert.notEqual(signer, owner);
+        assert.equal(String((await read('~cache@1.0/read/verify?read=' + id + '&ids=' + id)).body), 'true');
+        if (id === result.thumbnail) assert.deepEqual(item.rawData, thumbnail);
+        else {
+          partOwners.add(signer);
+          assert.equal(digest(item.rawData), hashes[pieces.indexOf(id)]);
+        }
+      } else assert.equal(signer, id === media ? mediaOwner : owner);
+    }
+    assert.equal(partOwners.size, 1);
+    assert.equal(sent.size, forwarded.length + local.length - (external ? 0 : 1));
     if (external && !web) {
       const count = sent.size;
       const rejected = await page.evaluate(async (target) => {
@@ -347,7 +400,7 @@ async function run(mode) {
     await page.goto('about:blank');
     await page.unrouteAll({ behavior: 'wait' });
     await page.context().unrouteAll({ behavior: 'wait' });
-    const row = { mode, owner, ...result, media, mediaOwner, follow };
+    const row = { mode, owner, ...result, media, mediaOwner, follow, playlist, pieces, forwarded, local };
     console.log(JSON.stringify(row));
     return row;
   } finally {

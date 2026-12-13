@@ -11,12 +11,8 @@ cookie on denial, unavailable API, wallet switch or verification failure.
 Keep the payment connection and Gateway Wallet export out of this path.
 See the [inventory and wallet API sources](../docs/wallet-inventory.md).
 
-Use `signDataItem` for browser wallet signatures. Send the signed ANS-104
-bytes unchanged and without credentials. Wallet-signed metadata goes to the
-serving node's `/~bundler@1.0/item`. Store [video and disposable-key
-items](hls-video.md#where-the-signed-items-go) through the local ANS-104
-codec to keep them out of the dispatch queue. Both paths use the
-[default stores](stock-writes.md#default-stores-on-the-merged-candidate).
+Use `signDataItem` for browser writes. Send signed ANS-104 bytes unchanged,
+without credentials, through the [stock routes](stock-writes.md#where-a-write-goes).
 The browser derives the item ID from SHA-256 of its signature and the address
 from SHA-256 of the RSA modulus. Require a matching receipt and an exact
 verified commitment. Use `ao-data-key=body` for comments, the default ANS-104 data field for
@@ -30,12 +26,9 @@ No default wallet origin or transaction is pinned.
 Gateway signup uses `GET /~secret@1.0/generate?persist=client`. The browser
 keeps the key in an HttpOnly cookie. Verify the owner on either host with
 `POST /~secret@1.0/commit/committers` and an empty JSON object. Use
-[the explicit subject commit](stock-writes.md) to sign and store each
-message. Use its case-sensitive commitment ID for JSON and resolve the
-signed ID in the same sequence for multipart bytes. Both wallets use
+[the explicit subject commit](stock-writes.md#where-a-write-goes) to sign
+metadata before forwarding and to store video locally. Both wallets use
 cache device reads, including verification and the exact committer.
-See [the merged probes](stock-writes.md#selected-wallet-transport) for
-the node settings and the publication experiment.
 
 ## Original wire experiments on a plain host
 
@@ -94,7 +87,7 @@ types. Use exact UTF-8 strings for messages. The wallet may add an anchor.
 Reject changed tags, payload, recipient, signature or owner.
 
 For this connector only, sign single-file video bytes with a fresh,
-nonextractable WebCrypto key in the tab. For all browser wallets use the
+nonextractable WebCrypto key in the tab. For all four wallets use the
 same mechanism for HLS pieces and video thumbnails. The user signs the
 playlist as text and the upload record that binds the immutable media and
 thumbnail IDs. The disposable committer has no profile authority. Reject

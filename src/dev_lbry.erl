@@ -9,7 +9,8 @@
 %%% a commitment asserts.
 %%%
 %%% This device is a pure verifier: `verify/3' is its one load-bearing
-%%% key, reached through the `commitment-device' dispatch in `dev_message'.
+%%% key, reached through the `commitment-device' dispatch in `dev_message'
+%%% or through `verify-outpoint' with the selected proof supplied as data.
 %%% Evidence messages are constructed by the store layer through
 %%% `lib_lbry_commitment' (which this module also dispatches into for the
 %%% claim-family recipes), so the device carries no `commit' or codec
@@ -107,7 +108,7 @@
     lib_lbry_ancestry, lib_lbry_attestation, lib_lbry_claim_proto,
     lib_lbry_commitment, lib_lbry_stream_descriptor, lib_lbry_tx
 ]).
--export([verify/3, to_hint/3, content_type/1]).
+-export([verify_outpoint/3, verify/3, to_hint/3, content_type/1]).
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 -endif.
@@ -123,6 +124,50 @@ content_type(_) ->
 %% verification.
 to_hint(_Msg, Req, _Opts) ->
     {ok, Req#{ <<"bundle">> => true }}.
+
+%% @doc Replay the outpoint proof selected by a bare ID read. Carry the
+%% proof as data: AO-Core strips unsigned commitments from invocation inputs.
+%% Check the exact field set before allowing the caller to use the result.
+%% This key answers whether the proof holds. Malformed input proves nothing.
+verify_outpoint(_Base, Req, Opts) ->
+    maybe
+        ID = hb_maps:get(<<"outpoint-id">>, Req, undefined, Opts),
+        #{
+            <<"commitment-device">> := <<"lbry@1.0">>,
+            <<"native-id-type">> := <<"outpoint">>,
+            <<"evidence">> := Kind,
+            <<"committed">> := Keys
+        } = Proof ?= hb_maps:get(<<"proof">>, Req, undefined, Opts),
+        true ?= Kind == <<"claim">> orelse Kind == <<"channel">>,
+        {ok, _, Bytes} ?= lib_lbry_commitment:native_id(Proof, Opts),
+        ID ?= lib_lbry_commitment:commitment_id(Bytes),
+        Output = hb_maps:get(<<"output">>, Req, undefined, Opts),
+        true ?= is_map(Output) andalso is_list(Keys),
+        true ?= lists:sort(maps:keys(Output)) == lists:sort(Keys),
+        {ok, Message} ?= with_channel_proof(Output, Opts),
+        verify(Message, Proof, Opts)
+    else
+        _ -> {ok, false}
+    end.
+
+%% The embedded channel loses its unsigned proof when linked through
+%% the cache. Recover only that proof. Its original fields still have to
+%% pass channel verification and the stream's signature check.
+with_channel_proof(#{ <<"channel-evidence">> := Channel } = Output, Opts) ->
+    maybe
+        #{ <<"raw-transaction">> := Encoded, <<"nout">> := Nout } ?= Channel,
+        true ?= is_integer(Nout),
+        {ok, Raw} ?= lib_lbry_commitment:evidence_decode(Encoded),
+        {ok, Ancestry} ?= lib_lbry_commitment:normalized_ancestry(Channel, Opts),
+        {ok, Derived} ?= lib_lbry_commitment:channel_output_message(Raw, Nout, Ancestry),
+        {ok, View} ?= hb_message:with_only_committed(Derived, Opts),
+        Channel ?= maps:remove(<<"commitments">>, View),
+        {ok, Output#{ <<"channel-evidence">> => View }}
+    else
+        _ -> {error, 'invalid-channel-evidence'}
+    end;
+with_channel_proof(Output, _Opts) ->
+    {ok, Output}.
 
 %% @doc Verify a native commitment against its base message, dispatching on
 %% the commitment's `evidence' field. Unknown or missing evidence fails
@@ -268,6 +313,27 @@ claim_verify_test() ->
     [Commitment] = maps:values(maps:get(<<"commitments">>, Msg)),
     ?assertEqual(<<"claim">>, maps:get(<<"evidence">>, Commitment)),
     ?assertEqual({ok, true}, verify(Msg, Commitment, #{})).
+
+verify_outpoint_test() ->
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    {ok, Msg} = lib_lbry_commitment:stream_claim_message(Raw, 0),
+    {ok, View} = hb_message:with_only_committed(Msg, #{}),
+    [{ID, Proof}] = [
+        Pair || {_, #{ <<"evidence">> := <<"claim">> }} = Pair <-
+            maps:to_list(maps:get(<<"commitments">>, View))
+    ],
+    Output = maps:remove(<<"commitments">>, View),
+    Req = #{ <<"outpoint-id">> => ID, <<"proof">> => Proof, <<"output">> => Output },
+    ?assertEqual({ok, true}, verify_outpoint(#{}, Req, #{})),
+    lists:foreach(
+        fun(Bad) -> ?assertEqual({ok, false}, verify_outpoint(#{}, Bad, #{})) end,
+        [
+            Req#{ <<"outpoint-id">> => <<"another">> },
+            maps:remove(<<"proof">>, Req),
+            Req#{ <<"output">> => Output#{ <<"claim-name">> => <<"changed">> } },
+            Req#{ <<"output">> => Output#{ <<"extra">> => <<"uncommitted">> } }
+        ]
+    ).
 
 %% The device dispatches on the commitment's `evidence' field alone.
 %% Relabeling a commitment to a different, mystery, or absent evidence
