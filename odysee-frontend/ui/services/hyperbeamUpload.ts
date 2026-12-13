@@ -180,7 +180,7 @@ export async function publishThroughHyperbeam(
 
 // Discover even a write whose acknowledgement was lost. A matching index
 // entry alone says nothing about who signed the bytes or what they contain.
-async function storeVideoItem(blob: Blob, key: string, profile: string, tags?: Record<string, string>) {
+export async function storeVideoItem(blob: Blob, key: string, profile: string, tags?: Record<string, string>) {
   const fields = { 'channel-id': profile, 'hls-key': key };
   const paths = await fetchHyperbeamQueryPaths(fields);
   if (paths.length) {
@@ -204,7 +204,7 @@ async function storeVideoItem(blob: Blob, key: string, profile: string, tags?: R
   return genericStoreWrite(blob, fields);
 }
 
-async function genericStoreWrite(file: Blob, fields: Record<string, string> = {}) {
+export async function genericStoreWrite(file: Blob, fields: Record<string, string> = {}) {
   const base = hyperbeamNodeBase();
   if (!base) throw new Error('HyperBEAM node is not configured.');
 
