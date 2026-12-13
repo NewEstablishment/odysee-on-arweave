@@ -7,7 +7,8 @@ import { verifyNativeMessage } from './nativeMessageVerification';
 
 // Original ANS-104 responses from the local test nodes.
 const comment = '0cSdwT1mSQTNNE1DgWBC8Fib76tG5-R9XTxGThQzU_g';
-const upload = 'C3g0uJdC0uduyhaD9PnWj-daeBlOM0403dUSBP-jChI';
+const upload = 'L8mX72xQstkZzKo8z_nSB9avvXeBzyPQny1HeQ2nvVI';
+const linked = 'C3g0uJdC0uduyhaD9PnWj-daeBlOM0403dUSBP-jChI';
 const piece = 'VPj0W7xQBDFe_mgjOFZxY4XYhHFFFhdtlK8kj0kS7y0';
 const signer = new ArweaveSigner(generateWallet());
 
@@ -61,19 +62,18 @@ describe('native message verification', () => {
     expect(await verify(fixture(comment), upload)).toBeNull();
   });
 
-  it('keeps signed scalars and omits linked fields', async () => {
-    const verified = await verify(fixture(upload), upload);
-    expect(verified).toMatchObject({
-      owner: 'gKaXpEF3RVoG1ylnaDIW1GCk1uEYKDQqRQsotmn73-g',
-      payload: { title: 'Candidate mxlreqty', timestamp: 1797161262 },
-    });
-    expect(verified.payload).not.toHaveProperty('tags');
-    expect(verified.payload).not.toHaveProperty('languages');
+  it('rejects the entire item when a signed field is a link', async () => {
+    expect(await verify(fixture(linked), linked)).toBeNull();
   });
 
-  it('omits unknown links instead of displaying their IDs', async () => {
-    const { id, bytes } = await sign({ title: 'Test', items: 'ao:' + comment, meta: 'ao:' + upload });
-    expect((await verify(bytes, id)).payload).toEqual({ title: 'Test' });
+  it('rejects links in unknown, repeated, revision and body fields', async () => {
+    const link = 'ao:' + comment;
+    for (const fields of [{ items: link, meta: link }, { 'revision-of': link }, { name: link, Name: 'other' }]) {
+      const { id, bytes } = await sign({ title: 'Test', ...fields });
+      expect(await verify(bytes, id)).toBeNull();
+    }
+    const { id, bytes } = await sign({ 'ao-data-key': 'body' }, link);
+    expect(await verify(bytes, id)).toBeNull();
   });
 
   it('signs structured fields as text without changing their contents', async () => {
@@ -314,10 +314,10 @@ describe('native record display', () => {
 
   it('requires the signed name even when discovery and JSON agree on a different name', async () => {
     const { fetchHyperbeamResolve } = await import('./hyperbeam');
-    const urls = ['lbry://clip-mxlreqty', 'lbry://wrong-name'];
+    const urls = ['lbry://clip-mxm49uoh', 'lbry://wrong-name'];
     const claims = await fetchHyperbeamResolve({ urls });
-    expect(claims[urls[0]].name).toBe('clip-mxlreqty');
-    expect(claims[urls[0]].value.title).toBe('Candidate mxlreqty');
+    expect(claims[urls[0]].name).toBe('clip-mxm49uoh');
+    expect(claims[urls[0]].value.title).toBe('Candidate mxm49uoh');
     expect(claims[urls[1]]).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 
@@ -331,7 +331,7 @@ describe('native record display', () => {
         evidence: 'claim',
         committed: ['name', 'title'],
       };
-      const output = { name: 'clip-mxlreqty', title: 'Forged title' };
+      const output = { name: 'clip-mxm49uoh', title: 'Forged title' };
       const requests: string[] = [];
       vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
         if (url.includes('/outpoint?')) return Response.json({ output, proof });
@@ -347,7 +347,7 @@ describe('native record display', () => {
       const result = await fetchHyperbeamResolve({ urls: [uri] });
       expect(requests[0]).toBe('application/ans104');
       if (signed) {
-        expect(result[uri].value.title).toBe('Candidate mxlreqty');
+        expect(result[uri].value.title).toBe('Candidate mxm49uoh');
         expect(requests).toEqual(['application/ans104']);
       } else expect(result[uri]).toMatchObject({ error: { code: 'NOT_FOUND' } });
     }

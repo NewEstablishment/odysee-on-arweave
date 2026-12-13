@@ -24,6 +24,7 @@ export type VerifiedNativeMessage<T extends NativeMessagePayload = NativeMessage
 
 export type NativeMessageVerificationDependencies = {
   loadItem: (messageId: string) => Promise<ArrayBuffer | null>;
+  onLink?: (field: string) => void;
 };
 
 export async function verifyNativeMessage(
@@ -48,20 +49,22 @@ export async function verifyNativeMessage(
       return null;
 
     const owner = await sha256(new Uint8Array(item.rawOwner).buffer);
-    const payload = signedFields(item, DataItem);
+    const payload = signedFields(item, DataItem, dependencies.onLink);
     return { messageId: normalizedId, payload, owner, committers: [owner] };
   } catch (_error) {
     return null;
   }
 }
 
-function signedFields(item: DataItem, Item: typeof DataItem): NativeMessagePayload {
+function signedFields(item: DataItem, Item: typeof DataItem, onLink?: (field: string) => void): NativeMessagePayload {
   const fields: NativeMessagePayload = Object.create(null);
   function add(name: string, value: any) {
     const key = name.toLowerCase();
     if (key in fields || key === 'commitments') throw new Error('Invalid signed field');
-    // A signed pointer does not supply the referenced field.
-    if (typeof value === 'string' && /^ao:[\w-]{43}$/.test(value)) return;
+    if (typeof value === 'string' && /^ao:[\w-]{43}$/.test(value)) {
+      onLink?.(key);
+      throw new Error('Linked signed field');
+    }
     fields[key] = value;
   }
   if (item.target) add('target', item.target);

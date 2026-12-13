@@ -59,7 +59,7 @@ async function read(id, accept) {
 const counts = {};
 const additions = {};
 function count(kind) {
-  return (counts[kind] ??= { listed: 0, signed: 0, equal: 0 });
+  return (counts[kind] ??= { listed: 0, signed: 0, equal: 0, refusedForLink: 0 });
 }
 
 for (const [kind, selectors] of Object.entries(queries)) {
@@ -85,9 +85,20 @@ for (const [kind, selectors] of Object.entries(queries)) {
       const bytes = await read(id, 'application/ans104');
       const item = new DataItem(Buffer.from(bytes));
       if ((await item.id) !== id || !(await item.isValid())) throw new Error('Wrong ID or invalid signature');
-      row.signed++;
-      const verified = await verifyNativeMessage(id, { loadItem: async () => bytes });
+      let link;
+      const verified = await verifyNativeMessage(id, {
+        loadItem: async () => bytes,
+        onLink: (field) => {
+          link = field;
+        },
+      });
+      if (!verified && link !== undefined) {
+        console.log(id, 'refused for link in', link);
+        row.refusedForLink++;
+        continue;
+      }
       if (!verified) throw new Error('Page rejected item');
+      row.signed++;
       const { commitments, hashpath, ...expected } = json;
       for (const field of ['commitments', 'hashpath']) {
         if (Object.hasOwn(json, field)) additions[field] = (additions[field] || 0) + 1;
@@ -118,4 +129,4 @@ for (const [kind, selectors] of Object.entries(queries)) {
 }
 console.table(counts);
 console.log('JSON additions', additions);
-if (Object.values(counts).some((row) => row.listed !== row.equal)) process.exitCode = 1;
+if (Object.values(counts).some((row) => row.listed !== row.equal + row.refusedForLink)) process.exitCode = 1;
