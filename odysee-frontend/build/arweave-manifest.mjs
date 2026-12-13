@@ -69,14 +69,14 @@ export async function signDataItem(jwk, data, contentType, tags = []) {
 // so a change to either item also changes the script ID.
 export async function signHomepage(jwk) {
   const plan = gunzipSync(await fs.readFile(new URL('../homepage/homepage-plan.json.gz', import.meta.url)));
-  const lua = await fs.readFile(new URL('../homepage/homepage.lua', import.meta.url));
+  const { script, poolSize } = await import('./homepage.mjs');
   const planItem = await signDataItem(jwk, plan, 'application/json', [
     { name: 'schema', value: 'odysee-homepage-plan@1.0' },
     { name: 'type', value: 'homepage-plan' },
   ]);
-  const scriptItem = await signDataItem(jwk, lua, 'application/lua', [
+  const scriptItem = await signDataItem(jwk, script, 'application/lua', [
     { name: 'plan', value: planItem.id },
-    { name: 'category-pool-size', value: '12' },
+    { name: 'category-pool-size', value: poolSize },
   ]);
   return [
     { path: 'homepage-plan.json', ...planItem },

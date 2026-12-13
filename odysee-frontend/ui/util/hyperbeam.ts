@@ -2603,26 +2603,6 @@ export function fetchHyperbeamNodeAddress(): Promise<string | null> {
   return hyperbeamNodeAddressPromise;
 }
 
-export async function fetchHyperbeamLocalNameId(name: string): Promise<string | null> {
-  const baseUrl = hyperbeamBaseUrl();
-  if (!baseUrl || !name) return null;
-
-  try {
-    const response = await fetch(buildDeviceUrl(baseUrl, `~local-name@1.0/${encodeDataPath(name)}/snapshot-id`), {
-      method: 'GET',
-      credentials: hyperbeamFetchCredentials(baseUrl),
-      headers: { accept: 'text/plain' },
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    });
-    if (!response.ok) return null;
-    const parsed = parseDeviceJson((await response.text()).trim());
-    const id = String(typeof parsed === 'string' ? parsed : value(parsed, 'body', 'value') || '').trim();
-    return isNativeMessageId(id) ? id : null;
-  } catch {
-    return null;
-  }
-}
-
 async function fetchPublicDeviceJson(path: string, body: Record<string, any>): Promise<any> {
   const baseUrl = hyperbeamBaseUrl();
   if (!baseUrl) throw new Error('HyperBEAM node is not configured');

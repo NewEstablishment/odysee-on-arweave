@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { homepageBase } from './build/homepage.mjs';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import fs from 'fs';
@@ -22,7 +23,10 @@ const UI_ROOT = path.resolve(__dirname, 'ui');
 const WEB_ROOT = path.resolve(__dirname, 'web');
 const CUSTOM_HOMEPAGES_ROOT = path.resolve(__dirname, 'custom/homepages/v2');
 const CUSTOM_MEMES_ROOT = path.resolve(__dirname, 'custom/homepages/meme/index');
-const useCustomHomepages = process.env.CUSTOM_HOMEPAGE === 'true' && fs.existsSync(CUSTOM_HOMEPAGES_ROOT);
+const useCustomHomepages =
+  process.env.HYPERBEAM_STATIC_MANIFEST !== 'true' &&
+  process.env.CUSTOM_HOMEPAGE === 'true' &&
+  fs.existsSync(CUSTOM_HOMEPAGES_ROOT);
 const useCustomMemes = process.env.CUSTOM_HOMEPAGE === 'true' && fs.existsSync(CUSTOM_MEMES_ROOT);
 const DEV_AUTH_TOKEN_COOKIE = 'auth_token';
 const DEV_HYPERBEAM_AUTH_DEVICE_PREFIX = '/$/api/hyperbeam-auth-device/v1';
@@ -135,7 +139,16 @@ function buildEnvDefines() {
   // so it carries none of upstream's Firebase project. Code that holds its
   // own upstream identifiers checks the flag.
   defines['process.env.HYPERBEAM_STATIC_MANIFEST'] = JSON.stringify(process.env.HYPERBEAM_STATIC_MANIFEST || '');
+  defines['process.env.HOMEPAGE_SCRIPT_BASE'] = JSON.stringify(homepageBase(process.env.HOMEPAGE_PLAN_ID));
   if (process.env.HYPERBEAM_STATIC_MANIFEST === 'true') {
+    for (const key of ['HOMEPAGE_SCRIPT_ID', 'HOMEPAGE_PLAN_ID']) {
+      if (!/^[A-Za-z0-9_-]{43}$/.test(process.env[key] || '')) {
+        throw new Error(`${key} must be a 43-character ANS-104 ID. See DEPLOY.md.`);
+      }
+    }
+    defines['process.env.ODYSEE_HYPERBEAM_NODE_API'] = 'window.location.origin';
+    defines['process.env.HYPERBEAM_BASE_URL'] = JSON.stringify('');
+    defines['process.env.HYPERBEAM_PLAYBACK_URL'] = JSON.stringify('');
     for (const key of envKeys) {
       if (key.startsWith('FIREBASE_')) defines[`process.env.${key}`] = JSON.stringify('');
     }
@@ -902,7 +915,7 @@ function staticManifestBootstrapPlugin() {
 </script>`;
         // The node a bundle served away from its node talks to; empty means
         // the serving origin. Read by ui/util/hyperbeamNode.ts.
-        const node = `<meta name="hyperbeam-node" content="${process.env.HYPERBEAM_MANIFEST_NODE || ''}" />`;
+        const node = `<meta name="hyperbeam-node" content="" />`;
         return html.replace('<head>', `<head>\n    ${bootstrap}\n    ${node}`);
       },
     },
