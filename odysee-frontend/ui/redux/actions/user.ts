@@ -383,8 +383,15 @@ export function doAuthenticate(
   };
 }
 export function doUserFetch() {
-  return (dispatch) =>
+  return (dispatch, getState) =>
     new Promise((resolve, reject) => {
+      // The account API knows nothing of a native profile; its empty answer
+      // must not replace one.
+      const user = selectUser(getState());
+      if (user?.is_native) {
+        resolve(user);
+        return;
+      }
       dispatch({
         type: ACTIONS.USER_FETCH_STARTED,
       });
