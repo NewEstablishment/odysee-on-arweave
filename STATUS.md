@@ -69,3 +69,85 @@ returned 502 missing_node_wallet for historical view counts and showed
 settings sync and JSON parsing errors. No live search indexing or permanent
 publication was tested. The private run's logs and screenshots are in the
 agent-homepage-build scratch directory.
+
+## Candidate merge review
+
+The merge from `21364b4` is for the lead to stage. The plan and program use
+the publisher's ordinary signer lookup, byte comparison, pacing and retry
+path. A script with identical bytes can still name a different plan or pool
+size, so reuse also requires matching execution tags. A single worker keeps
+the plan ahead of the program. The static check enforces both build IDs and
+the serving-origin rules.
+
+A second pass found two more integration points. Vite had duplicate node
+defines, and the beta UI and check stages still expected a precomputed page.
+Both launchers now use the same local publication step. The beta check asks
+for the current hour, checks the plan and rejects an incomplete answer.
+Its positive and wrong-plan cases ran locally. The beta deployment itself
+and permanent publication were not run.
+
+### Cold reads
+
+Call and return traces of `hb_store_odysee:read/3` and
+`lib_odysee_client:call/3` on stock v0.11.1 isolated each computation by
+process. At hour 499201, 519 store reads led to 774 sequential legacy RPCs.
+746 transaction reads took 84.52 s, 23 searches took 17.16 s and five
+resolves took 0.60 s. The slowest individual RPC took 2.96 s during the
+TechHut lookup. The other 33.45 s includes store work, verification, Lua and
+response processing. In another run three five-second search timeouts cost
+15.02 s.
+
+Stock Lua's `ao.resolve` executes a sequence through `hb_ao:resolve_many`.
+A smaller pool would change the selection. The program now shares the
+verified ID for an identical outpoint and kind across categories and
+featured items within one evaluation. It still checks the source item and
+reads the exact immutable ID. It retains no failed reads or cross-hour state.
+The store itself may fetch a channel transaction twice while trying stream
+and channel evidence in order. That separate issue is outside the Lua change.
+
+Against the same plan ID and hour, the revised program made 433 store reads
+and 637 RPCs, including 609 transaction reads. The 456,240-byte JSON bodies
+compared equal. Node time fell from 135.73 s to 82.72 s in that pair.
+Network time varied substantially. The 86 duplicate outpoint reads in the
+original trace accounted for 15.45 s, so attributing the entire difference
+to the code would overstate the saving.
+
+The second pair used a fresh node and its own plan ID, again held fixed for
+both programs. At 499201 the same JSON took 88.73 s and 772 RPCs before,
+77.25 s and 638 RPCs after. The original spent 10.71 s rereading the same
+86 outpoints. At 499200 the bodies also matched across the two launches.
+The two hours run concurrently when both are absent.
+
+### Candidate evidence
+
+Seven cold hour computations in this round, three original and four
+revised. The launcher ran on 19420 with a read-only Meilisearch proxy on
+19439. The publisher tests used 19438. All four patches reported stock.
+The first load used the empty store. The mixed run pointed just the
+computation index at a fresh directory with the real previous-hour entry.
+The shell confirmed hit/miss before the load and restored the original
+index before the twelve-step check.
+
+| Chromium on the revised build | Observed from navigation |
+| --- | --- |
+| Neither hour stored | Loading at 2.07 s, previous tiles at 104.72 s, current selection at 110.01 s |
+| Both stored, three loads | Both replies in 21–102 ms from request, current tiles at 2.05, 2.61 and 2.33 s |
+| Only previous stored | Previous tiles at 1.57 s, current selection at 78.29 s. All 12 Gaming links matched each response in order and seven positions changed. |
+
+Every load issued two parenthesised GETs, one for each typed hour.
+Publisher 16/16, static manifest 21/21 including the publisher, homepage
+11/11. Routing, legacy boundary and thumbnail checks passed. TypeScript
+passed and check found zero errors and six livestream warnings. The build
+rejected missing IDs. The static check rejected wrong pins, an injected
+loopback or configured URL and a nonempty node meta field.
+
+The unmodified candidate check passed eight of twelve steps. Homepage,
+signup, profile, upload, native playback, comment/reaction, follow and
+sign-out passed. The native clip played from a full 200 response. Load
+saw external English strings and images. Keyword search worked, but the
+read-only proxy refused the upload index write with 405. Legacy playback
+showed no progress for 45 seconds. Views timed out before and after reload
+despite 32.25 seconds watched. The analytics script and count both returned
+multipart bodies, byte-identical when replayed with the old HTTP options.
+The node, worker and proxy were stopped. The report, screenshots, network
+logs and call traces are under `agent-homepage-build/round2` in scratch.

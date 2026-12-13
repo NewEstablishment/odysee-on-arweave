@@ -17,6 +17,12 @@ index.html message), as does a missing file inside an existing manifest
 folder. So every asset request must hit a real manifest path, and deep links
 cannot rely on path-based SPA fallback.
 
+A node also serves the manifest under a name, at the origin root:
+`https://<name>.<node>/` is `index.html` and `/<asset-path>` an asset, with
+the same single-segment fallback. A static-manifest build
+(`HYPERBEAM_STATIC_MANIFEST=true`) behaves there as it does under
+`/<ManifestID>/`.
+
 Additionally, HyperBEAM path syntax reserves `~ & ( ) + =` inside path
 segments (`~device@version` hints and hb_singleton operators), so emitted
 asset filenames must avoid them — a chunk named `vendor-ui~index-<hash>.js`
@@ -53,7 +59,10 @@ server) is optional enhancement (see below).
   (`/<ID>/@chan` → `/<ID>#/@chan`) so single-segment fallback hits land on
   the right route in hash-routing mode. When no manifest ID is present the
   script is a no-op and relative URLs resolve against the page URL (root
-  serving). Keep its regex in sync with `ui/util/manifest-prefix.ts`.
+  serving). Keep its regex in sync with `ui/util/manifest-prefix.ts`. The
+  copy that a static-manifest build puts ahead of it
+  (`staticManifestBootstrapPlugin` in `vite.config.ts`) folds the path at an
+  origin root too (`/@chan` → `/#/@chan`).
 
 - **`vite.config.ts` — HyperBEAM-safe emitted filenames.**
   `entryFileNames`/`chunkFileNames`/`assetFileNames` sanitize chunk and asset
@@ -68,8 +77,9 @@ server) is optional enhancement (see below).
 
 - **`ui/util/manifest-prefix.ts` (new).** Runtime detection of the serving
   prefix from `location.pathname`, computed once at module load.
-  `manifestPrefix()` returns `'/<ID>'` or `''`; `isServedFromManifest()` is
-  the boolean form.
+  `manifestPrefix()` returns `'/<ID>'` or `''`. `isServedFromManifest()` is
+  true under a prefix and, in a static-manifest build, at any path: a node
+  serves that build at an origin root under a name.
 
 - **`ui/index.tsx` — `HashRouter` under manifest serving, `BrowserRouter`
   otherwise** (`AppRouter = isServedFromManifest() ? HashRouter :
@@ -78,8 +88,11 @@ BrowserRouter`). See "Routing decision" below.
 - **`ui/util/hyperbeam.ts` — `hyperbeamBaseUrl()` same-origin default.**
   When served from a manifest the node serving the app is the node to talk
   to, so the HyperBEAM base URL defaults to `window.location.origin`.
-  Static builds contain the two immutable homepage IDs and leave the
-  node meta field empty. See [DEPLOY.md](DEPLOY.md).
+  The static build works at the origin root and under a manifest ID.
+  It pins the two homepage IDs and leaves the `hyperbeam-node` meta field
+  empty. An explicit meta override takes precedence. Vite compiles
+  `ODYSEE_HYPERBEAM_NODE_API` to `location.origin` and clears
+  `HYPERBEAM_BASE_URL`. See [DEPLOY.md](DEPLOY.md).
 
 - **`web/src/push-notifications/push-supported.ts` — push disabled under
   manifest serving.** There is no origin-root `/sw.js` to register on a
@@ -137,6 +150,12 @@ Tradeoffs / accepted edge cases:
   use the router location, and the remaining direct readers are debug/edge
   surfaces.
 
+- At an origin root the browser path is always `/`, which is also the app's
+  home path. The nav button's duplicate-navigation guard compares the two,
+  so it is skipped under manifest serving; under `/<ManifestID>/` it never
+  fired. The sidebar Home button's scroll-to-top and the homepage pin
+  injection make the same comparison: at a root they always run, under
+  `/<ManifestID>/` never.
 - A root claim name that is exactly 43 chars of `[A-Za-z0-9_-]` would be
   misdetected as a manifest ID when the app is NOT served from a manifest.
   Claim names of that shape are vanishingly rare and the check only triggers

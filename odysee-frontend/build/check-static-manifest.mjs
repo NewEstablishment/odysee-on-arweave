@@ -1,6 +1,10 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import dotenvDefaults from 'dotenv-defaults';
 import { validateStaticBuild } from './static-manifest.mjs';
+
+// The environment the build read.
+dotenvDefaults.config({ silent: true, defaults: '.env.defaults' });
 
 const directory = path.resolve(process.argv[2] || 'web/dist/public');
 const files = await validateStaticBuild(directory);

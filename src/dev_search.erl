@@ -45,8 +45,22 @@ info(_Opts) ->
     #{ exports => [<<"query">>, <<"write">>] }.
 
 %% @doc The `write' hook handler. Indexes the written message's fields and
-%% returns the request unchanged (a transparent hook).
+%% returns the request unchanged (a transparent hook). Only the kernel's
+%% `cache-write' hook is served: it marks its request in a private key,
+%% which a request over HTTP cannot carry.
 write(_Base, Req, Opts) ->
+    case hb_private:get(<<"hook-caller">>, Req, Opts) of
+        <<"kernel">> -> index_message(Req, Opts);
+        _ ->
+            {error,
+                #{
+                    <<"status">> => 401,
+                    <<"body">> => <<"Unauthorized caller.">>
+                }
+            }
+    end.
+
+index_message(Req, Opts) ->
     Msg = hb_maps:get(<<"body">>, Req, #{}, Opts),
     case is_map(Msg) andalso indexable(Msg, Opts) andalso message_id(Req, Opts) of
         Id when is_binary(Id) ->
@@ -218,9 +232,33 @@ write_is_transparent_without_backend_test() ->
     Opts = #{ <<"search-backend-url">> => <<"http://127.0.0.1:1">> },
     Req = #{
         <<"id">> => <<"msg-1">>,
-        <<"body">> => #{ <<"title">> => <<"HyperBEAM search device">> }
+        <<"body">> => #{ <<"title">> => <<"HyperBEAM search device">> },
+        <<"priv">> => #{ <<"hook-caller">> => <<"kernel">> }
     },
     ?assertEqual({ok, Req}, write(#{}, Req, Opts)).
+
+%% A request over HTTP loses its private keys, so it is not the kernel's
+%% hook: it is refused before the index is reached.
+unauthorized_write_test() ->
+    Node =
+        hb_http_server:start_node(#{
+            <<"port">> => 0,
+            <<"store">> => [hb_test_utils:test_store()],
+            <<"search-backend-url">> => <<"http://127.0.0.1:1">>
+        }),
+    Res =
+        hb_http:post(
+            Node,
+            #{
+                <<"path">> => <<"/~search@1.0/write">>,
+                <<"id">> => <<"msg-1">>,
+                <<"body">> =>
+                    #{ <<"title">> => <<"HyperBEAM search device">> },
+                <<"priv">> => #{ <<"hook-caller">> => <<"kernel">> }
+            },
+            #{}
+        ),
+    ?assertMatch({error, #{ <<"status">> := 401 }}, Res).
 
 %% Presence markers match any message carrying the field; value markers
 %% narrow that to named kinds, so private records sharing the field stay
@@ -296,7 +334,8 @@ live_write_then_query() ->
     dev_search_engine:ensure_started(Opts),
     {ok, _} = write(#{}, #{
         <<"id">> => <<"msg-1">>,
-        <<"body">> => #{ <<"title">> => <<"HyperBEAM search device">> }
+        <<"body">> => #{ <<"title">> => <<"HyperBEAM search device">> },
+        <<"priv">> => #{ <<"hook-caller">> => <<"kernel">> }
     }, Opts),
     timer:sleep(1000),
     {ok, Hits} =

@@ -5,7 +5,10 @@ is the store-first HyperBEAM node; the manifest build is the production shape.
 
 ## Routing contract
 
-- `ODYSEE_HYPERBEAM_NODE_API` is required and baked into a manifest build.
+- A manifest build has no node address built in. Its node is the origin that
+  served it, or the one named by the `hyperbeam-node` meta in `index.html`.
+  `ODYSEE_HYPERBEAM_NODE_API` names the node of the dev server and of an
+  ordinary build.
 - There is no browser-selectable Legacy/HyperBEAM mode.
 - `ui/lbry.ts` remains the SDK-shaped facade used by Redux and components.
 - `ui/util/hyperbeam.ts` owns node requests, response parsing, immutable

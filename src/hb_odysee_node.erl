@@ -622,4 +622,18 @@ run_live_transaction() ->
     ),
     ok.
 
+%% The checked-in node configuration leaves the kernel's host policy closed:
+%% a host that a request chooses, as a `~relay@1.0' call does, may not be the
+%% node's own machine or a private network.
+config_blocks_internal_hosts_test() ->
+    {ok, Config} = hb_opts:load(<<"config.json">>),
+    lists:foreach(
+        fun(URL) -> ?assert(hb_hostname:is_blocked(URL, Config)) end,
+        [
+            <<"http://127.0.0.1:7700/">>,
+            <<"http://10.0.0.1/">>,
+            <<"http://169.254.169.254/">>
+        ]
+    ).
+
 -endif.

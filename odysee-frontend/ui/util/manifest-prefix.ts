@@ -18,15 +18,17 @@ export function manifestPrefix(): string {
   return detectedPrefix;
 }
 
+// A static-manifest build is always served by a node as static files: under
+// /<ManifestID>/, or at the origin root when the node serves it under a name.
 export function isServedFromManifest(): boolean {
-  return detectedPrefix !== '';
+  return process.env.HYPERBEAM_STATIC_MANIFEST === 'true' || detectedPrefix !== '';
 }
 
 // An in-app path as a URL the browser can open directly. Under a path
 // manifest the app is hash-routed beneath /<ManifestID>, so a bare app
 // path (`/$/id/...`) would leave the manifest and 404 on the node.
 export function appHref(appPath: string): string {
-  if (!detectedPrefix) return appPath;
+  if (!isServedFromManifest()) return appPath;
   const path = appPath.startsWith('/') ? appPath : `/${appPath}`;
   return `${detectedPrefix}/#${path}`;
 }

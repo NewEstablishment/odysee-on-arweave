@@ -146,12 +146,14 @@ function buildEnvDefines() {
         throw new Error(`${key} must be a 43-character ANS-104 ID. See DEPLOY.md.`);
       }
     }
-    defines['process.env.ODYSEE_HYPERBEAM_NODE_API'] = 'window.location.origin';
-    defines['process.env.HYPERBEAM_BASE_URL'] = JSON.stringify('');
     defines['process.env.HYPERBEAM_PLAYBACK_URL'] = JSON.stringify('');
     for (const key of envKeys) {
       if (key.startsWith('FIREBASE_')) defines[`process.env.${key}`] = JSON.stringify('');
     }
+    // It runs on whichever node serves it, so it carries no node address
+    // either: its node is the origin the page came from.
+    defines['process.env.ODYSEE_HYPERBEAM_NODE_API'] = 'location.origin';
+    defines['process.env.HYPERBEAM_BASE_URL'] = JSON.stringify('');
   }
 
   defines['process.env.NODE_ENV'] = JSON.stringify(process.env.NODE_ENV || 'development');
@@ -911,7 +913,7 @@ function staticManifestBootstrapPlugin() {
         if (!isStaticManifestBuild) return html;
 
         const bootstrap = `<script>
-(function(){var m=location.pathname.match(/^[/][A-Za-z0-9_-]{43}(?=[/]|$)/);var p=m?m[0]:'';window.__ODYSEE_MANIFEST_PREFIX__=p;if(!p)return;var b=document.createElement('base');b.href=p+'/';document.head.appendChild(b);var r=location.pathname.slice(p.length);if(r&&r!=='/'&&!location.hash)history.replaceState(null,'',p+'#'+r+location.search)})();
+(function(){var m=location.pathname.match(/^[/][A-Za-z0-9_-]{43}(?=[/]|$)/);var p=m?m[0]:'';window.__ODYSEE_MANIFEST_PREFIX__=p;if(p){var b=document.createElement('base');b.href=p+'/';document.head.appendChild(b)}var r=location.pathname.slice(p.length);if(r&&r!=='/'&&!location.hash)history.replaceState(null,'',(p||'/')+'#'+r+location.search)})();
 </script>`;
         // The node a bundle served away from its node talks to; empty means
         // the serving origin. Read by ui/util/hyperbeamNode.ts.

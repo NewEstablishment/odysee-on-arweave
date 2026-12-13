@@ -380,11 +380,15 @@ local function outpoint_id(txid, nout)
     return base64url(sha256(bytes))
 end
 
-local function exact_outpoint(item, expected_type)
+-- A channel or video can appear in several rows. Share its verified outpoint
+-- only within this selection. Never reuse a failed read or a different kind.
+local function exact_outpoint(item, expected_type, verified)
     local locator = outpoint(item)
     if locator == nil then return nil end
     if expected_type == "media" and not is_materializable_media(item) then return nil end
     if expected_type == "channel" and not is_channel(item) then return nil end
+    local known = verified[expected_type][locator]
+    if known ~= nil then return known end
     local response = store_read(
         "odysee/claim-output/" .. tostring(item.txid) .. "/" .. string.match(locator, ":(%d+)$")
     )
@@ -394,7 +398,9 @@ local function exact_outpoint(item, expected_type)
         if type(sd_hash) ~= "string" or sd_hash == "" then return nil end
     end
     if expected_type == "channel" and not is_channel(response) then return nil end
-    return outpoint_id(tostring(item.txid), math.floor(tonumber(string.match(locator, ":(%d+)$"))))
+    local id = outpoint_id(tostring(item.txid), math.floor(tonumber(string.match(locator, ":(%d+)$"))))
+    verified[expected_type][locator] = id
+    return id
 end
 
 local function exact_id(id)
@@ -524,17 +530,13 @@ local function append_candidate(state, item, replace_channel, explicitly_configu
         state.seen_channels[signing_source_locator] or nil
     if existing_channel_media ~= nil and replace_channel ~= true then return nil end
 
-    local exact_media = exact_outpoint(item, "media")
+    local exact_media = exact_outpoint(item, "media", state.verified)
     if exact_media == nil then return nil end
     if exact_homepage_id(exact_media, state.now) == nil then return nil end
     if signing ~= nil then
-        signing_id = state.warmed_channels[signing_source_locator]
-        if signing_id == nil then
-            signing_id = exact_outpoint(signing, "channel")
-            if signing_id == nil then return nil end
-            if exact_id(signing_id) == nil then return nil end
-            state.warmed_channels[signing_source_locator] = signing_id
-        end
+        signing_id = exact_outpoint(signing, "channel", state.verified)
+        if signing_id == nil then return nil end
+        if exact_id(signing_id) == nil then return nil end
     end
 
     if existing_channel_media ~= nil and existing_channel_media ~= exact_media then
@@ -592,7 +594,7 @@ local function insert_pinned(state, pinned_claim_ids, pinned_items)
     end
 end
 
-local function collect_category(category, now, pool_size)
+local function collect_category(category, now, pool_size, verified)
     if category.source == "search" then return local_search(category, pool_size, now) end
     local page_size = positive(category.pageSize, DEFAULT_PAGE_SIZE)
     local target = math.max(page_size, pool_size)
@@ -612,7 +614,7 @@ local function collect_category(category, now, pool_size)
         seen_channels = {},
         source_by_media = {},
         media_metadata = {},
-        warmed_channels = {}
+        verified = verified
     }
     local pages = math.min(MAX_SEARCH_PAGES, math.max(1, math.ceil((target * 3) / SEARCH_PAGE_SIZE)))
 
@@ -706,13 +708,13 @@ local function source_resolve(uri)
     return store_read("odysee/claim/" .. percent_encode(uri))
 end
 
-local function materialize_featured(items, now)
+local function materialize_featured(items, now, verified)
     local result = {}
     local failures = {}
     for _, featured in ipairs(array(items)) do
         local uri = claim_uri(featured.url)
         local banner = uri ~= nil and source_resolve(uri) or nil
-        local banner_id = exact_outpoint(banner, "channel")
+        local banner_id = exact_outpoint(banner, "channel", verified)
         if banner_id ~= nil and exact_id(banner_id) == nil then banner_id = nil end
         local banner_locator = outpoint(banner)
         local channel_id = type(banner) == "table" and (banner["claim-id"] or banner.claim_id) or nil
@@ -727,10 +729,10 @@ local function materialize_featured(items, now)
             local candidate_failures = { media = 0, channel = 0, mismatch = 0, first = nil }
             for _, item in ipairs(candidates) do
                 local signing = channel(item)
-                local signing_id = signing and exact_outpoint(signing, "channel") or nil
+                local signing_id = signing and exact_outpoint(signing, "channel", verified) or nil
                 if signing_id ~= nil and exact_id(signing_id) == nil then signing_id = nil end
                 local signing_locator = outpoint(signing)
-                local id = is_homepage_eligible(item, now) and exact_outpoint(item, "media") or nil
+                local id = is_homepage_eligible(item, now) and exact_outpoint(item, "media", verified) or nil
                 if id ~= nil and exact_homepage_id(id, now) == nil then id = nil end
                 if id ~= nil and signing_id ~= nil and same_text(signing_locator, banner_locator) then
                     table.insert(media, id)
@@ -992,11 +994,12 @@ function homepage(base, req)
     local now = hour * 3600
     local pool_size = positive(base["category-pool-size"], DEFAULT_POOL_SIZE)
     local homepage = { categories = {} }
+    local verified = { media = {}, channel = {} }
     local failures = {}
     for _, entry in ipairs(ordered_categories(source.categories)) do
         local category_id = entry.id
         local category = entry.category
-        local selection = collect_category(category, now, pool_size)
+        local selection = collect_category(category, now, pool_size, verified)
         if selection ~= nil then
             homepage.categories[category_id] = category_delta(category, selection)
         elseif category.optional ~= true then
@@ -1004,7 +1007,7 @@ function homepage(base, req)
         end
     end
     local featured_source = array(source.featured and source.featured.items)
-    local featured, featured_failures = materialize_featured(featured_source, now)
+    local featured, featured_failures = materialize_featured(featured_source, now, verified)
     if #featured_source > 0 and #featured ~= #featured_source then
         for _, failure in ipairs(featured_failures) do
             table.insert(failures, "featured " .. failure)
