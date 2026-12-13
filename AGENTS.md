@@ -62,7 +62,10 @@ Static manifest browser
 1. **Upstream HyperBEAM is a dependency.** Keep product code in this
    application; do not vendor or casually patch the runtime.
 2. **Reads are stores.** Historical resolution and media reads go through the
-   configured store stack and generic cache/message routes.
+   configured store stack and generic cache/message routes. Legacy playback
+   reads whole objects through `odysee-frontend/ui/util/lbryReads.ts`. Keep
+   transaction, descriptor and blob verification and video ranges in the
+   [manifest worker](decisions/legacy-playback.md).
 3. **Writes are generic committed messages.** Do not add application upload,
    comment, account, reaction, playlist, subscription, preference-persistence,
    or moderation devices when a signed message plus exact query expresses the

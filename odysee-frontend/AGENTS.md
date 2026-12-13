@@ -118,8 +118,11 @@ reads use exact committed IDs. Mutable names and claim IDs are locators only.
   ID and do not spread raw HTTP or codec fields into Redux claim state.
 - A bare native `lbry://<name>` resolves by querying the
   `odysee-upload@1.0` index message and hydrating its immutable record ID.
-- Playback reads historical stream/media paths or a native upload's immutable
-  data ID; it does not call a custom stream device.
+- Legacy playback and downloads require control by `web/src/legacy-playback.ts`.
+  Keep whole-object reads in `ui/util/lbryReads.ts` and verify the selected
+  output, descriptor and each blob before releasing plaintext. Only the
+  worker handles ranges. See [legacy playback](../decisions/legacy-playback.md).
+  Native uploads keep their immutable data IDs.
 - Mutable reads send `cache-control: no-store, no-cache`.
 - Response parsing must preserve HyperBEAM header/multipart fields and exact
   commitment identity.
@@ -383,7 +386,7 @@ normal-flow request reaches a legacy host.
   are not implemented.
 - Upload conflicts stop at the last unambiguous version; automatic merging of
   genuinely conflicting edits is not supported.
-- Only single HTTP byte ranges are supported; multipart range responses are not.
+- The legacy playback worker supports a single byte range per request.
 - The cookie identity is node/browser-local and is not yet portable or
   recoverable. Preference recovery consequently remains local to the same hosted
   wallet until a portable identity or secret-sync contract exists.

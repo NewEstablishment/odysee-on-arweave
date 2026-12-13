@@ -127,12 +127,18 @@ Historical claims and media use store paths such as:
 /~cache@1.0/read?read=odysee/claim/<uri>
 /~cache@1.0/read?read=odysee/claim-id/<claim-id>
 /~cache@1.0/read?read=odysee/stream-id/<txid>:<nout>
-/~cache@1.0/read?read=odysee/media/stream-id/<txid>:<nout>
+/~cache@1.0/read/data?read=<descriptor-or-blob-sha384-hex>
 ```
 
-The store layer verifies transaction, descriptor, and blob evidence before
-returning bytes. Hash mismatches fail closed. Mutable reads use `cache-control:
-no-store, no-cache`; immutable ID reads may be cached indefinitely.
+The stores verify source bytes before returning them. Mutable reads use
+`cache-control: no-store, no-cache`. Immutable ID reads can be cached.
+
+The manifest [playback worker](decisions/legacy-playback.md) checks the
+raw transaction against the selected outpoint, reads the descriptor hash
+from that output and verifies the descriptor and each encrypted blob before
+decryption. Only the worker handles video byte ranges. Legacy playback and
+downloads require a secure context (HTTPS or loopback) and service workers.
+A separate data origin must allow cross-origin GETs.
 
 ## Native account and writes
 
@@ -178,16 +184,6 @@ The uploads page queries the same records. A native record's signing profile
 is exposed as its channel only when both exact messages verify under the same
 cookie committer; this also drives publisher selection, channel routing, and
 creator controls.
-
-Direct immutable responses honor RFC 7233 single byte ranges. The generic
-cache read forwards range fields to range-aware source stores, while the HTTP
-boundary derives a `206` slice for locally stored immutable bodies and removes
-whole-object commitment headers from that partial representation. Historical
-LBRY open-ended ranges use a bounded, descriptor-aligned one-blob window by
-default, avoiding overlap between adjacent browser requests without making
-startup or a seek wait for a large response to be fully materialized; explicit
-ranges retain their exact bounds. The browser also avoids generating
-scrub-preview sprites by seeking a second hidden player across HyperBEAM media.
 
 Native channel profiles are normalized at the frontend integration boundary
 into the same claim shape consumed by Redux and channel pages. Their permanent
@@ -472,9 +468,8 @@ HB_CONFIG=config.json rebar3 device local
 rebar3 device publish --key wallet.json
 ```
 
-The build uses HyperBEAM v0.11.1 as published. Four changes this repository
-proposes upstream are in [`patches/`](patches/README.md); a node that plays
-legacy video needs them until they land:
+Legacy manifest playback runs on stock HyperBEAM v0.11.1. The optional
+[upstream proposals](patches/README.md) still affect other node operations.
 
 ```sh
 scripts/kernel-patches.sh status|apply|revert
@@ -482,7 +477,7 @@ scripts/kernel-patches.sh status|apply|revert
 
 | Patch | Without it |
 | --- | --- |
-| `hb-http-single-range` | A `Range` request gets the whole body with `200`, so a video cannot seek. |
+| `hb-http-single-range` | Direct node requests for ranges get the whole body with `200`. |
 | `dev-cache-forward-range` | `~cache@1.0/read` does not pass the range to the store, which reassembles the whole stream for every request. |
 | `secret-default-persist` | Hosted wallets live in memory only: a cookie resolves to a different wallet after a restart. |
 | `reference-message-operations` | `/<reference-id>/verify` verifies the pointed-at snapshot instead of the reference. |
@@ -525,8 +520,8 @@ sequence.
   settings are not implemented.
 - Mutable-name currentness still depends on an external locator; the evidence
   proves content integrity, not canonical-chain freshness.
-- HTTP multi-range responses are not implemented; browser single-range seeking
-  is supported for native immutable uploads and range-aware source stores.
+- The legacy playback worker handles one byte range per request. Browser codec
+  support determines which media can play.
 - The cookie account is local to a node/browser and is not yet a portable or
   recoverable production identity.
 - Private-playlist recovery is therefore bounded by the same limit: the

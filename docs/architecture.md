@@ -6,13 +6,9 @@ serve Odysee trustlessly**. Legacy Odysee infrastructure (SDK proxy, blob
 CDNs, comment server) remains the origin of raw bytes, but every fact served
 to a client is re-derived from those bytes and carried as a content-addressed
 commitment that any peer node can re-verify without trusting the node that
-served it. The end user's trust terminates in the serving node itself: a
-browser runs whatever code that node serves, so client-side re-verification
-of node-served data proves nothing. User-facing trust comes instead from
-terminating the client's TLS connection **inside** a serving node running in
-an attested trusted-execution environment — the bytes the browser receives
-are then guaranteed by the enclave, not by JavaScript the same node could
-have altered.
+served it. The browser trusts the manifest code and its delivery. For
+historical playback that code independently verifies the selected output
+and media bytes, including when the data node differs from the app host.
 
 Companion documents: [lbry-data-model.md](lbry-data-model.md) (the byte-level
 verification recipes), [data-sourcing.md](data-sourcing.md) (legacy endpoints
@@ -154,16 +150,10 @@ clients. A serving node never contacts legacy infrastructure and needs no code
 from this repository — the device loads from its published Forge archive.
 Config recipes for both roles: [node-operators.md](node-operators.md).
 
-**TEE routing nodes.** This is how end-user trust is actually established.
-Serving nodes run inside attested trusted-execution environments and terminate
-the client's TLS connection *inside* the enclave; routing nodes direct client
-traffic across the attested mesh. Because the connection is bytes-correct from
-inside a measured enclave, the client trusts what it receives without running
-any verification of its own — which it could not meaningfully do anyway
-against code the node itself served. The peer-to-peer commitment layer keeps
-the enclaves honest with respect to each other (a TEE still verifies evidence
-it replicates), so operators can form CDN-like topologies (range-request
-fan-out, regional replication) without expanding the trust surface.
+**TEE routing nodes.** Serving nodes can terminate TLS inside an attested
+trusted-execution environment. Routing nodes direct client traffic across
+the attested mesh. A trusted manifest matters because a compromised app
+host could replace the browser verifier itself.
 
 ## Trust model
 
@@ -186,9 +176,8 @@ Commitments carry no node signature. Consequences:
   — `lbry@1.0` commitments, being content-addressed, have neither. A caller
   using the defaults verifies nothing.
 
-Verification happens **between nodes**, at two points. The end user does not
-verify (see above — client-side checks of node-served data are meaningless);
-their trust comes from the TEE-terminated connection.
+Nodes verify source evidence at two points. The manifest worker also
+checks the bytes it receives for legacy playback.
 
 1. **At construction** (seed nodes): the stores verify raw bytes before any
    message exists, so a seed's cache contains only self-consistent evidence.
@@ -375,18 +364,15 @@ reference before a valid save can complete. The frontend retains the newest
 exact-verified state per owner, so queued saves during index lag continue the
 same reference chain rather than creating another init.
 
-HTTP delivery supports one RFC 7233 byte range. Range-aware cache/source stores
-receive the requested bounds directly; locally materialized immutable bodies
-are sliced at the HTTP boundary and returned as an unsigned derived `206`
-representation, leaving the exact whole message as the verification surface.
-For historical LBRY media, an open-ended browser range remains bounded to one
-plaintext source blob by default and ends on the verified descriptor's blob
-boundary when possible. The next request therefore starts at the next source
-blob instead of refetching an overlap. Explicit closed ranges and the final
-end-of-file window remain exact, and every fetched encrypted blob is still
-hash-verified before decryption. The frontend does not synthesize scrub-preview
-sprites from HyperBEAM media, because doing so would create a hidden second
-player that competes with playback by seeking across the external source.
+The [legacy playback worker](../decisions/legacy-playback.md) handles single
+byte ranges at the manifest's own `lbry/<txid>:<nout>` URL. The page supplies
+the data origin. The worker gets the whole stream record, recomputes the
+transaction ID and parses the selected output. It verifies the descriptor
+against the output's SHA-384 hash and each encrypted blob against its
+descriptor entry. AES-CBC padding on the last blob determines the exact
+plaintext length. The worker decrypts and slices requested blobs on demand.
+Downloads use the same path and save only a complete response. Native
+upload data IDs retain their existing delivery path.
 
 Generic `search@1.0` provides ranked locator discovery for homepage, category,
 and text-search requests. The frontend maps filters and sort before the query,
