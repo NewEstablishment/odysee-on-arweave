@@ -30,7 +30,7 @@ import {
   type NativeUploadMetadata,
   type NativeUploadRevision,
 } from 'util/nativeUploadRevisions';
-import { buildURI, parseURI } from 'util/lbryURI';
+import { buildURI, parseURI, regexInvalidURI } from 'util/lbryURI';
 import {
   hasLbryOutpointCommitment,
   lbryEvidenceCommitmentId,
@@ -3945,6 +3945,38 @@ function isChannelEvidence(payload: any, name: any): boolean {
   return Boolean(value(payload, 'public-key', 'public_key')) || String(name || '').startsWith('@');
 }
 
+// Both search and resolve register these aliases in Redux, including those
+// of attached channels. The requested URI is registered separately.
+function legacyClaimLinks(claim: any, checkedId?: string | null) {
+  const immutable = immutableUri(checkedId);
+  function matches(part: string, record: any) {
+    const match = part.match(/^([^#:]+)[#:]([a-f0-9]{1,40})$/i);
+    return (
+      match &&
+      match[1] === record?.name &&
+      isClaimId(record.claim_id) &&
+      record.claim_id.toLowerCase().startsWith(match[2].toLowerCase())
+    );
+  }
+  const { name, claim_id: id } = claim;
+  const named = isClaimId(id) && typeof name === 'string' && !regexInvalidURI.test(name.replace(/^@/, ''));
+  const fallback = named ? claimUrl(name, id) : immutable;
+  for (const key of ['canonical', 'permanent', 'short']) {
+    const url = value(claim, key + '_url', key + '-url');
+    delete claim[key + '-url'];
+    const parts = typeof url === 'string' && url.match(/^lbry:\/\/(?:(@[^/]+)\/)?([^/]+)$/);
+    const own = named && parts && matches(parts[2], claim) && (!parts[1] || matches(parts[1], claim.signing_channel));
+    claim[key + '_url'] = own || (immutable && url === immutable) ? url : fallback;
+  }
+  for (const source of [claim, claim.hyperbeam]) {
+    if (!source) continue;
+    for (const key of ['immutable_id', 'immutable-id']) {
+      if (source[key] !== checkedId) delete source[key];
+    }
+  }
+  return claim;
+}
+
 // Maps a store claim/channel evidence message (hyphenated wire keys:
 // claim-id, claim-name, txid, nout, sd-hash, value, public-key...) onto the
 // SDK claim shape the UI expects.
@@ -3968,7 +4000,7 @@ function storeClaimFromHyperbeam(payload: any, channelPayload?: any, fallbackNam
   const url = name ? claimUrl(String(name), String(claimId)) : undefined;
   const thumbnail = value(claimValue, 'thumbnail');
 
-  return compactParams({
+  const claim = compactParams({
     address: value(payload, 'address'),
     amount: value(payload, 'amount'),
     claim_id: String(claimId),
@@ -4012,6 +4044,7 @@ function storeClaimFromHyperbeam(payload: any, channelPayload?: any, fallbackNam
         : {}),
     }),
   });
+  return legacyClaimLinks(claim, outpoint);
 }
 
 function playbackPayloadFromStoreStream(payload: any): any | null {
@@ -4047,7 +4080,7 @@ function channelFromHyperbeam(channel: any): HyperbeamChannel {
   const name = value(channel, 'claim-name', 'claim_name', 'name');
   const fallbackUrl = name && claimId ? claimUrl(String(name), String(claimId)) : undefined;
 
-  return compactParams({
+  const claim = compactParams({
     ...channel.source,
     claim_id: claimId,
     name,
@@ -4063,6 +4096,7 @@ function channelFromHyperbeam(channel: any): HyperbeamChannel {
     }),
     hyperbeam_signature_valid: value(channel, 'signature-valid'),
   });
+  return legacyClaimLinks(claim);
 }
 
 function value(source: any, ...keys: string[]): any {
@@ -4278,12 +4312,20 @@ async function resolveImmutableClaimById(
   if (!nativeRecord) {
     // Redux also stores the attached channels by claim ID.
     const repost = claim.reposted_claim;
-    for (const entry of [claim, claim.signing_channel, repost, repost?.signing_channel]) {
+    const checkedChannelId =
+      signingChannel && (await lbryOutpointCommitmentId(signingChannel.txid, signingChannel.nout));
+    for (const [entry, checkedId] of [
+      [claim, canonicalImmutableId],
+      [claim.signing_channel, checkedChannelId],
+      [repost],
+      [repost?.signing_channel],
+    ]) {
       if (!entry) continue;
       const id = entry.claim_id;
       const checked = entry === claim && id === canonicalImmutableId;
       if (id !== undefined && !checked && (typeof id !== 'string' || !isClaimId(id))) return null;
       if (entry.hyperbeam) delete entry.hyperbeam.commitment_verification;
+      legacyClaimLinks(entry, checkedId);
     }
     return withCompatibilityDate(claim);
   }

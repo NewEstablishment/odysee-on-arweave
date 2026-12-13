@@ -450,6 +450,62 @@ describe('native record display', () => {
     expect(claim.signing_channel.hyperbeam?.commitment_verification).toBeUndefined();
   });
 
+  it('keeps native links out of legacy claims and the URI map', async () => {
+    const immutable = 'lbry://immutable_' + upload;
+    const friendly = 'lbry://@creator#' + profile + '/movie';
+    const urls = { 'permanent-url': immutable, 'canonical-url': friendly, 'short-url': immutable };
+    const channel = { 'claim-id': 'b'.repeat(40), 'claim-name': '@archive', txid, nout: 1, ...urls };
+    const nested = {
+      claim_id: 'c'.repeat(40),
+      name: 'copy',
+      permanent_url: immutable,
+      canonical_url: friendly,
+      hyperbeam: { immutable_id: upload },
+    };
+    const stream = await resolveLegacy({
+      'claim-id': 'a'.repeat(40),
+      'channel-evidence': channel,
+      reposted_claim: { ...nested, signing_channel: { ...nested, name: '@source' } },
+      ...urls,
+    });
+    const { fetchHyperbeamResolve } = await import('./hyperbeam');
+    const uri = 'lbry://movie';
+    const mutable = (await fetchHyperbeamResolve({ urls: [uri] }))[uri];
+    const { claimsReducer } = await import('../redux/reducers/claims');
+    const { RESOLVE_URIS_SUCCESS } = await import('constants/action_types');
+    for (const claim of [stream, mutable]) {
+      expect(claim.signing_channel.claim_id).toBe(channel['claim-id']);
+      const resolveInfo = { [uri]: { stream: claim } };
+      const state = claimsReducer(undefined, { type: RESOLVE_URIS_SUCCESS, data: { resolveInfo } });
+      expect.soft(state.claimsByUri[immutable]).toBeUndefined();
+      expect.soft(state.claimsByUri[friendly]).toBeUndefined();
+      expect(state.claimsByUri[uri]).toBe(claim.claim_id);
+      for (const entry of [claim, claim.signing_channel, claim.reposted_claim, claim.reposted_claim?.signing_channel]) {
+        if (!entry) continue;
+        expect.soft([entry.canonical_url, entry.permanent_url, entry.short_url]).not.toContain(immutable);
+        expect.soft([entry.canonical_url, entry.permanent_url, entry.short_url]).not.toContain(friendly);
+        expect.soft(entry.hyperbeam?.immutable_id).not.toBe(upload);
+      }
+    }
+  });
+
+  it.each([
+    ['lbry://@archive#bb/movie#a', true],
+    ['lbry://@archive#cc/movie#a', false],
+    ['lbry://@archive#bb/movie#c', false],
+  ])('checks both legacy ID prefixes in %s', async (url, valid) => {
+    const id = await lbryOutpointCommitmentId(txid, 0);
+    const channel = { claim_id: 'b'.repeat(40), name: '@archive', hyperbeam: { 'immutable-id': upload } };
+    const stream = await resolveLegacy({
+      'claim-id': 'a'.repeat(40),
+      'short-url': url,
+      signing_channel: channel,
+    });
+    expect(stream.short_url === url).toBe(valid);
+    expect(stream.permanent_url).toBe('lbry://immutable_' + id);
+    expect(stream.signing_channel.hyperbeam?.['immutable-id']).toBeUndefined();
+  });
+
   it.each([false, true])(
     'ignores a relabelled upload without a transaction (signed bytes available %s)',
     async (signed) => {
