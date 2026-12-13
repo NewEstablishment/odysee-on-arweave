@@ -66,14 +66,13 @@ methods are not part of this system; native writes replace them
 verifiable representation. Progressive enhancement only: the UI may display
 them; nothing depends on them, and no store commits them.
 
-### chainquery / lighthouse / Meilisearch — discovery only
+### Historical discovery
 
-The chainquery SQL mirror, the legacy lighthouse search service, and any
-Meilisearch index built from them return pre-digested rows or name/claim-id
-pairs. They are discovery aids: useful for finding outpoints to verify
-(chainquery rows carry `transaction_hash_id`/`vout`, so any row can be
-upgraded to trustless by refetching the raw transaction), never served as
-fact. Native content discovery uses `~query@1.0`'s exact-match index instead.
+An offline Chainquery export supplies outpoints and metadata for the
+[frozen image](search-index.md). Discovery suggests an outpoint to read.
+Verify the transaction and output independently. Native writes enter
+the live search tail through the cache hook. Use `query@1.0` for exact
+structured reads.
 
 ## Sources in `odysee-store@1.0`
 

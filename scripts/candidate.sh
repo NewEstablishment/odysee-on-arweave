@@ -25,17 +25,17 @@ jq --arg bundler "$bundler" --arg image "$image" --slurpfile policy scripts/sear
     def lmdb($path): {
         "store-module":"hb_store_lmdb", "ao-types":"atom=(\"store-module\")", name:$path
     };
-    del(.["search-backend-url","search-index","search-index-markers","search-skip-fields"])
+    # The launcher owns the complete search policy and its two stores.
+    with_entries(select(.key | startswith("search-") | not))
     | if env.CANDIDATE_LOCAL_STORES == "1" then
         .store = [lmdb("cache-mainnet/lmdb")]
         | .["match-index"] = .store
       else . end
     | . + $policy[0]
-    | .["search-disabled"] = true
     | .["search-index-segments"] = [(lmdb($image) + {"read-only":true})]
     | .["search-index-store"] = lmdb("search-tail")
-    | .on["cache-write"] |= map(if .device == "search@1.0"
-        then {device:"search-index@1.0", path:"index"} else . end)
+    | .on["cache-write"] |= (map(select(.device == "match@1.0"))
+        + [{device:"search-index@1.0", path:"index"}])
     | if $bundler == "default" then del(.["bundler-ans104"]) else .["bundler-ans104"] = $bundler end
 ' config.json > "$dir/options.json"
 

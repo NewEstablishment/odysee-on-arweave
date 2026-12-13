@@ -1,10 +1,10 @@
-# Search parity on the candidate
+# Historical comparison before and during the search migration
 
-**Yes, on the device side.** On stock v0.11.1 (`acb90b141`), the
-launcher served a frozen store plus signed live changes with the old
-backend disabled and no upload worker. The browser still calls the old
-route. It needs the [request migration](search-index.md) before testing
-this configuration as a page.
+The measurements below record the original comparison on stock
+v0.11.1. The serving path now uses [the store-backed device](search-index.md)
+alone. The [measurement guide](../scripts/search/README.md) compares the
+current node directly with a scan of the same offline snapshot.
+
 
 The [inventory](search-requests.md) names the 26 request shapes at
 `9eaf4fa`. The independent scan reproduced all **44 ordered HTTP results**
@@ -17,9 +17,9 @@ Meilisearch itself returned a different order on many requests.
 
 ## Configured hook
 
-The candidate now uses the [operator policy](../scripts/search/odysee.json)
+At `763555b` the candidate used the [operator policy](../scripts/search/odysee.json)
 and the existing store device's `search-document` key. The [page request
-contract](search-index.md#page-request-contract) is byte-identical to
+contract](search-index.md#page-request-contract) was byte-identical to
 `9748f08` (6,430 bytes). For the new signed fields see
 [What the page writes](search-index.md#what-the-page-writes).
 

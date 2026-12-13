@@ -1,4 +1,6 @@
-# Search-index measurements
+# Round 1 measurements of the generic image
+
+For the configured image and device path see the [current results](search-scale.md).
 
 All six full-size images met the [predeclared targets](../decisions/search-engine.md).
 Each contains **44,000,000 generated documents**, 68,009,017 terms and

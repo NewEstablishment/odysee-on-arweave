@@ -1,32 +1,16 @@
-"""Check complete filtered sets and chronological order beyond Meili's 1,000-hit cap."""
+"""Check complete chronological walks against the independently sorted export."""
 import json
-from parity import NODE, MEILI, cases, get, predicate
+import os
+from parity import NODE, cases, get, walk
 
 
-def exported(spec):
-    fields = dict(fields='id,source_system,release_time', filter=predicate(spec['where']))
-    rows, foreign = {}, 0
-    offset = 0
-    while True:
-        page = get(MEILI.replace('/search', '/documents'), dict(fields, limit=10000, offset=offset))
-        for d in page['results']:
-            if d.get('source_system') == 'legacy-chainquery':
-                rows[d['id']] = d.get('release_time') or 0
-            else:
-                foreign += 1
-        offset += len(page['results'])
-        if offset >= page['total']:
-            assert len(rows)+foreign == page['total']
-            break
-    return rows, foreign
-
-
-def complete(spec):
+def complete(spec, count):
     args = dict(where=json.dumps(spec['where'], separators=(',', ':')), sort=spec['sort'], limit=100)
     ids = []
     while True:
         page = get(NODE, args)
         ids.extend(page['ids'])
+        assert len(ids) <= count, 'extra or repeated result'
         if 'cursor' not in page:
             assert len(ids) == len(set(ids))
             return ids
@@ -35,18 +19,16 @@ def complete(spec):
 
 
 def check(key, spec):
-    expected, foreign = exported(spec)
-    got = complete(spec)
-    sign = 1 if spec['sort'] == 'oldest' else -1
-    ordered = sorted(expected, key=lambda x: (sign * expected[x], x))
-    left, right = set(expected)-set(got), set(got)-set(expected)
-    same_order = [x for x in got if x in expected] == [x for x in ordered if x not in left]
-    return dict(key=key, corpus=len(expected), foreign=foreign, actual=len(got),
-                missing=len(left), extra=len(right), ordered=same_order,
+    with open(os.path.join(os.environ['SEARCH_BENCH'], key + '.ids')) as f:
+        ordered = f.read().splitlines()
+    got = complete(spec, len(ordered))
+    left, right = set(ordered)-set(got), set(got)-set(ordered)
+    return dict(key=key, corpus=len(ordered), actual=len(got),
+                missing=len(left), extra=len(right), ordered=ordered == got,
                 examples=[sorted(left)[:2], sorted(right)[:2]])
 
 
 if __name__ == '__main__':
     for label, request in cases().items():
-        if label.startswith('L') or label in ['group', 'exclusion', 'all-tags', 'oldest']:
+        if walk(label):
             print(json.dumps(check(label, request)), flush=True)

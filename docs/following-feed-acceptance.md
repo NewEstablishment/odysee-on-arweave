@@ -4,8 +4,10 @@
 
 Follow relationships remain owner-verified `odysee-subscription@1.0` events.
 Following supplies native profile IDs and full legacy channel claim IDs together
-to one generic `search@1.0` request. The index applies channel selectors, ordering,
-limit and offset; exact immutable hydration preserves that discovery order.
+to one generic `search-index@1.0/query` request. The index applies channel selectors,
+ordering, limit and cursor. Exact immutable hydration preserves that order.
+The cap is 2,048 exact values across all fields. With 23 excluded tags
+there is room for 2,025 channel IDs. Require an explicit error above the cap.
 Do not concatenate independently ranked native and legacy pages or post-filter
 ranked pages in React.
 

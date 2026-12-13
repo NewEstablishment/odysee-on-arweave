@@ -1,5 +1,8 @@
 # Wire the store index into the candidate
 
+The [scale decision](search-scale.md) supersedes the temporary dual
+device arrangement below. Only `search-index@1.0` remains packaged.
+
 ## Task and evidence before implementation
 
 Serve the [26 request shapes](../docs/search-requests.md) on stock v0.11.1

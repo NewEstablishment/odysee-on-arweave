@@ -1,6 +1,8 @@
-# What the candidate asks search to do
+# Historical search requests before migration
 
-Base `9eaf4fa`. Paths in the table start in `odysee-frontend/ui/`.
+This inventory describes `9eaf4fa` throughout, including the writers
+and paths since removed. For current behavior use the [page request
+contract](search-index.md#page-request-contract). Paths in the table start in `odysee-frontend/ui/`.
 C is `page/claim/internal/claimPageComponent/internal/channelPage/`.
 H is `C/tabs/homeTab/internal/homeTabSection/view.tsx`. Line numbers
 refer to this base. Rows describe what gets across the wire. Several UI
