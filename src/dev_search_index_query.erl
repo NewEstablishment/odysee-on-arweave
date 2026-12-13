@@ -8,7 +8,7 @@
 %% when the query cannot prove a full page.
 run(Req, Opts) ->
     try
-        {Keys, Sort, Limit, Cursor} = parse(Req, Opts),
+        {Keys, Sort, Limit, Cursor} = parse(Req),
         case Keys of
             [] -> response([], Limit, <<>>);
             _ -> search(Keys, Sort, Limit, Cursor, Opts)
@@ -23,9 +23,10 @@ failure(Status, Reason) ->
     {error, #{ <<"status">> => Status, <<"body">> => Reason }}.
 
 %% @doc One exact predicate per field. No implicit interpretation of
-%% offsets, expressions, or an unsupported sort.
-parse(Req, Opts) ->
-    Q = hb_maps:get(<<"q">>, Req, <<>>, Opts),
+%% offsets, expressions, or an unsupported sort. Parameters must be
+%% scalars. Loading a linked parameter would escape the store budget.
+parse(Req) ->
+    Q = maps:get(<<"q">>, Req, <<>>),
     valid(is_binary(Q) andalso byte_size(Q) =< 2048),
     valid(unicode:characters_to_binary(Q) =:= Q),
     Words = dev_search_index_text:split(Q),
@@ -36,7 +37,7 @@ parse(Req, Opts) ->
         exact(K, V)
     ||
         K <- Fields,
-        {ok, V} <- [hb_maps:find(K, Req, Opts)]
+        {ok, V} <- [maps:find(K, Req)]
     ],
     Terms =
         case {Q, Words} of
@@ -45,10 +46,13 @@ parse(Req, Opts) ->
             _ -> Filters ++ lists:usort([<<$w, W/binary>> || W <- Words])
         end,
     Default = case Words of [] -> <<"newest">>; _ -> <<"relevance">> end,
-    Sort = hb_maps:get(<<"sort">>, Req, Default, Opts),
+    Sort = maps:get(<<"sort">>, Req, Default),
     valid(Sort =:= <<"newest">> orelse Sort =:= <<"relevance">>),
-    Limit = limit(hb_maps:get(<<"limit">>, Req, 20, Opts)),
-    {Terms, Sort, Limit, hb_maps:get(<<"cursor">>, Req, <<>>, Opts)}.
+    Limit = limit(maps:get(<<"limit">>, Req, 20)),
+    Cursor = maps:get(<<"cursor">>, Req, <<>>),
+    valid(is_binary(Cursor) andalso byte_size(Cursor) =< 192),
+    valid(Cursor =:= <<>> orelse Terms =/= []),
+    {Terms, Sort, Limit, Cursor}.
 
 exact(K, V) ->
     valid(is_binary(V) andalso byte_size(V) > 0 andalso byte_size(V) =< 128),
@@ -140,15 +144,14 @@ response(Hits, Limit, Digest) ->
     end.
 
 cursor(<<>>, _) -> none;
-cursor(B, Digest) when is_binary(B), byte_size(B) =< 192 ->
+cursor(B, Digest) ->
     case hb_util:safe_decode(B) of
         {ok, Data = <<Digest:32/binary, Score:32, Time:48, ID/binary>>}
                 when byte_size(ID) >= 1, byte_size(ID) =< 96 ->
             valid(hb_util:encode(Data) =:= B),
             {-Score, -Time, ID};
         _ -> throw('invalid-query')
-    end;
-cursor(_, _) -> throw('invalid-query').
+    end.
 
 %% @doc Count every attempted read, including misses. The byte bound
 %% applies to data returned by the store. The result limit is separate.

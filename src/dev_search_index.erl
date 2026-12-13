@@ -450,6 +450,7 @@ input_bounds_test() ->
             #{ <<"sort">> => <<"price">> },
             #{ <<"q">> => <<255>> },
             #{ <<"q">> => <<"word">>, <<"cursor">> => <<"bad">> },
+            #{ <<"cursor">> => <<"bad">> },
             #{ <<"tag">> => binary:copy(<<16#FDFA/utf8>>, 32) },
             #{ <<"filter">> => <<"type=video">> },
             #{ <<"offset">> => 0 },
@@ -470,6 +471,17 @@ input_bounds_test() ->
     Short = iolist_to_binary([[integer_to_binary(N), 32] || N <- lists:seq(10, 3010)]),
     Limited = dev_search_index_text:document(#{ <<"body">> => Short }, #{}),
     ?assertEqual(1001, map_size(Limited)).
+
+%% @doc A linked query must not read even a locally available message
+%% before the device has a chance to enforce its work budget.
+scalar_query_test() ->
+    Opts = test_opts(),
+    {ok, ID} = hb_cache:write(<<"linked text">>, Opts),
+    Link = {link, <<"ao:", ID/binary>>, #{}},
+    ?assertMatch(
+        {error, #{ <<"status">> := 400 }},
+        dev_search_index_query:run(#{ <<"q">> => Link }, Opts)
+    ).
 
 %% @doc Each simultaneous signed writer contributes exactly one result.
 concurrent_test_() -> {timeout, 60, fun concurrent/0}.
