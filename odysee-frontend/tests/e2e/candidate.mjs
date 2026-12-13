@@ -572,7 +572,10 @@ try {
   await step('follow', async (evidence) => {
     const id = 'fb364ef587872515f545a5b4b3182b58073f230f';
     await goto('@veritasium:' + id);
-    await page.getByTitle('Follow this channel', { exact: true }).first().click();
+    const follow = page.locator('.channel__quick-actions').getByTitle('Follow this channel', { exact: true });
+    await visible(follow);
+    await delay(2000); // The featured stream hydrates its signing channel after the header mounts.
+    await follow.click();
     const saved = await stored('odysee-subscription@1.0');
     assert.equal(saved.data['channel-ref'], 'lbry:' + id);
     assert.equal(saved.data.operation, 'follow');
