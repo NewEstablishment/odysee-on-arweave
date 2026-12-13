@@ -4,7 +4,6 @@ import { COPYRIGHT, OTHER } from 'constants/licenses';
 import { PAYWALL } from 'constants/publish';
 import * as PUBLISH from 'constants/publish';
 import {
-  LBRY_FIRST_TAG,
   MEMBERS_ONLY_CONTENT_TAG,
   PURCHASE_TAG,
   PURCHASE_TAG_OLD,
@@ -206,7 +205,6 @@ export function resolvePublishPayload(
       : {}),
   };
   const tagSet = new Set(tags.map((t) => t.name));
-  PAYLOAD.tags.useLbryUploader(tagSet, publishData);
   PAYLOAD.tags.scheduledLivestream(tagSet, publishData, publishPayload.release_time, nowTimeStamp);
   PAYLOAD.tags.fiatPaywall(tagSet, publishData);
   PAYLOAD.tags.membershipRestrictions(tagSet, publishPayload.channel_id, memberRestrictionStatus);
@@ -341,11 +339,6 @@ const PAYLOAD = {
     }
   },
   tags: {
-    useLbryUploader: (tagSet: Set<string>, publishData: UpdatePublishState) => {
-      if (publishData.useLBRYUploader) {
-        tagSet.add(LBRY_FIRST_TAG);
-      }
-    },
     scheduledLivestream: (
       tagSet: Set<string>,
       publishData: UpdatePublishState,

@@ -64,7 +64,7 @@ import * as MODALS from 'constants/modal_types';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
 import { doDaemonReady, doOpenModal, doHideModal, doToggle3PAnalytics } from 'redux/actions/app';
-import Lbry, { apiCall } from 'lbry';
+import Lbry from 'lbry';
 import {
   doFetchDevStrings,
   doFetchHomepages,
@@ -78,7 +78,6 @@ import { BrowserRouter, HashRouter, useLocation, useNavigate, useNavigationType 
 import { PersistGate } from 'redux-persist/integration/react';
 import analytics from 'analytics';
 import { getAuthToken, setAuthToken, doAuthTokenRefresh } from 'util/saved-passwords';
-import { X_LBRY_AUTH_TOKEN } from 'constants/token';
 import { PROXY_URL, LBRY_API_URL } from 'config';
 import {
   navigateTo,
@@ -188,26 +187,6 @@ window.addEventListener('vite:preloadError', (event) => {
   }
 });
 Lbry.setDaemonConnectionString(PROXY_URL);
-Lbry.setOverride(
-  'publish',
-  (params) =>
-    new Promise((resolve, reject) => {
-      void import('web/setup/publish')
-        .then(({ default: apiPublishCallViaWeb }) =>
-          apiPublishCallViaWeb(
-            apiCall,
-            Lbry.getApiRequestHeaders() && Object.keys(Lbry.getApiRequestHeaders()).includes(X_LBRY_AUTH_TOKEN)
-              ? Lbry.getApiRequestHeaders()[X_LBRY_AUTH_TOKEN]
-              : '',
-            'publish',
-            params,
-            resolve,
-            reject
-          )
-        )
-        .catch(reject);
-    })
-);
 analytics.event.initAppStartTime(Date.now());
 if (LBRY_API_URL) {
   Lbryio.setLocalApi(LBRY_API_URL);

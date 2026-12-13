@@ -9,7 +9,7 @@ const FILTERS = {
   // File/pipeline state holds non-serializable File objects; persisting them
   // corrupts storage after a large or interrupted upload and blanks the app on
   // reload. Keep the draft fields, drop the transient upload state.
-  publish: createBlacklistFilter('publish', ['filePath', 'pipelineItems', 'remoteFileUrl']),
+  publish: createBlacklistFilter('publish', ['filePath', 'remoteFileUrl']),
   fileInfo: createFilter('fileInfo', ['fileListPublishedSort', 'fileListDownloadedSort', 'fileListSubscriptionSort']),
   wallet: createFilter('wallet', ['receiveAddress']),
   // We only need to persist the receiveAddress for the wallet

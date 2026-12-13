@@ -10,7 +10,6 @@ import { getHyperbeamAccount, isHyperbeamSignedIn } from 'util/hyperbeamAccount'
 import { hyperbeamNodeEnabled, hyperbeamUploadEnabled } from 'util/hyperbeamDevices';
 import LivestreamPublishProvider from 'component/livestreamPublishProvider';
 import { lazyImport } from 'util/lazyImport';
-import { tusUnlockAndNotify, tusHandleTabUpdates } from 'util/tus';
 import analytics from 'analytics';
 import { parseURI, buildURI } from 'util/lbryURI';
 import { generateGoogleCacheUrl } from 'util/url';
@@ -25,7 +24,7 @@ import useNativeNotifications from 'effects/use-native-notifications';
 import Spinner from 'component/spinner';
 // Offline feedback cannot depend on fetching its first-use component chunk.
 import Nag from 'component/nag';
-import { BeforeUnload, Unload } from 'util/beforeUnload';
+import { BeforeUnload } from 'util/beforeUnload';
 import { platform } from 'util/platform';
 import {
   useDegradedPerformance,
@@ -57,7 +56,6 @@ import {
   selectClientSetting,
 } from 'redux/selectors/settings';
 import { selectModal, selectActiveChannelClaim } from 'redux/selectors/app';
-import { selectUploadCount } from 'redux/selectors/publish';
 import { selectPersonalRecommendations } from 'redux/selectors/search';
 import { selectAutoplayCountdownUri, selectPlayingUri } from 'redux/selectors/content';
 import { doOpenAnnouncements, doSetDefaultChannel, doSetClientSetting } from 'redux/actions/settings';
@@ -206,7 +204,6 @@ function App() {
   const syncApplyPasswordError = useAppSelector(selectSyncApplyPasswordError);
   const syncDeferredDueToMissingPassword = useAppSelector(selectSyncDeferredDueToMissingPassword);
   const syncIsLocked = useAppSelector(selectSyncIsLocked);
-  const uploadCount = useAppSelector(selectUploadCount);
   const isAuthenticated = useAppSelector(selectUserAuthenticated);
   const currentModal = useAppSelector(selectModal);
   const modalError = useAppSelector(selectError);
@@ -331,27 +328,6 @@ function App() {
     }
 
     // Only 1 nag is possible, so show the most important:
-    // Active uploads warning (show globally so users know why the browser prompts on leave)
-    if (uploadCount > 0 && !embedPath) {
-      const uploadPathname = location && location.pathname;
-      const onUploadPage =
-        (uploadPathname && uploadPathname.startsWith(`/$/${PAGES.UPLOAD}`)) ||
-        (uploadPathname && uploadPathname.startsWith(`/$/${PAGES.UPLOADS}`));
-
-      if (!onUploadPage) {
-        return (
-          <Nag
-            {...({
-              type: 'helpful',
-              message: __('Upload in progress. Closing or reloading may interrupt your upload.'),
-              actionText: __('View Uploads'),
-              onClick: () => navigate(`/$/${PAGES.UPLOADS}`),
-            } as any)}
-          />
-        );
-      }
-    }
-
     if (user === null && !embedPath && !isHyperbeamSignedIn() && !hyperbeamUploadEnabled()) {
       return <NagNoUser />;
     }
@@ -429,32 +405,6 @@ function App() {
       return () => BeforeUnload.unregister(handleBeforeUnload);
     }
   }, [syncIsLocked]);
-  useEffect(() => {
-    if (embedPath || !uploadCount) return;
-    const msg = 'Unfinished uploads.';
-
-    const handleUnload = () => tusUnlockAndNotify();
-
-    const handleBeforeUnload = (event) => {
-      event.preventDefault();
-      event.returnValue = __(msg); // without setting this to something it doesn't work in some browsers.
-    };
-
-    Unload.register(handleUnload);
-    BeforeUnload.register(handleBeforeUnload, msg);
-    return () => {
-      Unload.unregister(handleUnload);
-      BeforeUnload.unregister(handleBeforeUnload);
-    };
-  }, [uploadCount]);
-  useEffect(() => {
-    if (embedPath || !uploadCount) return;
-
-    const onStorageUpdate = (e) => tusHandleTabUpdates(e.key);
-
-    window.addEventListener('storage', onStorageUpdate);
-    return () => window.removeEventListener('storage', onStorageUpdate);
-  }, [uploadCount]);
   useEffect(() => {
     if (embedPath) return;
     const handleKeyPress = (e) => {
