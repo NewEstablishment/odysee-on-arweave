@@ -15,9 +15,9 @@
 %%% to `sort=relevance'. Hydrate and verify the IDs independently.
 -module(dev_search_index).
 -implements(<<"search-index@1.0">>).
--export([info/1, index/3, query/3]).
+-export([device_info/0, index/3, query/3]).
 
-info(_Opts) ->
+device_info() ->
     #{ exports => [<<"index">>, <<"query">>] }.
 
 %% @doc Only the cache hook can supply the private kernel marker.
@@ -1331,4 +1331,8 @@ candidate_numbers_test() ->
     write(Edit#{<<"nsfw">> := 1}, Opts),
     ?assertEqual([ID], search(Q, Opts)).
 
+%% @doc Check the metadata through the same lookup used for dispatch.
+device_info_test() ->
+    Base = #{<<"device">> => <<"search-index@1.0">>},
+    ?assertEqual(#{exports => [<<"index">>, <<"query">>]}, hb_device:device_info(Base, #{})).
 -endif.
