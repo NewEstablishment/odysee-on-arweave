@@ -1,3 +1,18 @@
+# Store search wiring
+
+Branch `feat/search-wiring` is based on `9eaf4fa`. Leave the browser and
+kernel unchanged. The [inventory](docs/search-requests.md) records all
+call sites. The [decision](decisions/search-wiring.md) covers the contract,
+admission, visibility, live ranking, launcher and real parity checks.
+
+- Inventory committed. Local snapshot at unchanged metadata contains
+  651,306 documents, 649,090 unique imported outpoints.
+- Next prove the request predicates and admission controls, exercise
+  revisions, measure the live threshold, run the real candidate and
+  compare all request families. Keep stores under 15 GB and retire them.
+- Git cannot create the linked index lock. The shared branch is advanced
+  with compare-and-swap from verified scratch commits and a separate index.
+
 # Homepage under a name
 
 The [hour request](decisions/homepage-compute.md#serving-a-manifest-under-a-name)
