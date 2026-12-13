@@ -2,6 +2,13 @@ import { committerAddress } from './nativeMessageVerification.ts';
 
 const encoder = new TextEncoder();
 
+// Start with a device so the name hook cannot route the call to the manifest.
+// Group both steps to keep browser headers out of the lookup and the Lua request.
+export function homepagePath(script: string, language: string, hour: number) {
+  const request = `&language=${encodeURIComponent(language)}&hour+integer=${hour}?path=homepage`;
+  return `/~message@1.0&script=(${script}~lua@5.3a)/(&?path=script)/(${request})`;
+}
+
 function base64(bytes: ArrayBuffer) {
   return btoa(String.fromCharCode(...new Uint8Array(bytes)));
 }

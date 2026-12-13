@@ -1,7 +1,7 @@
 import * as ICONS from 'constants/icons';
 import { fetchHyperbeamNodeAddress } from 'util/hyperbeam';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
-import { readHomepage } from 'util/homepageReceipt';
+import { homepagePath, readHomepage } from 'util/homepageReceipt';
 
 export async function fetchHomepageSnapshots(language: string, show: (homepage: Record<string, any>) => void) {
   const node = hyperbeamNodeBase();
@@ -9,13 +9,12 @@ export async function fetchHomepageSnapshots(language: string, show: (homepage: 
   const current = Math.floor(Date.now() / 3_600_000);
   let newest = 0;
 
-  // Only the parenthesised request participates in computation identity.
   // Promise.any releases the language switch as soon as one hour is usable.
   // The other request keeps running and may still advance the page.
   await Promise.any(
     [current, current - 1].map(async (hour) => {
-      const path = `(${process.env.HOMEPAGE_SCRIPT_ID}~lua@5.3a/homepage&language=${encodeURIComponent(language)}&hour+integer=${hour})`;
-      const response = await fetch(`${node}/${path}`, {
+      const path = homepagePath(process.env.HOMEPAGE_SCRIPT_ID, language, hour);
+      const response = await fetch(node + path, {
         credentials: 'omit',
         headers: { accept: 'application/x.ao.httpsig' },
         signal: AbortSignal.timeout(300_000),

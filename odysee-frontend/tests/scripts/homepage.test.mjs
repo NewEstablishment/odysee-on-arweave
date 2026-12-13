@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { constants, createHash, createHmac, generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
 import { homepageBase } from '../../build/homepage.mjs';
-import { readHomepage } from '../../ui/util/homepageReceipt.ts';
+import { homepagePath, readHomepage } from '../../ui/util/homepageReceipt.ts';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const { n } = publicKey.export({ format: 'jwk' });
@@ -55,6 +55,14 @@ function read({ headers, data, signer, script, expectedPlan, language, hour } = 
   });
   return readHomepage(response, signer ?? address, script ?? base, expectedPlan ?? plan, language ?? 'en', hour ?? 2);
 }
+
+test('selects the Lua script before applying the isolated hour request on any host', () => {
+  const script = 'S'.repeat(43);
+  assert.equal(
+    homepagePath(script, 'en', 2),
+    `/~message@1.0&script=(${script}~lua@5.3a)/(&?path=script)/(&language=en&hour+integer=2?path=homepage)`
+  );
+});
 
 test('accepts a signed complete hour and dates each row', async () => {
   assert.deepEqual((await read()).categories.music, { immutableIds: ['song'], snapshotCreatedAt: 7200 });
