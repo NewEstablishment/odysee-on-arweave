@@ -1386,4 +1386,30 @@ predecessor_test() ->
     ok = hb_store:write(Store, #{Key => <<>>}, #{}),
     ?assertEqual({error, not_found}, Lookup()).
 
+%% @doc These fields distinguish siblings but supply no search column.
+%% They must not travel in the inherited metadata of a sparse edit.
+candidate_compare_test() ->
+    lists:foreach(
+        fun(Field) ->
+            Opts = candidate(),
+            Root = upload(),
+            ID = write(Root, Opts),
+            Fixed = maps:with([<<"schema">>, <<"name">>, <<"timestamp">>, <<"data-id">>], Root),
+            Edit = Fixed#{
+                <<"type">> => <<"upload">>, <<"operation">> => <<"edit">>,
+                <<"revision-of">> => ID, <<"previous-version">> => ID, <<"revision">> => 1,
+                Field => <<"first">>
+            },
+            A = write(Edit, Opts),
+            [Store] = dev_search_index_live:stores(Opts),
+            {ok, {_, Effective}} = dev_search_index_versions:parent(Store, ID, 2, A, Opts),
+            ?assertNot(maps:is_key(Field, Effective)),
+            Q = where(#{<<"claim-id">> => ID}),
+            ?assertEqual([A], search(Q, Opts)),
+            write(Edit#{Field := <<"other">>}, Opts),
+            ?assertEqual([ID], search(Q, Opts))
+        end,
+        [<<"thumbnail-url">>, <<"license">>, <<"license-url">>]
+    ).
+
 -endif.

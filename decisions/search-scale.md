@@ -79,3 +79,32 @@ Configured images use marker 3. A reader presented with marker 2 returns
 503. Rebuild before switching. The ordinary OTP zstd module compresses
 temporary files only. Check both byte totals against the inversion run.
 The serving device needs no scratch files or compression library.
+
+## Review before rebuilding
+
+The review found that reverse scans still visited bits within a lane in
+forward order. The early stop depends on monotone time, including at lane
+boundaries. Traverse high bits first in reverse, then finish the complete
+timestamp tie. Check every page size against an in-test sort and add a
+second independent comparison spanning two windows per image and a tail.
+
+A cursor now identifies the parsed request and the immutable generations.
+Dictionary growth can change a live prefix group between pages. It must
+not invalidate the request. This preserves keyset paging without promising
+a snapshot of concurrent writes. Reject misplaced range and group keys
+before any store lookup. Normalize numeric comparison fields only where
+declared, since folding decimal-looking identifiers would merge records.
+
+Use `~search-index@1.0/` once per stored key. Rebuild and replay instead
+of probing both namespaces. A second lookup would charge every miss and
+could return another application's data. Compare closed files and live
+trees on identical input before changing any tokenization. Reject conflicting
+aliases on import because the export cannot establish which value is right.
+
+The page migration owns browser calls on a separate branch. Remove the
+old device, backend, writer programs and worker configuration in this tree.
+The launcher owns its cache hooks and complete search policy. It must
+produce a clean runtime configuration even when the root template still
+describes the earlier route. Use the operator's read-only export only for
+offline construction. Read the same snapshot for independent comparisons
+so an external index change cannot move the reference mid-walk.

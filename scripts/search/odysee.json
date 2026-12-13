@@ -40,8 +40,8 @@
         "edit": {"type": "upload", "operation": "edit", "state": "active"},
         "delete": {"type": "upload", "operation": "delete", "state": "deleted"},
         "fixed": ["name", "timestamp", "data-id", "channel-id"],
-        "replace": ["title", "description", "thumbnail-url", "tags", "languages", "license", "license-url", "release-time", "nsfw"],
-        "compare": ["revision-timestamp", "channel-name"]
+        "replace": ["title", "description", "tags", "languages", "release-time", "nsfw"],
+        "compare": ["revision-timestamp", "channel-name", "thumbnail-url", "license", "license-url"]
       }
     },
     {
