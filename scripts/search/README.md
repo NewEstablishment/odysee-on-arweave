@@ -31,7 +31,7 @@ run_search_benchmark() {
 Use a new absolute `SEARCH_BENCH` directory. Run the setup above and
 fetch a fresh snapshot once with `run_search_benchmark -s search_corpus
 fetch -s init stop`. The candidate import, control measurements and
-launcher use the same `scripts/search/odysee.json`. The builder sorts the
+launcher read the same policy from `config.json`. The builder sorts the
 export in memory and uses an unnamed ETS table during construction only.
 The node does not need the export, Python, ETS table or loader.
 
@@ -106,7 +106,7 @@ for round in 1 2 3; do
     if [ "$round" = 2 ]; then order="after before"; fi
     for version in $order; do
         export HB_PRELOADED_STORE="$SEARCH_BENCH/$version-devices"
-        export POLICY="$PWD/scripts/search/odysee.json"
+        export POLICY="$PWD/config.json"
         if [ "$version" = before ]; then export POLICY="$before/scripts/search/odysee.json"; fi
         export RUN_NAME="$version-$round"
         run_search_benchmark -s search_hook run -s init stop
@@ -147,7 +147,7 @@ The remaining commands use the current configured image format.
 
 ## Data and construction
 
-`fetch` requires anonymous document GETs on loopback port 7700 for
+Only the offline test corpus snapshot uses `fetch`. It makes anonymous document GETs on loopback port 7700 for
 `odysee_claims` and `hyperbeam_messages`. It checks page lengths and
 unchanged index metadata. The retained JSON, vectors, dictionaries and
 stores contain actual source data. Keep them out of git. `prepare`

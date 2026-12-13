@@ -906,8 +906,10 @@ simple_map_test() ->
 %% @doc The candidate's admission file is exercised through the real
 %% cache hook. Unrelated signatures and field names must not leak.
 candidate() ->
-    {ok, JSON} = file:read_file("scripts/search/odysee.json"),
-    maps:merge(test_opts(test_lmdb()), json:decode(JSON)).
+    {ok, Config} = hb_opts:load("config.json", #{}),
+    Policy = maps:with([<<"search-index-admit">>, <<"search-index-fields">>,
+        <<"search-index-filters">>, <<"search-index-withdrawals">>], Config),
+    maps:merge(test_opts(test_lmdb()), Policy).
 
 upload() ->
     #{<<"schema">> => <<"odysee-upload@1.0">>, <<"type">> => <<"video">>,

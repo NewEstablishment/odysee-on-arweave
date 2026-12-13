@@ -558,4 +558,17 @@ config_blocks_internal_hosts_test() ->
         ]
     ).
 
+%% @doc Starting directly from the checked-in options must install the
+%% same hook and typed writable store as the candidate launcher.
+configured_search_test() ->
+    {ok, Config} = hb_opts:load("config.json", #{}),
+    Hooks = maps:get(<<"cache-write">>, maps:get(<<"on">>, Config)),
+    ?assertMatch([
+        #{<<"device">> := <<"match@1.0">>, <<"path">> := <<"index">>},
+        #{<<"device">> := <<"search-index@1.0">>, <<"path">> := <<"index">>}
+    ], Hooks),
+    ?assertMatch(#{<<"store-module">> := hb_store_lmdb, <<"name">> := <<"search-tail">>},
+        maps:get(<<"search-index-store">>, Config)),
+    ?assertMatch([_, _], maps:get(<<"search-index-admit">>, Config)).
+
 -endif.

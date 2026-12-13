@@ -5,7 +5,8 @@
 
 path(Name) -> filename:join(os:getenv("SEARCH_BENCH"), Name).
 
-%% @doc Local anonymous GETs only. Stop if the source changes mid-snapshot.
+%% @doc Offline test corpus snapshot only. The serving node never calls fetch.
+%% Local anonymous GETs only. Stop if the source changes mid-snapshot.
 fetch() ->
     {ok, _} = application:ensure_all_started(inets),
     ok = file:make_dir(path("real")),
