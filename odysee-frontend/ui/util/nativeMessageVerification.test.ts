@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from '@voidzero-dev/vite-plus-test';
 import { ArweaveSigner, createData, DataItem } from 'warp-arbundles';
 import { generateWallet } from '../../build/arweave-manifest.mjs';
+import { lbryOutpointCommitmentId } from './lbryCommitment';
 import { flatMessage } from './nativeWrite.mjs';
 import { verifyNativeMessage } from './nativeMessageVerification';
 
@@ -319,6 +320,58 @@ describe('native record display', () => {
     expect(claims[urls[0]].name).toBe('clip-mxm49uoh');
     expect(claims[urls[0]].value.title).toBe('Candidate mxm49uoh');
     expect(claims[urls[1]]).toMatchObject({ error: { code: 'NOT_FOUND' } });
+  });
+
+  const txid = '58636c3ec08c12d55aedda056d602d5bcca72d8df6a69b519b72d32dc2428b4f';
+
+  async function resolveLegacy(fields: Record<string, any>, byOutpoint = false) {
+    const id = await lbryOutpointCommitmentId(txid, 0);
+    const output = { txid, nout: 0, 'raw-transaction': 'YWJj', name: 'movie', timestamp: 10, ...fields };
+    const proof = {
+      'commitment-device': 'lbry@1.0',
+      'native-id-type': 'outpoint',
+      'native-id': txid + '00000000',
+      evidence: 'claim',
+      committed: Object.keys(output),
+    };
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+      if (url.includes('/outpoint?')) return Response.json({ output, proof });
+      if (url.endsWith('/verify-outpoint')) return Response.json({ body: true });
+      if (new Headers(options.headers).get('accept') === 'application/ans104')
+        return new Response(null, { status: 404 });
+      return Response.json(output);
+    });
+    const { fetchHyperbeamResolve } = await import('./hyperbeam');
+    const uri = byOutpoint ? `lbry://out_${txid}_0` : 'lbry://immutable_' + id;
+    return (await fetchHyperbeamResolve({ urls: [uri] }))[uri];
+  }
+
+  it.each([
+    { 'claim-id': upload },
+    { signing_channel: { claim_id: profile } },
+    { reposted_claim: { signing_channel: { claim_id: profile } } },
+  ])('rejects a legacy output using a native claim ID in %o', async (fields) => {
+    expect(await resolveLegacy(fields)).toMatchObject({ error: { code: 'NOT_FOUND' } });
+  });
+
+  it('keeps the checked output ID when a legacy claim ID is absent', async () => {
+    const commitments = {
+      [upload]: { 'commitment-device': 'lbry@1.0', 'native-id-type': 'outpoint', evidence: 'claim' },
+    };
+    const claim = await resolveLegacy({ data: { txid, nout: 0, commitments } }, true);
+    expect(claim.claim_id).toBe('1I6AaJbf_f7vSCWHybCZKh7SBYABRGlWEjQh_-vdh2g');
+  });
+
+  it('ignores verification markers supplied in legacy JSON', async () => {
+    const hyperbeam = { commitment_verification: 'verified' };
+    const claim = await resolveLegacy({
+      'claim-id': 'a'.repeat(40),
+      hyperbeam,
+      signing_channel: { claim_id: 'b'.repeat(40), hyperbeam },
+    });
+    expect(claim.claim_id).toBe('a'.repeat(40));
+    expect.soft(claim.hyperbeam.commitment_verification).toBeUndefined();
+    expect(claim.signing_channel.hyperbeam?.commitment_verification).toBeUndefined();
   });
 
   it.each([false, true])(

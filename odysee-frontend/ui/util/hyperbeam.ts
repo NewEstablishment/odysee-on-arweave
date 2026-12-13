@@ -4191,7 +4191,7 @@ async function resolveImmutableClaimById(
     if (!hasLbryOutpointCommitment(result, immutableId)) return null;
     if ((await lbryOutpointCommitmentId(payload.txid, payload.nout)) !== immutableId) return null;
   }
-  const canonicalImmutableId = isOutpointId(immutableId) ? lbryClaimCommitmentId(payload) || immutableId : immutableId;
+  const canonicalImmutableId = isOutpointId(immutableId) ? lbryClaimCommitmentId(result) || immutableId : immutableId;
   if (nativeRecord && payload.schema === NATIVE_PROFILE_SCHEMA) return exactProfileRevision(canonicalImmutableId);
   let version: NativeUploadRevision | null = null;
   // A revision is an exact snapshot. Verify its ancestry, but never query a
@@ -4281,7 +4281,18 @@ async function resolveImmutableClaimById(
   if (!claim) return null;
 
   if (name && claim.name !== name) return null;
-  if (!nativeRecord) return withCompatibilityDate(claim);
+  if (!nativeRecord) {
+    // Redux also stores the attached channels by claim ID.
+    const repost = claim.reposted_claim;
+    for (const entry of [claim, claim.signing_channel, repost, repost?.signing_channel]) {
+      if (!entry) continue;
+      const id = entry.claim_id;
+      const checked = entry === claim && id === canonicalImmutableId;
+      if (id !== undefined && !checked && (typeof id !== 'string' || !isClaimId(id))) return null;
+      if (entry.hyperbeam) delete entry.hyperbeam.commitment_verification;
+    }
+    return withCompatibilityDate(claim);
+  }
   const revisedClaim = version ? overlayNativeUploadTip(claim, version) : claim;
   const activeOwner = await activeHyperbeamAccountOwner();
   return {
