@@ -23,7 +23,7 @@ export function doGenerateShareUrl(props: ShareUrlProps) {
         lbryURI,
         referralCode,
         Boolean(referralCode),
-        Boolean(startTimeSeconds),
+        startTimeSeconds !== null,
         startTimeSeconds,
         collectionId,
         uriAccessKey
@@ -33,7 +33,7 @@ export function doGenerateShareUrl(props: ShareUrlProps) {
         lbryURI,
         null as any,
         false,
-        Boolean(startTimeSeconds),
+        startTimeSeconds !== null,
         startTimeSeconds,
         collectionId,
         uriAccessKey
@@ -44,7 +44,7 @@ export function doGenerateShareUrl(props: ShareUrlProps) {
         lbryURI,
         referralCode,
         Boolean(referralCode),
-        Boolean(startTimeSeconds),
+        startTimeSeconds !== null,
         startTimeSeconds as any,
         collectionId as any,
         undefined as any
@@ -54,7 +54,7 @@ export function doGenerateShareUrl(props: ShareUrlProps) {
         lbryURI,
         null as any,
         false,
-        Boolean(startTimeSeconds),
+        startTimeSeconds !== null,
         startTimeSeconds as any,
         collectionId as any,
         undefined as any

@@ -114,7 +114,7 @@ function SocialShare(props: SocialShareProps) {
   const showAdditionalShareOptions = getClaimScheduledState(claim) !== 'scheduled';
   const startTimeSeconds: number = hmsToSeconds(startTime);
   const isMobile = useIsMobile();
-  const { canonical_url: canonicalUrl, permanent_url: permanentUrl, name, claim_id: claimId } = claim;
+  const { name, claim_id: claimId } = claim;
   const isChannel = claim.value_type === 'channel';
   const isCollection = claim.value_type === 'collection';
   const isStream = claim.value_type === 'stream';
@@ -123,7 +123,7 @@ function SocialShare(props: SocialShareProps) {
   const isUnlisted = isClaimUnlisted(claim);
   const showStartAt = isVideo || isAudio;
   const rewardsApproved = user && user.is_reward_approved;
-  const lbryUrl: string = generateLbryContentUrl(canonicalUrl, permanentUrl);
+  const lbryUrl: string = generateLbryContentUrl(claim);
   const rssUrl = isChannel && generateRssUrl(SHARE_DOMAIN, claim);
   const [shareUrl, setShareUrl] = React.useState<ShareUrl | null | undefined>();
   const downloadUrl = generateDownloadUrl(name, claimId);
@@ -151,7 +151,7 @@ function SocialShare(props: SocialShareProps) {
     if (navigator.share) {
       navigator.share({
         title: title || claim.name,
-        url: window.location.href,
+        url: shareUrl.url,
       });
     }
   }
@@ -194,40 +194,27 @@ function SocialShare(props: SocialShareProps) {
     return elements;
   }
 
-  React.useEffect(() => {
-    if (shareUrl) {
-      const url = new URL(shareUrl.url);
-      const urlNoReferral = new URL(shareUrl.urlNoReferral);
-
-      if (includeStartTime) {
-        url.searchParams.set('t', startTimeSeconds.toString());
-        urlNoReferral.searchParams.set('t', startTimeSeconds.toString());
-      } else {
-        url.searchParams.delete('t');
-        urlNoReferral.searchParams.delete('t');
-      }
-
-      setShareUrl({
-        url: url.toString(),
-        urlNoReferral: urlNoReferral.toString(),
-      });
-    } // eslint-disable-next-line react-hooks/exhaustive-deps -- `shareUrl` excluded
-  }, [includeStartTime, startTimeSeconds]);
-  React.useEffect(function initUrls() {
-    dispatch(
-      doGenerateShareUrl({
-        domain: SHARE_DOMAIN,
-        lbryURI: lbryUrl,
-        referralCode: rewardsApproved ? referralCode : '',
-        startTimeSeconds: includeStartTime && startTimeSeconds ? Number(startTimeSeconds) : null,
-        collectionId: collectionId && includeCollectionId ? String(collectionId) : null,
-        uriAccessKey: uriAccessKey,
-        useShortUrl: Boolean(uriAccessKey), // or isUnlisted
-      })
-    )
-      .then((result) => setShareUrl(result))
-      .catch((err) => assert(false, 'SocialShare', err)); // eslint-disable-next-line react-hooks/exhaustive-deps -- on mount
-  }, []);
+  const referral = rewardsApproved ? referralCode : '';
+  const startAt = includeStartTime ? startTimeSeconds : null;
+  const listId = collectionId && includeCollectionId ? String(collectionId) : null;
+  React.useEffect(
+    function initUrls() {
+      dispatch(
+        doGenerateShareUrl({
+          domain: window.location.href,
+          lbryURI: lbryUrl,
+          referralCode: referral,
+          startTimeSeconds: startAt,
+          collectionId: listId,
+          uriAccessKey: uriAccessKey,
+          useShortUrl: Boolean(uriAccessKey), // or isUnlisted
+        })
+      )
+        .then((result) => setShareUrl(result))
+        .catch((err) => assert(false, 'SocialShare', err));
+    },
+    [dispatch, lbryUrl, referral, startAt, listId, uriAccessKey]
+  );
 
   if (!shareUrl) {
     return (
@@ -237,6 +224,7 @@ function SocialShare(props: SocialShareProps) {
     );
   }
 
+  const encodedUrl = encodeURIComponent(shareUrl.urlNoReferral);
   return (
     <React.Fragment>
       <CopyableText copyable={shareUrl.url} />
@@ -279,7 +267,7 @@ function SocialShare(props: SocialShareProps) {
               icon={ICONS.FACEBOOK}
               title={__('Share on Facebook')}
               target="_blank"
-              href={`https://facebook.com/sharer/sharer.php?u=${shareUrl.urlNoReferral}`}
+              href={`https://facebook.com/sharer/sharer.php?u=${encodedUrl}`}
             />
             <Button
               className="share"
@@ -287,7 +275,7 @@ function SocialShare(props: SocialShareProps) {
               icon={ICONS.REDDIT}
               title={__('Share on Reddit')}
               target="_blank"
-              href={`https://reddit.com/submit?url=${shareUrl.urlNoReferral}`}
+              href={`https://reddit.com/submit?url=${encodedUrl}`}
             />
             {!isMobile ? (
               <Button
@@ -296,7 +284,7 @@ function SocialShare(props: SocialShareProps) {
                 icon={ICONS.WHATSAPP}
                 title={__('Share on WhatsApp')}
                 target="_blank"
-                href={`https://web.whatsapp.com/send?text=${shareUrl.urlNoReferral}`}
+                href={`https://web.whatsapp.com/send?text=${encodedUrl}`}
               />
             ) : (
               <Button
@@ -304,7 +292,7 @@ function SocialShare(props: SocialShareProps) {
                 iconSize={24}
                 icon={ICONS.WHATSAPP}
                 title={__('Share on WhatsApp')}
-                href={`whatsapp://send?text=${shareUrl.urlNoReferral}`}
+                href={`whatsapp://send?text=${encodedUrl}`}
               />
             )}
             {!IOS ? (
@@ -314,7 +302,7 @@ function SocialShare(props: SocialShareProps) {
                 icon={ICONS.TELEGRAM}
                 title={__('Share on Telegram')}
                 target="_blank"
-                href={`https://t.me/share/url?url=${shareUrl.urlNoReferral}`}
+                href={`https://t.me/share/url?url=${encodedUrl}`}
               /> // Only ios client supports share urls
             ) : (
               <Button
@@ -322,7 +310,7 @@ function SocialShare(props: SocialShareProps) {
                 iconSize={24}
                 icon={ICONS.TELEGRAM}
                 title={__('Share on Telegram')}
-                href={`tg://msg_url?url=${shareUrl.urlNoReferral}&amp;text=text`}
+                href={`tg://msg_url?url=${encodedUrl}&amp;text=text`}
               />
             )}
             {webShareable && (

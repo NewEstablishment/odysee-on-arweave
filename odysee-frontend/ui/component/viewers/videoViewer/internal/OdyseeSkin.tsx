@@ -37,9 +37,8 @@ import {
 import parseChapters from 'util/parse-chapters';
 import Logo from 'component/logo';
 import { URL } from 'config';
-import { formatLbryUrlForWeb, generateShareUrl } from 'util/url';
-
-const CTX_SHARE_DOMAIN = 'https://odysee.com';
+import { formatLbryUrlForWeb, generateLbryContentUrl, generateShareUrl } from 'util/url';
+import { selectClaimForUri } from 'redux/selectors/claims';
 import { generateEmbedUrl, generateEmbedIframeData } from 'util/web';
 import { doToast } from 'redux/actions/notifications';
 
@@ -1422,20 +1421,22 @@ export default function OdyseeSkin(props) {
     closeContextMenu();
   }, [onCastToggle, closeContextMenu]);
 
+  const claim = useAppSelector((state) => uri && selectClaimForUri(state, uri));
+  const shareUri = claim ? generateLbryContentUrl(claim) : uri;
   const ctxCopyUrl = useCallback(() => {
-    if (!uri) return closeContextMenu();
-    const url = generateShareUrl(CTX_SHARE_DOMAIN, uri, '', false, false, 0, undefined, undefined as any);
+    if (!shareUri) return closeContextMenu();
+    const url = generateShareUrl(window.location.href, shareUri, '', false, false, 0, undefined, undefined as any);
     copyText(url, 'Link copied.', 'Failed to copy link.');
     closeContextMenu();
-  }, [uri, copyText, closeContextMenu]);
+  }, [shareUri, copyText, closeContextMenu]);
 
   const ctxCopyUrlAtTime = useCallback(() => {
-    if (!uri) return closeContextMenu();
+    if (!shareUri) return closeContextMenu();
     const t = Math.floor(getCurrentVideo()?.currentTime || 0);
-    const url = generateShareUrl(CTX_SHARE_DOMAIN, uri, '', false, true, t, undefined, undefined as any);
+    const url = generateShareUrl(window.location.href, shareUri, '', false, true, t, undefined, undefined as any);
     copyText(url, 'Link with timestamp copied.', 'Failed to copy link.');
     closeContextMenu();
-  }, [uri, getCurrentVideo, copyText, closeContextMenu]);
+  }, [shareUri, getCurrentVideo, copyText, closeContextMenu]);
 
   const ctxToggleAutoplay = useCallback(() => {
     setCtxAutoplayMedia((v) => !v);
