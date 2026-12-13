@@ -8,6 +8,41 @@ exclusions leaves 2,025 channel slots. Each further exact value uses
 one of those slots. Neither the device nor a caller should truncate the
 selection. Numeric range endpoints and text terms have separate limits.
 
+### With prefix summaries
+
+On the current 649,090-record image I repeated the same selection
+sequence with the reader, a writable tail and one-minute loads of
+12.32–12.83. Each of the eight successful walks returned 288 distinct
+IDs in the same order on all three passes. The columns count bytes in
+`where`, reader time per page and LMDB reads and lists, including misses.
+
+| Shape | Where bytes | Pages | p50 / p95 ms | Store attempts | Status |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 500 channels | 21,513 | 36 | 5.92 / 8.22 | 1,042–1,065 | 200 |
+| 1,024 channels | 44,045 | 36 | 10.74 / 13.64 | 2,082–2,106 | 200 |
+| 2,048 channels | 88,077 | 36 | 20.70 / 28.08 | 4,125–4,146 | 200 |
+| 500 channels and 23 exclusions | 21,746 | 36 | 5.83 / 8.26 | 1,068–1,082 | 200 |
+| 2,025 channels and 23 exclusions | 87,321 | 36 | 21.00 / 29.49 | 4,104–4,127 | 200 |
+| 2,048 channels and 23 exclusions | 88,310 | 3 | 0.15 / 0.17 | 0 | 400 |
+| Music tag excluding 2,047 channels | 88,052 | 36 | 7.38 / 9.40 | 2,098–2,115 | 200 |
+| Either text word inside 2,048 channels | 88,077 | 36 | 104.74 / 124.34 | 4,404–4,589 | 200 |
+| All streams by decreasing amount | 17 | 36 | 169.19 / 229.01 | 10,497–10,776 | 200 |
+
+The 2,048-channel request leaves no room for excluded tags. The 400
+is intentional. For a music-tag list, excluding 2,047 channels fits.
+The text request ranks either music or video. Ordering all streams by
+decreasing amount now works on this image because the reader
+skips locators that cannot win. It still hits the
+call ceiling at 44 million. See [suggestions and five-page text
+requests](search-suggestions.md) for the HTTP runs.
+
+A second check read the 245,792,768-byte first real 100k image through
+stock ARLMDB. All 15 cases, including the broad prefix, matched ordinary
+LMDB. It used the local offset responder and a populated chunk store.
+Nothing was published.
+
+### Before the review fixes
+
 Rebuilt from 649,090 imported records on stock v0.11.1 at the format of
 `763555b`, with candidate policy, withdrawals and an empty writable
 store. Run `python3 scripts/search/selections.py` after the snapshot,
@@ -40,7 +75,7 @@ visit numeric columns throughout a dense result. All three attempts
 stopped at the existing call cap with no IDs. The new parser limits
 do not buy a larger work budget.
 
-### Fixed format on the legacy export
+### After the review fixes, before prefix summaries
 
 The rebuilt store admitted **649,090 records**, with 2,685,552 terms,
 55,874,788 postings, 753,369,088 bytes of live pages and 1,074,495,488
@@ -75,7 +110,3 @@ The image was 230,113,280 bytes. The local offset responder and populated
 chunk store used no public transaction. A port-zero HTTP test inserted
 a signed record between a frozen read and a mixed two-page walk.
 See [review checks and removal audit](search-verification.md).
-
-The [suggestion measurements](search-suggestions.md) cover the newer
-format with summaries and the five-page request matrix. The earlier
-selection measurements above predate that change.
