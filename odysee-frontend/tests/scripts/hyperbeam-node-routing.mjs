@@ -1,13 +1,100 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 
-import { hyperbeamNodeOrigin, hyperbeamStoreReadPath, resolveHyperbeamMediaUrl } from '../../ui/util/hyperbeamNode.ts';
+import {
+  hyperbeamNodeOrigin,
+  hyperbeamNodeParamOrigin,
+  hyperbeamStoreReadPath,
+  resolveHyperbeamMediaUrl,
+  resolveHyperbeamTabNode,
+} from '../../ui/util/hyperbeamNode.ts';
 
-// A page has one node, the origin that served it.
+// A page's node is the origin that served it.
 assert.equal(hyperbeamNodeOrigin(), '', 'there is no node outside a page');
 globalThis.window = { location: { origin: 'https://odysee.node.example' } };
 assert.equal(hyperbeamNodeOrigin(), 'https://odysee.node.example');
 delete globalThis.window;
+
+// `?hb-node=<origin>` on the address a page is opened with names another node
+// for that tab. Only an http(s) origin is one.
+const other = 'https://other.node.example';
+for (const value of [other, `${other}/`, 'HTTPS://Other.Node.Example', `${other}:443`]) {
+  assert.equal(hyperbeamNodeParamOrigin(value), other, `${value} is an origin`);
+}
+assert.equal(hyperbeamNodeParamOrigin('http://127.0.0.1:8734'), 'http://127.0.0.1:8734');
+for (const value of ['/', '', null, undefined, 'other.node.example', `${other}/a`, `${other}/?a=1`, `${other}/#a`]) {
+  assert.equal(hyperbeamNodeParamOrigin(value), '', `${value} is not an origin`);
+}
+for (const value of ['https://user:pass@other.node.example', 'ftp://other.node.example', 'javascript:alert(1)']) {
+  assert.equal(hyperbeamNodeParamOrigin(value), '', `${value} is not an http(s) origin`);
+}
+
+function tabStorage() {
+  const kept = new Map();
+  return {
+    kept,
+    getItem: (key) => (kept.has(key) ? kept.get(key) : null),
+    setItem: (key, value) => kept.set(key, String(value)),
+    removeItem: (key) => kept.delete(key),
+  };
+}
+
+const tab = tabStorage();
+assert.equal(resolveHyperbeamTabNode('', tab), '', 'no parameter: the serving origin');
+assert.equal(resolveHyperbeamTabNode('?q=1', tab), '');
+assert.equal(tab.kept.size, 0, 'and nothing is stored');
+assert.equal(resolveHyperbeamTabNode(`?hb-node=${encodeURIComponent(other)}`, tab), other);
+assert.equal(resolveHyperbeamTabNode(`?q=1&hb-node=${other}`, tab), other, 'an unencoded origin is read as well');
+assert.equal(resolveHyperbeamTabNode('', tab), other, 'the tab keeps it once the address has lost it');
+assert.equal(resolveHyperbeamTabNode('', tabStorage()), '', 'another tab does not have it');
+assert.equal(resolveHyperbeamTabNode('?hb-node=/', tab), '', '`/` is the serving origin again');
+assert.equal(tab.kept.size, 0, 'and the tab forgets the other node');
+assert.equal(resolveHyperbeamTabNode(`?hb-node=${other}`, tab), other);
+assert.equal(resolveHyperbeamTabNode('?hb-node=nonsense', tab), '', 'a value that is not an origin names no node');
+assert.equal(tab.kept.size, 0);
+assert.equal(resolveHyperbeamTabNode(`?hb-node=${other}`, null), other, 'without tab storage the address still counts');
+assert.equal(resolveHyperbeamTabNode('', null), '');
+
+// The page reads the address once, when it loads, and keeps the choice in the
+// tab's sessionStorage only.
+async function nodeOriginAt(search, sessionStorage, hash = '') {
+  globalThis.window = {
+    location: { origin: 'https://odysee.node.example', search, hash },
+    get sessionStorage() {
+      if (!sessionStorage) throw new Error('storage is blocked');
+      return sessionStorage;
+    },
+    get localStorage() {
+      throw new Error('the node of a tab must not be kept in localStorage');
+    },
+  };
+  try {
+    const page = await import(`../../ui/util/hyperbeamNode.ts?load=${Math.random()}`);
+    return page.hyperbeamNodeOrigin();
+  } finally {
+    delete globalThis.window;
+  }
+}
+
+const pageTab = tabStorage();
+assert.equal(await nodeOriginAt('', pageTab), 'https://odysee.node.example');
+assert.equal(pageTab.kept.size, 0);
+assert.equal(await nodeOriginAt(`?hb-node=${other}`, pageTab), other);
+assert.deepEqual([...pageTab.kept], [['hb-node', other]]);
+assert.equal(await nodeOriginAt('', pageTab), other, 'a reload of the tab keeps the node');
+assert.equal(await nodeOriginAt('', tabStorage()), 'https://odysee.node.example', 'a new tab starts at its origin');
+assert.equal(await nodeOriginAt('?hb-node=/', pageTab), 'https://odysee.node.example');
+assert.equal(await nodeOriginAt(`?hb-node=${other}`, null), other, 'a browser that blocks storage reads the address');
+assert.equal(await nodeOriginAt('', null), 'https://odysee.node.example');
+const full = { ...tabStorage(), setItem: () => assert.fail('storage is full') };
+assert.equal(await nodeOriginAt(`?hb-node=${other}`, full), other, 'and so does one that cannot store');
+assert.equal(
+  await nodeOriginAt('', tabStorage(), `#/@chan?hb-node=${other}`),
+  other,
+  "a deep link's query is in the hash once the bootstrap has folded it"
+);
+assert.equal(await nodeOriginAt('', tabStorage(), '#/$/search?q=music'), 'https://odysee.node.example');
+assert.equal(await nodeOriginAt('', pageTab, '#/@chan'), 'https://odysee.node.example');
 
 // Nothing a page is built from names another: no build variable reaches the
 // client sources or the client config, and index.html carries no node tag.

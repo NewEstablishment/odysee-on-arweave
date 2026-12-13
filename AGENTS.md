@@ -273,8 +273,11 @@ same generic message/event pattern and authority checks.
 
 ## Frontend rules
 
-- A page's node is the origin that served it, in every build. Nothing may
-  name another: no build variable, tag in `index.html` or setting.
+- A page's node is the origin that served it, in every build. Nothing built
+  into a page may name another: no build variable or tag in `index.html`.
+  The address a page is opened with may name one for that tab
+  (`?hb-node=<origin>`, kept in `sessionStorage` only); such a node serves
+  reads, not cookie-signed writes.
   `ODYSEE_HYPERBEAM_NODE_API` tells the dev server and the web server which
   node to forward to; it is never compiled into a bundle and is not a
   Legacy/HyperBEAM mode switch.

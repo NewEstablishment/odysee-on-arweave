@@ -94,7 +94,9 @@ BrowserRouter`). See "Routing decision" below.
 
 - **`ui/util/hyperbeamNode.ts` — `hyperbeamNodeOrigin()`.** The node
   serving the app is the node to talk to, so the HyperBEAM base URL is
-  `window.location.origin` in every build, with no override.
+  `window.location.origin` in every build. The only override is in the
+  address the page is opened with, `?hb-node=<origin>`, kept for that tab
+  in `sessionStorage`.
   `vite.config.ts` never compiles `ODYSEE_HYPERBEAM_NODE_API`,
   `HYPERBEAM_BASE_URL` or `HYPERBEAM_PLAYBACK_URL` into a bundle; the dev
   server and the web server read them and forward the page's node requests

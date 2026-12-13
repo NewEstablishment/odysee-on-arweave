@@ -5,10 +5,16 @@ is the store-first HyperBEAM node; the manifest build is the production shape.
 
 ## Routing contract
 
-- A page has one node: the origin that served it (`hyperbeamNodeOrigin()` in
-  `ui/util/hyperbeamNode.ts`). No build variable, tag in `index.html` or
-  setting names another, and none may be added: a page that names a node
-  stops working when that node goes away.
+- A page's node is the origin that served it (`hyperbeamNodeOrigin()` in
+  `ui/util/hyperbeamNode.ts`). No build variable or tag in `index.html`
+  names another, and none may be added: a page that names a node stops
+  working when that node goes away.
+- The address a page is opened with may name another node for that tab:
+  `?hb-node=<http(s) origin>`. The tab keeps it in `sessionStorage`, never
+  in `localStorage`, so it survives navigation and a reload and is no
+  default for another tab; `?hb-node=/` forgets it. It is the only input
+  that changes the node. A node on another origin serves reads only: a
+  stock node refuses a cookie-signed write from a page it did not serve.
 - `ODYSEE_HYPERBEAM_NODE_API` and `HYPERBEAM_BASE_URL` are read by the dev
   server, the web server and the build scripts only. Those servers forward
   what the page sends to a node (`web/src/hyperbeamNodeForward.js`); the

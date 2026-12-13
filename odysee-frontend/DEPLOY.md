@@ -24,9 +24,9 @@ NODE_ENV=production CUSTOM_HOMEPAGE=true HOMEPAGE_LOCAL_CONTENT=true \
 
 The origin that served the page, whatever its path: under `/<ManifestID>/`,
 or at the origin root, where a node serves the bundle under a name
-(`https://odysee.<node>/`). There is nothing else: no tag in `index.html`, no
-build variable and no setting points a page at a node, so one bundle runs on
-any node that serves it and depends on no other.
+(`https://odysee.<node>/`). Nothing built into the page names another: no tag
+in `index.html` and no build variable points a page at a node, so one bundle
+runs on any node that serves it and depends on no other.
 
 `HYPERBEAM_BASE_URL` and `ODYSEE_HYPERBEAM_NODE_API` name the node the
 homepage is materialized from and the node that `pnpm run dev` and
@@ -36,11 +36,23 @@ node. Neither value is compiled into any build. `build:manifest` fails if
 one of them is in an emitted file or if `index.html` has a `hyperbeam-node`
 meta.
 
-Nothing a visitor or a link supplies changes the node.
+The address a page is opened with may name another node for that tab:
+
+```text
+https://<serving origin>/<ManifestID>/?hb-node=https://<node origin>
+```
+
+The value must be an http(s) origin. The tab keeps it in `sessionStorage`, so
+it survives navigation and a reload and no other tab inherits it;
+`?hb-node=/` returns the tab to its serving origin. Nothing else a visitor or
+a link supplies changes the node.
 
 A node on another origin serves reads only. Signing up, uploading, commenting
-and every other write use the node's identity cookie, which the browser sends
-only to the serving origin.
+and every other write use the node's identity cookie, and a stock node does
+not take them from a page it did not serve: it answers every request with
+`access-control-allow-origin: *`, which a browser rejects for a request that
+carries credentials; its cookie is `SameSite=Strict`; and its auth hook
+answers `403 Request is not from the node's origin.`
 
 ## What a manifest build leaves out
 
