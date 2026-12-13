@@ -48,7 +48,7 @@ PlanID =
             <<"content-type">> => <<"application/json">>,
             <<"schema">> => <<"odysee-homepage-plan@1.0">>,
             <<"type">> => <<"homepage-plan">>,
-            <<"body">> => zlib:gunzip(PlanGz)
+            <<"data">> => zlib:gunzip(PlanGz)
         }
     ),
 {ok, Lua} = file:read_file(filename:join(Dir, "homepage.lua")),
@@ -58,7 +58,7 @@ ScriptID =
             <<"content-type">> => <<"application/lua">>,
             <<"plan">> => PlanID,
             <<"category-pool-size">> => <<"12">>,
-            <<"body">> => Lua
+            <<"data">> => Lua
         }
     ),
 io:format("HOMEPAGE_SCRIPT_ID=~s~nHOMEPAGE_PLAN_ID=~s~n", [ScriptID, PlanID]),

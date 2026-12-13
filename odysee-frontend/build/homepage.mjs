@@ -10,12 +10,13 @@ export const script = readFileSync(new URL('../homepage/homepage.lua', import.me
 export function homepageBase(plan) {
   const digest = createHash('sha256').update(script).digest('base64');
   const fields = [
+    '"ao-body-key": data',
     `"category-pool-size": ${poolSize}`,
     `"content-digest": sha-256=:${digest}:`,
     '"content-type": application/lua',
     '"device": lua@5.3a',
     `"plan": ${plan}`,
-    '"@signature-params": ("category-pool-size" "content-digest" "content-type" "device" "plan");alg="hmac-sha256";keyid="hmac:constant:ao"',
+    '"@signature-params": ("ao-body-key" "category-pool-size" "content-digest" "content-type" "device" "plan");alg="hmac-sha256";keyid="hmac:constant:ao"',
   ];
   return createHmac('sha256', 'ao').update(fields.join('\n')).digest('base64url');
 }

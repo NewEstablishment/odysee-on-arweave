@@ -919,7 +919,7 @@ end
 
 local function load_plan(plan_id)
     if type(plan_id) ~= "string" then return nil end
-    local body = resolve_field(store_read(plan_id), "body")
+    local body = resolve_field(store_read(plan_id), "data")
     if type(body) ~= "string" then return nil end
     local read, plan = pcall(read_json, body)
     if not read or type(plan) ~= "table" then return nil end
