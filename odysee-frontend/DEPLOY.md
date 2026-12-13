@@ -71,8 +71,9 @@ are left out: source maps (kept with `--include-source-maps`),
 `--exclude <regex>` leaves out more.
 
 ```sh
-# Signs everything and prints item sizes. Uploads nothing.
+# Signs what an upload would send and prints item sizes. Uploads nothing.
 node build/arweave-manifest.mjs --dry-run
+node build/arweave-manifest.mjs --wallet <jwk file> --dry-run
 
 # Uploads. Permanent.
 node build/arweave-manifest.mjs --wallet <jwk file> --confirm-upload
@@ -80,9 +81,21 @@ node build/arweave-manifest.mjs --wallet <jwk file> --confirm-upload
 
 There is no default wallet: an upload without `--wallet` is refused, and
 nothing is uploaded without `--confirm-upload`. A dry run without `--wallet`
-signs with a throwaway key. The wallet only signs; it needs no funds. Item
-IDs differ on every signing, and a run that fails part-way is not resumed:
-the next run signs and uploads everything again under new IDs.
+signs with a throwaway key. The wallet only signs; it needs no funds.
+
+Every run uploads only what is missing. Item IDs differ on every signing, so
+the publisher first asks the bundler's index (`/graphql`) for the items the
+wallet already has there, in an Arweave block yet or not. A file keeps one of
+them when the content type matches and the bytes, downloaded from the
+bundler, are identical. A file that has changed, or whose item cannot be
+downloaded, is signed and uploaded, and a new path manifest after them. A run
+that stopped part-way is picked up the same way: the next run keeps its
+items. A dry run with `--wallet` makes the same comparison. A bundler with no
+index (`/graphql` answers 404) is sent every file.
+
+Before the first upload the publisher prints its plan: how many files are
+unchanged, how many it uploads, and their bytes. After the last it prints
+what it uploaded, how long it waited, and the manifest ID.
 
 The bundler is a HyperBEAM node: each item is posted to its
 `~bundler@1.0/tx`, largest first. The default is `https://up.arweave.net`;
@@ -102,25 +115,23 @@ before uploading:
 node build/arweave-manifest.mjs --wallet <jwk file> --balance
 ```
 
-Upload only when the allowance covers what the run uploads. With it spent the
-bundler answers 402 and the run stops, leaving the items already uploaded
-permanent and named by no manifest. The bundler still takes the item it
-answers 402 for, and charges the allowance below zero, so the publisher does
-not retry one.
+With the allowance spent the bundler answers 402. The publisher waits five
+minutes for it to refill and goes on. The bundler runs an upload before it
+charges for it, so it may hold an item it answered 402 for, and charge the
+allowance below zero: after the wait the publisher reads the item back by its
+ID, and posts it again only if the bundler does not serve it. It does the
+same after a dropped connection or a server error. An item is signed once and
+posted six times at most.
 
-`--reuse` makes a publish incremental, and is the way to publish after the
-first time:
+`up.arweave.net`, and the gateway it redirects a download to, allow a client
+300 requests a minute and answer 429 beyond. The publisher starts at most
+four requests a second, 240 a minute, downloads and redirects included. On a
+429 it waits as the `Retry-After` header says (seconds or a date), or 1, 2,
+4, up to 60 seconds when there is none, and sends the same request again.
 
-```sh
-node build/arweave-manifest.mjs --wallet <jwk file> --reuse --dry-run
-node build/arweave-manifest.mjs --wallet <jwk file> --reuse --confirm-upload
-```
-
-The publisher asks the bundler's index (`/graphql`) for the wallet's items
-that are in an Arweave block. A file keeps one of them when the content type
-matches and the bytes, read back from the bundler, are identical. Only the
-other files are uploaded, under a new manifest. This also picks up the items
-an interrupted run left behind.
+A run waits 60 minutes in all, at most. A wait that would pass that stops
+the run: it posts no manifest and lists the items it uploaded. Run it again
+to go on from there.
 
 Open the result at `<node>/<ManifestID>/` on a node that serves Arweave data.
 Through a gateway (`https://arweave.net/<ManifestID>/`) the bundle needs the
@@ -131,3 +142,7 @@ Through a gateway (`https://arweave.net/<ManifestID>/`) the bundle needs the
 ```sh
 pnpm run test:static-manifest
 ```
+
+The Arweave publisher's tests upload nothing. The 429s, 402s and dropped
+connections they need come from a stand-in bundler they start on
+`127.0.0.1:19283`.
