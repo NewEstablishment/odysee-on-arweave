@@ -10,6 +10,7 @@ import {
   selectMyClaimsRaw,
   selectResolvingUris,
   selectClaimsByUri,
+  selectChannelClaimIdForUri,
   selectMyChannelClaims,
   selectPendingClaimsById,
   selectClaimIsMine,
@@ -795,7 +796,10 @@ export function doAbandonClaim(claim: Claim, cb: (arg0: string) => any) {
 }
 
 export function doFetchClaimsByChannel(uri: string, page: number = 1) {
-  return (dispatch: Dispatch) => {
+  return (dispatch: Dispatch, getState: GetState) => {
+    const channelId = selectChannelClaimIdForUri(getState(), uri);
+    if (!channelId) return;
+
     dispatch({
       type: ACTIONS.FETCH_CHANNEL_CLAIMS_STARTED,
       data: {
@@ -804,7 +808,7 @@ export function doFetchClaimsByChannel(uri: string, page: number = 1) {
       },
     });
     Lbry.claim_search({
-      channel: uri,
+      channel_ids: [channelId],
       valid_channel_signature: true,
       page: page || 1,
       order_by: ['release_time'],
@@ -1403,12 +1407,16 @@ export const doCheckPendingClaims =
   };
 export const doFetchLatestClaimForChannel =
   (uri: string, isEmbed?: boolean) => (dispatch: Dispatch, getState: GetState) => {
+    const channelId = selectChannelClaimIdForUri(getState(), uri);
+    if (!channelId) return;
+
     const searchOptions = {
-      limit_claims_per_channel: 1,
-      channel: uri,
+      channel_ids: [channelId],
+      claim_type: ['stream'],
       no_totals: true,
       order_by: ['release_time'],
       page: 1,
+      page_size: 1,
       has_source: true,
       stream_types: isEmbed ? ['audio', 'video'] : undefined,
     };
