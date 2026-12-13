@@ -146,7 +146,9 @@ local function percent_encode(value)
 end
 
 local function store_read(path)
-    local device = string.match(path, "^odysee/") and "/~odysee-store@1.0/read" or "/~cache@1.0/read"
+    -- Search may return a bare txid:nout as well as an exact AO ID.
+    local native = #path == 43 and string.match(path, "^[%w_-]+$")
+    local device = native and "/~cache@1.0/read" or "/~odysee-store@1.0/read"
     for _ = 1, STORE_READ_ATTEMPTS do
         local status, result = ao.resolve({
             path = device,
