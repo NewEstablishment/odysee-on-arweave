@@ -179,12 +179,10 @@ taken from SDK JSON.
 Commitments carry no node signature. Consequences:
 
 - Any node can serve any evidence message; there is nothing to impersonate.
-- Verification is `hb_message:verify(Msg, #{ <<"commitment-ids">> => <<"all">> }, Opts)`.
-  The `commitment-ids => all` selection is **required**: the default selection
-  covers only `httpsig@1.0` commitments, and the committers-based selection
-  (`hb_message:verify(Msg)`) covers only commitments with a `committer` field
-  — `lbry@1.0` commitments, being content-addressed, have neither. A caller
-  using the defaults verifies nothing.
+- On HyperBEAM v0.11.1, `hb_message:verify(Msg)` selects all commitments
+  by default, including those without a committer. Each recipe sees only
+  its own commitment. The source store also checks the [whole evidence
+  message](lbry-data-model.md#anti-forgery-rules) before caching it.
 
 Verification happens **between nodes**, at two points. The end user does not
 verify (see above — client-side checks of node-served data are meaningless);
