@@ -194,33 +194,16 @@ const StreamClaimPage = (props: Props) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   React.useEffect(() => {
-    if (!isClaimShortValue && shortsView) {
+    if (!isShortVideo && shortsView) {
       const urlParams = new URLSearchParams(search);
-      urlParams.delete('view');
-      const newSearch = urlParams.toString();
-      const { pathname } = window.location;
-      const newUrl = `${pathname}${newSearch ? `?${newSearch}` : ''}`;
-      window.history.replaceState({}, '', newUrl);
-      window.location.reload();
-    }
-  }, [isClaimShortValue, shortsView, search]);
-  React.useEffect(() => {
-    const urlParams = new URLSearchParams(search);
-
-    if (isShortVideo && shortsView) {
-      urlParams.set('view', 'shorts');
-      const newSearch = urlParams.toString();
-      const { pathname } = window.location;
-      const newUrl = `${pathname}?${newSearch}`;
-      window.history.replaceState({}, '', newUrl);
-    } else if (!isShortVideo && shortsView) {
       urlParams.delete('view');
       const newSearch = urlParams.toString();
       navigate(`${location.pathname}${newSearch ? `?${newSearch}` : ''}`, {
         replace: true,
       });
-    } // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isShortVideo, location.pathname, navigate, search, shortsView]);
+      if (!isClaimShortValue) window.location.reload();
+    }
+  }, [isClaimShortValue, isShortVideo, location.pathname, navigate, search, shortsView]);
   React.useEffect(() => {
     dispatch(doSetContentHistoryItemAction(uri));
     dispatch(doSetPrimaryUriAction(uri));

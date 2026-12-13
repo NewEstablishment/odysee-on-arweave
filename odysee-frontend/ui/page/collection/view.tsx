@@ -23,6 +23,7 @@ import {
   selectCollectionHasUnsavedEditsForId,
 } from 'redux/selectors/collections';
 import { isHyperbeamSignedIn } from 'util/hyperbeamAccount';
+import { appHref } from 'util/manifest-prefix';
 import { doResolveClaimId as doResolveClaimIdAction } from 'redux/actions/claims';
 import {
   doCollectionEdit as doCollectionEditAction,
@@ -185,7 +186,7 @@ const CollectionPage = (props: Props) => {
     };
     const closeEditView = () => {
       dispatch(doRemoveUnsavedAction(collectionId));
-      window.location.assign(getPagePath(collectionId));
+      window.location.assign(appHref(getPagePath(collectionId)));
     };
 
     return (

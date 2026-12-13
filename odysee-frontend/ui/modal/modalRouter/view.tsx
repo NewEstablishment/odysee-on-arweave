@@ -5,6 +5,7 @@ import * as URL from 'constants/urlParams';
 import ModalError from 'modal/modalError';
 import ModalConfirmThumbnailUpload from 'modal/modalConfirmThumbnailUpload';
 import { lazyImport } from 'util/lazyImport';
+import { appHref } from 'util/manifest-prefix';
 import { ModalContext } from 'contexts/modal';
 import { useLocation } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from 'redux/hooks';
@@ -215,7 +216,7 @@ function ModalRouter() {
       window.history.replaceState(
         window.history.state,
         '',
-        `${pathname}${newUrlParamsStr ? `?${newUrlParamsStr}` : ''}`
+        appHref(`${pathname}${newUrlParamsStr ? `?${newUrlParamsStr}` : ''}`)
       );
     } // eslint-disable-next-line react-hooks/exhaustive-deps -- only needed on search
   }, [dispatch, search, modal]);
