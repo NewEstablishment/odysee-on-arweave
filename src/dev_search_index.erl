@@ -861,6 +861,25 @@ signed_facets_test() ->
     ?assertEqual([], search(where(#{<<"nsfw">> => 0}), Opts)),
     ?assertEqual([A], search(where(#{<<"claim-id">> => A, <<"fee">> => 0}), Opts)).
 
+%% @doc Numeric bindings survive the transition from structured integers
+%% to signed decimal tags. A different time cannot rebind a revision.
+numeric_binding_test() ->
+    Opts = candidate(),
+    Root = upload(),
+    ID = write(Root, Opts),
+    Fixed = maps:with([<<"schema">>, <<"name">>, <<"data-id">>], Root),
+    Edit = Fixed#{
+        <<"type">> => <<"upload">>, <<"revision-of">> => ID, <<"previous-version">> => ID,
+        <<"revision">> => <<"1">>, <<"operation">> => <<"edit">>, <<"nsfw">> => <<"1">>,
+        <<"media">> => <<"audio">>, <<"timestamp">> => <<"111">>
+    },
+    Q = where(#{<<"claim-id">> => ID, <<"media">> => <<"video">>}),
+    write(Edit#{<<"timestamp">> := <<"112">>}, Opts),
+    ?assertEqual([ID], search(Q, Opts)),
+    New = write(Edit, Opts),
+    ?assertEqual([New], search(Q, Opts)),
+    ?assertEqual([New], search(where(#{<<"nsfw">> => 1}), Opts)).
+
 %% @doc Exercise an actual outpoint proof, including its unsigned hook
 %% path. A signed lookalike may not stand in for that proof.
 claim_admission_test() ->

@@ -25,12 +25,15 @@ write(Rule = #{<<"map">> := Map}, Store, ID, Owner, Selected, Opts) ->
     Keys = [maps:get(<<"field">>, Reference, undefined) | Required] ++
         lists:flatten(maps:values(Map)) ++ keys(Versions),
     Lists = maps:get(<<"lists">>, Rule, []),
+    Columns = maps:with([<<"timestamp">>, <<"duration">>, <<"amount">>], Map),
+    Numbers = lists:flatten(maps:values(Columns)),
     Msg = maps:map(
         fun(K, V) ->
             Value = load(V, Opts),
-            case lists:member(K, Lists) of
-                true -> strings(Value);
-                false -> scalar(Value)
+            case {lists:member(K, Lists), lists:member(K, Numbers)} of
+                {true, _} -> strings(Value);
+                {_, true} -> decimal(Value);
+                _ -> scalar(Value)
             end
         end,
         maps:with([K || K <- Keys, dev_search_index_text:public(K)], Selected)
@@ -59,6 +62,13 @@ load(V, _) -> V.
 scalar(V) when is_binary(V), byte_size(V) =< 65536 -> V;
 scalar(V) when is_integer(V) -> V;
 scalar(_) -> undefined.
+
+%% @doc A numeric column may arrive as a structured integer on one
+%% version and a decimal tag on another. Preserve invalid values for
+%% comparison so that a malformed binding cannot stand in for zero.
+decimal(B) when is_binary(B), byte_size(B) =< 15 ->
+    try binary_to_integer(B) catch error:badarg -> B end;
+decimal(V) -> scalar(V).
 
 %% @doc List fields may arrive as structured lists, numbered fields or
 %% JSON strings. Empty values clear the field on a sparse revision.
