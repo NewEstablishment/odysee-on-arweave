@@ -7,14 +7,10 @@
       "project": "odysee-upload"
     },
     {
-      "proof": {"commitment-device": "lbry@1.0", "native-id-type": "outpoint", "evidence": "claim"},
-      "project": "lbry-claim"
-    },
-    {
-      "proof": {"commitment-device": "lbry@1.0", "native-id-type": "outpoint", "evidence": "channel"},
-      "project": "lbry-claim"
+      "proof": {"commitment-device": "lbry@1.0", "native-id-type": "outpoint", "evidence": ["claim", "channel"]},
+      "projection": "~odysee-store@1.0/search-document"
     }
   ],
-  "search-index-fields": ["title", "name", "channel-name", "description", "tags"],
+  "search-index-fields": ["title", "name", "channel-name", "description", "tag"],
   "search-index-filters": ["channel", "type", "tag", "language", "media", "claim-id", "nsfw", "fee"]
 }

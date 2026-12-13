@@ -16,7 +16,11 @@ row(#{<<"immutable_id">> := ID, <<"legacy_outpoint">> := ID} = D) ->
     match = re:run(ID, <<"^[0-9a-f]{64}:[0-9]+$">>, [{capture, none}]),
     Msg = search_corpus:message(D),
     T = dev_search_index_text:time(maps:get(<<"release-time">>, Msg, 0)),
-    {-T, ID, Msg#{<<"media">> => maps:get(<<"media-type">>, Msg, <<>>)}}.
+    {-T, ID, Msg#{
+        <<"media">> => maps:get(<<"media-type">>, Msg, <<>>),
+        <<"amount">> => maps:get(<<"effective-amount">>, Msg, 0),
+        <<"tag">> => maps:get(<<"tags">>, Msg, [])
+    }}.
 
 %% @doc Sort the raw records once. The unregistered private build data
 %% is discarded before opening the image in any serving node.

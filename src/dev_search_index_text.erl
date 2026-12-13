@@ -34,8 +34,7 @@ project(Msg, Opts) ->
     Scored = maps:map(fun(_, TF) -> impact(TF, map_size(Words)) end, Words),
     Terms = lists:foldl(
         fun(Field, Acc) ->
-            Key = case Field of <<"tag">> -> <<"tags">>; _ -> Field end,
-            fold_values(Msg, Key, fun(V, T) -> exact(Field, V, T) end, Acc)
+            fold_values(Msg, Field, fun(V, T) -> exact(Field, V, T) end, Acc)
         end,
         #{<<"*">> => 0}, maps:get(<<"search-index-filters">>, Opts, [])
     ),
@@ -43,7 +42,7 @@ project(Msg, Opts) ->
         undefined -> -1;
         Value -> min((1 bsl 48) - 2, time(Value))
     end,
-    A = time(maps:get(<<"effective-amount">>, Msg, 0)),
+    A = time(maps:get(<<"amount">>, Msg, 0)),
     Text = iolist_to_binary(lists:join(<<1>>, Parts)),
     {maps:merge(Scored, Terms), {D, A, Text}}.
 

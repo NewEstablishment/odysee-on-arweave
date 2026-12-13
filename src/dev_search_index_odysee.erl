@@ -15,8 +15,6 @@ project(<<"odysee-upload">>, Store, ID, Owner, Msg, Opts) when is_binary(Owner) 
         true -> publish(Store, ID, ID, Owner, 0, Upload, Upload, Opts);
         false -> revise(Store, ID, Owner, Upload, Opts)
     end;
-project(<<"lbry-claim">>, Store, _, _, Msg, Opts) ->
-    claim(Store, Msg, Opts);
 project(_, _, _, _, _, _) -> ok.
 
 %% @doc Only follow local immutable values of selected fields. In
@@ -106,7 +104,7 @@ native(ID, Owner, Msg, Opts) ->
     end,
     Doc = Msg#{
         <<"type">> => <<"stream">>, <<"claim-id">> => ID, <<"media">> => Media,
-        <<"language">> => maps:get(<<"languages">>, Msg, []),
+        <<"tag">> => Tags, <<"language">> => maps:get(<<"languages">>, Msg, []),
         <<"nsfw">> => mature(Tags), <<"fee">> => 0,
         <<"timestamp">> => maps:get(<<"release-time">>, Msg, maps:get(<<"timestamp">>, Msg, 0)),
         <<"duration">> => maps:get(<<"video-duration">>, Msg, maps:get(<<"audio-duration">>, Msg, 0))
@@ -136,31 +134,3 @@ mature(Tags) ->
         true -> 1;
         false -> 0
     end.
-
-%% @doc The immutable locator is the same txid:nout as in the bulk
-%% export. Warming a frozen outpoint must not publish a second copy.
-claim(Store, #{<<"txid">> := Tx, <<"nout">> := N, <<"claim-name">> := Name} = Msg, Opts) ->
-    ID = <<Tx/binary, ":", (hb_util:bin(N))/binary>>,
-    Frozen = maps:get(<<"search-index-segments">>, Opts, []),
-    Key = dev_search_index_build:sequence(ID),
-    case lists:all(fun(S) -> hb_store:read(S, Key, Opts) =:= {error, not_found} end, Frozen) of
-        false -> ok;
-        true ->
-            Value = load(maps:get(<<"value">>, Msg, #{}), Opts),
-            Type = case Name of <<"@", _/binary>> -> <<"channel">>; _ -> <<"stream">> end,
-            Media = maps:get(<<"stream_type">>, Value, <<>>),
-            Tags = strings(load(maps:get(<<"tags">>, Value, []), Opts)),
-            Attributes = load(maps:get(Media, Value, #{}), Opts),
-            Doc = #{
-                <<"name">> => Name, <<"type">> => Type, <<"tags">> => Tags,
-                <<"title">> => load(maps:get(<<"title">>, Value, <<>>), Opts),
-                <<"description">> => load(maps:get(<<"description">>, Value, <<>>), Opts),
-                <<"channel">> => maps:get(<<"signing-channel-id">>, Msg, <<>>),
-                <<"claim-id">> => maps:get(<<"claim-id">>, Msg), <<"media">> => Media,
-                <<"timestamp">> => maps:get(<<"release_time">>, Value, 0),
-                <<"nsfw">> => mature(Tags),
-                <<"duration">> => maps:get(<<"duration">>, Attributes, undefined)
-            },
-            dev_search_index_live:index(Store, ID, undefined, Doc, Opts)
-    end;
-claim(_, _, _) -> ok.

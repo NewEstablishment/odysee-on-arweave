@@ -34,7 +34,7 @@
     lib_lbry_ancestry, lib_lbry_attestation, lib_lbry_claim_proto,
     lib_lbry_commitment, lib_lbry_stream_descriptor, lib_lbry_tx
 ]).
--export([read/3, list/3, outpoint/3, descriptor/3, blob/3]).
+-export([read/3, list/3, outpoint/3, search_document/3, descriptor/3, blob/3]).
 
 %% @doc Return only the fields selected by this local outpoint commitment.
 %% Carry the proof as data for lbry@1.0/verify-outpoint because AO-Core
@@ -61,6 +61,47 @@ outpoint(_Base, Req, Opts) ->
         {error, _} = Error -> Error;
         _ -> {error, not_found}
     end.
+
+%% @doc Flatten a selected claim output for discovery. The caller admits
+%% the proof. This key only maps local fields and grants no read authority.
+search_document(_Base, #{ <<"body">> := #{
+        <<"claim-name">> := Name, <<"claim-id">> := ClaimID
+    } = Msg }, Opts) ->
+    Local = local_opts(Opts),
+    case claim_outpoint(Msg, Local) of
+        not_found -> {error, not_found};
+        ID ->
+            Value = hb_maps:get(<<"value">>, Msg, #{}, Local),
+            Type = case Name of <<"@", _/binary>> -> <<"channel">>; _ -> <<"stream">> end,
+            Media = hb_maps:get(<<"stream_type">>, Value, <<>>, Local),
+            Attrs = hb_maps:get(Media, Value, #{}, Local),
+            Tags = hb_util:message_to_ordered_list(
+                hb_maps:get(<<"tags">>, Value, [], Local), Local
+            ),
+            {ok, #{
+                <<"locator">> => ID,
+                <<"claim-id">> => ClaimID,
+                <<"name">> => Name,
+                <<"type">> => Type,
+                <<"title">> => hb_maps:get(<<"title">>, Value, <<>>, Local),
+                <<"description">> => hb_maps:get(<<"description">>, Value, <<>>, Local),
+                <<"channel">> => hb_maps:get(<<"signing-channel-id">>, Msg, <<>>, Local),
+                <<"media">> => Media,
+                <<"timestamp">> => hb_maps:get(<<"release_time">>, Value, 0, Local),
+                <<"duration">> => hb_maps:get(<<"duration">>, Attrs, undefined, Local),
+                <<"tag">> => Tags,
+                <<"nsfw">> => case lists:any(fun mature_tag/1, Tags) of
+                    true -> 1;
+                    false -> 0
+                end
+            }}
+    end;
+search_document(_Base, _Req, _Opts) ->
+    {error, not_found}.
+
+mature_tag(Tag) ->
+    is_binary(Tag) andalso unicode:characters_to_binary(Tag) == Tag andalso
+        lists:member(string:trim(string:casefold(Tag)), [<<"mature">>, <<"nsfw">>]).
 
 %% @doc Return the whole verified source bytes for browser decryption.
 descriptor(Base, Req, Opts) ->
@@ -1031,6 +1072,27 @@ decoded_store_uri_preserves_claim_id_test() ->
         {ok, URI},
         decode_uri_component(<<"lbry:/@rave#5383026b8b74683313ad6ea5c72f27eedcae026c">>)
     ).
+
+search_document_test() ->
+    Msg = #{
+        <<"claim-id">> => <<"id">>, <<"claim-name">> => <<"film">>,
+        <<"txid">> => <<"tx">>, <<"nout">> => 2,
+        <<"value">> => #{
+            <<"tags">> => [<<" Mature ">>], <<"stream_type">> => <<"video">>,
+            <<"release_time">> => 123, <<"video">> => #{ <<"duration">> => 45 }
+        }
+    },
+    Req = #{ <<"path">> => <<"search-document">>, <<"body">> => Msg },
+    {ok, Doc} = hb_ao:resolve(#{ <<"device">> => <<"odysee-store@1.0">> }, Req, #{}),
+    ?assertMatch(#{
+        <<"locator">> := <<"tx:2">>, <<"type">> := <<"stream">>,
+        <<"tag">> := [<<" Mature ">>], <<"nsfw">> := 1,
+        <<"media">> := <<"video">>, <<"timestamp">> := 123, <<"duration">> := 45
+    }, Doc),
+    ?assertMatch({ok, #{ <<"type">> := <<"channel">>, <<"nsfw">> := 0 }},
+        search_document(#{}, #{ <<"body">> => maps:remove(<<"value">>,
+            Msg#{ <<"claim-name">> := <<"@name">> }) }, #{})),
+    ?assertEqual({error, not_found}, search_document(#{}, #{}, #{})).
 
 local_outpoint_test() ->
     Opts = #{ <<"store">> => [hb_test_utils:test_store()] },

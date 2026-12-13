@@ -709,8 +709,20 @@ claim_admission_test() ->
         #{<<"claim-id">> => maps:get(<<"claim-id">>, Msg)}))},
     write(maps:remove(<<"commitments">>, Msg), Opts),
     ?assertEqual([], search(Q, Opts)),
+    [Rule] = [R || R <- maps:get(<<"search-index-admit">>, Opts),
+        maps:is_key(<<"projection">>, R)],
+    Wrong = Rule#{<<"proof">> := #{<<"evidence">> => <<"other">>}},
+    {ok, _} = hb_cache:write(Msg, Opts#{<<"search-index-admit">> := [Wrong]}),
+    ?assertEqual([], search(Q, Opts)),
+    ID = <<(maps:get(<<"txid">>, Msg))/binary, ":0">>,
+    Frozen = hb_test_utils:test_store(hb_store_lmdb),
+    Key = dev_search_index_build:sequence(ID),
+    ok = hb_store:write(Frozen, #{Key => <<0>>}, Opts),
+    {ok, _} = hb_cache:write(Msg, Opts#{<<"search-index-segments">> => [Frozen]}),
+    ?assertEqual([], search(Q, Opts)),
     {ok, _} = hb_cache:write(Msg, Opts),
-    ?assertEqual([<<(maps:get(<<"txid">>, Msg))/binary, ":0">>], search(Q, Opts)).
+    ?assertEqual([ID], search(Q, Opts)),
+    ?assertEqual([ID], search(Q#{<<"q">> => <<"brigitte">>}, Opts)).
 
 %% @doc Verify replacement on the cache path, including foreign, gapped
 %% and competing revisions, an old version reference and a deleted tip.

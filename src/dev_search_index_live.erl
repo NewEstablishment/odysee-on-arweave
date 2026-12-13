@@ -12,7 +12,8 @@ stores(Opts) ->
 
 %% @doc No counters or shared posting blocks on the concurrent write path.
 write(_, [], Req, _) -> {ok, Req};
-write(IDs, [Store], Req, Opts) ->
+write(IDs, [Store], Req, NodeOpts) ->
+    Opts = local(NodeOpts),
     Rules = maps:get(<<"search-index-admit">>, Opts, [#{<<"signed">> => true}]),
     All = case maps:is_key(<<"search-index-admit">>, Opts) of
         true -> IDs ++ hb_maps:get(<<"unsigned-ids">>, Req, [], Opts);
@@ -50,23 +51,63 @@ admit(Store, ID, Msg, Proof, [Rule | Rest], Opts) ->
     case Match of
         false -> admit(Store, ID, Msg, Proof, Rest, Opts);
         true ->
-            Local = hb_store:scope(Opts, local),
             {ok, Selected} = case maps:is_key(<<"search-index-admit">>, Opts) of
                 false -> {ok, Msg};
-                true -> hb_message:with_only_committed(Msg, #{<<"ids">> => [ID]}, Local)
+                true -> hb_message:with_only_committed(Msg, #{<<"ids">> => [ID]}, Opts)
             end,
             case subset(Fields, Selected) of
                 true ->
-                    case maps:get(<<"project">>, Rule, none) of
-                        none -> index(Store, ID, Owner, Selected, Local);
-                        Projection ->
-                            dev_search_index_odysee:project(Projection, Store, ID, Owner, Selected, Local)
+                    case Rule of
+                        #{<<"projection">> := Path} ->
+                            project(Path, Store, Owner, Selected, Opts);
+                        #{<<"project">> := Name} ->
+                            dev_search_index_odysee:project(Name, Store, ID, Owner, Selected, Opts);
+                        _ -> index(Store, ID, Owner, Selected, Opts)
                     end;
                 false -> admit(Store, ID, Msg, Proof, Rest, Opts)
             end
     end.
 
-subset(Expected, Map) -> maps:with(maps:keys(Expected), Map) =:= Expected.
+%% @doc Restrict both implicit and explicit store options before decoding
+%% the hook body. A missing local reference cannot fall through to a peer.
+local(Opts) ->
+    Stores = hb_opts:get(store, [], Opts),
+    List = case is_list(Stores) of true -> Stores; false -> [Stores] end,
+    Opts#{
+        <<"store">> => hb_store:scope(List, local),
+        <<"match-index">> => false,
+        <<"access-remote-cache-for-client">> => false
+    }.
+
+%% @doc The operator may allow several literal values for one field.
+subset(Expected, Map) ->
+    lists:all(fun({K, V}) ->
+        case maps:find(K, Map) of
+            {ok, Actual} when is_list(V) -> lists:member(Actual, V);
+            {ok, V} -> true;
+            _ -> false
+        end
+    end, maps:to_list(Expected)).
+
+%% @doc Only the operator chooses the path. Resolve it as a pure function
+%% of the fields covered by the admitted commitment, without cache writes.
+project(Path, Store, Owner, Msg, Opts) ->
+    Req = #{<<"path">> => Path, <<"body">> => maps:remove(<<"commitments">>, Msg)},
+    maybe
+        {ok, #{<<"locator">> := ID} = Doc} ?=
+            hb_ao:resolve(Req, Opts#{<<"resolve-mode">> => raw}),
+        true ?= is_binary(ID) andalso byte_size(ID) > 0 andalso byte_size(ID) =< 96,
+        nomatch ?= binary:match(ID, [<<"/">>, <<0>>]),
+        Key = dev_search_index_build:sequence(ID),
+        true ?= lists:all(
+            fun(S) ->
+                hb_store:scope([S], local) =:= [S] andalso
+                    hb_store:read(S, Key, Opts) =:= {error, not_found}
+            end,
+            maps:get(<<"search-index-segments">>, Opts, [])
+        ),
+        index(Store, ID, Owner, maps:remove(<<"locator">>, Doc), Opts)
+    end.
 
 index(Store, ID, Owner, Msg, Opts) ->
     {Terms, Details} = case maps:is_key(<<"search-index-fields">>, Opts) of
