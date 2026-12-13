@@ -465,6 +465,12 @@ describe('native record display', () => {
     expect(await resolveLegacy(fields)).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 
+  it('keeps a legacy video when the name limit falls inside an emoji', async () => {
+    const name = '🔥-TOTO-JE-ZAČIATOK-KONCA-EÚ-❌🇪🇺--ZELENSKÉMU-MÁME-PLATIŤ-POVINNE-A-PREDNOSTNE-🤯';
+    const claim = await resolveLegacy({ 'claim-name': name }, true);
+    expect(claim.name).toBe(name.replace('--', '-').slice(0, -2));
+  });
+
   it('keeps the checked output ID when a legacy claim ID is absent', async () => {
     const commitments = {
       [upload]: { 'commitment-device': 'lbry@1.0', 'native-id-type': 'outpoint', evidence: 'claim' },

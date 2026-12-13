@@ -5187,9 +5187,9 @@ function safeClaimName(name: any): string {
     .replace(/^lbry:\/\//, '')
     .replace(/[ =&#:$@%?;/\\\n"<>%{}|^~[\]`]/g, '-')
     .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 80);
-  return cleaned || 'store-object';
+    .replace(/^-|-$/g, '');
+  const limit = cleaned.codePointAt(79) > 0xffff ? 79 : 80;
+  return cleaned.slice(0, limit) || 'store-object';
 }
 
 function channelClaimName(name: any): string {
