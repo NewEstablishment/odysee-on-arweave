@@ -11,3 +11,14 @@ writes, production changes, kernel patches or frontend edits.
 - Three fresh 100k prototype runs are in progress on port 19402.
 - Next come the design review, build, independent checks, scale runs,
   HTTP and local ARLMDB evidence, then disk and listener cleanup.
+
+## First build
+
+- The second-pass review changed publication, cursor and work-bound rules.
+- Real analysis finished on all 651 pages in 121.804 seconds. The offline
+  builder packed 96,203,484 postings from 649,653 documents. The closed
+  file was 1,100,922,880 bytes. Search correctness is still to be checked.
+- Git object writes succeeded, but the original worktree's index.lock,
+  COMMIT_EDITMSG and HEAD.lock all rejected writes. The commits and a
+  verified incremental bundle are in the allowed agent-search-engine
+  scratch folder. The checkout holds the same files.
