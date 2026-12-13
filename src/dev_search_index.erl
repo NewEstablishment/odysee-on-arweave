@@ -647,7 +647,6 @@ selection_bounds_test() ->
                 <<"not-tag">> => lists:duplicate(213, <<"b">>)}))]
     ).
 
-
 %% @doc The candidate's admission file is exercised through the real
 %% cache hook. Unrelated signatures and field names must not leak.
 candidate() ->
@@ -685,7 +684,6 @@ admission() ->
             <<"invisible">>, <<"fresh">>, <<"odycdn">>, <<"falseowner">>]
     ).
 
-
 %% @doc Exercise an actual outpoint proof, including its unsigned hook
 %% path. A signed lookalike may not stand in for that proof.
 claim_admission_test() ->
@@ -713,7 +711,6 @@ claim_admission_test() ->
     ?assertEqual([], search(Q, Opts)),
     {ok, _} = hb_cache:write(Msg, Opts),
     ?assertEqual([<<(maps:get(<<"txid">>, Msg))/binary, ":0">>], search(Q, Opts)).
-
 
 %% @doc Verify replacement on the cache path, including foreign, gapped
 %% and competing revisions, an old version reference and a deleted tip.
@@ -776,7 +773,6 @@ withdraw_test() ->
     ?assertMatch({error, #{<<"status">> := 422}},
         request(Q, Opts#{<<"search-index-max-calls">> => 4})).
 
-
 %% @doc At most one page read and K vector reads for this ranked
 %% word. The earlier time scan cannot reach the planted late high scores.
 impact_test() ->
@@ -814,7 +810,6 @@ field_list_test() ->
     ?assertEqual([], search(#{<<"q">> => <<"caption">>}, Opts)),
     ?assertEqual([], search(#{<<"q">> => <<"untold">>}, Opts)).
 
-
 %% @doc Three duration lanes, only one eligible locator. An eager read
 %% of every locator block exceeds this budget.
 duration_budget_test() ->
@@ -839,5 +834,42 @@ signed_rule_test() ->
     ?assertEqual([], search(Q, Opts)),
     ID = write(Msg, Opts),
     ?assertEqual([ID], search(Q, Opts)).
+
+%% @doc A complete candidate vector can exist before its version entry
+%% becomes visible. Never let it displace the published root.
+publication_order_test() ->
+    Opts = candidate(),
+    [Tail] = dev_search_index_live:stores(Opts),
+    Root = write(upload(), Opts),
+    ID = hb_util:encode(crypto:strong_rand_bytes(32)),
+    ok = dev_search_index_live:publish(Tail, 222, ID, #{<<"wbotanical">> => 3},
+        {-1, 0, <<>>, Root}, Opts),
+    Q = #{<<"q">> => <<"botanical">>, <<"limit">> => 1},
+    ?assertEqual([Root], search(Q, Opts)),
+    Extra = maps:from_list([
+        {<<"s2/v/", Root/binary, "/", (integer_to_binary(N))/binary>>, <<>>}
+    ||
+        N <- lists:seq(1, 128)
+    ]),
+    ok = hb_store:write(Tail, Extra, #{}),
+    ?assertMatch({error, #{<<"status">> := 422}}, request(Q, Opts)).
+
+%% @doc A truncated dictionary could silently omit the best completion.
+%% Also bind group values to the cursor independently of time and sort.
+expansion_test() ->
+    Opts = candidate(),
+    [Tail] = dev_search_index_live:stores(Opts),
+    Words = maps:from_list([
+        {<<"wcompletion", (integer_to_binary(N))/binary>>, 0} || N <- lists:seq(1, 129)
+    ]),
+    ok = dev_search_index_live:publish(Tail, 100, <<"a">>, Words, {-1, 0, <<>>}, Opts),
+    Q = #{<<"q">> => <<"completion">>, <<"mode">> => <<"prefix">>},
+    ?assertMatch({error, #{<<"status">> := 422}}, request(Q, Opts)),
+    write(upload(), Opts),
+    Page = #{<<"limit">> => 1, <<"where">> => <<"{\"tag\":[\"green\",\"blue\"]}">>},
+    {ok, #{<<"cursor">> := Cursor}} = request(Page, Opts),
+    ?assertMatch({error, #{<<"status">> := 400}},
+        request(Page#{<<"where">> := <<"{\"tag\":[\"green\",\"red\"]}">>,
+            <<"cursor">> => Cursor}, Opts)).
 
 -endif.
