@@ -634,7 +634,15 @@ pages(Req, Opts) ->
         {ok, Cursor} -> IDs ++ pages(Req#{<<"cursor">> => Cursor}, Opts)
     end.
 
+%% @doc Count before deduplication and include flat parameters. Whitespace
+%% keeps the JSON valid at both sides of the byte boundary.
 selection_bounds_test() ->
+    Max = iolist_to_binary(json:encode(#{<<"channel">> => lists:seq(1, 2048)})),
+    Padded = <<Max/binary, (binary:copy(<<" ">>, 128 * 1024 - byte_size(Max)))/binary>>,
+    Opts = test_opts(),
+    ?assertEqual([], search(#{<<"where">> => Padded}, Opts)),
+    ?assertMatch({error, #{<<"status">> := 400}},
+        request(#{<<"where">> => Max, <<"type">> => <<"item">>}, Opts)),
     lists:foreach(
         fun(W) ->
             ?assertMatch({error, #{<<"status">> := 400}},
@@ -642,9 +650,10 @@ selection_bounds_test() ->
         end,
         [<<"[">>, <<"[]">>, <<"{\"tag\":[]}">>, <<"{\"missing\":0}">>,
             <<"{\"since\":-1}">>, <<"{\"tag\":\"a\",\"until\":1.5}">>,
-            iolist_to_binary(json:encode(#{<<"tag">> => lists:seq(1, 513)})),
+            iolist_to_binary(json:encode(#{<<"tag">> => lists:seq(1, 2049)})),
             iolist_to_binary(json:encode(#{<<"tag">> => lists:duplicate(300, <<"a">>),
-                <<"not-tag">> => lists:duplicate(213, <<"b">>)}))]
+                <<"not-tag">> => lists:duplicate(1749, <<"b">>)})),
+            <<Padded/binary, " ">>]
     ).
 
 %% @doc The default hook indexes public keys and values for every signer.

@@ -179,7 +179,7 @@ transport commitments when decoding those fields.
 | --- | --- |
 | q | Text, up to 2,048 UTF-8 bytes and 16 parsed words. Omit for a listing. |
 | mode | All words by default. `any` scores the matching subset. `phrase` requires adjacent words in one selected field value. `prefix` completes the last word and requires the preceding words. Use unquoted text with phrase mode. |
-| where | At most 32 KiB. Each exact field accepts one value or a nonempty array of alternatives. All fields must pass. Prefix a field with `not-` to exclude any of its values. `all-tag` requires every listed tag. A maximum of 512 field values applies across all groups. |
+| where | At most 128 KiB. Each exact field accepts one value or a nonempty array of alternatives. All fields must pass. Prefix a field with `not-` to exclude any of its values. `all-tag` requires every listed tag. A maximum of 2,048 field values applies across all groups. |
 | Exact fields | `channel`, `signer`, `type`, `tag` and the extra configured names. The candidate adds `language`, `media`, `claim-id`, `nsfw` and `fee`. Send integers for numeric flags, and strings for identifiers. One flat channel, tag, type or signer remains valid. |
 | Ranges | Integer `since` and `until` are inclusive release seconds. Convert >t to since=t+1, <t to until=t−1, equality to both. Combine multiple lower or upper bounds before sending. `min-duration` and `max-duration` are inclusive seconds. Missing values fail a range. |
 | sort | `relevance` for text by default. `newest` for lists. Also `oldest`, `amount-desc` and `amount-asc`. Explicit numeric orders take priority over text score, with date and immutable ID resolving ties. |
@@ -272,7 +272,7 @@ Refresh the frozen corpus to recalibrate.
   fields and the signer. For tag and type, the 128-byte maximum also
   applies after normalization.
 * The query accepts 2,048 text bytes, 16 words before deduplication,
-  512 filter values, a 192-byte cursor and a limit of 1–100 (default 20).
+  2,048 filter values, a 192-byte cursor and a limit of 1–100 (default 20).
   Malformed scalars, unsupported sort, `offset`, `filter` and invalid
   continuations give 400. The device does not dereference parameters.
 * All stores share 16,384 read or list attempts, 96 MiB of returned data
