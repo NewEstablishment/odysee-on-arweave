@@ -359,7 +359,7 @@ async function fetchUploadClaimByName(uri: string): Promise<any | null> {
 
   const request = nativeQueryRequest({ schema: NATIVE_UPLOAD_SCHEMA, name });
   const recordIds = uniquePaths(queryPaths(await fetchPublicQueryJson(request)));
-  const tips = (await fetchNativeUploadTips(recordIds)).filter((tip) => tip.state !== 'deleted');
+  const tips = (await fetchNativeUploadTips(recordIds)).filter((tip) => tip.name === name && tip.state !== 'deleted');
   const claims = (await Promise.all(tips.map((tip) => resolveNativeUploadTip(tip)))).filter(Boolean);
   claims.sort((left, right) => {
     const timestampDelta = toNumber(right?.timestamp, 0) - toNumber(left?.timestamp, 0);
@@ -1854,7 +1854,7 @@ async function fetchNativeCommentSource(params: CommentListParams): Promise<Comm
     .filter((comment) => nativeCommentMatchesParams(comment, params))
     .map((comment) => ({
       ...comment,
-      replies: Math.max(toNumber(comment.replies, 0), childCounts.get(String(comment.comment_id)) || 0),
+      replies: childCounts.get(String(comment.comment_id)) || 0,
     }));
 
   return {
@@ -2073,7 +2073,9 @@ async function fetchNativeCommentById(id: string): Promise<any | null> {
     parent = ancestor.parent_id;
   }
   const projected = await projectNativeCommentCollection(chain);
-  return projected.items.some((item) => item.removed || item.hidden || item.blocked) ? null : projected.items[0];
+  if (projected.items.some((item) => item.removed || item.hidden || item.blocked)) return null;
+  const children = await fetchNativeCommentSource({ claim_id: comment.claim_id, parent_id: comment.comment_id });
+  return { ...projected.items[0], replies: children.totalFilteredItems };
 }
 
 async function fetchNativeCommentByIdRaw(id: string): Promise<any | null> {
@@ -2120,11 +2122,9 @@ async function fetchNativeCommentVersionById(id: string): Promise<any | null> {
     ...payload,
     message_id: normalizedId,
     'comment-id': value(payload, 'comment-id', 'comment_id') || normalizedId,
-    'verified-profile-id': profile?.id,
-    'verified-profile-name': profile?.name,
   };
   if (!isNativeComment(message)) return null;
-  const comment = commentFromHyperbeam(message);
+  const comment = commentFromHyperbeam(message, profile);
   const activeOwner = await activeHyperbeamAccountOwner();
   return {
     ...comment,
@@ -3721,15 +3721,10 @@ function stableJson(value: any): string {
     .join(',')}}`;
 }
 
-function commentFromHyperbeam(comment: any): any {
+function commentFromHyperbeam(comment: any, profile?: { id: string; name: string } | null): any {
   const target = value(comment, 'target', 'claim-id', 'claim_id');
   const rawParentId = value(comment, 'parent-id', 'parent_id', 'parent');
   const parentId = rawParentId === target ? undefined : rawParentId;
-  const profileId = value(comment, 'verified-profile-id', 'verified_profile_id');
-  const profileName = value(comment, 'verified-profile-name', 'verified_profile_name');
-  const channelId = profileId || value(comment, 'channel-id', 'channel_id');
-  const channelName = profileName || value(comment, 'channel-name', 'channel_name');
-  const channelUrl = commentChannelUrl(comment);
   const commentRef = value(comment, 'comment-ref', 'comment_ref');
   const revisionOf = value(comment, 'revision-of', 'revision_of');
   const revision = value(comment, 'revision');
@@ -3758,17 +3753,17 @@ function commentFromHyperbeam(comment: any): any {
     comment: body,
     claim_id: target,
     parent_id: parentId === 'root' ? undefined : parentId,
-    channel_id: channelId,
-    channel_name: channelName,
-    channel_url: channelUrl,
-    hyperbeam_profile_id: profileId,
+    channel_id: profile?.id,
+    channel_name: profile?.name,
+    channel_url: nativeChannelUri(profile?.name, profile?.id),
+    hyperbeam_profile_id: profile?.id,
     timestamp: toNumber(value(comment, 'timestamp', 'created_at'), 0),
     updated_at: value(comment, 'updated-at', 'updated_at'),
     signature: value(comment, 'channel-signature'),
     signing_ts: value(comment, 'signing-ts', 'signing_ts'),
     signature_scope: value(comment, 'signature-scope', 'signature_scope'),
     is_pinned: toBoolean(value(comment, 'is-pinned', 'is_pinned')),
-    replies: toNumber(value(comment, 'replies'), 0),
+    replies: 0,
     support_amount: value(comment, 'support-amount', 'support_amount'),
     support_tx_id: value(comment, 'support-tx-id', 'support_tx_id'),
     sticker: toBoolean(value(comment, 'sticker')),
@@ -3779,29 +3774,6 @@ function commentFromHyperbeam(comment: any): any {
     blocked: toBoolean(value(comment, 'blocked')),
     hyperbeam_signature_verification: value(comment, 'signature-verification'),
   });
-}
-
-function commentChannelUrl(comment: any): string | undefined {
-  const existing = value(comment, 'channel-url', 'channel_url');
-  if (validChannelUrl(existing)) return existing;
-
-  const channelName = value(comment, 'channel-name', 'channel_name');
-  const channelId = value(comment, 'channel-id', 'channel_id', 'author');
-  if (typeof channelName !== 'string' || !channelName.trim() || typeof channelId !== 'string' || !channelId.trim()) {
-    return undefined;
-  }
-
-  const url = buildURI({ channelName: channelName.trim(), channelClaimId: channelId.trim() }, true);
-  return validChannelUrl(url) ? url : undefined;
-}
-
-function validChannelUrl(url: any): url is string {
-  if (typeof url !== 'string' || !url) return false;
-  try {
-    return Boolean(parseURI(url).channelName);
-  } catch {
-    return false;
-  }
 }
 
 function nativeChannelIdentityFromUri(uri: string): { id: string; name: string } | null {

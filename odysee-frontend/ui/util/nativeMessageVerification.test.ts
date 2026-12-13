@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from '@voidzero-dev/vite-plus-test';
+import { afterEach, beforeEach, describe, expect, it, vi } from '@voidzero-dev/vite-plus-test';
 import { DataItem } from 'warp-arbundles';
 import { verifyNativeMessage } from './nativeMessageVerification';
 
@@ -65,5 +65,78 @@ describe('native message verification', () => {
 
   it('requires the original bytes even when a payload is available', async () => {
     expect(await verify(null, comment, { body: 'Watching mxlrrqmi' })).toBeNull();
+  });
+});
+
+describe('native record display', () => {
+  const profile = 'Qa0Au9iRIvRa2MwtxdddcPTv2wSXEmlGLkK9-HQMyfY';
+  const target = 'LQ8rZ8vs-t6QM8qwZFTr5O9PrUHCSLHZG3qjNEox7-Q';
+
+  beforeEach(() => {
+    vi.stubGlobal('window', { location: new URL('http://127.0.0.1:19523') });
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname === '/~query@1.0/only') {
+        const { schema } = JSON.parse(options.body as string);
+        return Response.json(schema === 'odysee-upload@1.0' ? [upload] : [comment]);
+      }
+      const id = searchParams.get('read');
+      if (!id || ![upload, comment, profile].includes(id)) return new Response(null, { status: 404 });
+      return new Headers(options.headers).get('accept') === 'application/ans104'
+        ? new Response(fixture(id))
+        : Response.json({ name: 'wrong-name', languages: ['en'] });
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it('uses only the verified profile for the channel link', async () => {
+    const { fetchHyperbeamCommentList } = await import('./hyperbeam');
+    const list = await fetchHyperbeamCommentList({ claim_id: target });
+    expect(list.items[0]).toMatchObject({
+      channel_id: profile,
+      channel_name: 'viewer-mxlrrqmi',
+      channel_url: 'lbry://@viewer-mxlrrqmi#' + profile,
+    });
+  });
+
+  it('ignores author-supplied channel fields and reply counts when the profile does not match', async () => {
+    // Exercise the projection with fields a comment author can choose.
+    const verifier = await import('./nativeMessageVerification');
+    const verifyItem = verifier.verifyNativeMessage;
+    vi.spyOn(verifier, 'verifyNativeMessage').mockImplementation(async (id, dependencies) => {
+      const item = await verifyItem(id, dependencies);
+      if (id === comment) {
+        Object.assign(item.payload, {
+          'profile-name': 'different',
+          'channel-name': 'claimed',
+          'channel-id': profile,
+          'channel-url': 'lbry://@claimed#' + profile,
+          replies: 50,
+        });
+      }
+      return item;
+    });
+    const { fetchHyperbeamCommentList, fetchHyperbeamCommentById } = await import('./hyperbeam');
+    const list = await fetchHyperbeamCommentList({ claim_id: target });
+    const item = list.items[0];
+    expect(item.channel_name).toBeUndefined();
+    expect(item.channel_id).toBeUndefined();
+    expect(item.channel_url).toBeUndefined();
+    expect(item.replies).toBe(0);
+    const direct = await fetchHyperbeamCommentById({ comment_id: comment });
+    expect(direct.item.replies).toBe(0);
+  });
+
+  it('requires the signed name even when discovery and JSON agree on a different name', async () => {
+    const { fetchHyperbeamResolve } = await import('./hyperbeam');
+    const urls = ['lbry://clip-mxlreqty', 'lbry://wrong-name'];
+    const claims = await fetchHyperbeamResolve({ urls });
+    expect(claims[urls[0]].name).toBe('clip-mxlreqty');
+    expect(claims[urls[1]]).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 });

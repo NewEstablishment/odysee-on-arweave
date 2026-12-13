@@ -124,7 +124,13 @@ for (const suppressed of [false, true]) {
       comment_id: id,
       claim_id: 'video',
       parent_id: id === 'reply' ? 'root' : undefined,
+      replies: 50,
     }),
+    fetchNativeCommentSource: async ({ claim_id, parent_id }) => {
+      assert.equal(claim_id, 'video');
+      assert.equal(parent_id, 'reply');
+      return { totalFilteredItems: 2 };
+    },
     projectNativeCommentCollection: async (items) => ({
       items: items.map((item) => ({ ...item, hidden: suppressed && item.comment_id === 'root' })),
     }),
@@ -139,5 +145,6 @@ for (const suppressed of [false, true]) {
     suppressed ? null : 'reply',
     'a linked reply cannot bypass a hidden ancestor'
   );
+  if (!suppressed) assert.equal(reply.replies, 2);
 }
 console.log('Native preference readback and creator visibility integration regressions passed');
