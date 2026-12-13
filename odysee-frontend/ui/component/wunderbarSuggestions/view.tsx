@@ -75,7 +75,7 @@ export default function WunderBarSuggestions(props: Props) {
   const searchSize = isMobile ? 20 : 5;
   const additionalOptions = getAdditionalOptions(channelsOnly, searchInLanguage ? languageSetting : null);
   const { results, loading, error } = useSearch(
-    isFocused ? debouncedTerm : '',
+    isFocused && debouncedTerm === term ? debouncedTerm : '',
     showMature,
     searchSize,
     additionalOptions,
@@ -184,13 +184,13 @@ export default function WunderBarSuggestions(props: Props) {
   }
 
   React.useEffect(() => {
-    const timer = setTimeout(() => {
-      if (debouncedTerm !== term) {
-        setDebouncedTerm(term.length < SEARCH_MIN_CHARACTERS ? '' : term);
-      }
-    }, WUNDERBAR_INPUT_DEBOUNCE_MS);
+    if (!isFocused || term.length < SEARCH_MIN_CHARACTERS) {
+      setDebouncedTerm('');
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedTerm(term), WUNDERBAR_INPUT_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [term, debouncedTerm]);
+  }, [term, isFocused]);
   React.useEffect(() => {
     function handleHomeEndCaretPos(elem, shiftKey, isHome) {
       if (elem) {
