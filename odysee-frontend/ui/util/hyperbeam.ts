@@ -3960,36 +3960,64 @@ function isChannelEvidence(payload: any, name: any): boolean {
   return Boolean(value(payload, 'public-key', 'public_key')) || String(name || '').startsWith('@');
 }
 
-// Both search and resolve register these aliases in Redux, including those
-// of attached channels. The requested URI is registered separately.
-function legacyClaimLinks(claim: any, checkedId?: string | null) {
-  const immutable = immutableUri(checkedId);
-  function matches(part: string, record: any) {
-    const match = part.match(/^([^#:]+)[#:]([a-f0-9]{1,40})$/i);
-    return (
-      match &&
-      match[1] === record?.name &&
-      isClaimId(record.claim_id) &&
-      record.claim_id.toLowerCase().startsWith(match[2].toLowerCase())
-    );
-  }
+// Only copy display fields from legacy SDK objects. The player, playlists
+// and Redux all use the returned locators, including those on nested claims.
+function legacyClaim(claim: any, checkedId?: string | null, signingChannel?: any, repost?: any) {
+  if (!claim) return null;
   const { name, claim_id: id } = claim;
-  const named = isClaimId(id) && typeof name === 'string' && !regexInvalidURI.test(name.replace(/^@/, ''));
-  const fallback = named ? claimUrl(name, id) : immutable;
-  for (const key of ['canonical', 'permanent', 'short']) {
+  if (id !== undefined && id !== checkedId && (typeof id !== 'string' || !isClaimId(id))) return null;
+  if (name != null && (typeof name !== 'string' || regexInvalidURI.test(name.replace(/^@/, '')))) return null;
+  const immutable = immutableUri(checkedId);
+  const fallback = name && isClaimId(id) ? claimUrl(name, id.toLowerCase()) : immutable;
+  function component(part: string, record: any) {
+    const match = part.match(/^([^#:]+)([#:])([a-f0-9]{1,40})$/);
+    if (!match || match[1] !== record?.name || !isClaimId(record.claim_id)) return;
+    const prefix = record.claim_id.toLowerCase().slice(0, match[3].length);
+    if (prefix === match[3]) return record.name + match[2] + prefix;
+  }
+  function link(key: string) {
     const url = value(claim, key + '_url', key + '-url');
-    delete claim[key + '-url'];
+    if (immutable && url === immutable) return immutable;
     const parts = typeof url === 'string' && url.match(/^lbry:\/\/(?:(@[^/]+)\/)?([^/]+)$/);
-    const own = named && parts && matches(parts[2], claim) && (!parts[1] || matches(parts[1], claim.signing_channel));
-    claim[key + '_url'] = own || (immutable && url === immutable) ? url : fallback;
+    if (!parts) return fallback;
+    const own = component(parts[2], claim);
+    const channel = parts[1] && component(parts[1], signingChannel);
+    if (!own || (parts[1] && !channel)) return fallback;
+    return 'lbry://' + (channel ? channel + '/' : '') + own;
   }
-  for (const source of [claim, claim.hyperbeam]) {
-    if (!source) continue;
-    for (const key of ['immutable_id', 'immutable-id']) {
-      if (source[key] !== checkedId) delete source[key];
-    }
-  }
-  return claim;
+  const point = checkedId ? outpointParts(claimOutpoint(claim.txid, claim.nout)) : null;
+  const outpoint = point && claimOutpoint(point.txid, point.nout);
+  const mediaUrl = outpoint && claim.value_type !== 'channel' ? hyperbeamMediaUrl(outpoint) : undefined;
+  return compactParams({
+    address: claim.address,
+    amount: claim.amount,
+    claim_id: isClaimId(id) ? id.toLowerCase() : id,
+    claim_op: claim.claim_op,
+    claim_sequence: claim.claim_sequence,
+    name,
+    normalized_name: name?.toLowerCase(),
+    type: 'claim',
+    value_type: claim.value_type,
+    height: claim.height,
+    timestamp: claim.timestamp,
+    confirmations: claim.confirmations,
+    meta: claim.meta,
+    is_my_output: claim.is_my_output,
+    is_channel_signature_valid: claim.is_channel_signature_valid,
+    hyperbeam_signature_valid: claim.hyperbeam_signature_valid,
+    signing_channel: signingChannel,
+    reposted_claim: repost,
+    canonical_url: link('canonical'),
+    permanent_url: link('permanent'),
+    short_url: link('short'),
+    immutable_id: checkedId,
+    hyperbeam: checkedId ? { immutable_id: checkedId, 'immutable-id': checkedId } : undefined,
+    ...point,
+    outpoint,
+    streaming_url: mediaUrl,
+    download_url: mediaUrl,
+    value: claim.value?.source ? { ...claim.value, source: { ...claim.value.source, url: mediaUrl } } : claim.value,
+  });
 }
 
 // Maps a store claim/channel evidence message (hyphenated wire keys:
@@ -4011,8 +4039,6 @@ function storeClaimFromHyperbeam(payload: any, channelPayload?: any, fallbackNam
   const mediaType = value(source, 'media_type', 'media-type');
   const isChannel = isChannelEvidence(payload, name);
   const signingChannel = !isChannel && channelPayload ? storeClaimFromHyperbeam(channelPayload) : undefined;
-  const mediaUrl = !isChannel ? hyperbeamMediaUrl(outpoint) : '';
-  const url = name ? claimUrl(String(name), String(claimId)) : undefined;
   const thumbnail = value(claimValue, 'thumbnail');
 
   const claim = compactParams({
@@ -4023,19 +4049,15 @@ function storeClaimFromHyperbeam(payload: any, channelPayload?: any, fallbackNam
     name,
     txid,
     nout,
-    ...(outpoint ? { outpoint, immutable_id: outpoint, immutable_store_path: `odysee/outpoint/${txid}/${nout}` } : {}),
-    type: 'claim',
     value_type: value(payload, 'value-type', 'value_type') || (isChannel ? 'channel' : 'stream'),
-    canonical_url: value(payload, 'canonical-url', 'canonical_url') || url,
-    permanent_url: value(payload, 'permanent-url', 'permanent_url') || url,
-    short_url: value(payload, 'short-url', 'short_url') || url,
+    canonical_url: value(payload, 'canonical-url', 'canonical_url'),
+    permanent_url: value(payload, 'permanent-url', 'permanent_url'),
+    short_url: value(payload, 'short-url', 'short_url'),
     height: value(payload, 'height'),
     timestamp: value(payload, 'timestamp'),
     confirmations: toNumber(value(payload, 'confirmations'), 1),
     meta: normalizeHyperbeamClaimMeta(isObject(value(payload, 'meta')) ? value(payload, 'meta') : {}),
     is_channel_signature_valid: signingChannel && payload['channel-evidence'] ? true : undefined,
-    signing_channel: signingChannel,
-    ...(mediaUrl ? { streaming_url: mediaUrl, download_url: mediaUrl } : {}),
     value: compactParams({
       ...claimValue,
       title: value(claimValue, 'title'),
@@ -4059,7 +4081,7 @@ function storeClaimFromHyperbeam(payload: any, channelPayload?: any, fallbackNam
         : {}),
     }),
   });
-  return legacyClaimLinks(claim, outpoint);
+  return legacyClaim(claim, isOutpointId(outpoint) ? outpoint : null, signingChannel);
 }
 
 function playbackPayloadFromStoreStream(payload: any): any | null {
@@ -4087,21 +4109,19 @@ function playbackPayloadFromStoreStream(payload: any): any | null {
   });
 }
 
-function channelFromHyperbeam(channel: any): HyperbeamChannel {
+function channelFromHyperbeam(channel: any): HyperbeamChannel | null {
   const channelValue = channel.value || {};
   const thumbnail = value(channel, 'thumbnail') || channelValue.thumbnail;
   const cover = value(channel, 'cover') || channelValue.cover;
   const claimId = value(channel, 'claim-id', 'claim_id');
   const name = value(channel, 'claim-name', 'claim_name', 'name');
-  const fallbackUrl = name && claimId ? claimUrl(String(name), String(claimId)) : undefined;
 
   const claim = compactParams({
-    ...channel.source,
     claim_id: claimId,
     name,
-    permanent_url: value(channel, 'permanent-url', 'permanent_url') || fallbackUrl,
-    canonical_url: value(channel, 'canonical-url', 'canonical_url') || fallbackUrl,
-    short_url: value(channel, 'short-url', 'short_url') || fallbackUrl,
+    permanent_url: value(channel, 'permanent-url', 'permanent_url'),
+    canonical_url: value(channel, 'canonical-url', 'canonical_url'),
+    short_url: value(channel, 'short-url', 'short_url'),
     value: compactParams({
       ...channelValue,
       title: value(channel, 'title') || channelValue.title,
@@ -4111,7 +4131,7 @@ function channelFromHyperbeam(channel: any): HyperbeamChannel {
     }),
     hyperbeam_signature_valid: value(channel, 'signature-valid'),
   });
-  return legacyClaimLinks(claim);
+  return legacyClaim(claim);
 }
 
 function value(source: any, ...keys: string[]): any {
@@ -4329,20 +4349,13 @@ async function resolveImmutableClaimById(
     const repost = claim.reposted_claim;
     const checkedChannelId =
       signingChannel && (await lbryOutpointCommitmentId(signingChannel.txid, signingChannel.nout));
-    for (const [entry, checkedId] of [
-      [claim, canonicalImmutableId],
-      [claim.signing_channel, checkedChannelId],
-      [repost],
-      [repost?.signing_channel],
-    ]) {
-      if (!entry) continue;
-      const id = entry.claim_id;
-      const checked = entry === claim && id === canonicalImmutableId;
-      if (id !== undefined && !checked && (typeof id !== 'string' || !isClaimId(id))) return null;
-      if (entry.hyperbeam) delete entry.hyperbeam.commitment_verification;
-      legacyClaimLinks(entry, checkedId);
-    }
-    return withCompatibilityDate(claim);
+    const channel = legacyClaim(claim.signing_channel, checkedChannelId);
+    if (claim.signing_channel && !channel) return null;
+    const repostChannel = legacyClaim(repost?.signing_channel);
+    if (repost?.signing_channel && !repostChannel) return null;
+    const repostedClaim = legacyClaim(repost, undefined, repostChannel);
+    if (repost && !repostedClaim) return null;
+    return withCompatibilityDate(legacyClaim(claim, canonicalImmutableId, channel, repostedClaim));
   }
   const revisedClaim = version ? await withCompatibilityDate(overlayNativeUploadTip(claim, version)) : claim;
   const activeOwner = await activeHyperbeamAccountOwner();

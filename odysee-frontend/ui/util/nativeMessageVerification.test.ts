@@ -179,7 +179,11 @@ describe('native record display', () => {
 
   beforeEach(() => {
     record = { id: comment, bytes: fixture(comment) };
-    vi.stubGlobal('window', { location: new URL('http://127.0.0.1:19523') });
+    vi.stubGlobal('window', {
+      location: new URL('http://127.0.0.1:19523'),
+      navigator: { language: 'en' },
+      history: {},
+    });
     vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
       const { pathname, searchParams } = new URL(url);
       if (pathname === '/~query@1.0/only') {
@@ -481,6 +485,55 @@ describe('native record display', () => {
     expect(claim.signing_channel.hyperbeam?.commitment_verification).toBeUndefined();
   });
 
+  it.each(['upload_id', 'upload-id'])('keeps a legacy %s out of the playlist and file cache', async (key) => {
+    const claim = await resolveLegacy({
+      'claim-id': 'a'.repeat(40),
+      claim: { hyperbeam: { [key]: upload } },
+    });
+    const { selectUrlsForCollectionId } = await import('../redux/selectors/collections');
+    const { selectFileInfoForUri } = await import('../redux/selectors/file_info');
+    const uri = claim.permanent_url;
+    const state = {
+      claims: { byId: { [claim.claim_id]: claim }, claimsByUri: { [uri]: claim.claim_id } },
+      collections: { builtin: { list: { items: [upload] } }, resolvedIds: ['list'] },
+      fileInfo: {
+        byOutpoint: { [upload]: { streaming_url: 'another' }, [claim.immutable_id]: { streaming_url: 'own' } },
+      },
+    };
+    expect.soft(selectUrlsForCollectionId(state as any, 'list')).toEqual([]);
+    expect.soft(selectFileInfoForUri(state, uri)).toEqual({ streaming_url: 'own' });
+    expect(claim.hyperbeam[key]).toBeUndefined();
+  });
+
+  it('drops a second repost and a repost inside a channel', async () => {
+    const nested = { reposted_claim: { claim_id: upload, permanent_url: 'lbry://immutable_' + upload } };
+    const claim = await resolveLegacy({
+      'claim-id': 'a'.repeat(40),
+      signing_channel: { claim_id: 'b'.repeat(40), name: '@archive', ...nested },
+      reposted_claim: { claim_id: 'c'.repeat(40), name: 'copy', ...nested },
+    });
+    expect.soft(claim.signing_channel.reposted_claim).toBeUndefined();
+    expect(claim.reposted_claim.reposted_claim).toBeUndefined();
+  });
+
+  it('installs the embedded channel outpoint commitment as its immutable ID', async () => {
+    const channel = {
+      'claim-id': '8e8ea4fc6a2e56cbd982cbf61e1d3e91c1345f78',
+      'claim-name': '@archive',
+      txid: '4c5600cc91c8e77222db87e9868b24f51b943642a9cf03e25c63b9825a1ad97c',
+      nout: 0,
+    };
+    const claim = await resolveLegacy({ 'claim-id': 'a'.repeat(40), 'channel-evidence': channel });
+    expect(claim.signing_channel.immutable_id).toBe('aUrA8SZ1JXRXNI6f5_G9-dw3lfAxaFpTqEG9FPm0puE');
+  });
+
+  it('rejects a path as a claim name in the claim-ID batch', async () => {
+    const id = 'a'.repeat(40);
+    await resolveLegacy({ 'claim-id': id, 'claim-name': '@archive#b/movie' });
+    const { fetchHyperbeamResolveClaimIds } = await import('./hyperbeam');
+    expect((await fetchHyperbeamResolveClaimIds({ claim_ids: [id] })).items).toEqual([]);
+  });
+
   it('keeps native links out of legacy claims and the URI map', async () => {
     const immutable = 'lbry://immutable_' + upload;
     const friendly = 'lbry://@creator#' + profile + '/movie';
@@ -522,6 +575,8 @@ describe('native record display', () => {
 
   it.each([
     ['lbry://@archive#bb/movie#a', true],
+    ['lbry://@archive#BB/movie#a', false],
+    ['lbry://@archive#bb/movie#A', false],
     ['lbry://@archive#cc/movie#a', false],
     ['lbry://@archive#bb/movie#c', false],
   ])('checks both legacy ID prefixes in %s', async (url, valid) => {
