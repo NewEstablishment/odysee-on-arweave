@@ -1,17 +1,28 @@
 import { expect, test } from '@playwright/test';
+import { lbryOutpointCommitmentId } from '../../../ui/util/lbryCommitment';
 
 const manifest = process.env.HYPERBEAM_MANIFEST_URL;
 test.skip(!manifest, 'Set HYPERBEAM_MANIFEST_URL to an isolated frontend.');
 
-for (const read of ['~cache@1.0/read?read=*', '~odysee-store@1.0/read?read=odysee/stream-id/*']) {
-  test(`search shows resolved cards and drops failed hits while ${read} is pending`, async ({ page }) => {
+for (const device of ['~cache@1.0', '~odysee-store@1.0']) {
+  test(`search shows resolved cards and drops failed hits while a ${device} read is pending`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const pending = Promise.withResolvers<void>();
-    let reads = 0;
-    await page.route(`**/${read}`, async (route) => {
-      const index = reads++;
-      if (index === 0) await pending.promise;
-      if (index === 1) return route.fulfill({ status: 500, json: {} });
+    const targets = page.waitForResponse('**/~search@1.0/query').then(async (response) => {
+      const hits = await response.json();
+      return Promise.all(
+        [hits[7], hits[11]].map((outpoint: string) => {
+          if (device === '~odysee-store@1.0') return `odysee/stream-id/${outpoint}`;
+          const [txid, nout] = outpoint.split(':');
+          return lbryOutpointCommitmentId(txid, Number(nout));
+        })
+      );
+    });
+    await page.route(`**/${device}/read?**`, async (route) => {
+      const [held, failed] = await targets;
+      const id = new URL(route.request().url()).searchParams.get('read');
+      if (id === held) await pending.promise;
+      if (id === failed) return route.fulfill({ status: 500, json: {} });
       await route.continue();
     });
 
