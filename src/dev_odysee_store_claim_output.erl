@@ -21,12 +21,15 @@
 %%% built, the output keeps its honest `asserted-claim-id' label. The
 %%% `ancestry-depth-limit' option bounds the walk.
 -module(dev_odysee_store_claim_output).
--export([read/3]).
+-export([read/3, fetch_output/4, construct/2]).
 
 read(StoreOpts, #{ <<"read">> := Key }, NodeOpts) ->
     case parse_outpoint(Key) of
         {ok, TxID, Nout} ->
-            fetch_output(StoreOpts, TxID, Nout, NodeOpts);
+            maybe
+                {ok, Output} ?= fetch_output(StoreOpts, TxID, Nout, NodeOpts),
+                construct(kind(StoreOpts, NodeOpts), Output)
+            end;
         _ ->
             {error, not_found}
     end.
@@ -41,25 +44,25 @@ fetch_output(StoreOpts, TxID, Nout, NodeOpts) ->
             ),
         {ok, Raw} ?= lib_lbry_commitment:evidence_decode(maps:get(<<"raw">>, TxMsg)),
         {ok, Ancestry} ?= output_ancestry(StoreOpts, Raw, Nout, NodeOpts),
-        %% The raw transaction is in hand and txid-verified by this point, so
-        %% a constructor rejection is a property of the claim itself, not of
-        %% the network. Label those separately: callers degrade to a weaker
-        %% kind only on the label, never on a transport failure.
-        case kind(StoreOpts, NodeOpts) of
-            <<"channel">> ->
-                kind_result(
-                    lib_lbry_commitment:channel_output_message(Raw, Nout, Ancestry),
-                    not_a_channel_claim
-                );
-            <<"stream">> ->
-                kind_result(
-                    lib_lbry_commitment:stream_claim_message(Raw, Nout, Ancestry),
-                    not_a_stream_claim
-                );
-            _ ->
-                lib_lbry_commitment:claim_output_message(Raw, Nout, Ancestry)
-        end
+        {ok, {Raw, Nout, Ancestry}}
     end.
+
+%% The raw transaction is in hand and txid-verified by this point, so
+%% a constructor rejection is a property of the claim itself, not of
+%% the network. Label those separately: callers degrade to a weaker
+%% kind only on the label, never on a transport failure.
+construct(<<"channel">>, {Raw, Nout, Ancestry}) ->
+    kind_result(
+        lib_lbry_commitment:channel_output_message(Raw, Nout, Ancestry),
+        not_a_channel_claim
+    );
+construct(<<"stream">>, {Raw, Nout, Ancestry}) ->
+    kind_result(
+        lib_lbry_commitment:stream_claim_message(Raw, Nout, Ancestry),
+        not_a_stream_claim
+    );
+construct(_, {Raw, Nout, Ancestry}) ->
+    lib_lbry_commitment:claim_output_message(Raw, Nout, Ancestry).
 
 kind_result({ok, Msg}, _Label) -> {ok, Msg};
 kind_result({error, unsupported_channel_key_type_2} = Error, _) -> Error;

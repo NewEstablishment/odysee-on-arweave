@@ -441,21 +441,25 @@ attach_attestation(StreamMsg, StoreOpts, NodeOpts) ->
 
 %% @doc Resolve a bare outpoint to native committed claim-output evidence,
 %% trying the stream and channel kinds before the default claim kind.
+%% A transport failure must propagate: otherwise a transient proxy error
+%% walks the whole kind list and returns weaker evidence (or `not_found')
+%% for a claim that is perfectly readable a moment later.
 read_native_outpoint(TxID, Nout, StoreOpts, NodeOpts) ->
-    read_native_outpoint(
-        TxID,
-        Nout,
-        [<<"stream">>, <<"channel">>, <<"claim">>],
-        StoreOpts,
-        NodeOpts
-    ).
+    maybe
+        {ok, Output} ?=
+            dev_odysee_store_claim_output:fetch_output(
+                StoreOpts,
+                TxID,
+                Nout,
+                NodeOpts
+            ),
+        Kinds = [<<"stream">>, <<"channel">>, <<"claim">>],
+        try_outpoint_kinds(Output, Kinds, StoreOpts, NodeOpts)
+    end.
 
-%% Try each kind in turn, but advance ONLY when the claim genuinely is not of
-%% that kind. A transport failure must propagate: otherwise a transient proxy
-%% error walks the whole kind list and returns weaker evidence (or
-%% `not_found') for a claim that is perfectly readable a moment later.
-read_native_outpoint(TxID, Nout, [Kind | Rest], StoreOpts, NodeOpts) ->
-    case kind_output(Kind, TxID, Nout, StoreOpts, NodeOpts) of
+%% Try all kinds against the same verified transaction.
+try_outpoint_kinds(Output, [Kind | Rest], StoreOpts, NodeOpts) ->
+    case dev_odysee_store_claim_output:construct(Kind, Output) of
         {ok, Msg} when Kind == <<"stream">> ->
             maybe
                 {ok, Stream} ?= attach_attestation(Msg, StoreOpts, NodeOpts),
@@ -465,11 +469,11 @@ read_native_outpoint(TxID, Nout, [Kind | Rest], StoreOpts, NodeOpts) ->
             evidence_result(Msg, NodeOpts);
         {error, Label} when Label == not_a_stream_claim;
                             Label == not_a_channel_claim ->
-            read_native_outpoint(TxID, Nout, Rest, StoreOpts, NodeOpts);
+            try_outpoint_kinds(Output, Rest, StoreOpts, NodeOpts);
         Error ->
             Error
     end;
-read_native_outpoint(_TxID, _Nout, [], _StoreOpts, _NodeOpts) ->
+try_outpoint_kinds(_Output, [], _StoreOpts, _NodeOpts) ->
     {error, not_found}.
 
 %% @doc Fail closed and narrow: every message leaving the store must carry
@@ -1027,6 +1031,27 @@ outpoint_evidence_propagates_transport_errors_test() ->
     %% `{failure, _}' and 4xx as `{error, _}'; either is acceptable here.
     ?assertNotMatch({ok, _}, Result),
     ?assert(element(1, Result) =:= failure orelse element(1, Result) =:= error).
+
+bare_outpoint_propagates_transaction_failure_test() ->
+    application:ensure_all_started(inets),
+    TxID = binary:copy(<<"a">>, 64),
+    {ok, Server, Handle} = hb_mock_server:start([
+        {"/api/v1/proxy", proxy, {503, <<"unavailable">>}}
+    ]),
+    try
+        Store = (dev_odysee_store_fixtures:store(<<"odysee">>))#{
+            <<"lbry-proxy-node">> => Server,
+            <<"http-client">> => httpc
+        },
+        ?assertEqual(
+            {failure, {http_status, 503, <<"unavailable">>}},
+            read(Store, #{ <<"read">> => <<TxID/binary, ":0">> }, #{})
+        ),
+        % The transaction store retries once. No other kind may retry it.
+        ?assertEqual(2, length(hb_mock_server:get_requests(Handle, proxy)))
+    after
+        hb_mock_server:stop(Handle)
+    end.
 
 decoded_store_uri_preserves_claim_id_test() ->
     URI = <<"lbry://@rave#5383026b8b74683313ad6ea5c72f27eedcae026c">>,
