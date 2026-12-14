@@ -24,8 +24,9 @@ build(Store, Scratch, Count, Source, Workers, Options)
     ok = hb_store:write(Store, #{ ?STATE => <<"building">> }, #{}),
     ok = hb_store:flush(Store, #{}),
     N = (Count + ?WINDOW - 1) div ?WINDOW,
-    Extended = maps:is_key(<<"search-index-fields">>, Options),
-    Write = fun(I) -> invert(I, Count, Source, Extended) end,
+    Extended = dev_search_index_text:extended(Options),
+    Width = length(dev_search_index_text:columns(Options)),
+    Write = fun(I) -> invert(I, Count, Source, Extended, Width) end,
     Spill = fun(Result, Acc) -> spill(Store, Scratch, Result, Acc) end,
     {_, Postings, Sizes} =
         parallel(lists:seq(0, N - 1), Workers, Write, Spill, {none, 0, #{}}),
@@ -35,11 +36,12 @@ build(Store, Scratch, Count, Source, Workers, Options)
     ok = file:del_dir(Scratch),
     ok = hb_store:flush(Store, #{}),
     ID = crypto:strong_rand_bytes(16),
-    {Format, Stats} = case Extended of
-        true -> {4, dev_search_index_prefix:build(Store)};
-        false -> {1, #{}}
+    Stats = case Extended of
+        true -> dev_search_index_prefix:build(Store);
+        false -> #{}
     end,
-    Meta = <<Format, Count:32, ID/binary>>,
+    Layout = dev_search_index_text:layout(Options),
+    Meta = <<5, Count:32, ID/binary, Layout/binary>>,
     ok = hb_store:write(Store, #{ ?STATE => Meta }, #{}),
     ok = hb_store:flush(Store, #{}),
     Stats#{documents => Count, terms => Terms, postings => Postings}.
@@ -70,7 +72,7 @@ collect([{Pid, Ref} | Jobs], Items, Work, Accept, Acc) ->
 
 %% @doc One worker holds a window, including its dictionary. The map
 %% stores small integers in reverse order until it is packed.
-invert(I, Total, Source, Extended) ->
+invert(I, Total, Source, Extended, Width) ->
     Offset = I * ?WINDOW,
     N = min(Total - Offset, ?WINDOW),
     Input = Source(Offset, N),
@@ -78,7 +80,8 @@ invert(I, Total, Source, Extended) ->
         false -> {Input, #{}};
         true ->
             N = length(Input),
-            {[{T, ID, Terms} || {T, ID, Terms, _} <- Input], extra(Input, Offset, dev_search_index_column:pack(Input, Offset))}
+            Positions = dev_search_index_column:pack(Input, Offset),
+            {[{T, ID, Terms} || {T, ID, Terms, _} <- Input], extra(Input, Offset, Width, Positions)}
     end,
     N = length(Rows),
     {Last, Index, Count} = documents(Rows, 0, none, #{}, 0),
@@ -120,16 +123,21 @@ insert([{K, Score} | Rest], Ord, Acc)
 details(N) -> dev_search_index_block:path(<<"s2/n/", (hb_util:bin(N div 64))/binary>>).
 word(W) -> dev_search_index_block:path(<<"s2/words/", (binary:encode_hex(W))/binary>>).
 
-extra([], _, Acc) -> Acc;
-extra(Rows, Ord, Acc) ->
-    {Left, Values} = column(Rows, 64, <<>>),
-    extra(Left, Ord + 64, Acc#{details(Ord) => Values}).
+extra([], _, _, Acc) -> Acc;
+extra(Rows, Ord, Width, Acc) ->
+    {Left, Values} = column(Rows, 64, Width, <<>>),
+    Next = case Width of
+        0 -> Acc;
+        _ -> Acc#{details(Ord) => Values}
+    end,
+    extra(Left, Ord + 64, Width, Next).
 
-column([], _, Bin) -> {[], Bin};
-column(Rows, 0, Bin) -> {Rows, Bin};
-column([{_, _, _, {D, A, _}} | Rest], N, Bin)
-        when D >= -1, D < (1 bsl 48) - 1, A >= 0, A < 1 bsl 48 ->
-    column(Rest, N - 1, <<Bin/binary, (D + 1):48, A:48>>).
+column([], _, _, Bin) -> {[], Bin};
+column(Rows, 0, _, Bin) -> {Rows, Bin};
+column([{_, _, _, {Values, _}} | Rest], N, Width, Bin) when length(Values) =:= Width ->
+    Data = << <<(V + 1):48>> || V <- Values, is_integer(V), V >= -1, V < (1 bsl 48) - 1 >>,
+    true = byte_size(Data) =:= Width * 6,
+    column(Rest, N - 1, Width, <<Bin/binary, Data/binary>>).
 
 %% @doc Pack IDs apart from postings. Only final winners need these reads.
 locators([], _, Acc) -> Acc;

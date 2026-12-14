@@ -2,7 +2,7 @@
 %%% scoring, check attributes before reducing to K, and read each group
 %%% of winning locators once. All work uses the caller's single budget.
 -module(dev_search_index_select).
--export([search/4, duration/2, time/2, phrase/2]).
+-export([search/4, time/2, phrase/2]).
 
 %% @doc Clip the ordinal range before opening any posting leaves.
 search(Ctx, Count, Roots, P = #{weights := Weights}) ->
@@ -313,11 +313,15 @@ lanes([I | Rest], Bits, W, Words, Ctx, P, Top) ->
     end,
     lanes(Rest, Bits, W, Words, Ctx, P, Next).
 
-numbers(Ctx, N, P = #{sort := Sort}) when
-        Sort =:= <<"amount-asc">>; Sort =:= <<"amount-desc">>;
-        is_map_key(<<"min-duration">>, P); is_map_key(<<"max-duration">>, P) ->
-    dev_search_index_query:required(Ctx, dev_search_index_build:details(N));
+numbers(Ctx, N, #{sort := Sort, ranges := Ranges, columns := Fields})
+        when is_tuple(Sort); Ranges =/= [] ->
+    {6 * length(Fields), dev_search_index_query:required(Ctx, dev_search_index_build:details(N))};
 numbers(_, _, _) -> none.
+
+values(none, _) -> [];
+values({Size, Bin}, I) ->
+    <<_:(I * Size)/binary, Row:Size/binary, _/binary>> = Bin,
+    [V - 1 || <<V:48>> <= Row].
 
 %% @doc Visit one lane in traversal order. Check eligibility before
 %% displacing a winner, and retain the locator block for the next bit.
@@ -325,12 +329,7 @@ collect(0, _, _, _, _, _, _, Top) -> Top;
 collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort}, Top) ->
     I = position(M, maps:get(reverse, P)),
     Bit = 1 bsl I,
-    {Duration, Amount} = case Numbers of
-        none -> {-1, 0};
-        _ ->
-            <<_:(I * 12)/binary, D:48, A:48, _/binary>> = Numbers,
-            {D - 1, A}
-    end,
+    Values = values(Numbers, I),
     S = dev_search_index_plan:score(P, [
         {K, IScore * Q}
     ||
@@ -338,7 +337,7 @@ collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort}, Top) ->
         IScore <- [dev_search_index_rank:match(N + I, [B], 0)],
         IScore =/= miss
     ]),
-    {Match, Current} = case duration(Duration, P) andalso competitive(S, Amount, Top, P) of
+    {Match, Current} = case dev_search_index_plan:ranges(Values, P) andalso competitive(S, Values, Top, P) of
         false -> {false, Block};
         true -> dev_search_index_column:phrase(Ctx, maps:get(base, P) + I, P, Block)
     end,
@@ -348,7 +347,7 @@ collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort}, Top) ->
             Loaded = locators(Ctx, Rows),
             {T, ID} = dev_search_index_block:row(Loaded, I),
             complete(T, Top, P),
-            Key = {dev_search_index_plan:order(Sort, S, -T, Amount), T, ID},
+            Key = {dev_search_index_plan:order(Sort, S, -T, Values), T, ID},
             Eligible = fun() ->
                 dev_search_index_versions:visible(dev_search_index_versions:overlay(Ctx), ID)
             end,
@@ -365,7 +364,7 @@ position(M, true) -> trunc(math:log2(M)).
 
 %% @doc A ranked scan visits tied hits in final order. Once the heap
 %% fills, only a better score needs the locator column. Skip a whole
-%% lane read when no candidate passes the duration and score tests.
+%% lane read when no candidate passes the range and score tests.
 competitive(_, _, Top, #{sort := Sort, limit := K, reverse := false})
         when Sort =:= <<"newest">>; Sort =:= <<"oldest">> ->
     gb_sets:size(Top) < K orelse throw({complete, gb_sets:to_list(Top)});
@@ -375,15 +374,15 @@ competitive(S, _, Top, #{sort := <<"relevance">>, limit := K} = P) ->
         true -> S > floor_score(Top, P)
     end;
 competitive(_, _, _, #{sort := <<"oldest">>}) -> true;
-competitive(_, Amount, Top, #{sort := Sort, limit := K}) ->
+competitive(_, Values, Top, #{sort := Sort, limit := K}) ->
     gb_sets:size(Top) < K orelse
-        dev_search_index_plan:order(Sort, 0, 0, Amount) < element(1, gb_sets:largest(Top)).
+        dev_search_index_plan:order(Sort, 0, 0, Values) < element(1, gb_sets:largest(Top)).
 
 locators(Ctx, N) when is_integer(N) ->
     dev_search_index_query:required(Ctx, dev_search_index_block:rows(N));
 locators(_, Loaded) -> Loaded.
 
-%% @doc Reverse windows can split a group of equal timestamps. Finish
+%% @doc Reverse windows can split a group of equal dates. Finish
 %% that entire tie before claiming the earliest page is complete.
 complete(T, Top, #{limit := Limit, sort := Sort}) ->
     case gb_sets:size(Top) =:= Limit of
@@ -398,10 +397,6 @@ complete(T, Top, #{limit := Limit, sort := Sort}) ->
 
 phrase(Text, #{phrase := Seq}) -> binary:match(Text, Seq) =/= nomatch;
 phrase(_, _) -> true.
-
-duration(D, P) when is_map_key(<<"min-duration">>, P); is_map_key(<<"max-duration">>, P) ->
-    D >= maps:get(<<"min-duration">>, P, 0) andalso D =< maps:get(<<"max-duration">>, P, D);
-duration(_, _) -> true.
 
 time(T, P = #{timed := true}) ->
     T > 0 andalso T >= maps:get(<<"since">>, P, 0) andalso T =< maps:get(<<"until">>, P, T);

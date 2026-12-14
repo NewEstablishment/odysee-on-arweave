@@ -9,7 +9,9 @@ options() -> options("config.json").
 options(Path) ->
     {ok, B} = file:read_file(Path),
     maps:with([<<"search-index-admit">>, <<"search-index-fields">>,
-        <<"search-index-filters">>, <<"search-index-withdrawals">>], json:decode(B)).
+        <<"search-index-weights">>, <<"search-index-date">>, <<"search-index-numbers">>,
+        <<"search-index-fold">>, <<"search-index-flat">>, <<"search-index-filters">>,
+        <<"search-index-withdrawals">>], json:decode(B)).
 
 page(File) ->
     {ok, B} = file:read_file(File),

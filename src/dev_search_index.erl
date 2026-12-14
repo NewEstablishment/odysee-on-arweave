@@ -7,10 +7,10 @@
 %%% #{ <<"device">> => <<"search-index@1.0">>, <<"path">> => <<"index">> }
 %%% '''
 %%%
-%%% `GET /~search-index@1.0/query?q=green+tea&tag=drinks&limit=20'
+%%% `GET /~search-index@1.0/query?q=green+tea&limit=20'
 %%% returns ordered `ids', their integer `scores' and, for a full page,
 %%% a `cursor' to pass to the next query. Every word and filter must match.
-%%% `channel', `tag', `type' and `signer' are exact fields. A filtered
+%%% Use `where' for exact fields and `signer' for the committer. A filtered
 %%% listing without text defaults to `sort=newest'. Text queries default
 %%% to `sort=relevance'. Hydrate and verify the IDs independently.
 -module(dev_search_index).
@@ -93,8 +93,8 @@ request(Req, Opts) ->
 %% @doc A message is found by a word of a value, in any case.
 single_word_test() ->
     Opts = test_opts(),
-    ID = write(#{ <<"title">> => <<"The Quick brown fox">> }, Opts),
-    write(#{ <<"title">> => <<"A lazy dog">> }, Opts),
+    ID = write(#{ <<"headline">> => <<"The Quick brown fox">> }, Opts),
+    write(#{ <<"headline">> => <<"A lazy dog">> }, Opts),
     ?assertEqual([ID], search(#{ <<"q">> => <<"quick">> }, Opts)),
     ?assertEqual([ID], search(#{ <<"q">> => <<"QUICK">> }, Opts)).
 
@@ -107,11 +107,11 @@ all_words_lmdb_test() ->
 all_words(Opts) ->
     Both =
         write(
-            #{ <<"title">> => <<"apple pie">>, <<"note">> => <<"with cream">> },
+            #{ <<"headline">> => <<"apple pie">>, <<"note">> => <<"with cream">> },
             Opts
         ),
-    write(#{ <<"title">> => <<"apple tart">> }, Opts),
-    write(#{ <<"title">> => <<"cream cheese">> }, Opts),
+    write(#{ <<"headline">> => <<"apple tart">> }, Opts),
+    write(#{ <<"headline">> => <<"cream cheese">> }, Opts),
     ?assertEqual([Both], search(#{ <<"q">> => <<"apple cream">> }, Opts)),
     ?assertEqual([Both], search(#{ <<"q">> => <<"cream pie apple">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"apple cheese">> }, Opts)).
@@ -126,8 +126,8 @@ nested_word(Opts) ->
     ID =
         write(
             #{
-                <<"title">> => <<"outer">>,
-                <<"tags">> => [<<"listed">>, <<"twice listed">>],
+                <<"headline">> => <<"outer">>,
+                <<"shade">> => [<<"listed">>, <<"twice listed">>],
                 <<"inner">> =>
                     #{
                         <<"deeper">> => #{ <<"note">> => <<"buried">> },
@@ -141,14 +141,14 @@ nested_word(Opts) ->
     ?assertEqual([ID], search(#{ <<"q">> => <<"listed twice">> }, Opts)),
     ?assertEqual([ID], search(#{ <<"q">> => <<"lazily outer">> }, Opts)).
 
-%% @doc Commitments, private keys, typed numbers and identifiers are
+%% @doc Commitments, private keys and identifiers are
 %% not words of a message.
 skipped_values_test() ->
     Opts = test_opts(),
     ID =
         write(
             #{
-                <<"title">> => <<"visible">>,
+                <<"headline">> => <<"visible">>,
                 <<"heading">> => <<"plain">>,
                 <<"count">> => 4242,
                 <<"ref">> => <<"abcdefgh-0123456789abcdef0123456789abcdef">>,
@@ -159,14 +159,14 @@ skipped_values_test() ->
     ?assertEqual([ID], search(#{ <<"q">> => <<"visible">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"httpsig">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"concealed">> }, Opts)),
-    ?assertEqual([], search(#{ <<"q">> => <<"4242">> }, Opts)),
+    ?assertEqual([ID], search(#{ <<"q">> => <<"4242">> }, Opts)),
     ?assertEqual([ID], search(#{ <<"q">> => <<"heading">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"abcdefgh">> }, Opts)).
 
 %% @doc A word that no message holds, and a query without words, find nothing.
 unknown_word_test() ->
     Opts = test_opts(),
-    write(#{ <<"title">> => <<"something here">> }, Opts),
+    write(#{ <<"headline">> => <<"something here">> }, Opts),
     ?assertEqual([], search(#{ <<"q">> => <<"absent">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"something absent">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"? !">> }, Opts)),
@@ -175,9 +175,9 @@ unknown_word_test() ->
 %% @doc Context and capped frequency outrank a planted one-word message.
 ranking_test() ->
     Opts = test_opts(),
-    Long = write(#{ <<"title">> => <<"tea tea tea with milk and sugar">> }, Opts),
-    Short = write(#{ <<"title">> => <<"tea tea tea tea tea tea">> }, Opts),
-    Middle = write(#{ <<"title">> => <<"green tea leaves grow">> }, Opts),
+    Long = write(#{ <<"headline">> => <<"tea tea tea with milk and sugar">> }, Opts),
+    Short = write(#{ <<"headline">> => <<"tea tea tea tea tea tea">> }, Opts),
+    Middle = write(#{ <<"headline">> => <<"green tea leaves grow">> }, Opts),
     ?assertEqual(
         [Long, Middle, Short],
         search(#{ <<"q">> => <<"tea">> }, Opts)
@@ -193,7 +193,7 @@ paging(Opts) ->
         [
             write(
                 #{
-                    <<"title">> => <<"page turner">>,
+                    <<"headline">> => <<"page turner">>,
                     <<"n">> => <<"number ", (hb_util:bin(N))/binary>>
                 },
                 Opts
@@ -220,7 +220,7 @@ paging(Opts) ->
 %% @doc Writing a message again leaves one key for each of its words.
 reindex_test() ->
     Opts = #{ <<"search-index-store">> := Store } = test_opts(),
-    Signed = hb_message:commit(#{ <<"title">> => <<"written twice">> }, Opts),
+    Signed = hb_message:commit(#{ <<"headline">> => <<"written twice">> }, Opts),
     {ok, _} = hb_cache:write(Signed, Opts),
     {ok, _} = hb_cache:write(Signed, Opts),
     ID = hb_message:id(Signed, signed, Opts),
@@ -234,10 +234,10 @@ reindex_test() ->
 %% node without a store for the index.
 unindexed_test() ->
     Opts = test_opts(),
-    {ok, _} = hb_cache:write(#{ <<"title">> => <<"unsigned words">> }, Opts),
+    {ok, _} = hb_cache:write(#{ <<"headline">> => <<"unsigned words">> }, Opts),
     ?assertEqual([], search(#{ <<"q">> => <<"unsigned">> }, Opts)),
     Without = maps:remove(<<"search-index-store">>, Opts),
-    write(#{ <<"title">> => <<"unsigned words">> }, Without),
+    write(#{ <<"headline">> => <<"unsigned words">> }, Without),
     ?assertEqual([], search(#{ <<"q">> => <<"unsigned">> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"unsigned">> }, Without)).
 
@@ -249,7 +249,7 @@ unreadable_link_test() ->
     ID =
         write(
             #{
-                <<"title">> => <<"dangling">>,
+                <<"headline">> => <<"dangling">>,
                 <<"missing">> => <<"ao:", Missing/binary>>,
                 <<"elsewhere">> => <<"ao://example.invalid/remote">>
             },
@@ -262,7 +262,7 @@ unreadable_link_test() ->
 %% over HTTP to the hook's handler is refused -- with a forged private key
 %% also -- and changes nothing in the index.
 http_test() ->
-    Opts = #{ <<"search-index-store">> := Store } = test_opts(),
+    Opts = #{ <<"search-index-store">> := Store } = (test_opts())#{<<"search-index-date">> => <<"day">>},
     Static = test_lmdb(),
     Frozen = hb_util:human_id(crypto:strong_rand_bytes(32)),
     build(Static, [{-1, Frozen, #{ <<"wofficial">> => 0 }}]),
@@ -288,7 +288,7 @@ http_test() ->
                     }
             }
         ),
-    ID = write(#{ <<"title">> => <<"official words">>, <<"timestamp">> => 2 }, Opts),
+    ID = write(#{ <<"headline">> => <<"official words">>, <<"day">> => 2 }, Opts),
     Query =
         fun(Words) ->
             {ok, Res} =
@@ -307,7 +307,7 @@ http_test() ->
             Node,
             #{
                 <<"path">> => <<"/~search-index@1.0/index">>,
-                <<"body">> => #{ <<"title">> => <<"official planted">> },
+                <<"body">> => #{ <<"headline">> => <<"official planted">> },
                 <<"signed-ids">> =>
                     [hb_util:human_id(crypto:strong_rand_bytes(32))],
                 <<"priv">> => #{ <<"hook-caller">> => <<"kernel">> }
@@ -336,7 +336,7 @@ build(Store, Rows) ->
 %% folds. Unsegmented text is an exact run.
 unicode_test() ->
     Opts = test_opts(),
-    ID = write(#{ <<"title">> => <<"Ｓtraße 東京駅"/utf8>> }, Opts),
+    ID = write(#{ <<"headline">> => <<"Ｓtraße 東京駅"/utf8>> }, Opts),
     ?assertEqual([ID], search(#{ <<"q">> => <<"STRASSE">> }, Opts)),
     ?assertEqual([ID], search(#{ <<"q">> => <<"東京駅"/utf8>> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"東京"/utf8>> }, Opts)).
@@ -356,15 +356,18 @@ after_link(Separator) ->
 %% @doc Filters are exact, do not split phrases, and derive the signer
 %% from the selected commitment even when the body names another signer.
 filters_test() ->
-    Opts = test_opts(),
+    Opts = (test_opts())#{
+        <<"search-index-flat">> => [<<"shelf">>, <<"shade">>, <<"genre">>],
+        <<"search-index-fold">> => [<<"shade">>], <<"search-index-date">> => <<"day">>
+    },
     Signed = hb_message:commit(
         #{
-            <<"title">> => <<"music to relax">>,
-            <<"type">> => <<"stream">>,
-            <<"channel">> => <<"CaseSensitive">>,
-            <<"tags">> => [<<"New Wave">>, <<"other">>],
+            <<"headline">> => <<"music to relax">>,
+            <<"genre">> => <<"stream">>,
+            <<"shelf">> => <<"CaseSensitive">>,
+            <<"shade">> => [<<"New Wave">>, <<"other">>],
             <<"signer">> => <<"impostor">>,
-            <<"timestamp">> => 10
+            <<"day">> => 10
         },
         Opts
     ),
@@ -374,19 +377,19 @@ filters_test() ->
         [ID, <<"committer">>], maps:get(<<"commitments">>, Signed), Opts
     ),
     ?assert(is_binary(Signer)),
-    New = write(#{ <<"tag">> => <<"new wave">>, <<"timestamp">> => 20 }, Opts),
-    Tag = #{ <<"tag">> => <<"NEW WAVE">> },
-    ?assertEqual([New, ID], search(Tag, Opts)),
-    ?assertEqual([], search(#{ <<"tag">> => <<"wave">> }, Opts)),
-    ?assertEqual([], search(#{ <<"channel">> => <<"casesensitive">> }, Opts)),
+    New = write(#{ <<"shade">> => <<"new wave">>, <<"day">> => 20 }, Opts),
+    Shade = #{ <<"shade">> => <<"NEW WAVE">> },
+    ?assertEqual([New, ID], search(Shade, Opts)),
+    ?assertEqual([], search(#{ <<"shade">> => <<"wave">> }, Opts)),
+    ?assertEqual([], search(#{ <<"shelf">> => <<"casesensitive">> }, Opts)),
     ?assertEqual([], search(#{ <<"signer">> => <<"impostor">> }, Opts)),
     ?assertEqual(
         [ID],
         search(
-            Tag#{
+            Shade#{
                 <<"q">> => <<"relax">>,
-                <<"type">> => <<"stream">>,
-                <<"channel">> => <<"CaseSensitive">>,
+                <<"genre">> => <<"stream">>,
+                <<"shelf">> => <<"CaseSensitive">>,
                 <<"signer">> => Signer
             },
             Opts
@@ -451,9 +454,11 @@ budget_test() ->
     ).
 
 %% @doc Reject an expensive query before lookup. A binary containing a
-%% million tokens cannot crowd out a separate small title.
+%% million tokens cannot crowd out a separate small headline.
 input_bounds_test() ->
-    Opts = test_opts(),
+    Opts = (test_opts())#{
+        <<"search-index-flat">> => [<<"shade">>], <<"search-index-fold">> => [<<"shade">>]
+    },
     lists:foreach(
         fun(Req) ->
             ?assertMatch({error, #{ <<"status">> := 400 }}, request(Req, Opts))
@@ -468,17 +473,17 @@ input_bounds_test() ->
             #{ <<"q">> => <<255>> },
             #{ <<"q">> => <<"word">>, <<"cursor">> => <<"bad">> },
             #{ <<"cursor">> => <<"bad">> },
-            #{ <<"tag">> => binary:copy(<<16#FDFA/utf8>>, 32) },
-            #{ <<"filter">> => <<"type=video">> },
+            #{ <<"shade">> => binary:copy(<<16#FDFA/utf8>>, 32) },
+            #{ <<"filter">> => <<"genre=video">> },
             #{ <<"offset">> => 0 },
-            #{ <<"tag">> => <<>> }
+            #{ <<"shade">> => <<>> }
         ]
     ),
     Huge = << <<(integer_to_binary(I))/binary, 32>> || I <- lists:seq(10, 1000009) >>,
     Terms = dev_search_index_text:document(
         #{
             <<"body">> => Huge,
-            <<"title">> => <<"surviving title">>,
+            <<"headline">> => <<"surviving headline">>,
             <<"broken">> => <<255>>
         },
         #{}
@@ -508,7 +513,7 @@ concurrent() ->
     Pids = [
         spawn_monitor(
             fun() ->
-                ID = write(#{ <<"title">> => <<"shared">>, <<"n">> => I }, Opts),
+                ID = write(#{ <<"headline">> => <<"shared">>, <<"n">> => I }, Opts),
                 Parent ! {self(), ID}
             end
         )
@@ -529,11 +534,12 @@ concurrent() ->
 merged_test() ->
     A = hb_test_utils:test_store(),
     B = hb_test_utils:test_store(),
-    Terms = #{ <<"wacross">> => 0, <<"gfirst">> => 0 },
+    Terms = #{ <<"wacross">> => 0, dev_search_index_text:filter(<<"shade">>, <<"first">>) => 0 },
     build(A, [{-4, <<"a">>, Terms}, {-2, <<"b">>, Terms}]),
     build(B, [{-4, <<"z">>, Terms}, {-1, <<"c">>, Terms#{ <<"wacross">> := 2 }}]),
-    Opts = (test_opts())#{ <<"search-index-segments">> => [A, B] },
-    ID = write(#{ <<"title">> => <<"across">>, <<"timestamp">> => 3 }, Opts),
+    Opts = (test_opts())#{<<"search-index-segments">> => [A, B],
+        <<"search-index-date">> => <<"day">>, <<"search-index-flat">> => [<<"shade">>]},
+    ID = write(#{ <<"headline">> => <<"across">>, <<"day">> => 3 }, Opts),
     Q = #{ <<"q">> => <<"across">>, <<"limit">> => 2 },
     {ok, #{ <<"ids">> := First, <<"cursor">> := Cursor }} = request(Q, Opts),
     ?assertEqual([<<"c">>, <<"a">>], First),
@@ -545,7 +551,7 @@ merged_test() ->
     ?assertEqual([<<"a">>, <<"z">>], search(Q#{ <<"sort">> => <<"newest">> }, Opts)),
     ?assertEqual(
         [<<"a">>, <<"z">>, <<"b">>, <<"c">>],
-        search(#{ <<"tag">> => <<"first">> }, Opts)
+        search(#{ <<"shade">> => <<"first">> }, Opts)
     ).
 
 %% @doc Cross 64-bit lanes, two leaf boundaries and an empty middle
@@ -556,7 +562,7 @@ blocks() ->
     ID = fun(N) -> integer_to_binary(100000 + N) end,
     Rows = [
         begin
-            Base = #{ <<"wfull">> => N rem 4, <<"tvideo">> => 0 },
+            Base = #{ <<"wfull">> => N rem 4, dev_search_index_text:filter(<<"genre">>, <<"video">>) => 0 },
             Terms = case N rem 777 =:= 0 andalso N div 16384 =/= 1 of
                 true -> Base#{ <<"wsparse">> => N div 16384 };
                 false -> Base
@@ -567,23 +573,29 @@ blocks() ->
         N <- lists:seq(0, 33999)
     ],
     build(Store, Rows),
-    Opts = #{ <<"search-index-segments">> => [Store] },
-    Q = #{ <<"q">> => <<"full">>, <<"type">> => <<"video">> },
+    Opts = #{<<"search-index-segments">> => [Store], <<"search-index-flat">> => [<<"genre">>]},
+    Q = #{ <<"q">> => <<"full">>, <<"genre">> => <<"video">> },
     ?assertEqual([ID(N) || N <- lists:seq(3, 79, 4)], search(Q, Opts)),
     ?assertEqual(
         [ID(33411), ID(0), ID(777)],
         search(
-            #{ <<"q">> => <<"sparse">>, <<"type">> => <<"video">>, <<"limit">> => 3 },
+            #{ <<"q">> => <<"sparse">>, <<"genre">> => <<"video">>, <<"limit">> => 3 },
             Opts
         )
     ).
+
+numeric_fields() ->
+    #{<<"search-index-fields">> => [<<"headline">>],
+        <<"search-index-numbers">> => [<<"length">>, <<"cost">>]}.
 
 %% @doc Mix a fresh writable store with a closed extended image. These
 %% predicates must apply to the union before cutting a result page.
 selection_test_() -> {timeout, 30, fun selection/0}.
 selection() ->
-    Fields = #{<<"search-index-fields">> => [<<"title">>],
-        <<"search-index-filters">> => [<<"language">>, <<"nsfw">>]},
+    Fields = (numeric_fields())#{
+        <<"search-index-fold">> => [<<"shade">>],
+        <<"search-index-filters">> => [<<"locale">>, <<"flag">>, <<"shelf">>, <<"shade">>]
+    },
     Store = test_lmdb(),
     Tail = test_lmdb(),
     Opts = Fields#{<<"search-index-store">> => Tail, <<"search-index-segments">> => [Store]},
@@ -599,21 +611,21 @@ selection() ->
     {_, _, Terms, Attrs} = fixture(45, <<"d">>, <<"D">>, <<"green tea">>, [<<"red">>], 40, 7),
     ok = dev_search_index_live:publish(Tail, 45, <<"d">>, Terms, Attrs, Opts),
     Ask = fun(W) -> #{<<"where">> => iolist_to_binary(json:encode(W))} end,
-    Group = Ask(#{<<"channel">> => [<<"B">>, <<"D">>, <<"A">>],
-        <<"not-channel">> => <<"A">>, <<"language">> => [<<"de">>, <<"en">>]}),
+    Group = Ask(#{<<"shelf">> => [<<"B">>, <<"D">>, <<"A">>],
+        <<"not-shelf">> => <<"A">>, <<"locale">> => [<<"de">>, <<"en">>]}),
     ?assertEqual([<<"d">>, <<"b">>], search(Group, Opts)),
-    ?assertEqual([<<"b">>], search(Ask(#{<<"all-tag">> => [<<"RED">>, <<"blue">>]}), Opts)),
-    Tags = Ask(#{<<"tag">> => [<<"red">>, <<"blue">>], <<"not-tag">> => [<<"red">>]}),
-    ?assertEqual([<<"c">>], search(Tags, Opts)),
-    Dates = Ask(#{<<"nsfw">> => 0, <<"since">> => 40, <<"until">> => 45}),
+    ?assertEqual([<<"b">>], search(Ask(#{<<"all-shade">> => [<<"RED">>, <<"blue">>]}), Opts)),
+    Shade = Ask(#{<<"shade">> => [<<"red">>, <<"blue">>], <<"not-shade">> => [<<"red">>]}),
+    ?assertEqual([<<"c">>], search(Shade, Opts)),
+    Dates = Ask(#{<<"flag">> => 0, <<"since">> => 40, <<"until">> => 45}),
     ?assertEqual([<<"d">>, <<"b">>, <<"c">>], search(Dates, Opts)),
     ?assertEqual([<<"b">>, <<"c">>], search(Ask(#{<<"since">> => 40, <<"until">> => 40}), Opts)),
-    ?assertEqual([<<"a">>, <<"d">>], search(Ask(#{<<"not-channel">> => [<<"B">>, <<"C">>]}), Opts)),
+    ?assertEqual([<<"a">>, <<"d">>], search(Ask(#{<<"not-shelf">> => [<<"B">>, <<"C">>]}), Opts)),
     ?assertEqual([<<"b">>, <<"c">>, <<"d">>], search(Dates#{<<"sort">> => <<"oldest">>}, Opts)),
-    Length = Ask(#{<<"nsfw">> => 0, <<"min-duration">> => 30, <<"max-duration">> => 40}),
-    ?assertEqual([<<"d">>, <<"b">>], search(Length, Opts)),
-    ?assertEqual([<<"b">>, <<"c">>, <<"d">>], search(Dates#{<<"sort">> => <<"amount-asc">>}, Opts)),
-    ?assertEqual([<<"d">>, <<"c">>, <<"b">>], search(Dates#{<<"sort">> => <<"amount-desc">>}, Opts)),
+    Interval = Ask(#{<<"flag">> => 0, <<"min-length">> => 30, <<"max-length">> => 40}),
+    ?assertEqual([<<"d">>, <<"b">>], search(Interval, Opts)),
+    ?assertEqual([<<"b">>, <<"c">>, <<"d">>], search(Dates#{<<"sort">> => <<"cost-asc">>}, Opts)),
+    ?assertEqual([<<"d">>, <<"c">>, <<"b">>], search(Dates#{<<"sort">> => <<"cost-desc">>}, Opts)),
     Phrase = #{<<"mode">> => <<"phrase">>, <<"q">> => <<"green tea">>},
     ?assertEqual([<<"d">>, <<"b">>], search(Phrase, Opts)),
     ?assertEqual([], search(Phrase#{<<"q">> => <<"tea green">>}, Opts)),
@@ -631,18 +643,18 @@ selection() ->
             ?assertMatch({error, #{<<"status">> := 400}},
                 request(Group#{<<"sort">> => S, <<"cursor">> => Cursor}, Opts))
         end,
-        [<<"newest">>, <<"oldest">>, <<"amount-desc">>, <<"amount-asc">>]
+        [<<"newest">>, <<"oldest">>, <<"cost-desc">>, <<"cost-asc">>]
     ),
     ?assertMatch({error, #{<<"status">> := 422}},
         request(Group, Opts#{<<"search-index-max-calls">> => 3})).
 
-fixture(T, ID, Channel, Title, Tags, D, A) ->
-    Words = dev_search_index_text:split(Title),
-    Filters = [{<<"channel">>, Channel}, {<<"language">>, <<"en">>}, {<<"nsfw">>, <<"0">>} |
-        [{<<"tag">>, Tag} || Tag <- Tags]],
+fixture(T, ID, Shelf, Headline, Shades, D, A) ->
+    Words = dev_search_index_text:split(Headline),
+    Filters = [{<<"shelf">>, Shelf}, {<<"locale">>, <<"en">>}, {<<"flag">>, <<"0">>} |
+        [{<<"shade">>, Shade} || Shade <- Shades]],
     Terms = maps:from_keys([<<"*">>] ++ [<<$w, W/binary>> || W <- Words] ++
         [dev_search_index_text:filter(K, V) || {K, V} <- Filters], 0),
-    {-T, ID, Terms, {D, A, dev_search_index_text:sequence(Words)}}.
+    {-T, ID, Terms, {[D, A], dev_search_index_text:sequence(Words)}}.
 
 pages(Req, Opts) ->
     {ok, Page = #{<<"ids">> := IDs}} = request(Req, Opts),
@@ -659,16 +671,16 @@ columns_test() ->
     A = <<"50902">>,
     B = <<"60903">>,
     ?assertEqual(erlang:phash2(A, 1 bsl 32), erlang:phash2(B, 1 bsl 32)),
-    Fields = #{<<"search-index-fields">> => [<<"title">>, <<"label">>]},
+    Fields = #{<<"search-index-fields">> => [<<"headline">>, <<"label">>]},
     Opts = Fields#{<<"search-index-segments">> => [Store]},
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
     ok = filelib:ensure_dir(Dir),
     Rows = [
         begin
             ID = case I of 17 -> A; _ -> integer_to_binary(I) end,
-            Title = case I of 17 -> <<"green tea">>; _ -> <<"green">> end,
+            Headline = case I of 17 -> <<"green tea">>; _ -> <<"green">> end,
             {Terms, Details} = dev_search_index_text:project(
-                #{<<"title">> => Title, <<"label">> => <<"tea">>}, Fields
+                #{<<"headline">> => Headline, <<"label">> => <<"tea">>}, Fields
             ),
             {I - 18, ID, Terms, Details}
         end
@@ -702,14 +714,14 @@ exact_keys_test() ->
 %% placement has collisions or the encoder stores literal text.
 phrase_positions_test() ->
     Store = test_lmdb(),
-    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Fields = numeric_fields(),
     Opts = Fields#{<<"search-index-segments">> => [Store]},
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
     ok = filelib:ensure_dir(Dir),
     Row = fun(I, N) ->
         Words = [integer_to_binary(K) || K <- lists:seq(1000, N)],
-        Title = iolist_to_binary(lists:join(<<" ">>, Words)),
-        {Terms, D} = dev_search_index_text:project(#{<<"title">> => [Title, Title]}, Fields),
+        Headline = iolist_to_binary(lists:join(<<" ">>, Words)),
+        {Terms, D} = dev_search_index_text:project(#{<<"headline">> => [Headline, Headline]}, Fields),
         {-I, integer_to_binary(I), Terms, D}
     end,
     Rows = [Row(2, 1200), Row(1, 3100)],
@@ -732,24 +744,97 @@ phrase_positions_test() ->
 %% @doc Count before deduplication and include flat parameters. Whitespace
 %% keeps the JSON valid at both sides of the byte boundary.
 selection_bounds_test() ->
-    Max = iolist_to_binary(json:encode(#{<<"channel">> => lists:seq(1, 2048)})),
+    Max = iolist_to_binary(json:encode(#{<<"shelf">> => lists:seq(1, 2048)})),
     Padded = <<Max/binary, (binary:copy(<<" ">>, 128 * 1024 - byte_size(Max)))/binary>>,
-    Opts = test_opts(),
+    Opts = (test_opts())#{
+        <<"search-index-flat">> => [<<"genre">>],
+        <<"search-index-filters">> => [<<"shelf">>, <<"genre">>, <<"shade">>]
+    },
     ?assertEqual([], search(#{<<"where">> => Padded}, Opts)),
     ?assertMatch({error, #{<<"status">> := 400}},
-        request(#{<<"where">> => Max, <<"type">> => <<"item">>}, Opts)),
+        request(#{<<"where">> => Max, <<"genre">> => <<"item">>}, Opts)),
     lists:foreach(
         fun(W) ->
             ?assertMatch({error, #{<<"status">> := 400}},
-                request(#{<<"where">> => W}, test_opts()))
+                request(#{<<"where">> => W}, Opts))
         end,
-        [<<"[">>, <<"[]">>, <<"{\"tag\":[]}">>, <<"{\"missing\":0}">>,
-            <<"{\"since\":-1}">>, <<"{\"tag\":\"a\",\"until\":1.5}">>,
-            iolist_to_binary(json:encode(#{<<"tag">> => lists:seq(1, 2049)})),
-            iolist_to_binary(json:encode(#{<<"tag">> => lists:duplicate(300, <<"a">>),
-                <<"not-tag">> => lists:duplicate(1749, <<"b">>)})),
+        [<<"[">>, <<"[]">>, <<"{\"shade\":[]}">>, <<"{\"missing\":0}">>,
+            <<"{\"since\":-1}">>, <<"{\"shade\":\"a\",\"until\":1.5}">>,
+            iolist_to_binary(json:encode(#{<<"shade">> => lists:seq(1, 2049)})),
+            iolist_to_binary(json:encode(#{<<"shade">> => lists:duplicate(300, <<"a">>),
+                <<"not-shade">> => lists:duplicate(1749, <<"b">>)})),
             <<Padded/binary, " ">>]
     ).
+
+%% @doc With no schema, names and values each contribute one occurrence.
+%% The literal escape also permits a key that looks like an operator.
+unfamiliar_fields_test() ->
+    Opts = test_opts(),
+    Msg = #{<<"headline">> => <<"Habitat">>, <<"colour">> => <<"Ochre">>,
+        <<"weight-kg">> => 42, <<"not-blue">> => <<"navy">>},
+    ID = write(Msg, Opts),
+    lists:foreach(
+        fun(W) ->
+            {ok, #{<<"ids">> := [ID], <<"scores">> := [Score]}} = request(#{<<"q">> => W}, Opts),
+            ?assertEqual(2 * round(256 * math:log(2)), Score)
+        end,
+        [<<"headline">>, <<"colour">>, <<"weight">>, <<"kg">>, <<"habitat">>, <<"ochre">>, <<"42">>]
+    ),
+    ?assertEqual([ID], search(where(#{<<"headline">> => <<"Habitat">>,
+        <<"colour">> => <<"Ochre">>, <<"weight-kg">> => 42, <<"is-not-blue">> => <<"navy">>}), Opts)),
+    ?assertEqual([], search(where(#{<<"colour">> => <<"ochre">>}), Opts)),
+    ?assertEqual([], search(where(#{<<"headline">> => <<"habitat">>}), Opts)),
+    ?assertEqual([], search(where(#{<<"weight-kg">> => 41}), Opts)).
+
+%% @doc A repeated key and value share a term. Weight only the value,
+%% under the same rule with or without a selected field list.
+field_weights_test() ->
+    Msg = #{<<"wax">> => <<"wax linen cord slate">>, <<"dye">> => <<"saffron">>},
+    Opts = #{<<"search-index-weights">> => #{<<"dye">> => 3}},
+    Plain = dev_search_index_text:document(Msg, #{}),
+    Boost = dev_search_index_text:document(Msg, Opts),
+    {Subset, _} = dev_search_index_text:project(Msg,
+        Opts#{<<"search-index-fields">> => [<<"wax">>, <<"dye">>]}),
+    ?assertEqual(2, maps:get(<<"wwax">>, Plain)),
+    ?assertEqual(1, maps:get(<<"wsaffron">>, Plain)),
+    ?assertEqual(2, maps:get(<<"wsaffron">>, Boost)),
+    ?assertEqual(2, maps:get(<<"wsaffron">>, Subset)),
+    ?assertEqual(1, maps:get(<<"wwax">>, Subset)).
+
+%% @doc Bind names once and range independently on multiple columns.
+%% Reject a reader that would interpret a stored slot as another field.
+named_columns_test() ->
+    Image = test_lmdb(),
+    Tail = test_lmdb(),
+    Opts = #{<<"search-index-numbers">> => [<<"width">>, <<"depth">>, <<"mass">>],
+        <<"search-index-date">> => <<"issued">>, <<"search-index-segments">> => [Image],
+        <<"search-index-store">> => Tail},
+    A = #{<<"issued">> => 42, <<"depth">> => 2, <<"mass">> => 11, <<"width">> => 4},
+    B = A#{<<"issued">> := 30, <<"depth">> := 3, <<"mass">> := <<"12">>},
+    {Terms, Details} = dev_search_index_text:project(A, Opts),
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Source = fun(0, 1) -> [{-42, <<"a">>, Terms, Details}] end,
+    dev_search_index_build:build(Image, Dir, 1, Source, 1, Opts),
+    ok = dev_search_index_live:index(Tail, <<"b">>, undefined, B, Opts),
+    ok = dev_search_index_live:index(Tail, <<"c">>, undefined, maps:remove(<<"width">>, B), Opts),
+    Q = (where(#{<<"min-width">> => 4, <<"max-depth">> => 3, <<"since">> => 30}))#{
+        <<"sort">> => <<"mass-desc">>, <<"limit">> => 1},
+    ?assertEqual([<<"b">>, <<"a">>], pages(Q, Opts)),
+    ?assertEqual([<<"a">>, <<"b">>], pages(Q#{<<"sort">> := <<"newest">>}, Opts)),
+    ?assertEqual([<<"b">>, <<"c">>], search(where(#{<<"min-mass">> => 12}), Opts)),
+    Bad = Opts#{<<"search-index-numbers">> := [<<"mass">>, <<"depth">>, <<"width">>]},
+    ?assertMatch({error, #{<<"status">> := 503}}, request(Q, Bad)),
+    ?assertMatch({error, #{<<"status">> := 400}}, request(Q, #{})),
+    ?assertMatch({error, #{<<"status">> := 400}}, request(where(#{<<"min-width">> => 4}), #{})).
+
+%% @doc Selecting a date alone must not turn off general text discovery.
+date_field_test() ->
+    Opts = (test_opts())#{<<"search-index-date">> => <<"published">>},
+    A = write(#{<<"published">> => 3, <<"code">> => <<"blue">>}, Opts),
+    B = write(#{<<"published">> => 7, <<"code">> => <<"green">>}, Opts),
+    ?assertEqual([B, A], search(#{<<"q">> => <<"code">>, <<"sort">> => <<"newest">>}, Opts)),
+    ?assertEqual([B], search(where(#{<<"since">> => 4}), Opts)).
 
 %% @doc The default hook indexes public keys and values for every signer.
 default_hook_test() ->
@@ -769,8 +854,8 @@ catalogue() ->
         <<"required">> => [<<"serial">>],
         <<"map">> => #{
             <<"text">> => <<"label">>, <<"colour">> => <<"dyes">>,
-            <<"timestamp">> => [<<"issued">>, <<"made">>],
-            <<"duration">> => <<"seconds">>, <<"amount">> => <<"price">>,
+            <<"day">> => [<<"issued">>, <<"made">>],
+            <<"length">> => <<"seconds">>, <<"cost">> => <<"price">>,
             <<"maker">> => <<"badge">>, <<"by">> => <<"author">>
         },
         <<"reference">> => #{
@@ -793,6 +878,8 @@ catalogue() ->
     },
     (test_opts(test_lmdb()))#{
         <<"search-index-admit">> => [Rule],
+        <<"search-index-date">> => <<"day">>,
+        <<"search-index-numbers">> => [<<"length">>, <<"cost">>],
         <<"search-index-fields">> => [<<"text">>, <<"by">>],
         <<"search-index-filters">> => [<<"maker">>, <<"colour">>, <<"item">>, <<"class">>]
     }.
@@ -818,9 +905,9 @@ mapped_fields_test() ->
     B = write(Msg#{<<"issued">> => 42, <<"price">> := 2, <<"seconds">> := 5}, Opts),
     Q = where(#{<<"colour">> => <<"aqua">>, <<"class">> => <<"sample">>}),
     ?assertEqual([B, A], search(Q, Opts)),
-    ?assertEqual([A, B], search(Q#{<<"sort">> => <<"amount-desc">>}, Opts)),
-    ?assertEqual([A], search(where(#{<<"until">> => 30, <<"min-duration">> => 4}), Opts)),
-    ?assertEqual([B], search(where(#{<<"since">> => 42, <<"min-duration">> => 5}), Opts)),
+    ?assertEqual([A, B], search(Q#{<<"sort">> => <<"cost-desc">>}, Opts)),
+    ?assertEqual([A], search(where(#{<<"until">> => 30, <<"min-length">> => 4}), Opts)),
+    ?assertEqual([B], search(where(#{<<"since">> => 42, <<"min-length">> => 5}), Opts)),
     ?assertEqual([], search(where(#{<<"item">> => <<"spoof">>}), Opts)),
     ?assertEqual([], search(#{<<"q">> => <<"hidden">>}, Opts)),
     ?assertEqual([B, A], search(#{<<"q">> => <<"linen">>}, Opts)).
@@ -919,12 +1006,12 @@ simple_map_test() ->
 withdraw_test() ->
     Store = test_lmdb(),
     Tail = test_lmdb(),
-    Terms = #{<<"wknown">> => 2, <<"gfirst">> => 0},
+    Terms = #{<<"wknown">> => 2, dev_search_index_text:filter(<<"shade">>, <<"first">>) => 0},
     build(Store, [{-4, <<"a">>, Terms}, {-3, <<"b">>, Terms}, {-2, <<"c">>, Terms}]),
     Opts = #{<<"search-index-store">> => Tail, <<"search-index-segments">> => [Store],
         <<"search-index-withdrawals">> => true},
     Q = #{<<"q">> => <<"known">>, <<"limit">> => 1},
-    ok = dev_search_index_live:publish(Tail, 5, <<"live">>, Terms, {-1, 0, <<>>}, Opts),
+    ok = dev_search_index_live:publish(Tail, 5, <<"live">>, Terms, {[-1, 0], <<>>}, Opts),
     ?assertEqual([<<"live">>], search(Q, Opts)),
     ok = dev_search_index_versions:withdraw(Tail, <<"live">>),
     ?assertEqual([<<"a">>], search(Q, Opts)),
@@ -943,7 +1030,7 @@ impact_test() ->
         begin
             ID = integer_to_binary(1000 + I),
             Terms = #{<<"wcommon">> => I rem 4, <<"wother">> => (I div 5) rem 4},
-            ok = dev_search_index_live:publish(Tail, 600 - I, ID, Terms, {-1, 0, <<>>}, Opts),
+            ok = dev_search_index_live:publish(Tail, 600 - I, ID, Terms, {[-1, 0], <<>>}, Opts),
             {I, ID}
         end
     ||
@@ -971,24 +1058,24 @@ field_list_test() ->
     ?assertEqual([], search(#{<<"q">> => <<"caption">>}, Opts)),
     ?assertEqual([], search(#{<<"q">> => <<"untold">>}, Opts)).
 
-%% @doc Three duration lanes, only one eligible locator. An eager read
+%% @doc Three numeric lanes, only one eligible locator. An eager read
 %% of every locator block exceeds this budget.
 duration_budget_test() ->
     Store = test_lmdb(),
-    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Fields = numeric_fields(),
     Opts = Fields#{<<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 6},
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
     Rows = [{I - 200, integer_to_binary(I), #{<<"wclip">> => 1},
-        {200 - I, 0, <<>>}} || I <- lists:seq(1, 192)],
+        {[200 - I, 0], <<>>}} || I <- lists:seq(1, 192)],
     dev_search_index_build:build(Store, Dir, 192, fun(0, 192) -> Rows end, 1, Fields),
-    Q = #{<<"q">> => <<"clip">>, <<"where">> => <<"{\"max-duration\":8}">>},
+    Q = #{<<"q">> => <<"clip">>, <<"where">> => <<"{\"max-length\":8}">>},
     ?assertEqual([<<"192">>], search(Q, Opts)).
 
 %% @doc An unsigned commitment is evidence of integrity only. It must
 %% not pass a signed rule even if all expected fields are committed.
 signed_rule_test() ->
     Opts = (test_opts())#{<<"search-index-admit">> => [#{<<"signed">> => true}]},
-    Msg = #{<<"title">> => <<"ephemeral">>},
+    Msg = #{<<"headline">> => <<"ephemeral">>},
     Unsigned = hb_message:commit(Msg, Opts, #{<<"type">> => <<"unsigned">>}),
     {ok, _} = hb_cache:write(Unsigned, Opts),
     Q = #{<<"q">> => <<"ephemeral">>},
@@ -1004,7 +1091,7 @@ publication_order_test() ->
     Root = write(catalogue_item(), Opts),
     ID = hb_util:encode(crypto:strong_rand_bytes(32)),
     ok = dev_search_index_live:publish(Tail, 222, ID, #{<<"wlinen">> => 3},
-        {-1, 0, <<>>, Root}, Opts),
+        {[-1, 0], <<>>, Root}, Opts),
     Q = #{<<"q">> => <<"linen">>, <<"limit">> => 1},
     ?assertEqual([Root], search(Q, Opts)),
     Extra = maps:from_list([
@@ -1022,13 +1109,13 @@ oldest_budget_test_() ->
 
 oldest_budget() ->
     Store = test_lmdb(),
-    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Fields = numeric_fields(),
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
     ok = filelib:ensure_dir(Dir),
     ID = fun(I) -> hb_util:bin(100000 + I) end,
     Source = fun(Start, Count) -> [
         {case I < 7 of true -> -15; false -> -5 end,
-            ID(I), #{<<"wleaf">> => 1}, {-1, 0, <<0,"leaf",0>>}}
+            ID(I), #{<<"wleaf">> => 1}, {[-1, 0], <<0,"leaf",0>>}}
     ||
         I <- lists:seq(Start, Start + Count - 1)
     ] end,
@@ -1041,15 +1128,15 @@ oldest_budget() ->
     Expected = [ID(I) || I <- lists:seq(7, 16999) ++ lists:seq(0, 6)],
     ?assertEqual(Expected, pages(Q, Opts)).
 
-%% @doc A full ranked page should not read every later duration group.
-%% The better score in the second window fails the duration predicate.
-%% The third window wins. Ties in the amount column keep ordinal order.
+%% @doc A full ranked page should not read every later numeric group.
+%% The better score in the second window fails the length predicate.
+%% The third window wins. Ties in the cost column keep ordinal order.
 ranked_columns_test_() ->
     {timeout, 60, fun ranked_columns/0}.
 
 ranked_columns() ->
     Store = test_lmdb(),
-    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Fields = numeric_fields(),
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
     ok = filelib:ensure_dir(Dir),
     Entry = fun(I) ->
@@ -1067,23 +1154,23 @@ ranked_columns() ->
     end,
     Source = fun(Start, Count) -> [
         {I - 50000, hb_util:bin(I), Terms(I, Word, Impact),
-            {Duration, Amount, <<0, Word/binary, 0>>}}
+            {[Length, Cost], <<0, Word/binary, 0>>}}
     ||
         I <- lists:seq(Start, Start + Count - 1),
-        {Word, Impact, Duration, Amount} <- [Entry(I)]
+        {Word, Impact, Length, Cost} <- [Entry(I)]
     ] end,
     dev_search_index_build:build(Store, Dir, 50000, Source, 2, Fields),
     Opts = Fields#{<<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 280},
-    Q = (where(#{<<"max-duration">> => 2}))#{<<"limit">> => 1},
+    Q = (where(#{<<"max-length">> => 2}))#{<<"limit">> => 1},
     Any = Q#{<<"q">> => <<"rain rare">>, <<"mode">> => <<"any">>},
     Prefix = Q#{<<"q">> => <<"ra">>, <<"mode">> => <<"prefix">>},
     ?assertEqual([<<"40000">>], search(Any, Opts)),
     ?assertEqual([<<"48000">>], search(Prefix, Opts)),
     ?assertEqual([<<"0">>], search(Prefix#{<<"q">> := <<"rare ra">>}, Opts)),
-    Amount = Any#{<<"limit">> := 2, <<"sort">> => <<"amount-desc">>},
+    Cost = Any#{<<"limit">> := 2, <<"sort">> => <<"cost-desc">>},
     Columns = Opts#{<<"search-index-max-calls">> := 810},
-    ?assertEqual([<<"40000">>, <<"0">>], search(Amount, Columns)),
-    ?assertEqual([<<"0">>, <<"1">>], search(Amount#{<<"sort">> := <<"amount-asc">>}, Columns)).
+    ?assertEqual([<<"40000">>, <<"0">>], search(Cost, Columns)),
+    ?assertEqual([<<"0">>, <<"1">>], search(Cost#{<<"sort">> := <<"cost-asc">>}, Columns)).
 
 %% @doc On a date walk the last complete window is a safe checkpoint.
 %% Put a date tie across each boundary, with both an earlier segment and
@@ -1091,7 +1178,7 @@ ranked_columns() ->
 phrase_checkpoint_test_() -> {timeout, 60, fun phrase_checkpoint/0}.
 
 phrase_checkpoint() ->
-    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Fields = numeric_fields(),
     Terms = #{<<"wsea">> => 1, <<"wblue">> => 1},
     Phrase = <<0,"blue",0,"sea",0>>,
     Date = fun(I) -> I div 7 - 10000 end,
@@ -1099,10 +1186,10 @@ phrase_checkpoint() ->
     Hit = fun(I) -> I rem 4096 =:= 0 orelse I rem 16384 =:= 16383 end,
     Source = fun(Start, Count) -> [
         case Hit(I) of
-            true -> {Date(I), ID(I), Terms, {-1, 0, Phrase}};
+            true -> {Date(I), ID(I), Terms, {[-1, 0], Phrase}};
             false when I rem 256 =:= 0 ->
-                {Date(I), ID(I), Terms, {-1, 0, <<0,"sea",0,"blue",0>>}};
-            false -> {Date(I), ID(I), #{}, {-1, 0, <<>>}}
+                {Date(I), ID(I), Terms, {[-1, 0], <<0,"sea",0,"blue",0>>}};
+            false -> {Date(I), ID(I), #{}, {[-1, 0], <<>>}}
         end
     ||
         I <- lists:seq(Start, Start + Count - 1)
@@ -1114,12 +1201,12 @@ phrase_checkpoint() ->
         dev_search_index_build:build(Store, Dir, N, Read, 2, Fields),
         Store
     end,
-    Tiny = Image(1, fun(0, 1) -> [{-9000, <<"tiny">>, Terms, {-1, 0, Phrase}}] end),
+    Tiny = Image(1, fun(0, 1) -> [{-9000, <<"tiny">>, Terms, {[-1, 0], Phrase}}] end),
     Large = Image(49152, Source),
     Tail = test_lmdb(),
     Opts = Fields#{<<"search-index-store">> => Tail, <<"search-index-segments">> => [Tiny, Large],
         <<"search-index-max-calls">> => 155},
-    ok = dev_search_index_live:publish(Tail, 4000, <<"tail">>, Terms, {-1, 0, Phrase}, Opts),
+    ok = dev_search_index_live:publish(Tail, 4000, <<"tail">>, Terms, {[-1, 0], Phrase}, Opts),
     Expected = [{-9000, <<"tiny">>}, {-4000, <<"tail">>} |
         [{Date(I), ID(I)} || I <- lists:seq(0, 49151), Hit(I)]],
     Q = #{<<"q">> => <<"blue sea">>, <<"mode">> => <<"phrase">>, <<"limit">> => 100},
@@ -1139,7 +1226,7 @@ phrase_checkpoint() ->
     Tied = Image(49152, fun(Start, Count) -> [
         case hb_util:int(Key) < 149052 of
             true -> {-300, Key, Words, Details};
-            false -> {-10, Key, #{}, {-1, 0, <<>>}}
+            false -> {-10, Key, #{}, {[-1, 0], <<>>}}
         end
     ||
         {_, Key, Words, Details} <- Source(Start, Count)
@@ -1154,7 +1241,7 @@ phrase_checkpoint() ->
 phrase_score_test_() -> {timeout, 60, fun phrase_score/0}.
 
 phrase_score() ->
-    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Fields = numeric_fields(),
     Row = fun(I) ->
         {A, B} = case I of
             0 -> {2, 2};
@@ -1167,7 +1254,7 @@ phrase_score() ->
             32000 -> <<0,"sea",0,"blue",0>>;
             _ -> <<0,"blue",0,"sea",0>>
         end,
-        {I - 33000, hb_util:bin(I), #{<<"wblue">> => A, <<"wsea">> => B}, {1, 0, Text}}
+        {I - 33000, hb_util:bin(I), #{<<"wblue">> => A, <<"wsea">> => B}, {[1, 0], Text}}
     end,
     Source = fun(Start, Count) -> [Row(I) || I <- lists:seq(Start, Start + Count - 1)] end,
     Store = test_lmdb(),
@@ -1175,7 +1262,7 @@ phrase_score() ->
     ok = filelib:ensure_dir(Dir),
     dev_search_index_build:build(Store, Dir, 33000, Source, 2, Fields),
     Opts = Fields#{<<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 290},
-    Q = (where(#{<<"max-duration">> => 2}))#{<<"q">> => <<"blue sea">>,
+    Q = (where(#{<<"max-length">> => 2}))#{<<"q">> => <<"blue sea">>,
         <<"mode">> => <<"phrase">>, <<"limit">> => 1},
     {ok, #{<<"ids">> := [<<"17000">>], <<"cursor">> := Cursor}} = request(Q, Opts),
     ?assertEqual([<<"0">>], search(Q#{<<"cursor">> => Cursor}, Opts)).
@@ -1184,12 +1271,12 @@ phrase_score() ->
 %% locator read at all for a lane with no actual phrase matches.
 phrase_group_test() ->
     Store = test_lmdb(),
-    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Fields = numeric_fields(),
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
     ok = filelib:ensure_dir(Dir),
     Source = fun(0, 256) ->
         [
-            {I - 300, hb_util:bin(I), #{<<"win">> => 1, <<"wgo">> => 1}, {-1, 0,
+            {I - 300, hb_util:bin(I), #{<<"win">> => 1, <<"wgo">> => 1}, {[-1, 0],
                 case I rem 127 of
                     0 -> <<0,"in",0,"go",0>>;
                     _ -> <<0,"go",0,"in",0>>
@@ -1222,15 +1309,15 @@ suggestions(N, Stem) ->
         [
             {I - 100000, ID(I), #{
                 <<$w, W/binary>> => I rem 4,
-                dev_search_index_text:filter(<<"type">>, hb_util:bin(I rem 2)) => 0,
-                dev_search_index_text:filter(<<"nsfw">>, hb_util:bin(I rem 3)) => 0
-            }, {-1, 0, <<0, W/binary, 0>>}}
+                dev_search_index_text:filter(<<"genre">>, hb_util:bin(I rem 2)) => 0,
+                dev_search_index_text:filter(<<"flag">>, hb_util:bin(I rem 3)) => 0
+            }, {[], <<0, W/binary, 0>>}}
         ||
             {I, W} <- lists:sublist(Rows, Offset + 1, Count)
         ]
     end,
-    Fields = #{<<"search-index-fields">> => [<<"title">>],
-        <<"search-index-filters">> => [<<"nsfw">>]},
+    Fields = #{<<"search-index-fields">> => [<<"headline">>],
+        <<"search-index-filters">> => [<<"flag">>, <<"genre">>]},
     Store = test_lmdb(),
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
     ok = filelib:ensure_dir(Dir),
@@ -1269,7 +1356,7 @@ prefix_selection_test() ->
 
 prefix_filtered_test() ->
     {Q, Opts, _} = suggestions(129, <<"al">>),
-    W = where(#{<<"type">> => <<"1">>, <<"nsfw">> => 0}),
+    W = where(#{<<"genre">> => <<"1">>, <<"flag">> => 0}),
     ?assertEqual([<<"al3">>, <<"al9">>], pages(maps:merge(Q, W), Opts)).
 
 prefix_images_test() ->
@@ -1286,11 +1373,11 @@ prefix_images_test() ->
 %% and the first eight strictly longer words survive a broad probe.
 prefix_live_selection_test() ->
     Tail = test_lmdb(),
-    Opts = #{<<"search-index-fields">> => [<<"title">>], <<"search-index-store">> => Tail},
+    Opts = #{<<"search-index-fields">> => [<<"headline">>], <<"search-index-store">> => Tail},
     IDs = [<<"al">> | [<<"al", (hb_util:bin(I))/binary>> || I <- lists:seq(100, 228)]],
     lists:foreach(fun(ID) ->
         ok = dev_search_index_live:publish(Tail, 100, ID, #{<<$w, ID/binary>> => 1},
-            {-1, 0, <<>>}, Opts)
+            {[-1, 0], <<>>}, Opts)
     end, IDs),
     Q = #{<<"q">> => <<"al">>, <<"mode">> => <<"prefix">>},
     ?assertEqual(lists:sublist(IDs, 9), pages(Q, Opts)).
@@ -1299,11 +1386,11 @@ prefix_live_selection_test() ->
 %% is no upper bound on the other completion in the same vector.
 prefix_overlap_test() ->
     Tail = test_lmdb(),
-    Opts = #{<<"search-index-fields">> => [<<"title">>], <<"search-index-store">> => Tail},
+    Opts = #{<<"search-index-fields">> => [<<"headline">>], <<"search-index-store">> => Tail},
     ok = dev_search_index_live:publish(Tail, 101, <<"first">>, #{<<"walo">> => 2},
-        {-1, 0, <<>>}, Opts),
+        {[-1, 0], <<>>}, Opts),
     ok = dev_search_index_live:publish(Tail, 100, <<"both">>, #{<<"walo">> => 0, <<"waloe">> => 3},
-        {-1, 0, <<>>}, Opts),
+        {[-1, 0], <<>>}, Opts),
     Q = #{<<"q">> => <<"alo al">>, <<"mode">> => <<"prefix">>, <<"limit">> => 1},
     ?assertEqual([<<"both">>, <<"first">>], pages(Q, Opts)).
 
@@ -1312,7 +1399,7 @@ prefix_tail_test() ->
     Tail = test_lmdb(),
     Both = Opts#{<<"search-index-store">> => Tail},
     ok = dev_search_index_live:publish(Tail, 101000, <<"live">>, #{<<"walpaca">> => 1},
-        {-1, 0, <<>>}, Both),
+        {[-1, 0], <<>>}, Both),
     ?assertEqual([<<"live">> | Expected], pages(Q, Both)).
 
 prefix_after_write_test() ->
@@ -1323,7 +1410,7 @@ prefix_after_write_test() ->
     More = Q#{<<"cursor">> => Cursor},
     ?assertEqual(Rest, search(More, Both)),
     ok = dev_search_index_live:publish(Tail, 101000, <<"live">>, #{<<"walpaca">> => 1},
-        {-1, 0, <<>>}, Both),
+        {[-1, 0], <<>>}, Both),
     ?assertEqual(Rest, search(More, Both)).
 
 %% @doc A broad live prefix still searches its selected completions.
@@ -1334,7 +1421,7 @@ expansion_test() ->
     Words = maps:from_list([
         {<<"wcompletion", (integer_to_binary(N))/binary>>, 0} || N <- lists:seq(1, 129)
     ]),
-    ok = dev_search_index_live:publish(Tail, 100, <<"a">>, Words, {-1, 0, <<>>}, Opts),
+    ok = dev_search_index_live:publish(Tail, 100, <<"a">>, Words, {[-1, 0], <<>>}, Opts),
     Q = #{<<"q">> => <<"completion">>, <<"mode">> => <<"prefix">>},
     ?assertEqual([<<"a">>], search(Q, Opts)),
     write(catalogue_item(), Opts),
@@ -1344,7 +1431,7 @@ expansion_test() ->
         request(Page#{<<"where">> := <<"{\"colour\":[\"gold\",\"red\"]}">>,
             <<"cursor">> => Cursor}, Opts)).
 
-%% @doc A timestamp tie across two lanes must be resolved by ascending
+%% @doc A day tie across two lanes must be resolved by ascending
 %% locator, even when only the oldest hit is requested.
 frozen_oldest_test() ->
     Store = test_lmdb(),
@@ -1372,7 +1459,7 @@ prefix_cursor_test() ->
     ?assertEqual([Next], search(More, Opts)),
     ?assertMatch({error, #{<<"status">> := 400}}, request(More#{<<"q">> := <<"ga">>}, Opts)).
 
-%% @doc A repeated edit can encode the same number as a decimal tag.
+%% @doc A repeated edit can encode the same number as a decimal text.
 %% A genuinely different comparison value must still cause a fork.
 equivalent_edit_test() ->
     Opts = catalogue(),
@@ -1389,7 +1476,7 @@ equivalent_edit_test() ->
     write(Edit#{<<"clock">> := <<"5">>}, Opts),
     ?assertEqual([Root], search(Q, Opts)).
 
-%% @doc Only the four shorthand fields can be flat. Keep unrelated
+%% @doc Only the configured shorthand fields can be flat. Keep unrelated
 %% transport metadata out of the selection.
 flat_predicate_test() ->
     Opts = catalogue(),
@@ -1401,12 +1488,12 @@ flat_predicate_test() ->
         fun(Key) ->
             ?assertMatch({error, #{<<"status">> := 400}}, request(Q#{Key => <<"50">>}, Opts))
         end,
-        [<<"since">>, <<"until">>, <<"min-duration">>, <<"max-duration">>,
-            <<"colour">>, <<"not-colour">>, <<"all-tag">>, <<"not-channel">>]
+        [<<"since">>, <<"until">>, <<"min-length">>, <<"max-length">>,
+            <<"colour">>, <<"not-colour">>, <<"all-colour">>, <<"not-maker">>]
     ).
 
 %% @doc Compare complete walks, including every page size, against a
-%% total sort of the input. Vary impact, timestamp, amount and locator
+%% total sort of the input. Vary impact, day, cost and locator
 %% independently. Equal scores and equal times cross lane boundaries.
 tied_walks_test_() -> {timeout, 600, fun tied_walks/0}.
 
@@ -1420,13 +1507,13 @@ tied_walks() ->
     ]),
     {A, Rest} = lists:split(100, Rows),
     {B, C} = lists:split(100, Rest),
-    Fields = #{<<"search-index-fields">> => [<<"title">>]},
+    Fields = numeric_fields(),
     Tail = test_lmdb(),
     Live = Fields#{<<"search-index-store">> => Tail},
     lists:foreach(
-        fun({T, ID, I, Amount}) ->
+        fun({T, ID, I, Cost}) ->
             ok = dev_search_index_live:publish(Tail, -T, ID,
-                #{<<"wleaf">> => I}, {-1, Amount, <<0,"leaf",0>>}, Live)
+                #{<<"wleaf">> => I}, {[-1, Cost], <<0,"leaf",0>>}, Live)
         end,
         C
     ),
@@ -1441,7 +1528,7 @@ tied_image(Rows, Fields) ->
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
     ok = filelib:ensure_dir(Dir),
     Source = fun(0, _) ->
-        [{T, ID, #{<<"wleaf">> => I}, {-1, A, <<0,"leaf",0>>}} || {T, ID, I, A} <- Rows]
+        [{T, ID, #{<<"wleaf">> => I}, {[-1, A], <<0,"leaf",0>>}} || {T, ID, I, A} <- Rows]
     end,
     dev_search_index_build:build(Store, Dir, length(Rows), Source, 1, Fields),
     Store.
@@ -1464,8 +1551,8 @@ tied_walks(Rows, Opts) ->
             {<<"newest">>, fun(T, _, _) -> T end},
             {<<"oldest">>, fun(T, _, _) -> -T end},
             {<<"relevance">>, fun(_, I, _) -> -I end},
-            {<<"amount-asc">>, fun(_, _, A) -> A end},
-            {<<"amount-desc">>, fun(_, _, A) -> -A end}
+            {<<"cost-asc">>, fun(_, _, A) -> A end},
+            {<<"cost-desc">>, fun(_, _, A) -> -A end}
         ]
     ).
 
@@ -1492,7 +1579,7 @@ namespace_test() ->
     ok = hb_store:write(S, #{<<"s1/state">> => <<"busy">>}, #{}),
     build(S, [{-1, <<"a">>, #{<<"wleaf">> => 1}}]),
     ?assertEqual({ok, <<"busy">>}, hb_store:read(S, <<"s1/state">>, #{})),
-    ?assertMatch({ok, <<1, _/binary>>}, hb_store:read(S, <<"~search-index@1.0/s1/state">>, #{})),
+    ?assertMatch({ok, <<5, _/binary>>}, hb_store:read(S, <<"~search-index@1.0/s1/state">>, #{})),
     ?assertEqual([<<"a">>], search(#{<<"q">> => <<"leaf">>}, #{<<"search-index-segments">> => [S]})),
     ?assertEqual({ok, [<<"state">>]}, hb_store:list(S, <<"s1">>, #{})).
 
@@ -1501,20 +1588,20 @@ namespace_test() ->
 frequency_limit_test() ->
     Label = [<<" token", (hb_util:bin(I))/binary>> || I <- lists:seq(1, 999)],
     Text = iolist_to_binary([<<"pearl">>, Label, <<" excess pearl pearl pearl">>]),
-    {Terms, _} = dev_search_index_text:project(#{<<"title">> => Text},
-        #{<<"search-index-fields">> => [<<"title">>]}),
+    {Terms, _} = dev_search_index_text:project(#{<<"headline">> => Text},
+        #{<<"search-index-fields">> => [<<"headline">>]}),
     ?assertEqual(1001, map_size(Terms)),
     ?assertNot(maps:is_key(<<"wexcess">>, Terms)),
     ?assertEqual(1, maps:get(<<"wpearl">>, Terms)).
 
-%% @doc Missing or invalid duration must never satisfy a numeric range.
+%% @doc Missing or invalid length must never satisfy a numeric range.
 missing_duration_test() ->
     Opts = catalogue(),
     Item = catalogue_item(),
     write(maps:remove(<<"seconds">>, Item), Opts),
     [write(Item#{<<"seconds">> := V}, Opts) || V <- [<<>>, <<"oops">>, -1]],
     Zero = write(Item#{<<"seconds">> := <<"0">>}, Opts),
-    ?assertEqual([Zero], search(where(#{<<"max-duration">> => 0}), Opts)).
+    ?assertEqual([Zero], search(where(#{<<"max-length">> => 0}), Opts)).
 
 %% @doc Numbered values can have gaps. Only numeric positions count.
 numbered_values_test() ->

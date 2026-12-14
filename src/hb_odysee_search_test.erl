@@ -35,7 +35,9 @@ request(Req, Opts) ->
 candidate() ->
     {ok, Config} = hb_opts:load("config.json", #{}),
     Policy = maps:with([<<"search-index-admit">>, <<"search-index-fields">>,
-        <<"search-index-filters">>, <<"search-index-withdrawals">>], Config),
+        <<"search-index-weights">>, <<"search-index-date">>, <<"search-index-numbers">>,
+        <<"search-index-fold">>, <<"search-index-flat">>, <<"search-index-filters">>,
+        <<"search-index-withdrawals">>], Config),
     Store = test_lmdb(),
     Hook = #{<<"device">> => <<"search-index@1.0">>, <<"path">> => <<"index">>},
     Policy#{

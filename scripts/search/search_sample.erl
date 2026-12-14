@@ -2,7 +2,7 @@
 %%% full empirical vectors for bootstrapping, marking singleton terms so
 %%% only the tail receives new spellings beyond the observed population.
 -module(search_sample).
--export([run/0, load/1, pairs/1, real/1, real/2, read/1]).
+-export([run/0, load/1, pairs/1, real/1, real/2, read/1, family/1]).
 
 run() ->
     Rows = load(all),
@@ -10,7 +10,7 @@ run() ->
     Mixed = [R || {_, R} <- lists:sort([{erlang:phash2(ID), R}
         || R = {_, ID, _} <- Rows])],
     DFs = ets:new(frequencies, [set]),
-    Counts = #{ $w => 0, $g => 0, $c => 0 },
+    Counts = #{ word => 0, tag => 0, channel => 0 },
     Curve = profile(Mixed, DFs, 0, Counts, 0, []),
     Head = ets:foldl(
         fun({<<$w, _/binary>> = K, DF}, Acc) when DF > N div 100 ->
@@ -24,8 +24,7 @@ run() ->
         [<<"wlegacy">>, <<"wstream">>, <<"wlbry">>, <<"wunlisted">>,
          <<"wbeam">>, <<"wmeadow">>, <<"wphotosynthesis">>, <<"wquokka">>]]]),
     Singles = ets:foldl(
-        fun({<<F, _/binary>>, 1}, A) when is_map_key(F, A) ->
-                A#{ F := maps:get(F, A) + 1 };
+        fun({K, 1}, A) -> increment(K, A);
             (_, A) -> A
         end,
         Counts, DFs
@@ -59,12 +58,22 @@ profile([{_, _, {V, _}} | Rest], Tab, I, Counts, P, Curve) ->
 
 update(<<>>, _, A, P) -> {A, P};
 update(<<Len:16, _, K:Len/binary, Rest/binary>>, Tab, A, P) ->
-    <<F, _/binary>> = K,
-    Count = ets:update_counter(Tab, K, 1, {K, 0}),
-    case Count =:= 1 andalso is_map_key(F, A) of
-        true -> update(Rest, Tab, A#{ F := maps:get(F, A) + 1 }, P + 1);
-        false -> update(Rest, Tab, A, P + 1)
+    Next = case ets:update_counter(Tab, K, 1, {K, 0}) of
+        1 -> increment(K, A);
+        _ -> A
+    end,
+    update(Rest, Tab, Next, P + 1).
+
+increment(K, Counts) ->
+    case family(K) of
+        other -> Counts;
+        F -> Counts#{F := maps:get(F, Counts) + 1}
     end.
+
+family(<<$w, _/binary>>) -> word;
+family(<<$f, 7, "channel", _/binary>>) -> channel;
+family(<<$f, 3, "tag", _/binary>>) -> tag;
+family(_) -> other.
 
 tag(Bin, Tab) ->
     <<
@@ -73,9 +82,11 @@ tag(Bin, Tab) ->
         <<Len:16, I, K:Len/binary>> <= Bin
     >>.
 
-flag(<<F, _/binary>> = K, Tab) when F =:= $w; F =:= $c; F =:= $g ->
-    case ets:lookup_element(Tab, K, 2) of 1 -> 1; _ -> 0 end;
-flag(_, _) -> 0.
+flag(K, Tab) ->
+    case family(K) =/= other andalso ets:lookup_element(Tab, K, 2) =:= 1 of
+        true -> 1;
+        false -> 0
+    end.
 
 %% @doc Search the head for naturally disjoint words independently of
 %% the engine. Each mask is the union of all the words seen with its term.

@@ -100,11 +100,8 @@ project(Path, Store, Owner, Msg, Opts) ->
     end.
 
 index(Store, ID, Owner, Msg, Opts) ->
-    {Terms, Details} = case maps:is_key(<<"search-index-fields">>, Opts) of
-        false -> {dev_search_index_text:document(Msg, Opts), {-1, 0, <<>>}};
-        true -> dev_search_index_text:project(Msg, Opts)
-    end,
-    T = dev_search_index_text:time(maps:get(<<"timestamp">>, Msg, 0)),
+    {Terms, Details} = dev_search_index_text:project(Msg, Opts),
+    T = dev_search_index_text:date(Msg, Opts),
     ok = publish(Store, T, ID, dev_search_index_text:signer(Owner, Terms), Details, Opts).
 
 %% @doc One time key per term, one impact key per word and one
@@ -149,7 +146,7 @@ row(T, ID) ->
     <<Prefix/binary, ID/binary>>.
 
 %% @doc A single required group covers every possible result. Prefer
-%% selective fields, then the highest-weight word. Group members share K.
+%% a required word over a list that may contain every row.
 search(Ctx, P = #{groups := Groups, weights := Weights}) ->
     Weight = maps:from_list(Weights),
     {_, _, Driver} = lists:min([{priority(G), -maps:get(hd(G), Weight), G} || G <- Groups]),
@@ -175,7 +172,8 @@ search(Ctx, P = #{groups := Groups, weights := Weights}) ->
     ),
     gb_sets:to_list(Top).
 
-priority([<<Kind, _/binary>> | _]) when Kind =:= $c; Kind =:= $s; Kind =:= $g -> 1;
+priority([<<$w, _/binary>>]) -> 1;
+priority([<<$f, _/binary>>]) -> 2;
 priority([<<$w, _/binary>> | _]) -> 2;
 priority(_) -> 3.
 
@@ -217,17 +215,17 @@ candidate(Ctx, Row, T, ID, P = #{sort := Sort, weights := Weights}, Top) ->
         missing -> Top;
         Bin ->
             {Vector, Details} = binary_to_term(Bin, [safe]),
-            {D, A, Text, Root} = case Details of
-                {Duration, Amount, Words} -> {Duration, Amount, Words, none};
+            {Numbers, Text, Root} = case Details of
+                {Values, Words} -> {Values, Words, none};
                 _ -> Details
             end,
             Score = dev_search_index_plan:score(P, [
                 {K, Q * (1 + I)} || {K, Q} <- Weights, Q > 0, {ok, I} <- [maps:find(K, Vector)]
             ]),
-            Hit = {dev_search_index_plan:order(Sort, Score, T, A), -T, ID},
+            Hit = {dev_search_index_plan:order(Sort, Score, T, Numbers), -T, ID},
             dev_search_index_plan:keep(Hit, P, Top, fun() ->
                 dev_search_index_plan:matches(P, Vector) andalso
-                    dev_search_index_select:duration(D, P) andalso
+                    dev_search_index_plan:ranges(Numbers, P) andalso
                     dev_search_index_select:phrase(Text, P) andalso
                     dev_search_index_versions:current(Ctx, Root, ID) andalso
                     dev_search_index_versions:visible(dev_search_index_versions:overlay(Ctx), ID)

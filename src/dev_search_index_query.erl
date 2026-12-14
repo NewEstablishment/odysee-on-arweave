@@ -71,9 +71,8 @@ dated([F | Rest], P, Acc) ->
 
 open(Ctx, Keys) ->
     case required(Ctx, dev_search_index_block:path(<<"s1/state">>)) of
-        <<Format, Count:32, ID:16/binary>> when Format =:= 1; Format =:= 4 ->
-            Configured = maps:is_key(<<"search-index-fields">>, element(3, Ctx)),
-            (Format =:= 4) =:= Configured orelse throw('unavailable'),
+        <<5, Count:32, ID:16/binary, Layout:32/binary>> ->
+            Layout =:= dev_search_index_text:layout(element(3, Ctx)) orelse throw('unavailable'),
             Roots = maps:from_list([{K, root(Ctx, K)} || K <- Keys]),
             {Count, ID, Ctx, Roots};
         _ -> throw('unavailable')

@@ -17,7 +17,7 @@ key(N) -> dev_search_index_block:path(<<"s3/x/", (hb_util:bin(N div 16))/binary>
 
 group([], _, Bin) -> {[], Bin};
 group(Rows, 0, Bin) -> {Rows, Bin};
-group([{_, _, Terms, {_, _, Text}} | Rest], Left, Bin) ->
+group([{_, _, Terms, {_, Text}} | Rest], Left, Bin) ->
     Encoded = encode(Text, Terms),
     group(Rest, Left - 1, <<Bin/binary, (byte_size(Encoded)):32, Encoded/binary>>).
 

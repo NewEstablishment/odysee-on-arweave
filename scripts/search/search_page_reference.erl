@@ -5,7 +5,7 @@
 -export([run/0]).
 
 -define(N, 44000000).
--define(CHANNEL, <<"c4ee9cc3161a008336aca63df9c70d36b557d7f54">>).
+-define(CHANNEL, <<"f",7,"channel4ee9cc3161a008336aca63df9c70d36b557d7f54">>).
 -define(EXCLUDED, <<"f",8,"claim-id424bf7caf5f63d7f09363fbfdffc579a4cbd5740">>).
 
 run() ->
@@ -52,11 +52,11 @@ scan(I, End, Rows, Acc) ->
 
 %% @doc Field values here are the generated input to inversion. T4
 %% must check the duration and amount group even for a rejected row.
-select({Time, ID, Terms, {D, _, Text}}, {I, {DF, Groups, Phrases, Numeric}}) ->
+select({Time, ID, Terms, {[D, _], Text}}, {I, {DF, Groups, Phrases, Numeric}}) ->
     Video = [<<"wmusic">>, <<"wvideo">>, <<"wnew">>, <<"wmotion">>],
     Quote = [<<"win">>, <<"wgo">>],
     Keys = maps:from_keys(Video ++ Quote ++ [
-        <<"tstream">>, <<"trepost">>, ?EXCLUDED, <<"f",3,"fee0">>,
+        <<"f",4,"typestream">>, <<"f",4,"typerepost">>, ?EXCLUDED, <<"f",3,"fee0">>,
         <<"f",4,"nsfw0">>, <<"f",5,"mediavideo">>, <<"f",8,"languageen">>, ?CHANNEL
     ], true),
     F = maps:from_list([{K, V} || {K, V} <- Terms, is_map_key(K, Keys)]),
@@ -68,8 +68,8 @@ select({Time, ID, Terms, {D, _, Text}}, {I, {DF, Groups, Phrases, Numeric}}) ->
     Playable = Safe andalso is_map_key(<<"f",5,"mediavideo">>, F),
     Related = Playable andalso is_map_key(<<"f",3,"fee0">>, F) andalso
         is_map_key(<<"f",8,"languageen">>, F) andalso not is_map_key(?EXCLUDED, F),
-    Stream = is_map_key(<<"tstream">>, F),
-    Videos = Related andalso (Stream orelse is_map_key(<<"trepost">>, F)),
+    Stream = is_map_key(<<"f",4,"typestream">>, F),
+    Videos = Related andalso (Stream orelse is_map_key(<<"f",4,"typerepost">>, F)),
     Shorts = Related andalso Stream andalso D >= 0 andalso D =< 180,
     A = keep(Videos, video, maps:with(Video, F), {Time, ID}, Groups),
     B = keep(Shorts, shorts, maps:with([<<"wmusic">>, <<"wmotion">>], F), {Time, ID}, A),

@@ -72,16 +72,16 @@ predicates() ->
         {original_rare, [<<"wlegacy">>, <<"wphotosynthesis">>], rank},
         {disjoint, [<<"wopinions">>, <<"wpor">>], rank},
         {dense, [<<"wleftquartile">>, <<"wrightquartile">>], rank},
-        {channel, [<<"c9ea16359beea98e6b69a1e61893c46f04e8c5d9f">>], newest},
-        {tag, [<<"gmusic">>], newest},
-        {filtered, [<<"wmusic">>, <<"tstream">>], rank},
+        {channel, [<<"f",7,"channel9ea16359beea98e6b69a1e61893c46f04e8c5d9f">>], newest},
+        {tag, [<<"f",3,"tagmusic">>], newest},
+        {filtered, [<<"wmusic">>, <<"f",4,"typestream">>], rank},
         {newest, [<<"wmusic">>], newest},
         {walk_all, [<<"wthe">>, <<"wphotosynthesis">>], rank},
         {walk_any, [<<"wquokka">>, <<"wphotosynthesis">>], any},
         {walk_prefix, [], prefix},
         {walk_phrase, [<<"wand">>, <<"wphotosynthesis">>], phrase},
-        {walk_channels, [<<"c", ?A/binary>>, <<"c", ?B/binary>>, <<"gnsfw">>], channels},
-        {walk_tag, [<<"gfuerza">>, <<"gmature">>], tag}
+        {walk_channels, [<<"f",7,"channel", ?A/binary>>, <<"f",7,"channel", ?B/binary>>, <<"f",3,"tagnsfw">>], channels},
+        {walk_tag, [<<"f",3,"tagfuerza">>, <<"f",3,"tagmature">>], tag}
     ].
 
 walk(Name) -> lists:prefix("walk_", atom_to_list(Name)).
@@ -91,7 +91,7 @@ scan(N, Source, Keep, I, Counts, Acc) ->
     Size = min(1024, N - I),
     Rows = Source(I, Size),
     {Next, Groups} = lists:foldl(
-        fun({Time, ID, Terms, {D, _, Text}}, {C, G}) ->
+        fun({Time, ID, Terms, {[D, _], Text}}, {C, G}) ->
             Fields = maps:from_list([{K, V} || {K, V} <- Terms,
                 is_map_key(K, Keep) orelse prefix(K)]),
             Updated = maps:fold(
@@ -118,9 +118,9 @@ collect([{Name, Keys, Mode} | Rest], Fields, {T, _} = Row, D, Text, Acc) ->
         prefix -> map_size(Sig) > 0;
         any -> map_size(Sig) > 0;
         phrase -> All andalso binary:match(Text, <<0,"and",0,"photosynthesis",0>>) =/= nomatch;
-        channels -> map_size(Sig) > 0 andalso not is_map_key(<<"gnsfw">>, Sig) andalso T < 0;
-        tag -> is_map_key(<<"gfuerza">>, Sig) andalso
-            not is_map_key(<<"gmature">>, Sig) andalso D >= 0;
+        channels -> map_size(Sig) > 0 andalso not is_map_key(<<"f",3,"tagnsfw">>, Sig) andalso T < 0;
+        tag -> is_map_key(<<"f",3,"tagfuerza">>, Sig) andalso
+            not is_map_key(<<"f",3,"tagmature">>, Sig) andalso D >= 0;
         _ -> All
     end,
     K = {Name, Sig},
@@ -215,7 +215,7 @@ ties() ->
     lists:foreach(
         fun({T, ID, Impact, Amount}) ->
             ok = dev_search_index_live:publish(Live, -T, ID,
-                #{<<"wleaf">> => Impact}, {-1, Amount, <<0, "leaf", 0>>}, Opts)
+                #{<<"wleaf">> => Impact}, {[-1, Amount], <<0, "leaf", 0>>}, Opts)
         end,
         Tail
     ),
@@ -258,8 +258,8 @@ tie_image(Store, Policy) ->
     Source = fun(Offset, Count) ->
         [
             case is_map_key(ID, IDs) of
-                true -> {T, ID, #{<<"wleaf">> => I}, {-1, A, <<0, "leaf", 0>>}};
-                false -> {T, ID, #{<<"wstone">> => I}, {-1, A, <<0, "stone", 0>>}}
+                true -> {T, ID, #{<<"wleaf">> => I}, {[-1, A], <<0, "leaf", 0>>}};
+                false -> {T, ID, #{<<"wstone">> => I}, {[-1, A], <<0, "stone", 0>>}}
             end
         ||
             {T, ID, I, A} <- lists:sublist(Rows, Offset + 1, Count)

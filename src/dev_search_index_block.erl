@@ -11,7 +11,7 @@
 path(Key) -> <<?ROOT, Key/binary>>.
 
 %% @doc A missing exact key must never be the parent of another key.
-term({_, _, Opts}, Key) -> term(is_map_key(<<"search-index-fields">>, Opts), Key);
+term({_, _, Opts}, Key) -> term(dev_search_index_text:extended(Opts), Key);
 term(true, <<$w, W/binary>>) -> dev_search_index_build:word(W);
 term(true, <<$f, N, Name:N/binary, V/binary>> = Key)
         when byte_size(V) >= 24, byte_size(V) rem 2 =:= 0 ->
@@ -28,7 +28,7 @@ leaf(<<?ROOT, Key/binary>>, First) ->
     path(<<"s1/p/", (hb_util:bin(First))/binary, "/", Key/binary>>).
 rows(N) -> path(<<"s1/d/", (hb_util:bin(N div 64))/binary>>).
 
-%% @doc Store 64 variable-length locators together. A timestamp has six
+%% @doc Store 64 variable-length locators together. The date has six
 %% bytes and the length of the locator one. A group fits in 6,592 bytes.
 row(<<Time:48, Size, ID:Size/binary, _/binary>>, 0) -> {-Time, ID};
 row(<<_:48, Size, _:Size/binary, Rest/binary>>, N) -> row(Rest, N - 1).
