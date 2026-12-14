@@ -162,6 +162,7 @@ fixture_server(Fixture, Overrides) ->
         ),
     StreamClaim = #{
         <<"claim_id">> => StreamClaimID,
+        <<"value_type">> => <<"stream">>,
         <<"txid">> => StreamTxID,
         <<"nout">> => 0,
         <<"value">> => #{ <<"source">> => #{ <<"sd_hash">> => DescriptorHash } },
