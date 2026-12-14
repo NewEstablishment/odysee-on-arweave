@@ -5,7 +5,7 @@ import { doOpenModal } from 'redux/actions/app';
 import { doToast } from 'redux/actions/notifications';
 import { selectClientSetting, selectLanguage, selectShowMatureContent } from 'redux/selectors/settings';
 import { selectClaimForUri, selectClaimIdForUri, selectClaimIsNsfwForUri } from 'redux/selectors/claims';
-import { doClaimSearch, doResolveUris } from 'redux/actions/claims';
+import { doClaimSearch, doResolveUri } from 'redux/actions/claims';
 import { buildURI, isURIValid } from 'util/lbryURI';
 import {
   makeSelectSearchUrisForQuery,
@@ -176,15 +176,16 @@ export const doSearch =
       ? `"${query.replace(/["\\]/g, (character) => `\\${character}`)}"`
       : query;
 
-    fetchSearchIds(searchQuery, hyperbeamSearchRequest(searchOptions, start, count))
+    const searchOutpoints = new Map<string, string>();
+    fetchSearchIds(searchQuery, hyperbeamSearchRequest(searchOptions, start, count), searchOutpoints)
       .then(async (ids) => {
         const candidates = uniqueUris(ids.map((id) => hyperbeamImmutableUri(id)).filter(Boolean));
-        const publish = (uris: Array<string>) =>
+        const publish = (uris: Array<string>, offset = from) =>
           dispatch({
             type: ACTIONS.SEARCH_SUCCESS,
             data: {
               query: queryWithOptions,
-              from: from,
+              from: offset,
               size: size,
               uris,
               poweredBy: 'HyperBEAM',
@@ -193,13 +194,17 @@ export const doSearch =
             },
           });
 
-        // Publish the hits straight away so the list renders its loading
-        // cards while the claims arrive, then republish once resolution is
-        // done: an id whose claim never arrives would otherwise leave a
-        // loading card that never settles.
+        // Keep the ranked slots while each claim resolves independently.
         publish(candidates);
-        const resolved = await dispatch(doResolveUris(candidates)).catch(() => null);
-        publish(filterToResolved(candidates, resolved));
+        await Promise.all(
+          candidates.map(async (uri) => {
+            const resolved = await dispatch(doResolveUri(uri, false, true, { searchOutpoints }));
+            if (!resolved?.[uri]?.error) return;
+            const current = makeSelectSearchUrisForQuery(queryWithOptions)(getState());
+            const remaining = current?.filter((hit) => hit !== uri);
+            if (remaining && remaining.length !== current.length) publish(remaining, 0);
+          })
+        );
       })
       .catch(() => {
         dispatch({
@@ -208,26 +213,6 @@ export const doSearch =
         });
       });
   };
-// `doResolveUris` answers with the raw resolve response: a map keyed by uri
-// whose values are the claims themselves, with `{error}` in place of the ones
-// that could not be resolved. A claim that never arrives renders as a loading
-// card that never settles, so keep only the uris that came back with a claim.
-// If nothing at all resolved the node is having a bad day rather than every
-// result being dead, so fall back to showing the candidates.
-function filterToResolved(candidates: Array<string>, resolved: any): Array<string> {
-  if (!resolved || typeof resolved !== 'object') return candidates;
-
-  const alive = new Set(
-    Object.keys(resolved).filter((uri) => {
-      const entry = resolved[uri];
-      if (!entry || typeof entry !== 'object' || entry.error) return false;
-      return Boolean(entry.claim_id || entry.stream || entry.channel || entry.collection || entry.claim);
-    })
-  );
-
-  if (!alive.size) return candidates;
-  return candidates.filter((uri) => alive.has(uri));
-}
 
 export const doUpdateSearchOptions =
   (newOptions: SearchOptions, additionalOptions: SearchOptions) => (dispatch: Dispatch, getState: GetState) => {
