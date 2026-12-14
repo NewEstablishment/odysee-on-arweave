@@ -458,6 +458,11 @@ read_native_outpoint(TxID, Nout, StoreOpts, NodeOpts) ->
 %% `not_found') for a claim that is perfectly readable a moment later.
 read_native_outpoint(TxID, Nout, [Kind | Rest], StoreOpts, NodeOpts) ->
     case kind_output(Kind, TxID, Nout, StoreOpts, NodeOpts) of
+        {ok, Msg} when Kind == <<"stream">> ->
+            maybe
+                {ok, Stream} ?= attach_attestation(Msg, StoreOpts, NodeOpts),
+                evidence_result(Stream, NodeOpts)
+            end;
         {ok, Msg} ->
             evidence_result(Msg, NodeOpts);
         {error, Label} when Label == not_a_stream_claim;
@@ -1329,26 +1334,74 @@ live_claim_id_read_builds_native_claim_evidence_test() ->
 live_outpoint_read_returns_stream_evidence_test() ->
     application:ensure_all_started(inets),
     TxID = <<"51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460">>,
-    TxResponse =
-        hb_json:encode(#{
-            <<"jsonrpc">> => <<"2.0">>,
-            <<"result">> => #{ <<"hex">> => lib_lbry_tx:task0_tx_hex() },
-            <<"id">> => 1
-        }),
-    {ok, Server, Handle} = hb_mock_server:start([
-        {"/api/v1/proxy", proxy, {200, TxResponse}}
-    ]),
+    ChannelTx = hb_util:decode(<<
+        "AQAAAAKtj3oYusjdBAGVbVLZoc0AkoLQBd1SBi_kxoiCiUuP_QAAAABqRzBEAiAcV5xmWl5O"
+        "jHhkXj7oQgq4DB12RRJeyxGOX6IAViMJywIgf94tB3AnpzT12TjUUTJT7BrACD44tEg2_X_B"
+        "OLvnuGcBIQN4_zRMwfilRR57jzSGcLIMRK5EcErAXFn7k2rBpPJnaf_____Bba9fs0AGU0lj"
+        "BE1cUze1pU7O6YW_TvLjS7YctD1ENwAAAABrSDBFAiEAxq8k-Aa_P_qrIZDNMJy95Y8YidRh"
+        "HN6RrK6KI-Ft--cCIBkhfyE3uuKbqrKt0d4xr_93mMCRz9IlXMURCSrbk7UgASEDeP80TMH4"
+        "pUUee480hnCyDESuRHBKwFxZ-5NqwaTyZ2n_____AqCGAQAAAAAA_R8DtxNAU0VNSU5FUklP"
+        "U2FsdmF0b3JlFKoocFSpGOpaPFjtQyDZL7jHVF1YTdcCABJlCiED-k5f6fAvLxqMNOwVC5H3"
+        "Ytiwe3vpQvJqqAxAkC1dvREiQCo-aHR0cHM6Ly90aHVtYnMub2R5Y2RuLmNvbS84MDRmN2Zh"
+        "NjZmNjZlZmIzNDJiOTNkZGMyZTFmMzVlMi5qcGdCGHd3dy5saWJyZWluZm9ybWF0aW9ucy5i"
+        "ZUqPBEwnaW50w6lncmFsaXTDqSBkZXMgcHVibGljYXRpb25zIHN1ciA6ICAKMS4gU2l0ZSA6"
+        "ICAgICBodHRwczovL3d3dy5saWJyZWluZm9ybWF0aW9ucy5iZS8KMi4gQ2hhaW5lIDogaHR0"
+        "cHM6Ly9jcm93ZGJ1bmtlci5jb20vQGxpYnJlaW5mb3JtYXRpb25zCjMuIENoYWluZSA6IGh0"
+        "dHBzOi8vb2R5c2VlLmNvbS9AU0VNSU5FUklPU2FsdmF0b3JlOjUKNC4gV2hhdHNBcHAgOiBo"
+        "dHRwczovL2NoYXQud2hhdHNhcHAuY29tL0J0a0ppcmhwVEM3TG1vdGpQc2ZHWmoKNS4gVMOp"
+        "bMOpZ3JhbSA6IGh0dHBzOi8vdC5tZS9saWJyZWluZm9zCgpEJ2F2YW5jZSBqZSB2b3VzIHJl"
+        "bWVyY2llIGRlIHNvdXRlbmlyIG1vbiB0cmF2YWlsIGVuIG1lIGZhaXNhbnQgdW4gZG9uIHBh"
+        "ciA6CiBWaXJlbWVudCBiYW5jYWlyZSBlbiBjb21tdW5pY2F0aW9uICIgTm9tL1Byw6lub20v"
+        "QWRyZXNzZSBlLW1haWwiCi0gTsKwIEJFMTkgMDAxMyAyNTc4IDc1MTIKLSBOwrAgQkU0MiAw"
+        "NjM3IDU0MjkgMzM1NApPdSB2aWEgUGF5UGFsLk1lL2xpYnJlaW5mbwogLS0gUkEqP2h0dHBz"
+        "Oi8vdGh1bWJzLm9keWNkbi5jb20vMjU2YmViMjY1Yzk2MmVlNTJlNTM0NjFlNDFkMDhhZDQu"
+        "d2VicG1tdqkUtGLfyo8gMyP5xDdeQWDiV_YayniIrOx3AAAAAAAAGXapFLRi38qPIDMj-cQ3"
+        "XkFg4lf2Gsp4iKwAAAAA"
+    >>),
+    {ok, Channel} = lib_lbry_tx:parse(ChannelTx),
+    Fixture =
+        dev_odysee_store_fixtures:fixture_from_txs(
+            sample_descriptor(),
+            ChannelTx,
+            Channel,
+            binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+            <<"03fa4e5fe9f02f2f1a8c34ec150b91f762d8b07b7be942f26aa80c40902d5dbd11">>
+        ),
+    {ok, Server, Handle} = dev_odysee_store_fixtures:fixture_server(Fixture, #{}),
     try
         Store = (dev_odysee_store_fixtures:store(<<"odysee">>))#{
             <<"lbry-proxy-node">> => Server,
             <<"http-client">> => httpc
         },
-        {ok, Msg} =
-            read(
-                Store,
-                #{ <<"read">> => <<TxID/binary, ":0">> },
-                #{ <<"store">> => [] }
-            ),
+        Name = integer_to_binary(erlang:unique_integer([positive, monotonic])),
+        Local = #{
+            <<"store-module">> => hb_store_fs,
+            <<"name">> => <<"cache-TEST/odysee-order-", Name/binary>>
+        },
+        Opts = #{ <<"store">> => [Local] },
+        ID = lib_lbry_commitment:commitment_id(lib_lbry_commitment:outpoint_bytes(TxID, 0)),
+        Read =
+            fun(Path) ->
+                {ok, Record} = read(Store, #{ <<"read">> => Path }, Opts),
+                {ok, Exact} = outpoint(#{}, #{ <<"outpoint-id">> => ID }, Opts),
+                {Record, Exact}
+            end,
+        ClaimID = maps:get(stream_claim_id, Fixture),
+        Located = <<"odysee/claim-id/", ClaimID/binary>>,
+        Plain = <<"odysee/claim-output/", TxID/binary, "/0">>,
+        {Msg, Exact} = Read(Located),
+        ?assertMatch(#{ <<"output">> := #{ <<"channel-evidence">> := _ } }, Exact),
+        lists:foreach(
+            fun(Path) -> ?assertEqual({Msg, Exact}, Read(Path)) end,
+            [
+                Plain,
+                Located,
+                <<"odysee/outpoint/", TxID/binary, "/0">>,
+                <<TxID/binary, ":0">>,
+                <<"ao:", TxID/binary, ":0">>,
+                <<"odysee/stream-id/", TxID/binary, ":0">>
+            ]
+        ),
         ?assertEqual(TxID, maps:get(<<"txid">>, Msg)),
         ?assertEqual(0, maps:get(<<"nout">>, Msg)),
         ?assert(is_binary(maps:get(<<"sd-hash">>, Msg))),
@@ -1358,7 +1411,7 @@ live_outpoint_read_returns_stream_evidence_test() ->
              ||
                 Commitment <- maps:values(maps:get(<<"commitments">>, Msg))
             ]),
-        ?assertEqual([<<"claim">>, <<"stream">>], Kinds),
+        ?assertEqual([<<"attestation">>, <<"claim">>, <<"stream">>], Kinds),
         ?assertEqual(
             true,
             hb_message:verify(Msg, #{ <<"ids">> => <<"all">> }, #{})
