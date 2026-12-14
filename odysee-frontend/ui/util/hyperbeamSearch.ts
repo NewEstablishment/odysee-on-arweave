@@ -1,3 +1,5 @@
+import { VISIBILITY_TAGS } from '../constants/tags.ts';
+
 export type HyperbeamSearchRequest = {
   limit: number;
   offset?: number;
@@ -99,8 +101,6 @@ export function hyperbeamClaimSearchRequest(
   const anyTags = stringList(options.any_tags);
   if (anyTags.length) filter.push(inFilter('tags', anyTags));
   for (const tag of stringList(options.all_tags)) filter.push(equalityFilter('tags', tag));
-  const notTags = stringList(options.not_tags);
-  if (notTags.length) filter.push(`tags NOT IN [${notTags.map((tag) => JSON.stringify(tag)).join(', ')}]`);
   const mediaTypes = stringList(options.stream_types || options.media_type);
   if (mediaTypes.length) filter.push(inFilter('media_type', mediaTypes));
 
@@ -110,7 +110,13 @@ export function hyperbeamClaimSearchRequest(
   if (timestamp) filter.push(timestamp);
 
   const sort = claimSearchSort(options.order_by);
-  return compactRequest({ limit, offset, filter, sort });
+  return compactRequest({ limit, offset, filter, sort, notTags: excludedTags(options) });
+}
+
+export function excludedTags(options: Record<string, any> = {}): Array<string> {
+  const requested = [...stringList(options.any_tags), ...stringList(options.all_tags)];
+  const hidden = Object.values(VISIBILITY_TAGS).filter((tag) => !requested.includes(tag));
+  return [...new Set([...stringList(options.not_tags), ...hidden])];
 }
 
 export function earliestReleaseTime(timeFilter: any, nowSeconds: number): number | null {
@@ -176,7 +182,10 @@ function compactRequest(request: {
   offset: number;
   filter: Array<string>;
   sort: Array<string>;
+  notTags?: Array<string>;
 }): HyperbeamSearchRequest {
+  const notTags = request.notTags || excludedTags();
+  if (notTags.length) request.filter.push(`tags NOT IN [${notTags.map((tag) => JSON.stringify(tag)).join(', ')}]`);
   return {
     limit: Math.max(1, Math.floor(Number(request.limit) || 20)),
     ...(request.offset > 0 ? { offset: Math.floor(request.offset) } : {}),
