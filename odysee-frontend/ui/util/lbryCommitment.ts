@@ -1,5 +1,5 @@
 import { base64UrlToBytes, transactionId } from './lbryClaim.ts';
-import { verifyV1Claim } from './lbryV1.ts';
+import { verifyClaimOutput } from './lbryV1.ts';
 
 export const committedOutput = Symbol('committedOutput');
 
@@ -73,7 +73,7 @@ export async function verifyLbryOutpoint(
   const raw = base64UrlToBytes(output['raw-transaction']);
   if (!raw || (await transactionId(raw)) !== txid || !(await replay({ 'outpoint-id': id, output, proof }))) return null;
   try {
-    const checked = await verifyV1Claim(output, raw, proof.evidence);
+    const checked = await verifyClaimOutput(output, raw, proof.evidence);
     return { ...checked, [committedOutput]: output, commitments: { [id]: proof } };
   } catch {
     return null;

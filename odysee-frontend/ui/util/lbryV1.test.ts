@@ -144,3 +144,44 @@ describe('current LBRY streams', () => {
     expect((await verify({ ...output, signing_channel: channel }))?.signing_channel).toBeUndefined();
   });
 });
+
+describe('current LBRY channels and references', () => {
+  it('rejects a certificate for a different curve even with the same point and a matching transaction ID', async () => {
+    const channel = fixture('current')['channel-evidence'];
+    const raw = NodeBuffer.from(channel['raw-transaction'], 'base64url');
+    const claim = NodeBuffer.from(channel.claim, 'base64url');
+    const offset = raw.indexOf(claim);
+    const curve = claim.indexOf(NodeBuffer.from('06052b8104000a', 'hex'));
+    expect(curve).toBeGreaterThan(0);
+    claim[curve + 6] ^= 1;
+    raw.set(claim, offset);
+    channel.claim = claim.toString('base64url');
+    channel['raw-transaction'] = raw.toString('base64url');
+    channel.txid = await transactionId(new Uint8Array(raw));
+    expect(await verify(channel, 'channel')).toBeNull();
+  });
+
+  it('keeps only the transaction-backed channel fields', async () => {
+    const channel = fixture('current')['channel-evidence'];
+    const value = { title: 'Changed', description: 'Changed', thumbnail: { url: 'changed' } };
+    const checked = await verify({ ...channel, value, meta: { claims_in_channel: 42 } }, 'channel');
+    expect(checked?.claim).toBe(channel.claim);
+    expect(checked?.value).toBeUndefined();
+    expect(checked?.meta).toBeUndefined();
+    expect(await verify({ ...channel, 'claim-name': '@changed' }, 'channel')).toBeNull();
+    expect(await verify({ ...channel, 'public-key': '00' }, 'channel')).toBeNull();
+    expect(await verify(channel, 'claim')).toBeNull();
+  });
+
+  it.each(['repost', 'collection'])('checks the %s publisher and discards injected fields', async (name) => {
+    const output = fixture(name);
+    const value = { title: 'Changed', description: 'Changed', thumbnail: { url: 'changed' } };
+    const checked = await verify({ ...output, value, reposted_claim: value });
+    expect(checked?.['signing-channel-id']).toBe(output['channel-evidence']['claim-id']);
+    expect(checked?.value?.title).toBe(name === 'collection' ? 'RACBR (backing track)' : undefined);
+    expect(checked?.value?.description).not.toBe('Changed');
+    expect(checked?.value?.thumbnail?.url).not.toBe('changed');
+    expect(checked?.reposted_claim).toBeUndefined();
+    expect(await verify({ ...output, 'channel-evidence': fixture('current')['channel-evidence'] })).toBeNull();
+  });
+});

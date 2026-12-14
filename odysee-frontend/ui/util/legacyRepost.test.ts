@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it, vi } from '@voidzero-dev/vite-plus-tes
 import { base64UrlToBytes, repostTargetId, transactionId } from './lbryClaim';
 import { lbryOutpointCommitmentId } from './lbryCommitment';
 
-function record(claim: number[]) {
-  const script = [0xb5, 1, 97, claim.length, ...claim, 0x6d, 0x75];
+function record(claim: number[], id = 'a'.repeat(40)) {
+  const hash = NodeBuffer.from(id, 'hex').reverse();
+  const script = [0xb7, 1, 97, 20, ...hash, claim.length, ...claim, 0x6d, 0x6d];
   const tx = NodeBuffer.from([1, 0, 0, 0, 0, 1, ...Array(8).fill(0), script.length, ...script, 0, 0, 0, 0]);
   return { claim: NodeBuffer.from(claim).toString('base64url'), 'raw-transaction': tx.toString('base64url'), nout: 0 };
 }
@@ -35,9 +36,9 @@ describe('legacy repost resolution', () => {
   });
 
   async function output(claim: number[], id: string, fields = {}) {
-    const bytes = record(claim);
+    const bytes = record(claim, id);
     const txid = await transactionId(base64UrlToBytes(bytes['raw-transaction']));
-    return { ...bytes, txid, 'claim-id': id, name: 'a', ...fields };
+    return { ...bytes, txid, 'claim-id': id, 'claim-name': 'a', 'claim-op': 'update', ...fields };
   }
 
   it.each(['direct', 'wrapped', 'value-type'])('stops at a second repost (%s)', async (kind) => {

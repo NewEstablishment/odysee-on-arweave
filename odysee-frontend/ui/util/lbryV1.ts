@@ -12,7 +12,6 @@ import {
   transactionId,
 } from './lbryClaim.ts';
 
-export const fromClaimBytes = Symbol('fromClaimBytes');
 const text = new TextDecoder('utf-8', { fatal: true });
 type Output = ReturnType<typeof claimOutput>;
 type Evidence = Record<string, any>;
@@ -124,8 +123,9 @@ async function channelEvidence(record: Evidence, output: Output) {
       throw new Error('Invalid v1 certificate');
     }
     key = cert.bytes(4);
-  } else if (claim[0] === 0 || claim[0] === 1) {
+  } else if (claim[0] === 0) {
     const message = claimEnvelope(claim).message;
+    if (currentKind(message) !== 2) throw new Error('Expected a channel');
     key = protoLengthField(protoLengthField(message, 2), 1);
   } else {
     throw new Error('Invalid LBRY channel');
@@ -189,11 +189,20 @@ async function publisher(record: Evidence, output: Output, end: number) {
   return signedChannel(channel, signature, digest);
 }
 
-async function currentStream(record: Evidence, output: Output) {
+function currentKind(message: Uint8Array) {
+  const kinds = fields(message).entries.filter((field) => field.number >= 1 && field.number <= 4);
+  if (kinds.length !== 1 || !kinds[0].bytes) throw new Error('Invalid LBRY claim type');
+  return kinds[0].number;
+}
+
+async function currentClaim(record: Evidence, output: Output) {
   const { claim, firstInput } = output;
   const { message, signedChannelId } = claimEnvelope(claim);
-  const stream = protoLengthField(message, 1);
-  if (!stream) return record;
+  const kind = currentKind(message);
+  if (kind === 2) throw new Error('Missing channel proof');
+  // Only streams carry a projected publisher ID. A repost or collection
+  // names its publisher in the signature envelope.
+  if (kind !== 1 && signedChannelId) record = { ...record, 'signing-channel-id': signedChannelId };
   // V2 homepage entries can carry a separate channel locator. Preserve the
   // fields needed for the second replay, without attributing the stream.
   let publisher: Evidence = {};
@@ -210,26 +219,30 @@ async function currentStream(record: Evidence, output: Output) {
     publisher = signedChannel(channel, claim.subarray(21, 85), digest);
   }
   const data = fields(message);
-  const media = fields(stream);
-  const source = fields(media.bytes(1));
-  const hash = source.bytes(6);
-  if (hash?.length !== 48 || bytesToHex(hash) !== record['sd-hash']) throw new Error('Wrong LBRY descriptor hash');
   const image = data.bytes(10) && fields(data.bytes(10));
   const thumbnail = image?.string(5) || image?.string(1);
   const tags = data.entries.filter((entry) => entry.number === 11).map((entry) => text.decode(entry.bytes));
+  const checked = { ...(await identity(record, output)), ...publisher };
+  const value = {
+    title: data.string(8),
+    description: data.string(9),
+    thumbnail: thumbnail && { url: thumbnail },
+    tags: tags.length ? tags : undefined,
+  };
+  if (kind !== 1) return { ...checked, value };
+
+  const media = fields(data.bytes(1));
+  const source = fields(media.bytes(1));
+  const hash = source.bytes(6);
+  if (hash?.length !== 48 || bytesToHex(hash) !== record['sd-hash']) throw new Error('Wrong LBRY descriptor hash');
   const video = media.bytes(11) && fields(media.bytes(11));
   const audio = media.bytes(12) && fields(media.bytes(12));
   const mediaType = source.string(4);
   return {
-    ...(await identity(record, output)),
-    ...publisher,
-    [fromClaimBytes]: true,
+    ...checked,
     'sd-hash': bytesToHex(hash),
     value: {
-      title: data.string(8),
-      description: data.string(9),
-      thumbnail: thumbnail && { url: thumbnail },
-      tags: tags.length ? tags : undefined,
+      ...value,
       license: media.string(3),
       release_time: media.integer(5),
       stream_type: streamType(mediaType),
@@ -247,12 +260,12 @@ async function currentStream(record: Evidence, output: Output) {
   };
 }
 
-export async function verifyV1Claim(record: Evidence, raw: Uint8Array, evidence: string) {
+export async function verifyClaimOutput(record: Evidence, raw: Uint8Array, evidence: string) {
   const output = claimOutput(raw, record.nout);
   const { claim } = output;
-  if (claim[0] === 0 || claim[0] === 1) return currentStream(record, output);
-  if (claim[0] !== 8) return record;
-  if (evidence === 'channel') return { ...(await channelEvidence(record, output)), [fromClaimBytes]: true };
+  if (evidence === 'channel') return channelEvidence(record, output);
+  if (claim[0] === 0 || (claim[0] === 1 && claim.length > 85)) return currentClaim(record, output);
+  if (claim[0] !== 8) throw new Error('Unknown LBRY claim format');
   const stream = fields(claim).entries[2];
   if (claim[1] !== 1 || claim[2] !== 16 || claim[3] !== 1 || stream.number !== 3) throw new Error('Invalid v1 claim');
   const value = streamValue(stream.bytes);
@@ -260,7 +273,6 @@ export async function verifyV1Claim(record: Evidence, raw: Uint8Array, evidence:
   return {
     ...(await identity(record, output)),
     ...(await publisher(record, output, stream.end)),
-    [fromClaimBytes]: true,
     'sd-hash': value.source.sd_hash,
     value,
   };
