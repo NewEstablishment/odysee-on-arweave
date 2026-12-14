@@ -33,8 +33,8 @@ for (const visibility of ['private', 'public']) {
     await expect(page.getByText(title, { exact: true }).first()).toBeVisible({ timeout: 20000 });
     const stableUrl = `${manifest}/#/$/playlist/${referenceId}`;
     await page.goto(stableUrl);
-    await expect(page.getByText(title, { exact: true }).first()).toBeVisible({ timeout: 20000 });
-    await page.locator('.menu__button').last().click();
+    await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible({ timeout: 20000 });
+    await page.locator('.collection-header__actions .menu__button').click();
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
     await page.getByRole('dialog', { name: 'Confirm Playlist Delete' }).getByRole('textbox').fill(title);
@@ -70,17 +70,20 @@ for (const visibility of ['private', 'public']) {
     }
     const onlineAt = Date.now();
     if (visibility === 'public') {
+      // The deletion snapshot relays first. Refuse the reference update once.
+      let refused = false;
       await page.route(
         (url) => url.pathname === '/~relay@1.0/call',
         async (route) => {
-          if (!(itemTags(route.request())['playlist-state'] === 'deleted')) return route.fallback();
+          if (refused || itemTags(route.request())['playlist-state'] !== 'deleted') return route.fallback();
+          refused = true;
           await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"test unavailable"}' });
-        },
-        { times: 1 }
+        }
       );
       await page.getByRole('button', { name: 'Delete', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled({ timeout: 20000 });
       await expect(page.getByRole('dialog', { name: 'Confirm Playlist Delete' })).toBeVisible();
+      expect(refused).toBe(true);
       await expect(page).toHaveURL(stableUrl);
     }
     const deletionResponse = waitForWrite(page, (tags) => tags['playlist-state'] === 'deleted');
