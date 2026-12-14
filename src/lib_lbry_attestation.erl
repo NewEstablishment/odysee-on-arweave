@@ -38,6 +38,8 @@
         16#3d, 16#02, 16#01, 16#06, 16#05, 16#2b, 16#81, 16#04, 16#00, 16#0a,
         16#03, 16#22, 16#00>>).
 
+verify(_, #{ <<"claim-envelope">> := #{ <<"signature-error">> := Reason } }, _) ->
+    {error, Reason};
 verify(
     #{ <<"inputs">> := [FirstInput | _] },
     #{ <<"claim-envelope">> := Envelope } = Output,

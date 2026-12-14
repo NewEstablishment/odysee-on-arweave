@@ -412,8 +412,8 @@ kind_output(Kind, TxID, Nout, StoreOpts, NodeOpts) ->
 %% by SDK signing-channel hints -- and fetched as verified channel-output
 %% evidence, so `lib_lbry_commitment:with_attestation_commitment/2' verifies
 %% the claim signature against the raw channel public key before the
-%% commitment is attached. V1 streams carry no publisher fields until this
-%% succeeds. V2 signed claims require the attestation on every stream read.
+%% commitment is attached. A signed claim whose channel evidence cannot be
+%% fetched fails the read; unsigned claims pass through unchanged.
 attach_attestation(StreamMsg, StoreOpts, NodeOpts) ->
     Envelope = maps:get(<<"claim-envelope">>, StreamMsg, #{}),
     case maps:get(<<"signed">>, Envelope, false) of
@@ -437,13 +437,7 @@ attach_attestation(StreamMsg, StoreOpts, NodeOpts) ->
                         StoreOpts,
                         NodeOpts
                     ),
-                {ok, _} = Signed ?=
-                    lib_lbry_commitment:with_attestation_commitment(StreamMsg, ChannelMsg),
-                Signed
-            else
-                _ when map_get(<<"encoding">>, Envelope) == <<"v1-protobuf">> ->
-                    {ok, StreamMsg};
-                Error -> Error
+                lib_lbry_commitment:with_attestation_commitment(StreamMsg, ChannelMsg)
             end
     end.
 

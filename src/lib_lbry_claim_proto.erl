@@ -265,26 +265,35 @@ channel_public_key(Message) when is_binary(Message) ->
         {ok, PublicKey}
     end.
 
-%% V1 signs the serialized claim without its final publisherSignature.
-%% Require exactly one stream followed by one signature. Keep the original
-%% unsigned bytes, including the stream's field tag and length.
+%% Only an absent publisherSignature makes a v1 stream unsigned.
+%% The signed bytes end immediately before the final field 5.
 v1_signature(<<8, 1, 16, 1, Rest/binary>> = Claim) ->
-    maybe
-        {ok, 3, 2, _, Tail} ?= read_field(Rest),
-        {ok, 5, 2, Publisher, <<>>} ?= read_field(Tail),
-        1 ?= varint_field(Publisher, 1),
-        ok ?= v1_key_type(varint_field(Publisher, 2)),
-        {ok, <<Sig:64/binary>>} ?= length_field(Publisher, 3),
-        {ok, <<ID:20/binary>>} ?= length_field(Publisher, 4),
-        {ok, binary:part(Claim, 0, byte_size(Claim) - byte_size(Tail)), Sig, ID}
-    else
-        _ -> not_found
+    case length_field(Rest, 5) of
+        {error, {missing_field, 5}} -> {ok, unsigned};
+        {ok, Publisher} ->
+            maybe
+                ok ?= v1_key_type(varint_field(Publisher, 2)),
+                v1_publisher(Claim, read_field(Rest))
+            end;
+        Error -> Error
     end;
 v1_signature(_) ->
-    not_found.
+    {ok, unsigned}.
+
+%% The stream must be followed by one publisherSignature containing
+%% the version, curve, compact signature and certificate ID.
+v1_publisher(
+    Claim,
+    {ok, 3, 2, _, <<42, 92, 8, 1, 16, 3, 26, 64, Sig:64/binary, 34, 20, ID:20/binary>> = Tail}
+) ->
+    Message = binary:part(Claim, 0, byte_size(Claim) - byte_size(Tail)),
+    {ok, {Message, Sig, ID}};
+v1_publisher(_, _) ->
+    {error, invalid_claim_signature}.
 
 %% Only key type 3 is secp256k1. The key bytes still have to normalize.
 v1_key_type(3) -> ok;
+v1_key_type(not_found) -> {error, invalid_key_type};
 v1_key_type(_) ->
     hb_event:record(<<"lbry">>, <<"unsupported-channel-curve">>, #{}),
     {error, unsupported_channel_curve}.

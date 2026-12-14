@@ -1170,6 +1170,8 @@ claim_output(Tx, Nout) ->
             maps:is_key(<<"claim">>, Output)
         ],
     case Outputs of
+        [#{ <<"claim-envelope">> := #{ <<"signature-error">> := Reason } }] ->
+            {error, Reason};
         [Output | _] -> {ok, Output};
         [] -> {error, missing_claim_output}
     end.
@@ -1763,6 +1765,37 @@ v1_attestation_test() ->
     {ok, Signer} = channel_output_message(v1_quicktime_channel_tx(), 0),
     {ok, Attested} = with_attestation_commitment(Quicktime, Signer),
     ?assert(verify_evidence(Attested, All, #{})).
+
+v1_unusable_publisher_test() ->
+    Raw = v1_signed_tx(),
+    {ok, Stream} = stream_claim_message(Raw, 0),
+    Envelope = maps:get(<<"claim-envelope">>, Stream),
+    Claim = maps:get(<<"raw">>, Envelope),
+    lists:foreach(
+        fun({Replacement, Reason}) ->
+            Bad = binary:replace(Claim, <<8, 1, 16, 3, 26, 64>>, Replacement),
+            {ok, Parsed} = lib_lbry_tx:parse_claim_envelope(Bad),
+            ?assert(maps:get(<<"signed">>, Parsed)),
+            Tx = binary:replace(Raw, Claim, Bad),
+            ?assertEqual({error, Reason}, stream_claim_message(Tx, 0)),
+            ?assertEqual({error, Reason}, claim_output_message(Tx, 0))
+        end,
+        [
+            {<<8, 1, 16, 1, 26, 64>>, unsupported_channel_curve},
+            {<<8, 1, 16, 3, 26, 63>>, invalid_claim_signature}
+        ]
+    ),
+    Message = maps:get(<<"message">>, Envelope),
+    {ok, Unsigned} = lib_lbry_tx:parse_claim_envelope(Message),
+    ?assertNot(maps:get(<<"signed">>, Unsigned)),
+    lists:foreach(
+        fun(Tail) ->
+            {ok, Signed} = lib_lbry_tx:parse_claim_envelope(<<Message/binary, Tail/binary>>),
+            ?assert(maps:get(<<"signed">>, Signed)),
+            ?assert(maps:is_key(<<"signature-error">>, Signed))
+        end,
+        [<<42, 0>>, <<42, 92, 8>>, <<40, 1>>, <<42, 0, 42, 0>>]
+    ).
 
 v1_signature_tamper_test() ->
     Raw = v1_signed_tx(),

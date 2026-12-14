@@ -292,6 +292,7 @@ each recipe only the commitment under verification.
   JSON metadata and independently validating `sources.lbry_sd_hash` in
   the commitment codec and the browser playback worker.
 - **V1 attribution is limited to mainnet P2PKH outputs and secp256k1.**
-  A stream without a verifiable signature has no channel attribution.
+  Signed stream reads fail if the certificate or signature cannot be
+  verified. Unsigned videos have no channel attribution.
   Unsupported key types increment the `lbry/unsupported-channel-curve`
   event counter.
