@@ -3,8 +3,8 @@
 The opt-in Forge device `search-index@1.0` runs in a stock node. Its
 reader and cache-write handler only use ordinary store operations. The
 [decision](../decisions/search-engine.md) records the survey, design review
-and targets. See the [current format at two million](search-fields.md)
-and compare the [earlier 44M builds](search-format4.md),
+and targets. See format 6 at [44 million](search-format6.md) and
+[two million](search-fields.md), the [earlier 44M builds](search-format4.md),
 [HTTP requests](search-suggestions.md) and [original prototype
 comparison](search-index-results.md#prototype-comparison-at-100k).
 See the [measurement guide](../scripts/search/README.md) for
@@ -332,7 +332,8 @@ possible matches outside the accelerated windows, many overflow records
 or scattered matches needing many position reads can still exhaust the
 same budget. A ranked page then gives 422. A date scan can stop only if
 it can return a nonempty proven prefix. See the
-[measured samples](search-fields.md#quoted-pairs).
+[two-million sample](search-fields.md#quoted-pairs) and
+[44-million walks and refusals](search-format6.md#quoted-pairs).
 
 ### Prefix suggestions
 
@@ -369,6 +370,8 @@ an existing cursor. Continuations are positions, not snapshots.
   Keep up to 1,000 distinct value words, 1,000 key words, 128 distinct
   exact field/value pairs and the signer. Exact names and values are
   at most 128 bytes each, including after any configured normalization.
+  The default walk starts over for each signed ID. See the
+  [measured costs and limits of a signed write](search-format6.md#a-signed-write-with-the-generic-defaults).
 * The query accepts 2,048 text bytes, 16 words before deduplication,
   2,048 filter values, a 192-byte cursor and a limit of 1–100 (default 20).
   Malformed scalars, unsupported sort, `offset`, `filter` and invalid
@@ -399,6 +402,10 @@ an existing cursor. Continuations are positions, not snapshots.
   breadth alone never triggers a refusal. No additional cache is used.
 
 ### Reproducing remaining refusals
+
+On [format 6 at 44 million](search-format6.md#previous-heavy-requests)
+both amount sorts below still failed. The `in go` request returned
+100 results in 3,691 calls.
 
 On the earlier format 4 image of 44 million generated rows with an
 empty live store, these requests returned 422 `query-budget-exceeded`. Each needs more than

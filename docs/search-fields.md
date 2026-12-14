@@ -59,7 +59,8 @@ single-byte `i` in `i am`, so that HTTP control only exercises `am`.
 
 [The sampler](../scripts/search/pairs.py) draws 1,024 distinct ordered
 pairs without repeated words from 58 English words using Python 3.9 and
-seed 20261213. Their document frequencies ranged from 93,287 to 1,021,177.
+seed 20261213. At two million rows the word frequencies ranged from
+93,287 to 1,021,177 documents.
 Each HTTP request asks for the first 20, mode `phrase`, with no filters.
 Three shuffled passes gave the same outcomes. The table counts each
 pair once per sort. Every refusal was 422 `query-budget-exceeded`.
@@ -68,7 +69,7 @@ pair once per sort. Every refusal was 422 `query-budget-exceeded`.
 |---|---:|---:|---:|
 | 2M, format 4 | 447/1,024 (43.65%) | 51/1,024 (4.98%) | 90/1,024 (8.79%) |
 | 2M, format 6 | 0/1,024 | 0/1,024 | 0/1,024 |
-| 44M, format 6 | Unmeasured | Unmeasured | Unmeasured |
+| [44M, format 6](search-format6.md#quoted-pairs) | 132/1,024 (12.89%) | 42/1,024 (4.10%) | 42/1,024 (4.10%) |
 
 Loopback HTTP milliseconds per request, median / p99 over three
 interleaved passes. One-minute load ranges are from the shared host.
@@ -82,17 +83,18 @@ responses and do not estimate a speedup for an identical workload.
 | 2M format 6 repeat | 5.4–9.4 | 13.4 / 61.4 | 7.6 / 59.4 | 8.2 / 59.8 |
 
 On format 4, another 295 newest and 257 oldest responses were short
-pages with a cursor. Format 6 needed no short continuations in the sample.
+pages with a cursor. At two million rows format 6 needed no short
+continuations in the sample.
 The [independent scorer](../scripts/search/search_pairs.erl) scans
 adjacent tokens within each input value and computes scores from word
 frequencies. It reads no postings. All 9,216 sampled responses and
 216 additional control responses matched it, including the empty sets.
 
-The earlier 44M stores were removed and this round excludes a new 44M
-build. The [earlier matrix](search-suggestions.md#text-pages-and-whole-word-examples-at-scale)
-only exercised six common phrases with filters, 0 refusals in 246 page
-requests per order on format 4. Those observations cannot establish a
-1,024-pair rate for either format at that size.
+At 44 million the [format 6 measurement](search-format6.md) repeated
+the same sample, checked the per-window cutoff and walked three common
+phrases to the first relevance refusal. The
+[earlier matrix](search-suggestions.md#text-pages-and-whole-word-examples-at-scale)
+only exercised six common phrases with filters on format 4.
 
 ### Where the budget still runs out
 
