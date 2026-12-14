@@ -291,7 +291,7 @@ export async function fetchHyperbeamResolve(params: any): Promise<any | null> {
     urls.map(
       async (uri): Promise<[string, any]> => [
         uri,
-        await resolveStoreClaimForUri(uri, immutableSigningChannelIds[uri])
+        await resolveStoreClaimForUri(uri, immutableSigningChannelIds[uri], params.searchOutpoints?.get(uri))
           .then((claim) => withClaimMediaMetadata(claim, immutableMediaMetadata[uri]))
           .catch(() => null),
       ]
@@ -310,13 +310,14 @@ export async function fetchHyperbeamResolve(params: any): Promise<any | null> {
   );
 }
 
-async function resolveStoreClaimForUri(uri: string, immutableSigningChannelId?: string): Promise<any | null> {
+async function resolveStoreClaimForUri(uri: string, immutableSigningChannelId?: string, outpoint?: string) {
   let parsed;
   try {
     parsed = parseURI(uri);
   } catch {}
   const nativeChannelLink = parsed?.streamName && isAoId(parsed.channelClaimId);
   const immutableId = immutableRouteIdFromUri(uri);
+  if (outpoint && !storePayload(await fetchCachedImmutableJsonOrNull(outpoint))) return null;
   const immutableClaim = await fetchHyperbeamImmutableResolve(uri, immutableSigningChannelId).catch(() => null);
   if (immutableClaim?.hyperbeam?.content_restriction) return immutableClaim;
   if (immutableClaim && (nativeChannelLink || immutableClaim.hyperbeam?.commitment_verification === 'verified'))
@@ -3317,7 +3318,11 @@ function sortClaimSearchItems(items: Array<Claim>, params: ClaimSearchOptions): 
   });
 }
 
-export async function fetchSearchIds(query: string, options: number | HyperbeamSearchRequest): Promise<Array<string>> {
+export async function fetchSearchIds(
+  query: string,
+  options: number | HyperbeamSearchRequest,
+  searchOutpoints?: Map<string, string>
+): Promise<Array<string>> {
   const trimmed = String(query || '').trim();
   if (!trimmed) return [];
   const request = typeof options === 'number' ? { limit: options } : options;
@@ -3334,10 +3339,14 @@ export async function fetchSearchIds(query: string, options: number | HyperbeamS
       const locator = String(id || '');
       const outpoint = outpointParts(locator);
       if (!outpoint) return locator;
-      // Reading the claim output makes the node load it, after which the
-      // claim is served under its commitment ID.
+      const commitment = await lbryOutpointCommitmentId(outpoint.txid, outpoint.nout);
+      // Search cards can load their own output before reading its commitment ID.
+      if (searchOutpoints && commitment) {
+        searchOutpoints.set(immutableUri(commitment), locator);
+        return commitment;
+      }
       const result = await fetchCachedImmutableJsonOrNull(locator).catch(() => null);
-      return storePayload(result) ? lbryOutpointCommitmentId(outpoint.txid, outpoint.nout) : null;
+      return storePayload(result) ? commitment : null;
     })
   );
   return canonicalIds.filter((id): id is string => typeof id === 'string' && Boolean(id));
