@@ -1,4 +1,5 @@
 import React from 'react';
+import usePlaybackSource from 'effects/use-playback-source';
 import { THUMBNAIL_WIDTH_POSTER, THUMBNAIL_HEIGHT_POSTER } from 'config';
 import { getThumbnailCdnUrl } from 'util/thumbnail';
 import { manifestAssetPath } from 'util/manifest-prefix';
@@ -43,5 +44,5 @@ export default function useGetPoster(claimThumbnail: string | null | undefined, 
       );
     }
   }, [claimThumbnail, isShorts]);
-  return thumbnail;
+  return usePlaybackSource(thumbnail);
 }

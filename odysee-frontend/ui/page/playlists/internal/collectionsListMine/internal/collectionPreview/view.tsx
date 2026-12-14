@@ -13,6 +13,7 @@ import FileThumbnail from 'component/fileThumbnail';
 import DateTime from 'component/dateTime';
 import { formatLbryUrlForWeb, generateListSearchUrlParams } from 'util/url';
 import { getLocalizedNameForCollectionId } from 'util/collections';
+import usePlaybackSource from 'effects/use-playback-source';
 import { getThumbnailCdnUrl } from 'util/thumbnail';
 import CollectionPreviewOverlay from 'component/collectionPreviewOverlay';
 import Button from 'component/button';
@@ -81,11 +82,11 @@ function CollectionPreview(props: Props) {
   const saveError = useAppSelector((state) => selectCollectionSaveErrorForId(state, collectionId));
   const visibility = useAppSelector((state) => selectCollectionVisibilityForId(state, collectionId));
   const navigate = useNavigate();
-  if (collectionType === 'featuredChannels') return null;
   const previewThumbnail = thumbnail || thumbnailFromSecondaryClaim || thumbnailFromClaim;
-  const optimizedPreviewThumbnail = previewThumbnail
-    ? getThumbnailCdnUrl({ thumbnail: previewThumbnail, width: 390, height: 220, quality: 85 })
-    : null;
+  const optimizedPreviewThumbnail = usePlaybackSource(
+    previewThumbnail ? getThumbnailCdnUrl({ thumbnail: previewThumbnail, width: 390, height: 220, quality: 85 }) : null
+  );
+  if (collectionType === 'featuredChannels') return null;
 
   if (isFetchingItems || isResolvingCollection) {
     return <ClaimPreviewLoading />;

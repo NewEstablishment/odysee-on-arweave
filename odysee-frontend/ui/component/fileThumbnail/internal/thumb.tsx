@@ -1,5 +1,6 @@
 import React from 'react';
 import classnames from 'classnames';
+import usePlaybackSource from 'effects/use-playback-source';
 import useLazyLoading from 'effects/use-lazy-loading';
 type Props = {
   thumb: string | null | undefined;
@@ -18,7 +19,8 @@ type Props = {
 };
 
 const Thumb = (props: Props) => {
-  const { thumb, fallback, children, className, small, enableLiveCrossfade, isLiveRefreshing, hoverHandlers } = props;
+  const thumb = usePlaybackSource(props.thumb) ?? props.fallback;
+  const { fallback, children, className, small, enableLiveCrossfade, isLiveRefreshing, hoverHandlers } = props;
   const thumbnailRef = React.useRef(null);
   const srcLoaded = useLazyLoading(thumbnailRef, fallback || '', undefined, [thumb]);
 

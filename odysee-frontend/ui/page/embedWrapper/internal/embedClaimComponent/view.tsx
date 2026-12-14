@@ -3,6 +3,7 @@ import classnames from 'classnames';
 import * as RENDER_MODES from 'constants/file_render_modes';
 import { useLocation } from 'react-router-dom';
 import { parseURI } from 'util/lbryURI';
+import { isLegacyPlaybackUrl, requirePlaybackWorker } from 'util/hyperbeam-playback';
 import { lazyImport } from 'util/lazyImport';
 import MarkdownPreview from 'component/common/markdown-preview';
 import { formatLbryUrlForWeb } from 'util/url';
@@ -286,6 +287,8 @@ const EmbeddedMarkdown = ({ uri, streamingUrl }: { uri: string; streamingUrl: st
     async function load() {
       try {
         if (!streamingUrl) return setContent(undefined);
+        if (isLegacyPlaybackUrl(streamingUrl)) await requirePlaybackWorker();
+        if (cancelled) return;
         const res = await fetch(streamingUrl, {
           credentials: 'omit',
         });

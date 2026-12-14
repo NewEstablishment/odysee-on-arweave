@@ -4,6 +4,8 @@ import classnames from 'classnames';
 import * as RENDER_MODES from 'constants/file_render_modes';
 import * as SETTINGS from 'constants/settings';
 import { webDownloadClaim } from 'util/downloadClaim';
+import usePlaybackSource from 'effects/use-playback-source';
+import Card from 'component/common/card';
 import analytics from 'analytics';
 const DocumentViewer: React.ComponentType<any> = lazyImport(
   () =>
@@ -66,6 +68,11 @@ function StreamClaimRenderInline(props: Props) {
   const streamingUrl = useAppSelector((state) => selectStreamingUrlForUri(state, uri));
   const renderMode = useAppSelector((state) => makeSelectFileRenderModeForUri(uri)(state));
 
+  const pdf = renderMode === RENDER_MODES.PDF;
+  const stream = RENDER_MODES.AUTO_RENDER_MODES.includes(renderMode) ? streamingUrl : thumbnail;
+  const url = pdf || renderMode === RENDER_MODES.HTML ? downloadPath || stream : stream;
+  const source = usePlaybackSource(url, pdf);
+
   const prevUriRef = React.useRef<string | undefined>(undefined);
 
   React.useEffect(() => {
@@ -86,7 +93,14 @@ function StreamClaimRenderInline(props: Props) {
   }, [uri, streamingUrl, dispatch]);
 
   function renderViewer() {
-    const source = streamingUrl;
+    if (url && !source) {
+      if (source === undefined) return null;
+      if (renderMode === RENDER_MODES.IMAGE) return <Card title={__('Error displaying image')} />;
+      if (renderMode === RENDER_MODES.MARKDOWN || renderMode === RENDER_MODES.DOCUMENT) {
+        return <Card title={__("Sorry, looks like we can't load the document.")} />;
+      }
+      return <Card title={__('Failed to load')} />;
+    }
 
     switch (renderMode) {
       case RENDER_MODES.IMAGE:
@@ -99,7 +113,7 @@ function StreamClaimRenderInline(props: Props) {
       case RENDER_MODES.HTML:
         return (
           <React.Suspense fallback={null}>
-            <HtmlViewer source={downloadPath || source} />
+            <HtmlViewer source={source} />
           </React.Suspense>
         );
 
@@ -121,7 +135,7 @@ function StreamClaimRenderInline(props: Props) {
       case RENDER_MODES.PDF:
         return (
           <React.Suspense fallback={null}>
-            <PdfViewer source={downloadPath || source} />
+            <PdfViewer source={source} />
           </React.Suspense>
         );
 
@@ -130,7 +144,7 @@ function StreamClaimRenderInline(props: Props) {
           <React.Suspense fallback={null}>
             <ImageViewer
               uri={uri}
-              source={thumbnail}
+              source={source}
               title={__('Download')}
               onClick={() => {
                 webDownloadClaim(streamingUrl, 'file', false, undefined);
@@ -153,7 +167,7 @@ function StreamClaimRenderInline(props: Props) {
           <React.Suspense fallback={null}>
             <ImageViewer
               uri={uri}
-              source={thumbnail}
+              source={source}
               title={__('Download')}
               onClick={() => {
                 webDownloadClaim(streamingUrl, 'file', false, undefined);
@@ -167,7 +181,7 @@ function StreamClaimRenderInline(props: Props) {
           <React.Suspense fallback={null}>
             <ImageViewer
               uri={uri}
-              source={thumbnail}
+              source={source}
               title={__('Download')}
               onClick={() => {
                 webDownloadClaim(streamingUrl, 'file', false, undefined);
@@ -181,7 +195,7 @@ function StreamClaimRenderInline(props: Props) {
           <React.Suspense fallback={null}>
             <ImageViewer
               uri={uri}
-              source={thumbnail}
+              source={source}
               title={__('Download')}
               onClick={() => {
                 webDownloadClaim(streamingUrl, 'file', false, undefined);

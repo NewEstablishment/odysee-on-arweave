@@ -63,5 +63,7 @@ function hyperbeamImagesDirect() {
 }
 
 function trustedImageBases(): Array<string> {
-  return [hyperbeamNodeOrigin()].filter(Boolean);
+  // A legacy image can be its own thumbnail. Its worker lives on the page origin,
+  // even when this tab reads data from a different node.
+  return typeof window === 'undefined' ? [] : [hyperbeamNodeOrigin(), window.location.origin];
 }

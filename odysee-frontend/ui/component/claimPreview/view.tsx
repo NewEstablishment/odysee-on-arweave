@@ -26,6 +26,7 @@ import SubscribeButton from 'component/subscribeButton';
 import JoinMembershipButton from 'component/joinMembershipButton';
 import ChannelThumbnail from 'component/channelThumbnail';
 import ClaimSupportButton from 'component/claimSupportButton';
+import usePlaybackSource from 'effects/use-playback-source';
 import useGetThumbnail from 'effects/use-get-thumbnail';
 import ClaimPreviewTitle from 'component/claimPreviewTitle';
 import ClaimPreviewSubtitle from 'component/claimPreviewSubtitle';
@@ -212,13 +213,14 @@ const ClaimPreview = forwardRef<any, Props>((props: Props, ref: any) => {
     const normalized = url.toLowerCase();
     return normalized.includes('missing-thumb-png') || normalized.includes('missing-thumb');
   }, []);
-  const backgroundImage =
+  const backgroundImage = usePlaybackSource(
     thumbnailFromClaim && !isMissingThumbLike(thumbnailFromClaim)
       ? getThumbnailCdnUrl({
           thumbnail: thumbnailFromClaim,
           quality: 85,
         })
-      : undefined;
+      : undefined
+  );
   const shouldHideActions = hideActions || isMyCollection || type === 'small' || type === 'tooltip';
   const channelSubscribers = React.useMemo(() => {
     if (channelSubCount === undefined) {
