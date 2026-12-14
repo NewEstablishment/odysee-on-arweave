@@ -6,7 +6,8 @@ import { resolveHyperbeamPayloadOutpoint } from 'util/hyperbeamOutpoint';
 import { legacyPlaybackUrl } from 'util/hyperbeam-playback';
 import { readStreamRecord } from 'util/lbryReads';
 import { isServedFromManifest } from 'util/manifest-prefix';
-import { hyperbeamClaimSearchRequest, type HyperbeamSearchRequest } from 'util/hyperbeamSearch';
+import type { HyperbeamSearchRequest } from 'util/hyperbeamSearch';
+import { excludedTags, hyperbeamClaimSearchRequest, hyperbeamSearchRequest } from 'util/hyperbeamSearch';
 import { isClaimNsfw, isHyperbeamUploadClaim } from 'util/claim';
 import { rememberUploadVersion, serializeUploadWrite, uploadVersionHints } from 'util/nativeUploadWrites';
 import { cachedNativeRead } from 'util/nativeReadCache';
@@ -3293,7 +3294,7 @@ function sortClaimSearchItems(items: Array<Claim>, params: ClaimSearchOptions): 
 export async function fetchSearchIds(query: string, options: number | HyperbeamSearchRequest): Promise<Array<string>> {
   const trimmed = String(query || '').trim();
   if (!trimmed) return [];
-  const request = typeof options === 'number' ? { limit: options } : options;
+  const request = typeof options === 'number' ? hyperbeamSearchRequest({}, 0, options) : options;
   const response = await fetchPublicOrProxiedDeviceJson(`${SEARCH_DEVICE}/query`, {
     q: trimmed,
     limit: Math.max(1, Math.min(SEARCH_MAX_LIMIT, toNumber(request.limit, 20))),
@@ -3473,6 +3474,7 @@ function sourceClaimQuery(params: ClaimSearchOptions): Record<string, any> {
       .map((key) => [key, value(params, key, key.replaceAll('_', '-'))])
       .filter(([, item]) => item !== undefined && item !== null && item !== '')
   );
+  query.not_tags = excludedTags(query);
   const snapshotCreatedAt = toNumber((params as any).homepage_snapshot_created_at, 0);
   if (snapshotCreatedAt > 0) {
     delete query.timestamp;
