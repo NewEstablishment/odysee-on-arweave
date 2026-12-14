@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { ArweaveSigner, createData } from 'warp-arbundles';
 import { generateWallet, walletAddress } from '../../../build/arweave-manifest.mjs';
 
