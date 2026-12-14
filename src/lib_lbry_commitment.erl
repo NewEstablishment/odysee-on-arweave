@@ -1873,6 +1873,29 @@ v1_signature_tamper_test() ->
         hb_util:to_hex(Digest)
     ),
     {ok, Channel} = channel_output_message(v1_channel_tx(), 1),
+    ID = binary:decode_hex(maps:get(<<"signing-channel-id">>, Envelope)),
+    <<Head, Rest/binary>> = ID,
+    Changed = binary:replace(Raw, ID, <<(Head bxor 1), Rest/binary>>),
+    {ok, Other} = stream_claim_message(Changed, 0),
+    ?assertMatch(
+        {error, {channel_binding_mismatch, _, _}},
+        with_attestation_commitment(Other, Channel)
+    ),
+    {ok, ChangedTx} = lib_lbry_tx:parse(Changed),
+    {ok, ChangedOutput} = claim_output(ChangedTx, 0),
+    {ok, ChangedDigest} = lib_lbry_attestation:signature_digest(First, ChangedOutput),
+    Sig = maps:get(<<"claim-signature">>, Envelope),
+    <<Parity, X/binary>> = Key = binary:decode_hex(maps:get(<<"public-key">>, Channel)),
+    ?assertEqual(
+        {ok, false},
+        lib_lbry_attestation:verify_signature(Sig, ChangedDigest, Key)
+    ),
+    % The opposite point is another valid key on the same curve.
+    {ok, OtherKey} = lib_lbry_attestation:normalize_public_key(<<(Parity bxor 1), X/binary>>),
+    ?assertEqual(
+        {ok, false},
+        lib_lbry_attestation:verify_signature(Sig, Digest, OtherKey)
+    ),
     % Rebuild the transaction and every commitment after each one-bit edit.
     % The outpoint and stream still verify. Only attribution must fail.
     lists:foreach(

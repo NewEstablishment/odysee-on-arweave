@@ -71,7 +71,7 @@ signature_digest(FirstInput, #{ <<"claim-envelope">> := Envelope }) ->
     Piece1 = maps:get(<<"signature-digest-piece">>, FirstInput),
     ChannelHash = maps:get(<<"signing-channel-hash">>, Envelope),
     Message = maps:get(<<"message">>, Envelope),
-    {ok, crypto:hash(sha256, [Piece1, ChannelHash, Message])}.
+    {ok, crypto:hash(sha256, <<Piece1/binary, ChannelHash/binary, Message/binary>>)}.
 
 verify_signature(<<R:256, S:256>>, <<Digest:32/binary>>, PublicKey) ->
     verify_signature_ints(R, S, Digest, PublicKey);

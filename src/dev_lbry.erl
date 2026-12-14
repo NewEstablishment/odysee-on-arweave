@@ -76,13 +76,11 @@
 %%%       form.</li>
 %%%   <li>`stream': the claim recipe plus the descriptor `sd_hash'
 %%%       re-derived from the raw stream claim protobuf.</li>
-%%%   <li>`attestation': the claim recipe for the stream claim at the
-%%%       recorded outpoint, plus the committed claim envelope's secp256k1
-%%%       signature verified against the recorded channel public key over
-%%%       the LBRY claim signature digest, with the envelope's embedded
-%%%       signing-channel hash bound to the recorded channel claim id. The
-%%%       key-to-channel binding is proven by the embedded channel evidence
-%%%       message's own `channel' commitment.</li>
+%%%   <li>`attestation': the stream claim recipe plus the signature over
+%%%       the claim digest, verified with the public key from the embedded
+%%%       channel output. The envelope must name that output's claim id.
+%%%       The channel commitment derives the id for a create or a replayed
+%%%       update. An update without ancestry only asserts the id.</li>
 %%% </ul>
 %%%
 %%% An unknown or missing `evidence' value verifies as `false'.
