@@ -1,7 +1,5 @@
-import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
-import { nativeWriteId } from '../../../ui/util/nativeMessageVerification';
 import { writeFixture } from './stock-writes';
-import { expect, test } from './test';
+import { expect, test, waitForWrite } from './test';
 import { localManifestAssets } from './local-manifest-assets';
 
 const manifest = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
@@ -40,20 +38,12 @@ test('native upload edit clears metadata, refreshes, and preserves exact history
   await expect(page.locator('.content__viewer--floating')).toHaveCount(0);
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.getByRole('button', { name: 'Next', exact: true }).click();
-  const response = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
-      (response.request().postData() || '').includes('revision-of')
-  );
+  const response = waitForWrite(page, (tags) => tags['revision-of'] === rootId);
   await page.locator('.publish-wizard__footer').getByRole('button', { name: 'Update', exact: true }).click();
-  const saved = await response;
-  expect(saved.ok()).toBe(true);
-  const revision = saved.request().postDataJSON().payload;
+  const { id: revisionId, tags: revision } = await response;
   expect(revision.description).toBe('');
-  expect(revision.tags).toContain('revision-regression');
-  expect(revision.languages).toContain('fr');
-  const revisionId = nativeWriteId(await saved.json());
+  expect(JSON.parse(revision.tags)).toContain('revision-regression');
+  expect(JSON.parse(revision.languages)).toContain('fr');
   // A write response precedes readback and the success callback. Wait for the
   // user-visible acknowledgement before navigating away from that callback.
   const success = page.getByRole('dialog');

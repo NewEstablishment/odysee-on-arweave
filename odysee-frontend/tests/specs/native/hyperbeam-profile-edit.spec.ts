@@ -1,7 +1,5 @@
-import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
-import { nativeWriteId } from '../../../ui/util/nativeMessageVerification';
 import { writeFixture } from './stock-writes';
-import { expect, test } from './test';
+import { expect, test, itemTags, waitForWrite } from './test';
 import path from 'node:path';
 
 const manifest = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
@@ -14,14 +12,9 @@ test('profile metadata and images keep identity, reject unauthorized updates and
   const handle = `profile-${Date.now()}`;
   await page.goto(`${manifest}/#/$/signup`);
   await page.locator('input[name="hyperbeam_name"]').fill(handle);
-  const signup = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
-      response.request().postDataJSON().payload.type === 'channel'
-  );
+  const signup = waitForWrite(page, (tags) => tags.type === 'channel');
   await page.getByRole('button', { name: 'Create account' }).click();
-  const rootId = nativeWriteId(await (await signup).json());
+  const rootId = (await signup).id;
   await expect(page).not.toHaveURL(/#\/\$\/signup/, { timeout: 20000 });
   const channel = `${manifest}/#/@${handle}:${rootId}`;
   const editor = `${channel}?view=edit`;
@@ -42,26 +35,21 @@ test('profile metadata and images keep identity, reject unauthorized updates and
   await expect(page.getByRole('button', { name: 'Save profile', exact: true })).toBeEnabled();
   await page.screenshot({ path: '/tmp/odysee-profile-editor.png', fullPage: true });
   let failOnce = true;
-  await page.route('**' + NATIVE_WRITE_PATH, async (route) => {
-    if (failOnce && (route.request().postData() || '').includes('"schema":"odysee-profile-revision@1.0"')) {
+  await page.route(
+    (url) => url.pathname === '/~relay@1.0/call',
+    async (route) => {
+      if (!failOnce || itemTags(route.request()).schema !== 'odysee-profile-revision@1.0') return route.fallback();
       failOnce = false;
       await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"test unavailable"}' });
-    } else await route.continue();
-  });
+    }
+  );
   await page.getByRole('button', { name: 'Save profile', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('503');
   await expect(page.locator('input[name="profile_display_name"]')).toHaveValue('Profile QA title');
-  const write = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
-      (response.request().postData() || '').includes('"schema":"odysee-profile-revision@1.0"')
-  );
+  const write = waitForWrite(page, (tags) => tags.schema === 'odysee-profile-revision@1.0');
   await page.getByRole('button', { name: 'Save profile', exact: true }).click();
-  const saved = await write;
-  expect(saved.ok()).toBe(true);
-  const versionId = nativeWriteId(await saved.json());
-  const payload = saved.request().postDataJSON().payload;
+  const { id: versionId, tags: payload } = await write;
+  delete payload['ao-types'];
   expect(payload['profile-id']).toBe(rootId);
   expect(payload.description).toBe('Profile QA biography');
   await expect(page).not.toHaveURL(/view=edit/, { timeout: 30000 });

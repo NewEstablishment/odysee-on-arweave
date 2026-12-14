@@ -1,6 +1,5 @@
-import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
 import { writeFixture } from './stock-writes';
-import { expect, test } from './test';
+import { expect, test, waitForWrite } from './test';
 
 const manifest = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
 
@@ -63,14 +62,12 @@ test('Following paginates past unavailable locators and persists unfollow after 
     await expect(page).not.toHaveURL(/#\/\$\/signup/, { timeout: 20000 });
     for (const profile of profiles) {
       await page.goto(`${manifest}/#/@${profile.name}:${profile.id}`);
-      const followed = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'POST' &&
-          new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
-          (response.request().postData() || '').includes('odysee-subscription@1.0')
+      const followed = waitForWrite(
+        page,
+        (tags) => tags.schema === 'odysee-subscription@1.0' && tags.operation === 'follow'
       );
       await page.getByTitle('Follow this channel', { exact: true }).first().click();
-      expect((await followed).ok()).toBe(true);
+      await followed;
       await expect(page.getByTitle('Unfollow this channel', { exact: true }).first()).toBeVisible();
     }
     await page.goto(`${manifest}/#/$/following`);
@@ -113,14 +110,12 @@ test('Following paginates past unavailable locators and persists unfollow after 
     await expect(feed.getByText(records[0].title, { exact: true }).first()).toBeVisible({ timeout: 30000 });
     await page.goto(`${manifest}/#/@${profiles[1].name}:${profiles[1].id}`);
     await page.getByTitle('Unfollow this channel', { exact: true }).first().click();
-    const unfollowed = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' &&
-        new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
-        (response.request().postData() || '').includes('"operation":"unfollow"')
+    const unfollowed = waitForWrite(
+      page,
+      (tags) => tags.schema === 'odysee-subscription@1.0' && tags.operation === 'unfollow'
     );
     await page.getByRole('button', { name: 'Unfollow', exact: true }).click();
-    expect((await unfollowed).ok()).toBe(true);
+    await unfollowed;
     await expect(page.getByTitle('Follow this channel', { exact: true }).first()).toBeVisible();
     requests.length = 0;
     await page.goto(`${manifest}/#/$/following`);

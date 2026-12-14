@@ -1,6 +1,5 @@
-import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
-import { nativeWriteId } from '../../../ui/util/nativeMessageVerification';
-import { expect, test } from './test';
+import { SIGN_ITEM_PATH, STORE_ITEM_PATH } from '../../../ui/util/nativeWrite.mjs';
+import { expect, test, itemTags, waitForWrite } from './test';
 
 const manifest = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
 
@@ -24,20 +23,13 @@ for (const visibility of ['private', 'public']) {
       .click();
     await page.locator('input[name="new_collection"]').fill(title);
     if (visibility === 'public') await page.locator('label[for="new_collection_public"]').click();
-    const initResponse = page.waitForResponse((response) => {
-      const body = response.request().postData() || '';
-      return (
-        response.request().method() === 'POST' &&
-        new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
-        body.includes('"reference-type":"odysee-playlist"') &&
-        !body.includes('"reference-id"')
-      );
-    });
+    const initResponse = waitForWrite(
+      page,
+      (tags) => tags['reference-type'] === 'odysee-playlist' && !tags['reference-id']
+    );
     await page.getByRole('button', { name: 'Confirm', exact: true }).click();
-    const created = await initResponse;
-    expect(created.ok()).toBe(true);
-    const referenceId = nativeWriteId(await created.json());
-    const snapshotId = created.request().postDataJSON().payload['reference-value'];
+    const { id: referenceId, tags } = await initResponse;
+    const snapshotId = tags['reference-value'];
     await expect(page.getByText(title, { exact: true }).first()).toBeVisible({ timeout: 20000 });
     const stableUrl = `${manifest}/#/$/playlist/${referenceId}`;
     await page.goto(stableUrl);
@@ -51,7 +43,11 @@ for (const visibility of ['private', 'public']) {
     await page.waitForTimeout(31000);
     let offlineWrites = 0;
     const countWrites = (request) => {
-      if (request.method() === 'POST' && new URL(request.url()).pathname === NATIVE_WRITE_PATH) offlineWrites++;
+      if (
+        request.method() === 'POST' &&
+        [SIGN_ITEM_PATH, '/~relay@1.0/call', STORE_ITEM_PATH].includes(new URL(request.url()).pathname)
+      )
+        offlineWrites++;
     };
     page.on('request', countWrites);
     await context.setOffline(true);
@@ -74,26 +70,22 @@ for (const visibility of ['private', 'public']) {
     }
     const onlineAt = Date.now();
     if (visibility === 'public') {
-      let failOnce = true;
-      await page.route('**' + NATIVE_WRITE_PATH, async (route) => {
-        if (failOnce && (route.request().postData() || '').includes('"playlist-state":"deleted"')) {
-          failOnce = false;
+      await page.route(
+        (url) => url.pathname === '/~relay@1.0/call',
+        async (route) => {
+          if (!(itemTags(route.request())['playlist-state'] === 'deleted')) return route.fallback();
           await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"test unavailable"}' });
-        } else await route.continue();
-      });
+        },
+        { times: 1 }
+      );
       await page.getByRole('button', { name: 'Delete', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled({ timeout: 20000 });
       await expect(page.getByRole('dialog', { name: 'Confirm Playlist Delete' })).toBeVisible();
       await expect(page).toHaveURL(stableUrl);
     }
-    const deletionResponse = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' &&
-        new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
-        (response.request().postData() || '').includes('"playlist-state":"deleted"')
-    );
+    const deletionResponse = waitForWrite(page, (tags) => tags['playlist-state'] === 'deleted');
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
-    expect((await deletionResponse).ok()).toBe(true);
+    await deletionResponse;
     await expect(page).toHaveURL(/#\/\$\/playlists$/, { timeout: 20000 });
     expect(Date.now() - onlineAt).toBeLessThan(30000);
     await expect(page.getByText(title, { exact: true })).toHaveCount(0);

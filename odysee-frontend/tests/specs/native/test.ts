@@ -1,4 +1,6 @@
-import { expect, test as base } from '@playwright/test';
+import { expect, test as base, type Page, type Request } from '@playwright/test';
+import { DataItem } from 'warp-arbundles';
+import { STORE_ITEM_PATH } from '../../../ui/util/nativeWrite.mjs';
 import { checkBundler } from '../../scripts/stock-bundler.mjs';
 
 export { expect };
@@ -23,3 +25,23 @@ export const test = base.extend({
     await use(context);
   },
 });
+
+export function itemTags(request: Request) {
+  return Object.fromEntries(new DataItem(request.postDataBuffer()).tags.map(({ name, value }) => [name, value]));
+}
+
+export async function waitForWrite(page: Page, matches: (tags: Record<string, string>) => boolean) {
+  const receipt = (path: string) =>
+    page.waitForResponse(
+      (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === path && matches(itemTags(r.request()))
+    );
+  const [relay, store] = await Promise.all([receipt('/~relay@1.0/call'), receipt(STORE_ITEM_PATH)]);
+  expect(relay.status()).toBe(200);
+  expect(store.status()).toBe(200);
+  const raw = relay.request().postDataBuffer();
+  const id = await new DataItem(raw).id;
+  expect(relay.headers().id).toBe(id);
+  expect(store.request().postDataBuffer().equals(raw), 'Stored the relayed bytes for ' + id).toBe(true);
+  expect((await store.json()).commitments[id]['commitment-device']).toBe('ans104@1.0');
+  return { id, tags: itemTags(relay.request()) };
+}

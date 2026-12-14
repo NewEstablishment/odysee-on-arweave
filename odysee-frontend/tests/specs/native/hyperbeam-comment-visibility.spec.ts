@@ -1,7 +1,5 @@
-import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
-import { nativeWriteId } from '../../../ui/util/nativeMessageVerification';
 import { writeFixture } from './stock-writes';
-import { expect, test } from './test';
+import { expect, test, waitForWrite } from './test';
 import { localManifestAssets } from './local-manifest-assets';
 
 const manifest = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
@@ -18,14 +16,9 @@ test('creator hides and restores foreign roots and replies without deleting immu
   await localManifestAssets(page.context(), manifest);
   await page.goto(`${manifest}/#/$/signup`);
   await page.locator('input[name="hyperbeam_name"]').fill(name);
-  const signup = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
-      response.request().postDataJSON().payload.type === 'channel'
-  );
+  const signup = waitForWrite(page, (tags) => tags.type === 'channel');
   await page.getByRole('button', { name: 'Create account' }).click();
-  const profile = nativeWriteId(await (await signup).json());
+  const profile = (await signup).id;
   await expect(page).not.toHaveURL(/#\/\$\/signup/, { timeout: 20000 });
   const write = (request, data) => writeFixture(request, origin, data);
   const bytes = await write(page.request, { body: 'non-playable moderation fixture' });
@@ -75,7 +68,14 @@ test('creator hides and restores foreign roots and replies without deleting immu
     await expect(rootRow).toBeVisible({ timeout: 30000 });
     await rootRow.locator('.comment__menu .menu__button').first().click();
     await expect(page.getByRole('menuitem', { name: 'Add as moderator', exact: true })).toHaveCount(0);
+    const visibilityWrite = (action: string) =>
+      waitForWrite(
+        page,
+        (tags) => tags.control === 'visibility' && tags.action === action && tags['comment-id'] === rootRef
+      );
+    const hidden = visibilityWrite('hidden');
     await page.getByRole('menuitem', { name: 'Hide comment', exact: true }).click();
+    await hidden;
     await expect(page.getByText(rootText, { exact: true })).toHaveCount(0, { timeout: 20000 });
     await page.reload();
     await page.getByRole('button', { name: 'Hidden comments', exact: true }).click();
@@ -92,7 +92,9 @@ test('creator hides and restores foreign roots and replies without deleting immu
         await guest.request.get(`${origin}/${root}?accept-bundle=true`, { headers: { accept: 'application/json' } })
       ).ok()
     ).toBe(true);
+    const restored = visibilityWrite('visible');
     await review.getByRole('button', { name: 'Unhide comment', exact: true }).click();
+    await restored;
     await expect(review.getByText('No hidden comments.', { exact: true })).toBeVisible({ timeout: 30000 });
     await page.reload();
     await expect(page.getByText(rootText, { exact: true })).toBeVisible({ timeout: 30000 });
