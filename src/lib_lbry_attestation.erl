@@ -3,7 +3,7 @@
 %%% the signing channel's public key, and checks that the envelope's embedded
 %%% signing-channel hash binds to the channel's claim id.
 %%%
-%%% The signature digest is `sha256(first_input_piece || channel_hash ||
+%%% The v2 signature digest is `sha256(first_input_piece || channel_hash ||
 %%% claim_protobuf)', per LBRY consensus. Channel public keys are accepted in
 %%% compressed, uncompressed, and legacy DER/SPKI encodings and normalized to
 %%% the 33-byte compressed form; off-curve points and non-canonical field
@@ -38,23 +38,40 @@
         16#3d, 16#02, 16#01, 16#06, 16#05, 16#2b, 16#81, 16#04, 16#00, 16#0a,
         16#03, 16#22, 16#00>>).
 
+verify(_, #{ <<"claim-envelope">> := #{ <<"signature-error">> := Reason } }, _) ->
+    {error, Reason};
 verify(
     #{ <<"inputs">> := [FirstInput | _] },
-    #{ <<"claim-envelope">> := Envelope },
+    #{ <<"claim-envelope">> := Envelope } = Output,
     Channel
 ) ->
     case maps:get(<<"signed">>, Envelope, false) of
         true ->
-            verify_signed(FirstInput, Envelope, Channel);
+            verify_signed(FirstInput, Output, Channel);
         false ->
             {error, unsigned_claim}
     end.
 
-signature_digest(FirstInput, Envelope) ->
+%% V1 binds the selected output's decoded mainnet address, including its
+%% Base58Check checksum, and the certificate ID in display order.
+signature_digest(_, #{
+    <<"claim-envelope">> := #{
+        <<"encoding">> := <<"v1-protobuf">>,
+        <<"message">> := Message,
+        <<"signing-channel-hash">> := Hash
+    },
+    <<"payment-script">> := <<16#76, 16#a9, 20, PKH:20/binary, 16#88, 16#ac>>
+}) ->
+    Address = <<85, PKH/binary>>,
+    <<Check:4/binary, _/binary>> = lib_lbry_tx:double_sha256(Address),
+    {ok, crypto:hash(sha256, [Address, Check, Message, reverse(Hash)])};
+signature_digest(_, #{ <<"claim-envelope">> := #{ <<"encoding">> := <<"v1-protobuf">> } }) ->
+    {error, unsupported_payment_script};
+signature_digest(FirstInput, #{ <<"claim-envelope">> := Envelope }) ->
     Piece1 = maps:get(<<"signature-digest-piece">>, FirstInput),
     ChannelHash = maps:get(<<"signing-channel-hash">>, Envelope),
     Message = maps:get(<<"message">>, Envelope),
-    crypto:hash(sha256, <<Piece1/binary, ChannelHash/binary, Message/binary>>).
+    {ok, crypto:hash(sha256, <<Piece1/binary, ChannelHash/binary, Message/binary>>)}.
 
 verify_signature(<<R:256, S:256>>, <<Digest:32/binary>>, PublicKey) ->
     verify_signature_ints(R, S, Digest, PublicKey);
@@ -118,12 +135,13 @@ normalize_public_key(<<Prefix:23/binary, Point:33/binary>>)
 normalize_public_key(_) ->
     {error, unsupported_channel_public_key}.
 
-verify_signed(FirstInput, Envelope, Channel) ->
+verify_signed(FirstInput, Output, Channel) ->
+    Envelope = maps:get(<<"claim-envelope">>, Output),
     maybe
         {ok, ChannelHash} ?= channel_hash(Channel),
         EmbeddedHash = maps:get(<<"signing-channel-hash">>, Envelope),
         {ok, PublicKey} ?= channel_public_key(Channel),
-        Digest = signature_digest(FirstInput, Envelope),
+        {ok, Digest} ?= signature_digest(FirstInput, Output),
         Signature = maps:get(<<"claim-signature">>, Envelope),
         {ok, SignatureValid} ?= verify_signature(Signature, Digest, PublicKey),
         BindingValid = ChannelHash == EmbeddedHash,
@@ -378,7 +396,7 @@ real_lbry_signature_verifies_task0_test() ->
                 <<"03fa4e5fe9f02f2f1a8c34ec150b91f762d8b07b7be942f26aa80c40902d5dbd11">>
         }
     },
-    Digest = signature_digest(FirstInput, Envelope),
+    {ok, Digest} = signature_digest(FirstInput, ClaimOutput),
     Signature = maps:get(<<"claim-signature">>, Envelope),
     {ok, PublicKey} = channel_public_key(Channel),
     ?assertEqual(

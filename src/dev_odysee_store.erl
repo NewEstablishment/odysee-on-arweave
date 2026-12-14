@@ -13,8 +13,9 @@
 %%%   <li>`odysee/claim-id/(id)': locate a claim by id (40 hex chars).</li>
 %%%   <li>`odysee/channel/(uri-or-id)': channel evidence with the
 %%%       normalized channel public key.</li>
-%%%   <li>`odysee/stream/(uri)': stream claim evidence, carrying the
-%%%       channel attestation commitment when the claim is signed.</li>
+%%%   <li>`odysee/stream/(uri)': stream evidence with a verified channel
+%%%       attestation for signed media. A sourceless claim returns only
+%%%       claim evidence.</li>
 %%%   <li>`odysee/stream-id/(txid:nout)': stream evidence by outpoint.</li>
 %%%   <li>`odysee/outpoint/(txid)/(nout)' and
 %%%       `odysee/claim-output/(txid)/(nout)': immutable claim-output
@@ -407,13 +408,10 @@ kind_output(Kind, TxID, Nout, StoreOpts, NodeOpts) ->
         NodeOpts
     ).
 
-%% @doc Bind the channel attestation to a signed stream claim. The channel
-%% is located by the claim envelope's embedded signing-channel id -- never
-%% by SDK signing-channel hints -- and fetched as verified channel-output
-%% evidence, so `lib_lbry_commitment:with_attestation_commitment/2' verifies
-%% the claim signature against the raw channel public key before the
-%% commitment is attached. A signed claim whose channel evidence cannot be
-%% fetched fails the read; unsigned claims pass through unchanged.
+%% @doc Locate the channel by the id in the signed envelope. Verify its
+%% output and the stream signature before attaching the attestation.
+%% The channel's proof strength records whether its id is derived or
+%% asserted. Any failure rejects the read. Unsigned streams pass through.
 attach_attestation(StreamMsg, StoreOpts, NodeOpts) ->
     Envelope = maps:get(<<"claim-envelope">>, StreamMsg, #{}),
     case maps:get(<<"signed">>, Envelope, false) of
@@ -1517,6 +1515,112 @@ bare_outpoint_warm_cache_links_local_store_test() ->
 
 sample_descriptor() ->
     dev_odysee_store_fixtures:sample_descriptor(<<"hello verified legacy stream">>).
+
+v1_signed_output_read_test() ->
+    application:ensure_all_started(inets),
+    Raw = hb_util:decode(<<
+        "AQAAAAKgdp8ZfCsMoFnneShV4xrB-lSL2hPhdNsPjA6IwXgqih4AAABqRzBEAiA1mDSEVFqf"
+        "x718RehUSE_C-Sau54SWkMJQPKIOOhdpiAIgEGOwLmUSK8SwG5hUTjigWDHZRp-9yzMDjiVf"
+        "nU_j2nkBIQO8IofnfeaQ1qcR6Wk5LwhYBvTGf1O3nJAPmKnzN3GiHv____-gdp8ZfCsMoFnn"
+        "eShV4xrB-lSL2hPhdNsPjA6IwXgqih8AAABrSDBFAiEAogMJMwyh7MMFRGq6ot3tAinYQGgM"
+        "NQXiUrPtVDhRFBACIEMOKK7_6gDRg3gNXj2taGXXdIgf2CF9qi681peDhK0RASEDrkgmu3bo"
+        "e3hOnLIEUVb-__Wk4dGyJ--n8jBojY_Wpej_____AkB-BQAAAAAAGXapFOi8QA5pnH2jNmno"
+        "x5dWF9iWUf0jiKxAQg8AAAAAAP2IAbUUeWEtbWFkcmU0NDg5NjM1OTQzNjlNVAEIARABGu8B"
+        "CAESpwEIBBABGhRZYSBtYWRyZTQ0ODk2MzU5NDM2OSIsCmh0dHBzOi8vd3d3LnlvdXR1YmUu"
+        "Y29tL3dhdGNoP3Y9WWdfYmpyQlBBTVkqDkNocnptYXh4IDIyMTU3MhxDb3B5cmlnaHRlZCAo"
+        "Y29udGFjdCBhdXRob3IpOABKKWh0dHBzOi8vYmVyay5uaW5qYS90aHVtYm5haWxzL1lnX2Jq"
+        "ckJQQU1ZUgBaABpBCAEQARow74FHLH8JinGX_chUj8pXmiPIoZTb64zMyomq6D2vLB1DoTMd"
+        "Ff7NSzyWcA8PA3uCIgl2aWRlby9tcDQqXAgBEAMaQM877ss2GsZTPd3K8Fe-4RVY1gAIqmXN"
+        "IEoguZLrMmfs23z69zoJ2Yi32zgTjR6HbKqIa6gSsQUCxtNW7VqM9LwiFDHr4n7DBlCFldmX"
+        "bTwUk-c3d6XIbXV2qRTovEAOaZx9ozZp6MeXVhfYllH9I4isAAAAAA"
+    >>),
+    ChannelTx = hb_util:decode(<<
+        "AQAAAAGlZiEnYa9wzf56yS4wlHXxfDYhJDRZ1ptlQUkP13CSkQAAAABrSDBFAiEAh5xb-oFk"
+        "TviI-v4Ihk50oCUTIlDF7kWIPPcmfmjxPTMCIBNfUfqRVSOmeY2td_KlpoL0woVmpGQa1vSE"
+        "su-Ly5PnASECJvnThHt5DhxqLJHgJ4e_1qWjLK3HFr2Y6AQwvXC9uJn_____AkBCDwAAAAAA"
+        "kbUOQENocnptYXh4MjIxNTdMZAgBEAIiXggBEAMiWDBWMBAGByqGSM49AgEGBSuBBAAKA0IA"
+        "BBptMIU1YUHB_P6BdJeABKoXyUy31ZkNbY9pVGHmuzBBCJfEw3uKjHKSmeYPGKsGg1XryOkx"
+        "4o_2Kq1jHDQp4ultdXapFOxjBw3TIjf-xQo9h0edfq5Tct-diKwA3W0AAAAAABl2qRSr89MR"
+        "Fs0WZkxCqLut3FCRRAzt0YisAAAAAA"
+    >>),
+    {ok, Tx} = lib_lbry_tx:parse(Raw),
+    [_, Output | _] = maps:get(<<"outputs">>, Tx),
+    [First | _] = maps:get(<<"inputs">>, Tx),
+    {ok, Digest} = lib_lbry_attestation:signature_digest(First, Output),
+    ?assertEqual(
+        <<"776bb0f4af48d440a73720eb0e8d9a21b0ba8d1187349a62fb9f85162ae57cad">>,
+        hb_util:to_hex(Digest)
+    ),
+    {ok, Channel} = lib_lbry_commitment:channel_output_message(ChannelTx, 0),
+    Fixture = #{
+        descriptor => sample_descriptor(),
+        channel_txid => lib_lbry_tx:txid(ChannelTx),
+        channel_tx_hex => hb_util:to_hex(ChannelTx),
+        channel_claim_id => maps:get(<<"claim-id">>, Channel),
+        channel_public_key => maps:get(<<"public-key">>, Channel),
+        stream_nout => 1
+    },
+    {ok, Signed} = v1_store_read(Raw, Fixture),
+    ?assertEqual(1, maps:get(<<"nout">>, Signed)),
+    ?assertEqual(
+        maps:get(channel_claim_id, Fixture),
+        maps:get(<<"signing-channel-id">>, Signed)
+    ),
+    ?assert(hb_message:verify(Signed, #{ <<"ids">> => <<"all">> }, #{})),
+    Missing = Fixture#{ channel_claim_id => <<"0000000000000000000000000000000000000000">> },
+    ?assertEqual({error, not_found}, v1_store_read(Raw, Missing)),
+    Curve = binary:replace(ChannelTx, <<8, 1, 16, 3, 34, 88>>, <<8, 1, 16, 1, 34, 88>>),
+    Unsupported = Fixture#{
+        channel_txid => lib_lbry_tx:txid(Curve),
+        channel_tx_hex => hb_util:to_hex(Curve)
+    },
+    ?assertEqual(
+        {error, #{ <<"status">> => 404, <<"body">> => <<"unsupported_channel_curve">> }},
+        v1_store_read(Raw, Unsupported)
+    ),
+    % Both outputs pay the same address. Only the claim output is signed.
+    Script = maps:get(<<"payment-script">>, Output),
+    [Change, Payment] = binary:matches(Raw, Script),
+    Other = binary:replace(Raw, Script, <<0:200>>, [{scope, Change}]),
+    {ok, StillSigned} = v1_store_read(Other, Fixture),
+    ?assert(maps:is_key(<<"channel-evidence">>, StillSigned)),
+    BadPayment = binary:replace(Raw, Script, <<0:200>>, [{scope, Payment}]),
+    ?assertEqual(
+        {error, #{ <<"status">> => 404, <<"body">> => <<"unsupported_payment_script">> }},
+        v1_store_read(BadPayment, Fixture)
+    ),
+    Envelope = maps:get(<<"claim-envelope">>, Output),
+    <<Byte, Tail/binary>> = Sig = maps:get(<<"claim-signature">>, Envelope),
+    Bad = binary:replace(Raw, Sig, <<(Byte bxor 1), Tail/binary>>),
+    ?assertEqual(
+        {error, #{ <<"status">> => 502, <<"body">> => <<"invalid_claim_signature">> }},
+        v1_store_read(Bad, Fixture)
+    ).
+
+v1_store_read(Raw, Fixture) ->
+    {ok, Tx} = lib_lbry_tx:parse(Raw),
+    [_, Output | _] = maps:get(<<"outputs">>, Tx),
+    ID = maps:get(<<"claim-id">>, Output),
+    TxID = lib_lbry_tx:txid(Raw),
+    Records = Fixture#{
+        stream_claim_id => ID,
+        stream_txid => TxID,
+        stream_tx_hex => hb_util:to_hex(Raw)
+    },
+    {ok, Server, Handle} = dev_odysee_store_fixtures:fixture_server(Records, #{}),
+    try
+        Store = (dev_odysee_store_fixtures:store(<<"odysee">>))#{
+            <<"lbry-proxy-node">> => Server,
+            <<"http-client">> => httpc
+        },
+        Read = fun(Path) -> read(Store, #{ <<"read">> => Path }, #{ <<"store">> => [] }) end,
+        Result = Read(<<"odysee/claim-id/", ID/binary>>),
+        ?assertEqual(Result, Read(<<"odysee/stream-id/", TxID/binary, ":1">>)),
+        ?assertEqual(Result, Read(<<"odysee/claim-output/", TxID/binary, "/1">>)),
+        Result
+    after
+        hb_mock_server:stop(Handle)
+    end.
 
 %% Adversarial coverage for the attestation-enforcing stream-id path,
 %% The

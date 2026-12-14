@@ -318,7 +318,7 @@ with_ancestry_field(Msg, Ancestry) ->
 %% `{Fields, CommittedKeys}' so the caller can both attach the field and extend
 %% its commitment. Empty for non-stream claims (e.g. channels).
 decoded_value_fields(Envelope) when is_map(Envelope) ->
-    case lib_lbry_claim_proto:decode_metadata(maps:get(<<"message">>, Envelope, <<>>)) of
+    case lib_lbry_claim_proto:decode_metadata(Envelope) of
         {ok, Value} when map_size(Value) > 0 -> {#{ <<"value">> => Value }, [<<"value">>]};
         _ -> {#{}, []}
     end;
@@ -349,10 +349,7 @@ channel_output_message(Raw, Nout, Ancestry) ->
     maybe
         {ok, ClaimMsg} ?= claim_output_message(Raw, Nout, Ancestry),
         Envelope = maps:get(<<"claim-envelope">>, ClaimMsg),
-        {ok, RawPublicKey} ?=
-            lib_lbry_claim_proto:channel_public_key(
-                maps:get(<<"message">>, Envelope)
-            ),
+        {ok, RawPublicKey} ?= lib_lbry_claim_proto:channel_public_key(Envelope),
         {ok, PublicKey} ?= lib_lbry_attestation:normalize_public_key(RawPublicKey),
         PublicKeyHex = hb_util:to_hex(PublicKey),
         ClaimID = maps:get(<<"claim-id">>, ClaimMsg),
@@ -399,8 +396,7 @@ stream_claim_message(Raw, Nout, Ancestry) ->
     maybe
         {ok, ClaimMsg} ?= claim_output_message(Raw, Nout, Ancestry),
         Envelope = maps:get(<<"claim-envelope">>, ClaimMsg),
-        {ok, SDHash} ?=
-            lib_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+        {ok, SDHash} ?= lib_lbry_claim_proto:stream_sd_hash(Envelope),
         ClaimID = maps:get(<<"claim-id">>, ClaimMsg),
         ClaimOp = maps:get(<<"claim-op">>, ClaimMsg),
         Type = claim_commitment_type(ClaimMsg),
@@ -408,13 +404,13 @@ stream_claim_message(Raw, Nout, Ancestry) ->
         % `value' is decoded and committed by claim_output_message above; carry
         % it into the stream commitment's committed set so it stays verifiable.
         ValueKeys = case maps:is_key(<<"value">>, ClaimMsg) of true -> [<<"value">>]; false -> [] end,
-        SigningChannelFields = case maps:get(<<"signed">>, Envelope, false) of
-            true -> #{
-                <<"signing-channel-id">> =>
-                    maps:get(<<"signing-channel-id">>, Envelope)
-            };
-            false -> #{}
-        end,
+        % A v1 publisher ID is exposed only with its verified attestation.
+        SigningChannelFields =
+            case Envelope of
+                #{ <<"encoding">> := <<"v2-protobuf">>, <<"signed">> := true } ->
+                    maps:with([<<"signing-channel-id">>], Envelope);
+                _ -> #{}
+            end,
         SigningChannelKeys = maps:keys(SigningChannelFields),
         Msg = maps:merge(
             ClaimMsg#{ <<"sd-hash">> => SDHash },
@@ -501,20 +497,14 @@ with_attestation_commitment(StreamMsg, ChannelMsg) ->
             ChannelID == SigningChannelID
                 orelse {error, {channel_binding_mismatch, ChannelID, SigningChannelID}},
         PublicKeyHex = maps:get(<<"public-key">>, ChannelMsg),
-        {ok, Raw} ?= evidence_decode(maps:get(<<"raw-transaction">>, StreamMsg)),
-        {ok, Tx} ?= lib_lbry_tx:parse(Raw),
-        [FirstInput | _] = maps:get(<<"inputs">>, Tx),
-        Digest = lib_lbry_attestation:signature_digest(FirstInput, Envelope),
-        Signature = maps:get(<<"claim-signature">>, Envelope),
-        {ok, true} ?=
-            valid_or_error(
-                lib_lbry_attestation:verify_signature(
-                    Signature,
-                    Digest,
-                    binary:decode_hex(PublicKeyHex)
-                ),
-                invalid_claim_signature
+        ok ?=
+            verify_claim_signature(
+                StreamMsg,
+                Envelope,
+                binary:decode_hex(PublicKeyHex),
+                #{}
             ),
+        Signature = maps:get(<<"claim-signature">>, Envelope),
         TxIDHex = maps:get(<<"txid">>, StreamMsg),
         Nout = maps:get(<<"nout">>, StreamMsg),
         % Embed the channel evidence as its committed view. An embedded
@@ -525,6 +515,12 @@ with_attestation_commitment(StreamMsg, ChannelMsg) ->
         % (such as the derived `claim-envelope') makes the two diverge,
         % leaving a dangling link when the message is served.
         {ok, ChannelView} ?= hb_message:with_only_committed(ChannelMsg, #{}),
+        % V2 already commits the publisher on the stream.
+        Publisher =
+            case maps:get(<<"encoding">>, Envelope) of
+                <<"v1-protobuf">> -> #{ <<"signing-channel-id">> => ChannelID };
+                <<"v2-protobuf">> -> #{}
+            end,
         ID = commitment_id(Signature),
         Commitment = #{
             <<"commitment-device">> => <<"lbry@1.0">>,
@@ -534,7 +530,7 @@ with_attestation_commitment(StreamMsg, ChannelMsg) ->
             <<"committed">> => [
                 <<"channel-evidence">>, <<"claim">>, <<"claim-id">>,
                 <<"claim-op">>, <<"nout">>, <<"raw-transaction">>, <<"txid">>
-            ],
+            ] ++ maps:keys(Publisher),
             <<"native-id">> => hb_util:to_hex(outpoint_bytes(TxIDHex, Nout)),
             <<"native-id-type">> => <<"outpoint">>,
             <<"claim-id">> => maps:get(<<"claim-id">>, StreamMsg),
@@ -546,9 +542,10 @@ with_attestation_commitment(StreamMsg, ChannelMsg) ->
                 integer_to_binary(maps:get(<<"nout">>, ChannelMsg))
         },
         Commitments = maps:get(<<"commitments">>, StreamMsg, #{}),
+        Msg = maps:merge(StreamMsg, Publisher),
         {ok,
             share_committed_keys(
-                StreamMsg#{
+                Msg#{
                     <<"channel-evidence">> => ChannelView,
                     <<"commitments">> => Commitments#{ ID => Commitment }
                 }
@@ -597,8 +594,7 @@ stream_output_verification(Base, Req, Opts) ->
         {ok, _OutHex, OutpointBytes} ?=
             native_id_bytes(hb_maps:get(<<"outpoint">>, Req, undefined, Opts)),
         {ok, Envelope} ?= verify_claim_output(Base, Req, OutpointBytes, Opts),
-        {ok, DerivedSDHash} ?=
-            lib_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+        {ok, DerivedSDHash} ?= lib_lbry_claim_proto:stream_sd_hash(Envelope),
         SDHex ?= DerivedSDHash,
         SDHex ?= lower_field(Base, <<"sd-hash">>, Opts),
         {ok, Envelope}
@@ -627,8 +623,7 @@ attestation_verification(Base, Req, Opts) ->
                 OutpointBytes,
                 Opts
             ),
-        {ok, _SDHash} ?=
-            lib_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+        {ok, _SDHash} ?= lib_lbry_claim_proto:stream_sd_hash(Envelope),
         {ok, ChannelMsg} ?=
             channel_signature_verification(Base, Envelope, Opts),
         {ok, Signature} ?=
@@ -664,7 +659,7 @@ attestation_claim_binding(Base, Req, Opts) ->
 %% @doc Verify the channel signature of a signed claim from its base alone:
 %% the embedded channel evidence must verify as channel evidence under its
 %% own commitment and be the channel the claim envelope names, and its
-%% public key must verify the envelope's signature over the v2 signature
+%% public key must verify the envelope's signature over the claim signature
 %% digest. Returns the channel evidence message.
 channel_signature_verification(Base, Envelope, Opts) ->
     maybe
@@ -673,32 +668,37 @@ channel_signature_verification(Base, Envelope, Opts) ->
                 orelse {error, unsigned_claim},
         {ok, ChannelMsg} ?= verified_channel_evidence(Base, Opts),
         ChannelID = lower_field(ChannelMsg, <<"claim-id">>, Opts),
-        ChannelID ?=
-            hb_util:to_hex(
-                reverse(maps:get(<<"signing-channel-hash">>, Envelope))
-            ),
+        Hash = maps:get(<<"signing-channel-hash">>, Envelope),
+        true ?=
+            ChannelID == hb_util:to_hex(reverse(Hash))
+                orelse {error, channel_signature_mismatch},
         PublicKeyHex = lower_field(ChannelMsg, <<"public-key">>, Opts),
         {ok, _, PublicKey} ?= native_id_bytes(PublicKeyHex),
+        ok ?= verify_claim_signature(Base, Envelope, PublicKey, Opts),
+        {ok, ChannelMsg}
+    end.
+
+%% Construction and replay both take the payment script from the same
+%% transaction output as the claim.
+verify_claim_signature(Base, Envelope, PublicKey, Opts) ->
+    maybe
         {ok, Raw} ?=
             evidence_decode(
                 hb_maps:get(<<"raw-transaction">>, Base, undefined, Opts)
             ),
         {ok, Tx} ?= lib_lbry_tx:parse(Raw),
-        [FirstInput | _] ?= maps:get(<<"inputs">>, Tx),
-        Digest = lib_lbry_attestation:signature_digest(FirstInput, Envelope),
-        {ok, true} ?=
-            valid_or_error(
-                lib_lbry_attestation:verify_signature(
-                    maps:get(<<"claim-signature">>, Envelope),
-                    Digest,
-                    PublicKey
-                ),
-                invalid_claim_signature
-            ),
-        {ok, ChannelMsg}
-    else
-        {error, _} = Error -> Error;
-        _ -> {error, channel_signature_mismatch}
+        Inputs = maps:get(<<"inputs">>, Tx),
+        true ?= Inputs =/= [] orelse {error, missing_input},
+        {ok, Output} ?= claim_output(Tx, integer_field(Base, <<"nout">>, Opts)),
+        true ?=
+            Envelope == maps:get(<<"claim-envelope">>, Output)
+                orelse {error, claim_output_mismatch},
+        {ok, Digest} ?= lib_lbry_attestation:signature_digest(hd(Inputs), Output),
+        Signature = maps:get(<<"claim-signature">>, Envelope),
+        {ok, Valid} ?=
+            lib_lbry_attestation:verify_signature(Signature, Digest, PublicKey),
+        true ?= Valid orelse {error, invalid_claim_signature},
+        ok
     end.
 
 verified_channel_evidence(Base, Opts) ->
@@ -834,6 +834,11 @@ value_content_id(Value, _Opts) ->
 co_evidence_vouched(Base, Req, Envelope, Opts) ->
     Keys = committed_keys(Req, Opts),
     maybe
+        true ?=
+            maps:get(<<"encoding">>, Envelope) =/= <<"v1-protobuf">> orelse
+                not lists:member(<<"signing-channel-id">>, Keys) orelse
+                lists:member(<<"channel-evidence">>, Keys) orelse
+                {error, co_evidence_mismatch},
         ok ?=
             vouch_sd_hash(
                 lists:member(<<"sd-hash">>, Keys),
@@ -851,25 +856,19 @@ co_evidence_vouched(Base, Req, Envelope, Opts) ->
                 Envelope,
                 Opts
             ),
-        ok ?=
-            vouch_signing_channel_id(
-                lists:member(<<"signing-channel-id">>, Keys),
-                Base,
-                Envelope,
-                Opts
-            ),
-        ok
-    else
-        {error, _} = Error -> Error;
-        _ -> {error, co_evidence_mismatch}
+        vouch_signing_channel_id(
+            lists:member(<<"signing-channel-id">>, Keys),
+            Base,
+            Envelope,
+            Opts
+        )
     end.
 
 vouch_sd_hash(false, _Base, _Envelope, _Opts) ->
     ok;
 vouch_sd_hash(true, Base, Envelope, Opts) ->
     maybe
-        {ok, Derived} ?=
-            lib_lbry_claim_proto:stream_sd_hash(maps:get(<<"message">>, Envelope)),
+        {ok, Derived} ?= lib_lbry_claim_proto:stream_sd_hash(Envelope),
         Derived ?= lower_field(Base, <<"sd-hash">>, Opts),
         ok
     else
@@ -987,9 +986,6 @@ decode_signature(Signature) when is_binary(Signature) ->
 decode_signature(_) ->
     {error, invalid_attestation_signature}.
 
-valid_or_error({ok, true}, _Error) -> {ok, true};
-valid_or_error(_, Error) -> {error, Error}.
-
 reverse(Bin) ->
     list_to_binary(lists:reverse(binary_to_list(Bin))).
 
@@ -999,10 +995,7 @@ reverse(Bin) ->
 channel_output_verification(Base, Req, Opts) ->
     maybe
         {ok, Envelope} ?= claim_output_verification(Base, Req, Opts),
-        {ok, RawPublicKey} ?=
-            lib_lbry_claim_proto:channel_public_key(
-                maps:get(<<"message">>, Envelope)
-            ),
+        {ok, RawPublicKey} ?= lib_lbry_claim_proto:channel_public_key(Envelope),
         {ok, PublicKey} ?= lib_lbry_attestation:normalize_public_key(RawPublicKey),
         PublicKeyHex = hb_util:to_hex(PublicKey),
         PublicKeyHex ?= lower_field(Base, <<"public-key">>, Opts),
@@ -1176,6 +1169,8 @@ claim_output(Tx, Nout) ->
             maps:is_key(<<"claim">>, Output)
         ],
     case Outputs of
+        [#{ <<"claim-envelope">> := #{ <<"signature-error">> := Reason } }] ->
+            {error, Reason};
         [Output | _] -> {ok, Output};
         [] -> {error, missing_claim_output}
     end.
@@ -1560,6 +1555,94 @@ claim_output_verify_rejects_type_forgery_test() ->
         hb_message:verify(Forged, #{ <<"ids">> => <<"all">> }, #{})
     ).
 
+v1_channel_test() ->
+    lists:foreach(
+        fun({Raw, Nout, ID, Key}) ->
+            {ok, Msg} = channel_output_message(Raw, Nout),
+            ?assertEqual(ID, maps:get(<<"channel-id">>, Msg)),
+            ?assertEqual(Key, maps:get(<<"public-key">>, Msg)),
+            ?assert(verify_evidence(Msg, #{ <<"ids">> => <<"all">> }, #{}))
+        end,
+        [
+            {v1_channel_tx(), 1,
+                <<"1f30267438257020f08abf452746a48e53a71ad5">>,
+                <<"03c5f1523643efbfbaaf1bb42c9ea51a7bf37a7e5e6e4abf80d9266214f93839ee">>},
+            {v1_second_channel_tx(), 1,
+                <<"d4a887bcc20999f22aeedaad779810f77930c331">>,
+                <<"03f22db6c443791cf5bebe0f19711f33476c9153cb7819b8feecf4948ada74e88c">>},
+            {v1_third_channel_tx(), 1,
+                <<"82433028490fb130238ad6cdd59d48bdb64b7d79">>,
+                <<"02c73e433e1fa00b5e52c09d10f5a23629f123976c8fe11cbe0f21bd0afb155962">>},
+            {v1_quicktime_channel_tx(), 0,
+                <<"a044967804fc026860ef96a2403e07ac83a23108">>,
+                <<"03357f46c2f53942dba815b68a8c90d2b3edef30ffd7865f652e8e973e1fbf580a">>}
+        ]
+    ).
+
+v1_wrong_curve_test() ->
+    Raw = v1_channel_tx(),
+    % Keep a valid secp256k1 point and change only the declared key type.
+    Bad = binary:replace(Raw, <<8, 1, 16, 3, 34, 88>>, <<8, 1, 16, 1, 34, 88>>),
+    ?assertEqual({error, unsupported_channel_curve}, channel_output_message(Bad, 1)),
+    Type2 = binary:replace(Raw, <<8, 1, 16, 3, 34, 88>>, <<8, 1, 16, 2, 34, 88>>),
+    ?assertEqual(
+        {error, unsupported_channel_key_type_2},
+        channel_output_message(Type2, 1)
+    ).
+
+v1_channel_tx() ->
+    hb_util:decode(<<
+        "AQAAAAI__BGJG5KoRAHP4V57Txk0ieE_9xJu4NvIlzJzv1HVWAAAAABqRzBEAiAHNZcn3Eor"
+        "DloG7SXtZfZYDQhWdudFsnRJ91z_YXGJowIgO4OvK6LglS3hFN8sDRSref6ndrKrS4RUkqvS"
+        "o_2gKFoBIQKmugZDYOcrAsgdUfJEsV6Ml2yqccHPAwjRQnkGg1OAhv____-cf2sOTUJJQM2A"
+        "ZmAfoo3mUwsc_nqp1C-i6ANxAlGoowIAAABrSDBFAiEAyesHO_ucnl2Wm0NBpkFupdeG3zZq"
+        "nt0PN7PEIuPUYvwCICPt5tzHfiUXjMDTQ9CaEYnoYC3RulrGMHp5974vpocaASEC5ILuVpxR"
+        "1fwmZcrUMJ4I6fIvlxUF2wrG_VbJaNfcjin_____AhyRsp8AAAAAGXapFE8ZT8quSoPb86Iz"
+        "5sAqLCJx2v8EiKwA5AtUAgAAAJW1EkBDYXN1YWxseUV4cGxhaW5lZExkCAEQAiJeCAEQAyJY"
+        "MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAExfFSNkPvv7qvG7QsnqUae_N6fl5uSr-A2SZiFPk4"
+        "Oe6j63JcoYTbBLeTmz5Lv96JJX5jJyYQnYRCuPg4j_XsG211dqkUZeNHCSt1vfXfTxZMrQs_"
+        "Sqf7rYyIrAAAAAA"
+    >>).
+
+v1_second_channel_tx() ->
+    hb_util:decode(<<
+        "AQAAAAJV6K9zJYT3LU-S7CK-zDgQoVr54x0E_iYGyf6GWsuXnQIAAABqRzBEAiBlEaYj-cJc"
+        "h6GE6LQBR3Y_Em7BXqWyLL2AtXXYr-339QIgbbB5PPS62rnU_ONnzSnkXG3ivHG-jNM8qB-8"
+        "piXlAd4BIQKmugZDYOcrAsgdUfJEsV6Ml2yqccHPAwjRQnkGg1OAhv____97SHUwMe1CU8MR"
+        "zneffcFEZGl9jtLKU2AznS8jIvZloAAAAABrSDBFAiEAtj51BMDQPaFM5i02pGZMv8PlFof7"
+        "_XHTdTXS5cDu2rECIGEERRks6kxu4xN_jMeagbK03-N2nbP5Fm0oNJMcy9rOASEC5ILuVpxR"
+        "1fwmZcrUMJ4I6fIvlxUF2wrG_VbJaNfcjin_____AjTKUZEAAAAAGXapFCOwbw4GlF55kpM9"
+        "ztfpQcVEvFlyiKwA5AtUAgAAAJC1DUBHcmFkZUFVbmRlckFMZAgBEAIiXggBEAMiWDBWMBAG"
+        "ByqGSM49AgEGBSuBBAAKA0IABPIttsRDeRz1vr4PGXEfM0dskVPLeBm4_uz0lIradOiMlbFl"
+        "yNlWayFPpNt6eSZDVEdK0skF0VsXqIMgVC-hDbltdXapFEKDO-Q9oUjgkFtpMnhOcP2vdzl8"
+        "iKwAAAAA"
+    >>).
+
+v1_third_channel_tx() ->
+    hb_util:decode(<<
+        "AQAAAAJv6d5g7wwQUf-0pxq9NO0B_gXEQ9el9EYPywC3IfURJgAAAABqRzBEAiA7R9563oF2"
+        "cZ5CTNSa1m5EhddLa7JNVzP-4_RhZO4eAgIgV08EnRfPFRksNo0mdChUtTyE4QwxzLn_oT82"
+        "f9OOjBIBIQLkgu5WnFHV_CZlytQwngjp8i-XFQXbCsb9Vslo19yOKf____8K7Sr9VMKN5QyX"
+        "VQm4e-cfq2sRlvBQDaj7WcGS_NS0iwAAAABrSDBFAiEArwGDd-xWpd8deCs6mBpS5eTQVzdj"
+        "NHPDtVQhVocQxV4CIDdUIhUUkMD1ZHQbocpnmqpbFyh0MMQfah4zt6LhhvwQASEC5ILuVpxR"
+        "1fwmZcrUMJ4I6fIvlxUF2wrG_VbJaNfcjin_____AqS233gBAAAAGXapFF2FkmTAr2JEU-rn"
+        "gy3m043xoe-xiKwA5AtUAgAAAI21CkBJR05vbkxCUllMZAgBEAIiXggBEAMiWDBWMBAGByqG"
+        "SM49AgEGBSuBBAAKA0IABMc-Qz4foAteUsCdEPWiNinxI5dsj-Ecvg8hvQr7FVliA887PHNG"
+        "qP_QBYtxg-XHWA2mRVW2qvEO108ga5UvGIBtdXapFLr1XuJL0Z3aS1pRJAIXKIQPkWQfiKwA"
+        "AAAA"
+    >>).
+
+v1_quicktime_channel_tx() ->
+    hb_util:decode(<<
+        "AQAAAAEiqjlxxL1np5sCWKxbfRvqP8eNAs2pakDUcODmf-WSAwAAAABqRzBEAiBBNiITLoE5"
+        "2CrbNKPtMSzmcPI4AP3j3VliyphMNoiSNAIgT2Dtmo-y7Gs9wzZTDA-xj0hu7Ln3U68cpJPK"
+        "fnxHLoYBIQJraZADgFA7kIUFeURsAFUvPBdUzCmXlSRyvNVizKDMav____8CAMqaOwAAAACO"
+        "tQtAbWljaGFlbGJsdUxkCAEQAiJeCAEQAyJYMFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAENX9G"
+        "wvU5QtuoFbaKjJDSs-3vMP_Xhl9lLo6XPh-_WAr6TA5aHl6FwF6Tf47nFXrqBU0K01ko8B9y"
+        "_kuiHgelM211dqkUxQbWehOMHOwC8CSblgKAhBO3h02IrFBgTO4AAAAAGXapFJmwRRoGeYrZ"
+        "AHdkcR5bLLcYWjhxiKwAAAAA"
+    >>).
+
 channel_output_message_normalizes_public_key_test() ->
     {Compressed, Uncompressed} = sample_channel_keys(),
     SPKIUncompressed =
@@ -1655,6 +1738,298 @@ relabel_evidence(Msg, Evidence) ->
                 maps:get(<<"commitments">>, Msg)
             )
     }.
+
+v1_attestation_test() ->
+    All = #{ <<"ids">> => <<"all">> },
+    {ok, Stream} = stream_claim_message(v1_signed_tx(), 0),
+    {ok, Channel} = channel_output_message(v1_channel_tx(), 1),
+    ?assertNot(maps:is_key(<<"signing-channel-id">>, Stream)),
+    {ok, Signed} = with_attestation_commitment(Stream, Channel),
+    ID = maps:get(<<"channel-id">>, Channel),
+    ?assertEqual(ID, maps:get(<<"signing-channel-id">>, Signed)),
+    ?assert(verify_evidence(Signed, All, #{})),
+    % A proof naming just the publisher ID must not confer attribution.
+    [Claim] = [
+        C || #{ <<"evidence">> := <<"claim">> } = C <-
+            maps:values(maps:get(<<"commitments">>, Signed))
+    ],
+    Keys = lists:delete(<<"channel-evidence">>, maps:get(<<"committed">>, Claim)),
+    ?assertMatch(
+        {error, _},
+        claim_output_verification(
+            Stream#{ <<"signing-channel-id">> => ID },
+            Claim#{ <<"committed">> => Keys },
+            #{}
+        )
+    ),
+    {ok, Other} = channel_output_message(v1_second_channel_tx(), 1),
+    Swapped = Signed#{ <<"channel-evidence">> => Other },
+    ?assertNot(verify_evidence(Swapped, All, #{})),
+    {ok, Quicktime} = stream_claim_message(v1_quicktime_tx(), 0),
+    {ok, Signer} = channel_output_message(v1_quicktime_channel_tx(), 0),
+    {ok, Attested} = with_attestation_commitment(Quicktime, Signer),
+    ?assert(verify_evidence(Attested, All, #{})).
+
+v1_publisher_type_one_test() ->
+    Raw = hb_util:decode(<<
+        "AQAAAAG6H6dD2m9CmNT784dCSryFyR2tYCABG8dGrt-EB3lwqwEAAABrSDBFAiEA3X4PoKnv"
+        "MCQWJNzC-BYzLf66_Kisbun8qlVS7DeXZGUCIFK-AWLMP1p4JjjEdfcN_RLV_SlTR3e110jY"
+        "FxYcv574ASEDP4xkPKl6LAXr9E_Zt7bQ79E1TSoalaAKXDxESP_wqU3_____AkBCDwAAAAAA"
+        "-LUJR2VvU2hhcGVzTNAIARABGmwIARIlCAQQARoJR2VvU2hhcGVzIgAqB1NwZWUuY2gyASA4"
+        "AEoAUgBaABpBCAEQARowPkUUVP_RiJJMCWNHG3Xoj6iJNnCii6kETvMVmjS3gSMOTjDPPfnj"
+        "MQ7aPnb6x52nIglpbWFnZS9wbmcqXAgBEAEaQCtTCnJmvGehH_LUPEDfu5OvSp_1QX1-82TL"
+        "eqtc2YBj-MsasTJylCqIbzDncQDdGPS_qCh2cQdVzVjwUsJg_-giFBtXI-Uka_q2g5qbbInl"
+        "yxwsuSHKbXV2qRQbo8mrjN2TZcH6G9mRBtNQyOl7gYiswJwCAAAAAAAZdqkUqb-51FU3EpVv"
+        "yyazzuxT3Tg9RziIrAAAAAA"
+    >>),
+    ChannelTx = hb_util:decode(<<
+        "AQAAAAGRybl6Azt_us2EF0BBXGK6bpiQvQbFufG_4SAhmZb_dQEAAABqRzBEAiBZqScJY2R-"
+        "feYrGf_lEnejw_7XtbAE40l-UjbF_zN8yQIgKQksOOJt6scbVupOGiUMctYFKXv_yLWm_q47"
+        "RHqfTMoBIQJbTzHiaakjCRUJy-51kHw9MXBUrzE0-DkMsORKPtRjQ_____8CgJaYAAAAAACM"
+        "tQlAbGJyeXRlY2hMZAgBEAIiXggBEAMiWDBWMBAGByqGSM49AgEGBSuBBAAKA0IABMj9Z2_J"
+        "NevEUFvt3wF2tDiauiTtntjYhf4d36kW7yB2WlTBsRjyrieXgswsBunj7E1PdCeE4K3xl9jF"
+        "T3F_XQhtdXapFH4B2gDgkJbzZx1M75c1F3Qp2R-qiKyk9FwKAAAAABl2qRSXucRrk5boElkU"
+        "hya-1n4FAsb6NIisAAAAAA"
+    >>),
+    {ok, Stream} = stream_claim_message(Raw, 0),
+    {ok, Channel} = channel_output_message(ChannelTx, 0),
+    {ok, Signed} = with_attestation_commitment(Stream, Channel),
+    ?assert(verify_evidence(Signed, #{ <<"ids">> => <<"all">> }, #{})),
+    Envelope = maps:get(<<"claim-envelope">>, Stream),
+    <<Byte, Tail/binary>> = Sig = maps:get(<<"claim-signature">>, Envelope),
+    {ok, Tx} = lib_lbry_tx:parse(Raw),
+    {ok, Output} = claim_output(Tx, 0),
+    [First | _] = maps:get(<<"inputs">>, Tx),
+    {ok, Digest} = lib_lbry_attestation:signature_digest(First, Output),
+    {OtherCurve, _} = crypto:generate_key(ecdh, secp256r1, <<1:256>>),
+    ?assertEqual(
+        {error, invalid_public_key},
+        lib_lbry_attestation:verify_signature(Sig, Digest, OtherCurve)
+    ),
+    Bad = binary:replace(Raw, Sig, <<(Byte bxor 1), Tail/binary>>),
+    {ok, Altered} = stream_claim_message(Bad, 0),
+    ?assertEqual(
+        {error, invalid_claim_signature},
+        with_attestation_commitment(Altered, Channel)
+    ).
+
+v1_unusable_publisher_test() ->
+    Raw = v1_signed_tx(),
+    {ok, Stream} = stream_claim_message(Raw, 0),
+    Envelope = maps:get(<<"claim-envelope">>, Stream),
+    Claim = maps:get(<<"raw">>, Envelope),
+    lists:foreach(
+        fun({Replacement, Reason}) ->
+            Bad = binary:replace(Claim, <<8, 1, 16, 3, 26, 64>>, Replacement),
+            {ok, Parsed} = lib_lbry_tx:parse_claim_envelope(Bad),
+            ?assert(maps:get(<<"signed">>, Parsed)),
+            Tx = binary:replace(Raw, Claim, Bad),
+            ?assertEqual({error, Reason}, stream_claim_message(Tx, 0)),
+            ?assertEqual({error, Reason}, claim_output_message(Tx, 0))
+        end,
+        [
+            {<<8, 1, 16, 2, 26, 64>>, unsupported_signature_type_2},
+            {<<8, 1, 16, 4, 26, 64>>, unsupported_signature_type},
+            {<<8, 1, 16, 3, 26, 63>>, invalid_claim_signature}
+        ]
+    ),
+    Message = maps:get(<<"message">>, Envelope),
+    Extra = <<Claim/binary, 42, 0>>,
+    ?assertEqual({error, invalid_claim_signature}, lib_lbry_claim_proto:v1_signature(Extra)),
+    {ok, Unsigned} = lib_lbry_tx:parse_claim_envelope(Message),
+    ?assertNot(maps:get(<<"signed">>, Unsigned)),
+    lists:foreach(
+        fun(Tail) ->
+            {ok, Signed} =
+                lib_lbry_tx:parse_claim_envelope(<<Message/binary, Tail/binary>>),
+            ?assert(maps:get(<<"signed">>, Signed)),
+            ?assert(maps:is_key(<<"signature-error">>, Signed))
+        end,
+        [<<42, 0>>, <<42, 92, 8>>, <<40, 1>>, <<42, 0, 42, 0>>]
+    ).
+
+v1_payment_script_test() ->
+    Raw = v1_signed_tx(),
+    {ok, Tx} = lib_lbry_tx:parse(Raw),
+    {ok, Output} = claim_output(Tx, 0),
+    Script = maps:get(<<"payment-script">>, Output),
+    Bad = binary:replace(Raw, Script, <<0:200>>),
+    {ok, Stream} = stream_claim_message(Bad, 0),
+    {ok, Channel} = channel_output_message(v1_channel_tx(), 1),
+    ?assertEqual(
+        {error, unsupported_payment_script},
+        with_attestation_commitment(Stream, Channel)
+    ).
+
+v1_signature_tamper_test() ->
+    Raw = v1_signed_tx(),
+    {ok, Tx} = lib_lbry_tx:parse(Raw),
+    {ok, Output} = claim_output(Tx, 0),
+    Envelope = maps:get(<<"claim-envelope">>, Output),
+    [First | _] = maps:get(<<"inputs">>, Tx),
+    {ok, Digest} = lib_lbry_attestation:signature_digest(First, Output),
+    ?assertEqual(
+        <<"399b1fd29106a154e8f7fbe173abc9cf563fabe9f170c10babc4a955bf7b402d">>,
+        hb_util:to_hex(Digest)
+    ),
+    {ok, Channel} = channel_output_message(v1_channel_tx(), 1),
+    ID = binary:decode_hex(maps:get(<<"signing-channel-id">>, Envelope)),
+    <<Head, Rest/binary>> = ID,
+    Changed = binary:replace(Raw, ID, <<(Head bxor 1), Rest/binary>>),
+    {ok, Other} = stream_claim_message(Changed, 0),
+    ?assertMatch(
+        {error, {channel_binding_mismatch, _, _}},
+        with_attestation_commitment(Other, Channel)
+    ),
+    {ok, ChangedTx} = lib_lbry_tx:parse(Changed),
+    {ok, ChangedOutput} = claim_output(ChangedTx, 0),
+    {ok, ChangedDigest} = lib_lbry_attestation:signature_digest(First, ChangedOutput),
+    Sig = maps:get(<<"claim-signature">>, Envelope),
+    <<Parity, X/binary>> = Key = binary:decode_hex(maps:get(<<"public-key">>, Channel)),
+    ?assertEqual(
+        {ok, false},
+        lib_lbry_attestation:verify_signature(Sig, ChangedDigest, Key)
+    ),
+    % The opposite point is another valid key on the same curve.
+    {ok, OtherKey} = lib_lbry_attestation:normalize_public_key(<<(Parity bxor 1), X/binary>>),
+    ?assertEqual(
+        {ok, false},
+        lib_lbry_attestation:verify_signature(Sig, Digest, OtherKey)
+    ),
+    % Rebuild the transaction and every commitment after each one-bit edit.
+    % The outpoint and stream still verify. Only attribution must fail.
+    lists:foreach(
+        fun(<<Byte, Tail/binary>> = Field) ->
+            Bad = binary:replace(Raw, Field, <<(Byte bxor 1), Tail/binary>>),
+            {ok, Msg} = stream_claim_message(Bad, 0),
+            ?assert(verify_evidence(Msg, #{ <<"ids">> => <<"all">> }, #{})),
+            ?assertNot(maps:is_key(<<"signing-channel-id">>, Msg)),
+            ?assertEqual(
+                {error, invalid_claim_signature},
+                with_attestation_commitment(Msg, Channel)
+            )
+        end,
+        [
+            maps:get(<<"claim-signature">>, Envelope),
+            binary:part(maps:get(<<"payment-script">>, Output), 3, 20),
+            <<"I may have switched">>
+        ]
+    ).
+
+v1_stream_test() ->
+    {ok, Msg} = stream_claim_message(v1_quicktime_tx(), 0),
+    ?assertEqual(
+        <<"442b00e39c7d0f91a7aadb974146c5b3fb1d7b24">>,
+        maps:get(<<"claim-id">>, Msg)
+    ),
+    ?assertMatch(#{
+        <<"title">> := <<"Dear Superstar - My Ted Talk Fantasy">>,
+        <<"languages">> := [<<"en">>],
+        <<"stream_type">> := <<"video">>,
+        <<"source">> := #{ <<"media_type">> := <<"video/quicktime">> }
+    }, maps:get(<<"value">>, Msg)),
+    {ok, Signed} = stream_claim_message(v1_signed_tx(), 0),
+    Value = maps:get(<<"value">>, Signed),
+    ?assertMatch(#{
+        <<"description">> := <<"I may have switched", _/binary>>,
+        <<"license">> := <<"Copyright 2017", _/binary>>,
+        <<"thumbnail">> := #{ <<"url">> := <<"https://", _/binary>> }
+    }, Value),
+    Hash = maps:get(<<"sd-hash">>, Signed),
+    ?assertEqual(
+        <<"8d20e99a127c90c7b67641fefbe23609346058ab55ed878c"
+          "4f3b66555c120ba65dcfdaf648410d171be6d027d53bc4b1">>,
+        Hash
+    ),
+    ?assertEqual(Hash, maps:get(<<"sd_hash">>, maps:get(<<"source">>, Value))),
+    {ok, Unsigned} = stream_claim_message(v1_unsigned_tx(), 1),
+    ?assertNot(maps:is_key(<<"signing-channel-id">>, Unsigned)),
+    ?assertNot(maps:is_key(<<"channel-evidence">>, Unsigned)),
+    {ok, V2} = stream_claim_message(v2_stream_tx(), 0),
+    ?assertEqual(
+        <<"fb364ef587872515f545a5b4b3182b58073f230f">>,
+        maps:get(<<"signing-channel-id">>, V2)
+    ),
+    All = #{ <<"ids">> => <<"all">> },
+    lists:foreach(
+        fun(Stream) -> ?assert(verify_evidence(Stream, All, #{})) end,
+        [Msg, Signed, Unsigned, V2]
+    ),
+    ?assertNot(verify_evidence(Signed#{ <<"value">> => #{} }, All, #{})),
+    Swapped = Signed#{ <<"sd-hash">> => maps:get(<<"sd-hash">>, V2) },
+    ?assertNot(verify_evidence(Swapped, All, #{})).
+
+v1_quicktime_tx() ->
+    hb_util:decode(<<
+        "AQAAAAF6HXs9EC__tB1iiIQoHYlsA24EsvGig4ndW8JBabPSWwEAAABrSDBFAiEAkLRC3mHn"
+        "_kDJNwCjleqIGj0HOEmTUtQqEqxzY6s8FfcCID_yXvZCdzA_G35jL3ZqpASoQ-K7t0mu7xlv"
+        "9T5bOVJBASECxPpHIjbNXbCBenH8Sf-YnbIuvD5T4JZNQEcQFAsG9SX_____AgDKmjsAAAAA"
+        "_VMBtQptaWNoYWVsYmx1TSkBCAEQARrEAQgBEncIBBABGiREZWFyIFN1cGVyc3RhciAtIE15"
+        "IFRlZCBUYWxrIEZhbnRhc3kiP1N1cGVyc3RhcnMgTGVhZCBIdW1hbml0eSBUbyBBd2FyZW5l"
+        "c3MgVmlhIFRoZWlyIFNlbGYtQXdhcmVuZXNzLioAMgA4AEoAUgBaABpHCAEQARowo65rSmlm"
+        "tlLlHXTUK-PuRR2SHkZ0X6VRhJPk0dc3pLKYhT4SUyhP1zw_nTVSNNKuIg92aWRlby9xdWlj"
+        "a3RpbWUqXAgBEAMaQMIyeKKkPQqmyFWtZs9Xqfa0JEIo8SzOpQrkX74gaY2VVwpFT55ZYClH"
+        "XET_W4v8QYF9QNH1gAYucqSNfFRgUEUiFKBElngE_AJoYO-WokA-B6yDojEIbXV2qRT7IgdV"
+        "fMXi_m59AukdMBHAr8BwlIisdCyxsgAAAAAZdqkUHRN26PzaoQoI1ndcksWIx7RiCpaIrAAA"
+        "AAA"
+    >>).
+
+v1_signed_tx() ->
+    hb_util:decode(<<
+        "AQAAAAFfqPBzcnYAbmrogtoR7lHtBiF2QHOEeZOPtNRsl8z5gAIAAABrSDBFAiEA8rXrhtAP"
+        "G6JNXnb_qO3MJdFZCOJHmjZDgQ1homCZ4UYCIAYVsZnHC8KgTyGka0rTSLvP_wtfS8lxvQsi"
+        "0sUjhNvJASEC5ILuVpxR1fwmZcrUMJ4I6fIvlxUF2wrG_VbJaNfcjin_____AgDh9QUAAAAA"
+        "_SQCtRNjYXN1YWxseS1zdWNjZXNzZnVsTfEBCAEQARqMAwgBEsQCCAQQARpyQ2FzdWFsbHkg"
+        "RXhwbGFpbmVkOiBIb3cgdG8gTWFrZSBhIFPMtsy3zLZ1zLbMt8y2Y8y2zLfMtmPMtsy3zLZl"
+        "zLbMt8y2c8y2zLfMtnPMtsy3zLZmzLbMt8y2dcy2zLfMtmwgWW91VHViZSBDaGFubmVsIj1J"
+        "IG1heSBoYXZlIHN3aXRjaGVkIHRoZSBjaGFyYWN0ZXJzIGluIHRoYXQgZW1haWwgaW50ZXJh"
+        "Y3Rpb24uKhJDYXN1YWxseSBFeHBsYWluZWQyIUNvcHlyaWdodCAyMDE3IENhc3VhbGx5IEV4"
+        "cGxhaW5lZDgASk5odHRwczovL3MzLmFtYXpvbmF3cy5jb20vZmlsZXMubGJyeS5pby90aHVt"
+        "Ym5haWxzL2Nhc3VhbGx5LXlvdXR1YmUtY2hhbm5lbC5qcGdSAFoAGkEIARABGjCNIOmaEnyQ"
+        "x7Z2Qf774jYJNGBYq1Xth4xPO2ZVXBILpl3P2vZIQQ0XG-bQJ9U7xLEiCXZpZGVvL21wNCpc"
+        "CAEQAxpAY1C_CBS1s8dUXp5qSb4iV32Lz58aMsBdyvsq8ZqBIFeYRn6o4kukA5wxWrd2hYgq"
+        "iOI_MCIxFvbwJFzc1ZSaHCIUHzAmdDglcCDwir9FJ0akjlOnGtVtdXapFD7oh-a5tVFL__qG"
+        "Nd8PNYh5GnKPiKxM1_85AgAAABl2qRSfQhsGpsQ3wpz78zUkzL2PfG56woisAAAAAA"
+    >>).
+
+v1_unsigned_tx() ->
+    hb_util:decode(<<
+        "AQAAAAEUMQeFrXkvcJFCg51tLmBfGFsRqYJp8_HbdJT7x_4q-QEAAABrSDBFAiEAwXarPjoy"
+        "3-mrYES6z901yPAr-_hCuMd3eR0s9pWtVVwCIEN2Ky1ARIFtFLwQAY5hr8SXNOEnopOFukwF"
+        "feyGJuJUASEDN4RGT-Ceyof-f8J8eAadmOTAO3CZyPe6gbgQYyoy_Wn_____AhCL9QUAAAAA"
+        "GXapFDkUOBbO3TOM-673dGRhZJY7UIuyiKwA4fUFAAAAAO-1DmJyeWNlc2Nvcml2ZXIxTMII"
+        "ARABGrsBCAESdAgEEAEaFVBsYXlpbmcgd2l0aCBNYXZpY1BybyJHUGxheWluZyB3aXRoIHRo"
+        "ZSBtYXZpYyBwcm8gb3ZlciB0aGUgQ08gcml2ZXIgaW4gdGhlIGJhc3Ryb3AgdGV4YXMgYXJl"
+        "YS4qADIETm9uZTgASgBSAFoAGkEIARABGjA_6Oc_IYw9-WDFoDA1nwUqEIWK7hKiM5-STIG7"
+        "ZngC-0i5uNq6Xw55LEgYPKr-cHkiCXZpZGVvL21wNG11dqkUlxksDHg-nrSDkd0U0xPvjHhO"
+        "B8yIrAAAAAA"
+    >>).
+
+v2_stream_tx() ->
+    hb_util:decode(<<
+        "AQAAAAFDdq3P7KUQVlssXBBE3m3X5CfNIqahCpYpZzhVgO-73wEAAABrSDBFAiEAqY4M1KrU"
+        "T1kbvH8hO9y7vO8x_YUd97s9-12EBcJvsUECIE5fU39AWWJi_UCmsIleaYNj0I-mX783zUv3"
+        "7LPR-TgGASED7CoUNGqCtklvmm32aqTCMkbaB9vqmp-Lf12cQtowezD_____AkANAwAAAAAA"
+        "_agDtSdkb2VzLWFkZGluZy1oZWxpdW0tcmVkdWNlLWEtYmFsbG9vbuKAmXNNYQMBDyM_B1gr"
+        "GLO0pUX1FSWHh_VONvslbLJ-K_0VxKd-isv9OLwfzyBNa4BqaRII0tSa5LFMSgMc2Denohb8"
+        "DB8UeOX_oNs754_VQn0qFsPhGmp7_GFTCskBCpUBCjAg7NGJ5jd_fA4BrlhUmHa9NZVoSyfu"
+        "pLjqiTkZV1vmj4zb6GF8xNwMJYEaFo-Th_YSH2RvZXMtYWRkaW5nLWhlbGl1bS1yZWR1Y2Ut"
+        "YS5tcDQYmP_DAyIJdmlkZW8vbXA0MjA8L6rKS_-r4IeNHTUIy5r-A34N_vtLO8MdgxHG8yTX"
+        "6-qMy7oG5AjGQCGtcNPIpQUaH0NvcHlyaWdodGVkIChjb250YWN0IHB1Ymxpc2hlcikogJv-"
+        "1wZaCAjgAxDWBhhcQi1Eb2VzIGFkZGluZyBoZWxpdW0gcmVkdWNlIGEgYmFsbG9vbuKAmXMg"
+        "bWFzcz9KrAJUaGVzZSBxdWVzdGlvbnMgYXJlIGZyb20gb3VyIHVwY29taW5nIHRhYmxlIHRv"
+        "cCBnYW1lIEVsZW1lbnRzIG9mIFRydXRoLgoKT3JkZXIgeW91cnMgdG9kYXkgaGVyZSAtIGh0"
+        "dHBzOi8vdmU0Mi5jby9lbGVtZW50c29mdHJ1dGhfeXRzcXMKCklmIHlvdSB3YW50IHRvIHRy"
+        "eSBhIGRpZ2l0YWwgdmVyc2lvbiBvZiB0aGUgZ2FtZSB5b3UgY2FuIHBsYXkgaXQgaGVyZSBv"
+        "biBZb3VUdWJlIC0gaHR0cHM6Ly92ZTQyLmNvL1lvdVR1YmVQbGF5YWJsZXMKLi4uCmh0dHBz"
+        "Oi8vd3d3LnlvdXR1YmUuY29tL3dhdGNoP3Y9SFpqUm9LZ0Rub3dSKSonaHR0cHM6Ly90aHVt"
+        "Ym5haWxzLmxicnkuY29tL0haalJvS2dEbm93WghsZWFybmluZ1oHc2NpZW5jZVoHYmFsbG9v"
+        "bloRZWxlbWVudHMgb2YgdHJ1dGhaFmVsZW1lbnRzIG9mIHRydXRoIGdhbWVaBmhlbGl1bVoO"
+        "aGVsaXVtIGJhbGxvb25aAmtnWghraWxvZ3JhbVoEbWFzc1oHcGh5c2ljc1oGcG90YXRvWghx"
+        "dWVzdGlvbloJcXVpY2tzYW5kWgRzYW5kWgp2ZXJpdGFzaXVtWgZ3ZWlnaHRiAggBbXV2qRRs"
+        "I86ML40LjNl1qz6qZ3FpeKpraYisSFqHAAAAAAAZdqkUCS_ctcwdQraaGFGpMoJmTtL_AGuI"
+        "rAAAAAA"
+    >>).
 
 stream_claim_message_carries_both_commitments_test() ->
     Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),

@@ -226,12 +226,26 @@ parse_claim_envelope(<<"{", _/binary>> = Raw) ->
         <<"message">> => Raw
     }};
 parse_claim_envelope(Raw) when is_binary(Raw), byte_size(Raw) > 0 ->
-    {ok, #{
-        <<"raw">> => Raw,
-        <<"encoding">> => <<"v1-protobuf">>,
-        <<"signed">> => false,
-        <<"message">> => Raw
-    }};
+    Envelope = #{ <<"raw">> => Raw, <<"encoding">> => <<"v1-protobuf">> },
+    case lib_lbry_claim_proto:v1_signature(Raw) of
+        {ok, {Message, Signature, ID}} ->
+            {ok, Envelope#{
+                <<"signed">> => true,
+                <<"signing-channel-hash">> => reverse(ID),
+                <<"signing-channel-id">> => hb_util:to_hex(ID),
+                <<"claim-signature">> => Signature,
+                <<"message">> => Message
+            }};
+        {ok, unsigned} ->
+            {ok, Envelope#{ <<"signed">> => false, <<"message">> => Raw }};
+        {error, Reason} ->
+            % Keep the transaction parseable for reads of its other outputs.
+            {ok, Envelope#{
+                <<"signed">> => true,
+                <<"signature-error">> => Reason,
+                <<"message">> => Raw
+            }}
+    end;
 parse_claim_envelope(_) ->
     {error, invalid_claim_envelope}.
 
