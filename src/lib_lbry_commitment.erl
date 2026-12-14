@@ -511,6 +511,12 @@ with_attestation_commitment(StreamMsg, ChannelMsg) ->
         % (such as the derived `claim-envelope') makes the two diverge,
         % leaving a dangling link when the message is served.
         {ok, ChannelView} ?= hb_message:with_only_committed(ChannelMsg, #{}),
+        % V2 already commits the publisher on the stream.
+        Publisher =
+            case maps:get(<<"encoding">>, Envelope) of
+                <<"v1-protobuf">> -> #{ <<"signing-channel-id">> => ChannelID };
+                <<"v2-protobuf">> -> #{}
+            end,
         ID = commitment_id(Signature),
         Commitment = #{
             <<"commitment-device">> => <<"lbry@1.0">>,
@@ -519,9 +525,8 @@ with_attestation_commitment(StreamMsg, ChannelMsg) ->
             <<"signature">> => native_signature_encode(Signature),
             <<"committed">> => [
                 <<"channel-evidence">>, <<"claim">>, <<"claim-id">>,
-                <<"claim-op">>, <<"nout">>, <<"raw-transaction">>,
-                <<"signing-channel-id">>, <<"txid">>
-            ],
+                <<"claim-op">>, <<"nout">>, <<"raw-transaction">>, <<"txid">>
+            ] ++ maps:keys(Publisher),
             <<"native-id">> => hb_util:to_hex(outpoint_bytes(TxIDHex, Nout)),
             <<"native-id-type">> => <<"outpoint">>,
             <<"claim-id">> => maps:get(<<"claim-id">>, StreamMsg),
@@ -533,11 +538,11 @@ with_attestation_commitment(StreamMsg, ChannelMsg) ->
                 integer_to_binary(maps:get(<<"nout">>, ChannelMsg))
         },
         Commitments = maps:get(<<"commitments">>, StreamMsg, #{}),
+        Msg = maps:merge(StreamMsg, Publisher),
         {ok,
             share_committed_keys(
-                StreamMsg#{
+                Msg#{
                     <<"channel-evidence">> => ChannelView,
-                    <<"signing-channel-id">> => ChannelID,
                     <<"commitments">> => Commitments#{ ID => Commitment }
                 }
             )}
