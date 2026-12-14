@@ -108,3 +108,39 @@ describe('current streams signed by a v1 channel', () => {
     expect(await verify(output)).toBeNull();
   });
 });
+
+describe('current LBRY streams', () => {
+  it('reads the signed audio duration without a homepage hint', async () => {
+    expect((await verify(fixture('audio')))?.value.audio.duration).toBe(20870);
+  });
+
+  it.each(['current', 'current-unsigned'])('derives %s fields from the selected output', async (name) => {
+    const output = fixture(name);
+    const value = { title: 'Changed', description: 'Changed', thumbnail: { url: 'changed' } };
+    const checked = await verify({ ...output, value, timestamp: 123, meta: { claims_in_channel: 20 } });
+    expect(checked?.value).toEqual(output.value);
+    expect(checked?.timestamp).toBeUndefined();
+    expect(checked?.meta).toBeUndefined();
+    expect(await verify({ ...output, 'claim-name': 'another' })).toBeNull();
+    expect(await verify({ ...output, 'sd-hash': '0'.repeat(96) })).toBeNull();
+  });
+
+  it('rejects a bad signature under a matching current certificate and new transaction ID', async () => {
+    const output = fixture('current');
+    const raw = NodeBuffer.from(output['raw-transaction'], 'base64url');
+    raw[5] ^= 1;
+    output['raw-transaction'] = raw.toString('base64url');
+    output.txid = await transactionId(new Uint8Array(raw));
+    const point = NodeBuffer.concat([NodeBuffer.from(output.txid, 'hex').reverse(), NodeBuffer.alloc(4)]);
+    const digest = createHash('sha256').update(point).digest();
+    output['claim-id'] = createHash('ripemd160').update(digest).digest().reverse().toString('hex');
+    expect(await verify(output)).toBeNull();
+  });
+
+  it('never attributes an unsigned current stream', async () => {
+    const output = fixture('current-unsigned');
+    const channel = fixture('current')['channel-evidence'];
+    expect(await verify({ ...output, 'channel-evidence': channel })).toBeNull();
+    expect((await verify({ ...output, signing_channel: channel }))?.signing_channel).toBeUndefined();
+  });
+});

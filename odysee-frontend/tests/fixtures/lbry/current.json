@@ -1,0 +1,65 @@
+{
+  "channel-evidence": {
+    "channel-id": "fb364ef587872515f545a5b4b3182b58073f230f",
+    "claim": "ABKZAQpYMFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEkOS5GBsEDIQnTSaAyKtAJZNhD1EC_JuDyGV7uLIJ2io9O6YFgIOlGVqbynq4RzcDLwUKMtgXOvSwDxo3lASupSI9KjtodHRwczovL3RodW1ibmFpbHMubGJyeS5jb20vYmFubmVyLVVDSG55Zk1xaVJSRzF1LTJNc1NRTGJYQUIKVmVyaXRhc2l1bUpcQW4gZWxlbWVudCBvZiB0cnV0aCAtIHZpZGVvcyBhYm91dCBzY2llbmNlLCBlZHVjYXRpb24sIGFuZCBhbnl0aGluZyBlbHNlIEkgZmluZCBpbnRlcmVzdGluZy5SNio0aHR0cHM6Ly90aHVtYm5haWxzLmxicnkuY29tL1VDSG55Zk1xaVJSRzF1LTJNc1NRTGJYQVoIbGVhcm5pbmdaB3NjaWVuY2VqAwjsAQ",
+    "claim-id": "fb364ef587872515f545a5b4b3182b58073f230f",
+    "claim-name": "@veritasium",
+    "claim-op": "update",
+    "claim-proof-strength": "asserted",
+    "nout": 0,
+    "public-key": "0390e4b9181b040c84274d2680c8ab402593610f5102fc9b83c8657bb8b209da2a",
+    "raw-transaction": "AQAAAAFzUjeymroarB5xBmWWrnAWeEKkK3IFwsRddq2TwWLKlQAAAABqRzBEAiBK_EokZCtJrOwx5Z-cg3wzh7-FyzsZ_HM139QgdMj3MAIgSFS0R8r5Xytpl7-4JzD1G8H-dSR47__hN_m28iZjSr4BIQN9825J3t6u-aS_FaspPfBZ7XLIvEWbV8hh52pplT8B9f____8CIKEHAAAAAAD9lwG3C0B2ZXJpdGFzaXVtFA8jPwdYKxiztKVF9RUlh4f1Tjb7TVcBABKZAQpYMFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEkOS5GBsEDIQnTSaAyKtAJZNhD1EC_JuDyGV7uLIJ2io9O6YFgIOlGVqbynq4RzcDLwUKMtgXOvSwDxo3lASupSI9KjtodHRwczovL3RodW1ibmFpbHMubGJyeS5jb20vYmFubmVyLVVDSG55Zk1xaVJSRzF1LTJNc1NRTGJYQUIKVmVyaXRhc2l1bUpcQW4gZWxlbWVudCBvZiB0cnV0aCAtIHZpZGVvcyBhYm91dCBzY2llbmNlLCBlZHVjYXRpb24sIGFuZCBhbnl0aGluZyBlbHNlIEkgZmluZCBpbnRlcmVzdGluZy5SNio0aHR0cHM6Ly90aHVtYm5haWxzLmxicnkuY29tL1VDSG55Zk1xaVJSRzF1LTJNc1NRTGJYQVoIbGVhcm5pbmdaB3NjaWVuY2VqAwjsAW1tdqkUbCPOjC-NC4zZdas-qmdxaXiqa2mIrLAlBwAAAAAAGXapFNPe2qCtxXDD-PqMsDdhIapnSIDAiKwAAAAA",
+    "txid": "07be6a81bc3ac539284f030b2a353b64ed277ed0ea1916456293217b74460b87"
+  },
+  "claim": "AQ8jPwdYKxiztKVF9RUlh4f1Tjb7JWyyfiv9FcSnforL_Ti8H88gTWuAamkSCNLUmuSxTEoDHNg3p6IW_AwfFHjl_6DbO-eP1UJ9KhbD4Rpqe_xhUwrJAQqVAQowIOzRieY3f3wOAa5YVJh2vTWVaEsn7qS46ok5GVdb5o-M2-hhfMTcDCWBGhaPk4f2Eh9kb2VzLWFkZGluZy1oZWxpdW0tcmVkdWNlLWEubXA0GJj_wwMiCXZpZGVvL21wNDIwPC-qykv_q-CHjR01CMua_gN-Df77SzvDHYMRxvMk1-vqjMu6BuQIxkAhrXDTyKUFGh9Db3B5cmlnaHRlZCAoY29udGFjdCBwdWJsaXNoZXIpKICb_tcGWggI4AMQ1gYYXEItRG9lcyBhZGRpbmcgaGVsaXVtIHJlZHVjZSBhIGJhbGxvb27igJlzIG1hc3M_SqwCVGhlc2UgcXVlc3Rpb25zIGFyZSBmcm9tIG91ciB1cGNvbWluZyB0YWJsZSB0b3AgZ2FtZSBFbGVtZW50cyBvZiBUcnV0aC4KCk9yZGVyIHlvdXJzIHRvZGF5IGhlcmUgLSBodHRwczovL3ZlNDIuY28vZWxlbWVudHNvZnRydXRoX3l0c3FzCgpJZiB5b3Ugd2FudCB0byB0cnkgYSBkaWdpdGFsIHZlcnNpb24gb2YgdGhlIGdhbWUgeW91IGNhbiBwbGF5IGl0IGhlcmUgb24gWW91VHViZSAtIGh0dHBzOi8vdmU0Mi5jby9Zb3VUdWJlUGxheWFibGVzCi4uLgpodHRwczovL3d3dy55b3V0dWJlLmNvbS93YXRjaD92PUhaalJvS2dEbm93UikqJ2h0dHBzOi8vdGh1bWJuYWlscy5sYnJ5LmNvbS9IWmpSb0tnRG5vd1oIbGVhcm5pbmdaB3NjaWVuY2VaB2JhbGxvb25aEWVsZW1lbnRzIG9mIHRydXRoWhZlbGVtZW50cyBvZiB0cnV0aCBnYW1lWgZoZWxpdW1aDmhlbGl1bSBiYWxsb29uWgJrZ1oIa2lsb2dyYW1aBG1hc3NaB3BoeXNpY3NaBnBvdGF0b1oIcXVlc3Rpb25aCXF1aWNrc2FuZFoEc2FuZFoKdmVyaXRhc2l1bVoGd2VpZ2h0YgIIAQ",
+  "claim-id": "1aa5fe0164b4f60d713bccbdf0ed073e2e675bde",
+  "claim-name": "does-adding-helium-reduce-a-balloon’s",
+  "claim-op": "create",
+  "claim-proof-strength": "hash-derived",
+  "nout": 0,
+  "raw-transaction": "AQAAAAFDdq3P7KUQVlssXBBE3m3X5CfNIqahCpYpZzhVgO-73wEAAABrSDBFAiEAqY4M1KrUT1kbvH8hO9y7vO8x_YUd97s9-12EBcJvsUECIE5fU39AWWJi_UCmsIleaYNj0I-mX783zUv37LPR-TgGASED7CoUNGqCtklvmm32aqTCMkbaB9vqmp-Lf12cQtowezD_____AkANAwAAAAAA_agDtSdkb2VzLWFkZGluZy1oZWxpdW0tcmVkdWNlLWEtYmFsbG9vbuKAmXNNYQMBDyM_B1grGLO0pUX1FSWHh_VONvslbLJ-K_0VxKd-isv9OLwfzyBNa4BqaRII0tSa5LFMSgMc2Denohb8DB8UeOX_oNs754_VQn0qFsPhGmp7_GFTCskBCpUBCjAg7NGJ5jd_fA4BrlhUmHa9NZVoSyfupLjqiTkZV1vmj4zb6GF8xNwMJYEaFo-Th_YSH2RvZXMtYWRkaW5nLWhlbGl1bS1yZWR1Y2UtYS5tcDQYmP_DAyIJdmlkZW8vbXA0MjA8L6rKS_-r4IeNHTUIy5r-A34N_vtLO8MdgxHG8yTX6-qMy7oG5AjGQCGtcNPIpQUaH0NvcHlyaWdodGVkIChjb250YWN0IHB1Ymxpc2hlcikogJv-1wZaCAjgAxDWBhhcQi1Eb2VzIGFkZGluZyBoZWxpdW0gcmVkdWNlIGEgYmFsbG9vbuKAmXMgbWFzcz9KrAJUaGVzZSBxdWVzdGlvbnMgYXJlIGZyb20gb3VyIHVwY29taW5nIHRhYmxlIHRvcCBnYW1lIEVsZW1lbnRzIG9mIFRydXRoLgoKT3JkZXIgeW91cnMgdG9kYXkgaGVyZSAtIGh0dHBzOi8vdmU0Mi5jby9lbGVtZW50c29mdHJ1dGhfeXRzcXMKCklmIHlvdSB3YW50IHRvIHRyeSBhIGRpZ2l0YWwgdmVyc2lvbiBvZiB0aGUgZ2FtZSB5b3UgY2FuIHBsYXkgaXQgaGVyZSBvbiBZb3VUdWJlIC0gaHR0cHM6Ly92ZTQyLmNvL1lvdVR1YmVQbGF5YWJsZXMKLi4uCmh0dHBzOi8vd3d3LnlvdXR1YmUuY29tL3dhdGNoP3Y9SFpqUm9LZ0Rub3dSKSonaHR0cHM6Ly90aHVtYm5haWxzLmxicnkuY29tL0haalJvS2dEbm93WghsZWFybmluZ1oHc2NpZW5jZVoHYmFsbG9vbloRZWxlbWVudHMgb2YgdHJ1dGhaFmVsZW1lbnRzIG9mIHRydXRoIGdhbWVaBmhlbGl1bVoOaGVsaXVtIGJhbGxvb25aAmtnWghraWxvZ3JhbVoEbWFzc1oHcGh5c2ljc1oGcG90YXRvWghxdWVzdGlvbloJcXVpY2tzYW5kWgRzYW5kWgp2ZXJpdGFzaXVtWgZ3ZWlnaHRiAggBbXV2qRRsI86ML40LjNl1qz6qZ3FpeKpraYisSFqHAAAAAAAZdqkUCS_ctcwdQraaGFGpMoJmTtL_AGuIrAAAAAA",
+  "sd-hash": "3c2faaca4bffabe0878d1d3508cb9afe037e0dfefb4b3bc31d8311c6f324d7ebea8ccbba06e408c64021ad70d3c8a505",
+  "signing-channel-id": "fb364ef587872515f545a5b4b3182b58073f230f",
+  "txid": "dfb2b26f4be52390649eedabf365ff688384f60d3d734ecb0bd43e78f9cda028",
+  "value": {
+    "description": "These questions are from our upcoming table top game Elements of Truth.\n\nOrder yours today here - https://ve42.co/elementsoftruth_ytsqs\n\nIf you want to try a digital version of the game you can play it here on YouTube - https://ve42.co/YouTubePlayables\n...\nhttps://www.youtube.com/watch?v=HZjRoKgDnow",
+    "license": "Copyrighted (contact publisher)",
+    "release_time": 1795132800,
+    "source": {
+      "hash": "20ecd189e6377f7c0e01ae58549876bd3595684b27eea4b8ea893919575be68f8cdbe8617cc4dc0c25811a168f9387f6",
+      "media_type": "video/mp4",
+      "name": "does-adding-helium-reduce-a.mp4",
+      "sd_hash": "3c2faaca4bffabe0878d1d3508cb9afe037e0dfefb4b3bc31d8311c6f324d7ebea8ccbba06e408c64021ad70d3c8a505",
+      "size": 7405464
+    },
+    "stream_type": "video",
+    "tags": [
+      "learning",
+      "science",
+      "balloon",
+      "elements of truth",
+      "elements of truth game",
+      "helium",
+      "helium balloon",
+      "kg",
+      "kilogram",
+      "mass",
+      "physics",
+      "potato",
+      "question",
+      "quicksand",
+      "sand",
+      "veritasium",
+      "weight"
+    ],
+    "thumbnail": {
+      "url": "https://thumbnails.lbry.com/HZjRoKgDnow"
+    },
+    "title": "Does adding helium reduce a balloon’s mass?",
+    "video": {
+      "duration": 92,
+      "height": 854,
+      "width": 480
+    }
+  }
+}

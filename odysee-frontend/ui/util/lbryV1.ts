@@ -149,7 +149,7 @@ async function signingCertificate(record: Evidence, id: string) {
   const output = claimOutput(raw, evidence.nout);
   const channel = await channelEvidence(evidence, output);
   if (id !== channel['channel-id']) throw new Error('Wrong signing channel');
-  return { channel, v1: output.claim[0] === 8 };
+  return channel;
 }
 
 function signedChannel(channel: Evidence, signature: Uint8Array, digest: Uint8Array) {
@@ -185,7 +185,7 @@ async function publisher(record: Evidence, output: Output, end: number) {
   const address = new Uint8Array([85, ...payment.subarray(3, 23)]);
   const checksum = (await sha256(await sha256(address))).subarray(0, 4);
   const digest = await sha256(address, checksum, claim.subarray(0, end), id);
-  const { channel } = await signingCertificate(record, bytesToHex(id));
+  const channel = await signingCertificate(record, bytesToHex(id));
   return signedChannel(channel, signature, digest);
 }
 
@@ -196,13 +196,14 @@ async function currentStream(record: Evidence, output: Output) {
   if (!stream) return record;
   // V2 homepage entries can carry a separate channel locator. Preserve the
   // fields needed for the second replay, without attributing the stream.
-  let publisher: Evidence;
-  if (!record['channel-evidence']) {
+  let publisher: Evidence = {};
+  if (!signedChannelId) {
+    if (record['channel-evidence'] || record['signing-channel-id']) throw new Error('Unsigned LBRY stream');
+  } else if (!record['channel-evidence']) {
     if (record['signing-channel-id'] !== signedChannelId) throw new Error('Missing LBRY publisher');
-    publisher = { 'signing-channel-id': signedChannelId, 'claim-proof-strength': record['claim-proof-strength'] };
+    publisher = { 'signing-channel-id': signedChannelId };
   } else {
-    const { channel, v1 } = await signingCertificate(record, signedChannelId);
-    if (!v1) return record;
+    const channel = await signingCertificate(record, signedChannelId);
 
     // V2 signs the first input outpoint and the channel hash in wire order.
     const digest = await sha256(firstInput, claim.subarray(1, 21), message);
@@ -222,7 +223,7 @@ async function currentStream(record: Evidence, output: Output) {
   return {
     ...(await identity(record, output)),
     ...publisher,
-    [fromClaimBytes]: Boolean(publisher['channel-evidence']),
+    [fromClaimBytes]: true,
     'sd-hash': bytesToHex(hash),
     value: {
       title: data.string(8),
@@ -241,7 +242,7 @@ async function currentStream(record: Evidence, output: Output) {
         sd_hash: bytesToHex(hash),
       },
       video: video && { width: video.integer(1), height: video.integer(2), duration: video.integer(3) },
-      audio: audio && { duration: audio.integer(2) },
+      audio: audio && { duration: audio.integer(1) },
     },
   };
 }
@@ -249,7 +250,7 @@ async function currentStream(record: Evidence, output: Output) {
 export async function verifyV1Claim(record: Evidence, raw: Uint8Array, evidence: string) {
   const output = claimOutput(raw, record.nout);
   const { claim } = output;
-  if (claim[0] === 1) return currentStream(record, output);
+  if (claim[0] === 0 || claim[0] === 1) return currentStream(record, output);
   if (claim[0] !== 8) return record;
   if (evidence === 'channel') return { ...(await channelEvidence(record, output)), [fromClaimBytes]: true };
   const stream = fields(claim).entries[2];
