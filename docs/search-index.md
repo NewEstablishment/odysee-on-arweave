@@ -313,6 +313,18 @@ The frozen segments supply both population and frequencies, shared with
 the live tail. A live-only node therefore weights all words equally.
 Refresh the frozen corpus to recalibrate.
 
+### Descending numeric order
+
+A frozen window stores one directory per configured numeric column.
+Each group of 64 rows contributes its maximum, its lower median and a
+bitmap of values strictly above that median (20 bytes total). Missing
+values sort as zero. Once the page fills, a later group can win only
+by exceeding the last retained value. At a tie, forward traversal
+already gives date and ID order. Intersecting the bitmap with the
+matching rows also skips groups whose largest values belong to
+unrelated records. The reader still checks every range on a surviving
+row. The directories do not affect ascending order or live writes.
+
 ### Quoted pairs
 
 The reader checks adjacency within one value. In each frozen window of

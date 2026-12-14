@@ -154,7 +154,7 @@ step(W, Streams, Ctx, P, Top) ->
                 0 -> <<0:16384>>;
                 _ -> <<Exact:16384/little>>
             end,
-            Masks = {<<Bits:16384/little>>, Proof},
+            Masks = {<<Bits:16384/little>>, Proof, maxima(Ctx, W, P)},
             lanes(Lanes, Masks, W, Words, Ctx, P, Top)
     end,
     {Next, After}.
@@ -316,8 +316,9 @@ membership(#{groups := Groups, exclude := Exclude} = P, Data, Threshold) ->
     dev_search_index_pairs:narrow(P, Data, Masks, Hits).
 
 lanes([], _, _, _, _, _, Top) -> Top;
-lanes([I | Rest], Masks = {Bits, Exact}, W, Words, Ctx, P, Top) ->
-    <<_:(I * 8)/binary, M:64/little, _/binary>> = Bits,
+lanes([I | Rest], Masks = {Bits, Exact, Bounds}, W, Words, Ctx, P, Top) ->
+    <<_:(I * 8)/binary, Lane:64/little, _/binary>> = Bits,
+    M = competitive_mask(Lane, I, Bounds, Top, maps:get(limit, P)),
     Next = case M of
         0 -> Top;
         _ ->
@@ -329,6 +330,28 @@ lanes([I | Rest], Masks = {Bits, Exact}, W, Words, Ctx, P, Top) ->
             collect(M, I * 64, Words, {N, none}, Numbers, Ctx, Plan, Top)
     end,
     lanes(Rest, Masks, W, Words, Ctx, P, Next).
+
+%% @doc Only descending numeric order can use the stored maxima.
+%% In forward ordinal order every later tie loses on date or ID.
+maxima(Ctx, W, #{sort := {I, -1}, ranges := Ranges}) ->
+    Limit = lists:min([infinity | [Hi || {J, _, Hi} <- Ranges, J =:= I]]),
+    {Limit, dev_search_index_query:required(Ctx, dev_search_index_build:maxima(W, I))};
+maxima(_, _, _) -> none.
+
+competitive_mask(0, _, _, _, _) -> 0;
+competitive_mask(M, _, none, _, _) -> M;
+competitive_mask(M, I, {Limit, Bounds}, Top, K) ->
+    case gb_sets:size(Top) =:= K of
+        false -> M;
+        true ->
+            {Neg, _, _} = gb_sets:largest(Top),
+            <<_:(20 * I)/binary, Max:48, Mid:48, High:64, _/binary>> = Bounds,
+            if
+                Max =< -Neg; Limit =< -Neg -> 0;
+                Mid =< -Neg -> M band High;
+                true -> M
+            end
+    end.
 
 numbers(Ctx, N, #{sort := Sort, ranges := Ranges, columns := Fields})
         when is_tuple(Sort); Ranges =/= [] ->

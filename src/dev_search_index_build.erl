@@ -4,7 +4,7 @@
 %%% input may also supply a list of distinct {Term, Impact} pairs.
 %%% Scratch is a fresh directory for disposable merge runs.
 -module(dev_search_index_build).
--export([build/5, build/6, details/1, word/1]).
+-export([build/5, build/6, details/1, maxima/2, word/1]).
 
 -define(WINDOW, 16384).
 -define(BUCKETS, 256).
@@ -127,14 +127,40 @@ insert([{K, Score} | Rest], Ord, Acc)
 details(N) -> dev_search_index_block:path(<<"s2/n/", (hb_util:bin(N div 64))/binary>>).
 word(W) -> dev_search_index_block:path(<<"s2/words/", (binary:encode_hex(W))/binary>>).
 
-extra([], _, _, Acc) -> Acc;
+%% @doc One directory per sortable column and window. Each 20-byte
+%% entry covers the same ordinals as a group of numeric details.
+maxima(Window, I) ->
+    W = hb_util:bin(Window),
+    dev_search_index_block:path(<<"s2/m/", W/binary, "/", (hb_util:bin(I))/binary>>).
+
 extra(Rows, Ord, Width, Acc) ->
+    Dirs = [{I, []} || I <- lists:seq(1, Width)],
+    groups(Rows, Ord, Width, Dirs, Acc).
+
+groups([], Ord, _, Dirs, Acc) ->
+    Window = (Ord - 1) div ?WINDOW,
+    lists:foldl(fun({I, Runs}, A) ->
+        A#{maxima(Window, I) => iolist_to_binary(lists:reverse(Runs))}
+    end, Acc, Dirs);
+groups(Rows, Ord, Width, Dirs, Acc) ->
     {Left, Values} = column(Rows, 64, Width, <<>>),
     Next = case Width of
         0 -> Acc;
         _ -> Acc#{details(Ord) => Values}
     end,
-    extra(Left, Ord + 64, Width, Next).
+    Bounds = [{I, [bound(Values, (I - 1) * 6, (Width - I) * 6) | L]} || {I, L} <- Dirs],
+    groups(Left, Ord + 64, Width, Bounds, Next).
+
+%% @doc Missing and zero tie. Keep the maximum of the lower half as
+%% well, so unrelated high values cannot force a filtered detail read.
+bound(Values, Before, After) ->
+    L = [max(0, V - 1) || <<_:Before/binary, V:48, _:After/binary>> <= Values],
+    Sorted = lists:sort(L),
+    Mid = lists:nth((length(L) + 1) div 2, Sorted),
+    High = lists:foldr(fun(V, Bits) ->
+        case V > Mid of true -> (Bits bsl 1) bor 1; false -> Bits bsl 1 end
+    end, 0, L),
+    <<(lists:last(Sorted)):48, Mid:48, High:64>>.
 
 column([], _, _, Bin) -> {[], Bin};
 column(Rows, 0, _, Bin) -> {Rows, Bin};

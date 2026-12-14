@@ -1170,6 +1170,46 @@ oldest_budget() ->
     Expected = [ID(I) || I <- lists:seq(7, 16999) ++ lists:seq(0, 6)],
     ?assertEqual(Expected, pages(Q, Opts)).
 
+%% @doc The last partial group can improve a full page. At equal
+%% values and dates the earlier ID wins, including at a cursor.
+numeric_maximum_test() ->
+    Opts = maximum_image(false),
+    Req = #{<<"q">> => <<"leaf">>, <<"sort">> => <<"cost-desc">>, <<"limit">> => 2},
+    {ok, #{<<"ids">> := [<<"116384">>, <<"100000">>], <<"cursor">> := Cursor}} =
+        request(Req, Opts),
+    ?assertEqual([<<"100064">>, <<"100128">>], search(Req#{<<"cursor">> => Cursor}, Opts)),
+    ?assertEqual([<<"100000">>, <<"100064">>], search(Req#{<<"sort">> := <<"length-desc">>}, Opts)).
+
+%% @doc Every group has a large value outside the matching rows.
+%% A late winner above the median must survive the upper-half mask.
+numeric_filtered_maximum_test() ->
+    Opts = maximum_image(true),
+    Req = (where(#{<<"max-length">> => 2}))#{
+        <<"q">> => <<"leaf">>, <<"sort">> => <<"cost-desc">>, <<"limit">> => 2
+    },
+    ?assertEqual([<<"116383">>, <<"100000">>], search(Req, Opts)),
+    ?assertEqual([<<"100000">>, <<"100064">>], search(Req#{<<"sort">> := <<"length-desc">>}, Opts)).
+
+maximum_image(Filtered) ->
+    Fields = numeric_fields(),
+    Store = test_lmdb(),
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Row = fun(I) ->
+        {Terms, Length, Cost} = case I of
+            16384 when Filtered -> {#{<<"wleaf">> => 0}, 3, 20};
+            16384 -> {#{<<"wleaf">> => 0}, 1, (1 bsl 48) - 2};
+            16383 when Filtered -> {#{<<"wleaf">> => 0}, 2, 10};
+            _ when I rem 64 =:= 0 -> {#{<<"wleaf">> => 0}, 2, -1};
+            _ when I rem 64 =:= 1, Filtered -> {#{}, 5, 50};
+            _ -> {#{}, 1, 0}
+        end,
+        {-1, hb_util:bin(100000 + I), Terms, {[Length, Cost], <<>>}}
+    end,
+    Source = fun(A, N) -> [Row(I) || I <- lists:seq(A, A + N - 1)] end,
+    dev_search_index_build:build(Store, Dir, 16385, Source, 2, Fields),
+    Fields#{<<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 16}.
+
 %% @doc A full ranked page should not read every later numeric group.
 %% The better score in the second window fails the length predicate.
 %% The third window wins. Ties in the cost column keep ordinal order.

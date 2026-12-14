@@ -44,7 +44,7 @@ extended(Opts) ->
 
 %% @doc A reader must agree on word paths and the order of numeric slots.
 layout(Opts) ->
-    Schema = {extended(Opts), columns(Opts)},
+    Schema = {extended(Opts), [{K, maxima} || K <- columns(Opts)]},
     crypto:hash(sha256, term_to_binary(Schema, [deterministic])).
 
 filters(Opts) ->
