@@ -109,31 +109,39 @@ JSON field names were normalized to lowercase. Exact bytes preserved case.
 
 ### How to repeat
 
-1. Use the [local bundler and app launchers](../RUN_DEMO.md#where-a-write-goes)
-   with fresh stores and identities. For tests excluding public reads,
-   point Arweave and gateway routes at a loopback sink and use local stores
-   only. Both checks compare metadata bytes on the second node and require
-   404 for every video item and disposable thumbnail.
-2. Serve the built manifest from the app node. Use its manifest or name URL
-   below. Export the same `HOMEPAGE_SCRIPT_ID` and `HOMEPAGE_PLAN_ID` used
-   in the build for the Vite process.
-3. From `odysee-frontend/` run `HYPERBEAM_STATIC_MANIFEST=true pnpm exec vite --base /public/ --host 127.0.0.1 --port 19543 --strictPort`.
-   In a second shell, set the following test inputs. The WebM should be a
-   small disposable clip. Use an unfragmented H.264/AAC MP4 with regular
-   keyframes and enough video for multiple segments. The single-process option was needed for the
-   sandboxed Chromium launch on this machine.
+Start the [held bundler and app](../RUN_DEMO.md#where-a-write-goes)
+on ports 19590 and 19580 respectively. The suite credits each signer on the
+stand-in, checks metadata byte for byte there and requires a 404 for each
+video item and disposable thumbnail.
+
+Run the following from `odysee-frontend/`. The launcher stores the homepage
+script and plan during startup. Read their IDs from that run's log so Vite
+uses the same inputs as the manifest.
 
 ```sh
-HYPERBEAM_MANIFEST_URL=$(cat ../_build/candidate/19540/url) \
-WALLET_VITE_URL=http://127.0.0.1:19543 \
+log=../_build/candidate/19580/node.log
+HOMEPAGE_SCRIPT_ID=$(sed -n 's/.*HOMEPAGE_SCRIPT_ID=//p' "$log" | tail -1) \
+HOMEPAGE_PLAN_ID=$(sed -n 's/.*HOMEPAGE_PLAN_ID=//p' "$log" | tail -1) \
+HYPERBEAM_STATIC_MANIFEST=true \
+node node_modules/vite/bin/vite.js --base /public/ --host 127.0.0.1 --port 19581 --strictPort
+```
+
+In a second shell in the same directory, supply a small WebM and an
+unfragmented H.264/AAC MP4 with regular keyframes and enough video for
+multiple segments. Use single-process Chromium in a sandbox that prevents
+Chromium from starting child processes.
+
+```sh
+HYPERBEAM_MANIFEST_URL=$(cat ../_build/candidate/19580/url) \
+WALLET_VITE_URL=http://127.0.0.1:19581 \
 WALLET_TEST_WEBM=/path/to/test.webm WALLET_TEST_MP4=/path/to/test.mp4 WALLET_SINGLE_PROCESS=1 \
-pnpm run test:native-wallet-signers
+npm run test:native-wallet-signers
 ```
 
 Pass the full manifest URL, including its trailing slash, or a local
 name URL serving the manifest at its root. The test runner and Chromium
-must both resolve that name to loopback. The intercepted wallet uses
-port 19544. For each ID use `GET /~cache@1.0/read?read=<id>` with JSON
+must both resolve that name to loopback. The intercepted web wallet uses
+the Vite host and port with an HTTPS URL. For each ID use `GET /~cache@1.0/read?read=<id>` with JSON
 and `accept-bundle: true`, `GET /~cache@1.0/read/verify?read=<id>&ids=<id>`,
 and `GET /~cache@1.0/read?read=<id>/commitments/<id>/committer`. Decode the DID with
 `committerAddress`. Request `Accept: application/ans104` for original bytes.
