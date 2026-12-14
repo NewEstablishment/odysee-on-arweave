@@ -20,7 +20,16 @@ search(Ctx, Count, Roots, P = #{weights := Weights}) ->
         throw:{short, Hits} -> {short, Hits}
     end.
 
-%% @doc A long leading tie (often missing dates) is already in ID
+%% @doc The first ordinal past the cursor applies only at its score.
+%% Lower scores can still win anywhere in the original date range.
+traverse(Ctx, Streams, P = #{
+        phrase := _, sort := <<"relevance">>, cut := {Neg, T, ID},
+        start := A, stop := Z, maximum := Max
+    }) when A < Z ->
+    First = dev_search_index_rank:lower_bound(Ctx, {T, ID}, A, Z),
+    Plan = P#{score_cut => {-Neg, First}, maximum := min(Max, -Neg)},
+    windows(Ctx, Streams, Plan, false, gb_sets:empty());
+%% A long leading tie (often missing dates) is already in ID
 %% order. Seek past the previous ID, then scan that date forwards.
 %% Only if the page is still short do we need the newer dates.
 traverse(Ctx, Streams, P = #{sort := <<"oldest">>, start := A, stop := Z}) when Z - A > 256 ->
@@ -345,10 +354,13 @@ collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort, proven := 
         IScore <- [dev_search_index_rank:match(N + I, [B], 0)],
         IScore =/= miss
     ]),
-    {Match, Current} = case dev_search_index_plan:ranges(Values, P) andalso competitive(S, Values, Top, P) of
+    Ordinal = maps:get(base, P) + I,
+    Check = after_cursor(S, Ordinal, P) andalso
+        dev_search_index_plan:ranges(Values, P) andalso competitive(S, Values, Top, P),
+    {Match, Current} = case Check of
         false -> {false, Block};
         true when Proven band Bit =/= 0 -> {true, Block};
-        true -> dev_search_index_column:phrase(Ctx, maps:get(base, P) + I, P, Block)
+        true -> dev_search_index_column:phrase(Ctx, Ordinal, P, Block)
     end,
     {Later, Next} = case Match of
         false -> {Rows, Top};
@@ -363,6 +375,11 @@ collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort, proven := 
             {Loaded, dev_search_index_plan:keep(Key, P, Top, Eligible)}
     end,
     collect(M bxor Bit, N, Words, {Later, Current}, Numbers, Ctx, P, Next).
+
+%% @doc Apply the score and tie-break before reading positions or IDs.
+after_cursor(S, N, #{score_cut := {Score, First}}) ->
+    S < Score orelse (S =:= Score andalso N >= First);
+after_cursor(_, _, _) -> true.
 
 %% @doc Visit the oldest ordinal first even inside one lane. Splitting
 %% the high-bit lookup keeps a nearly full 64-bit mask from rounding up

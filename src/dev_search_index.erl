@@ -1400,6 +1400,52 @@ proven_repeat_test() ->
     Longer = Req#{ <<"q">> := <<"blue blue sea">> },
     ?assertEqual([], search(Longer, maps:remove(<<"search-index-max-calls">>, Opts))).
 
+%% @doc One match per locator group, all dates tied. The first match
+%% scores lowest, the last two tie below the preceding 61 matches.
+phrase_cursor_image() ->
+    Store = test_lmdb(),
+    Fields = #{ <<"search-index-fields">> => [<<"prose">>] },
+    Row = fun(I) ->
+        Impact = case I of
+            0 -> 0;
+            _ when I >= 3968 -> 1;
+            _ -> 3
+        end,
+        Pair = #{ <<"wblue">> => Impact, <<"wsea">> => Impact },
+        {Terms, Text} = case I rem 64 of
+            0 -> {Pair#{ <<"wsky">> => 0 }, <<0,"blue",0,"sea",0,"sky",0>>};
+            _ -> {Pair, <<0,"sea",0,"blue",0>>}
+        end,
+        {-10, hb_util:bin(10000 + I), Terms, {[], Text}}
+    end,
+    Source = fun(0, 4096) -> [Row(I) || I <- lists:seq(0, 4095)] end,
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    dev_search_index_build:build(Store, Dir, 4096, Source, 1, Fields),
+    Fields#{ <<"search-index-segments">> => [Store] }.
+
+%% @doc Reject higher scores before opening positions. A lower score
+%% at ordinal zero still belongs on the next page.
+phrase_lower_score_test() ->
+    Opts = phrase_cursor_image(),
+    Req = #{ <<"q">> => <<"blue sea sky">>, <<"mode">> => <<"phrase">>, <<"limit">> => 63 },
+    {ok, #{ <<"ids">> := IDs, <<"cursor">> := Cursor }} = request(Req, Opts),
+    ?assertEqual([hb_util:bin(I) || I <- lists:seq(10064, 14032, 64)], IDs),
+    Next = Req#{ <<"cursor">> => Cursor },
+    ?assertEqual([<<"10000">>], search(Next, Opts#{ <<"search-index-max-calls">> => 20 })).
+
+%% @doc A page can end inside a score and date tie. The remaining
+%% equal score must win before either lower score, without rereading
+%% a locator group for each consumed hit.
+phrase_cursor_tie_test() ->
+    Opts = phrase_cursor_image(),
+    Req = #{ <<"q">> => <<"blue sea">>, <<"mode">> => <<"phrase">>, <<"limit">> => 60 },
+    {ok, #{ <<"ids">> := IDs, <<"cursor">> := Cursor }} = request(Req, Opts),
+    ?assertEqual([hb_util:bin(I) || I <- lists:seq(10064, 13840, 64)], IDs),
+    Next = Req#{ <<"cursor">> => Cursor },
+    ?assertEqual([<<"13904">>, <<"13968">>, <<"14032">>, <<"10000">>],
+        search(Next, Opts#{ <<"search-index-max-calls">> => 22 })).
+
 %% @doc A phrase scan needs one position read per group, and no
 %% locator read at all for a lane with no actual phrase matches.
 phrase_group_test() ->
