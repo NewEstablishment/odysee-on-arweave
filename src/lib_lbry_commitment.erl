@@ -497,9 +497,13 @@ with_attestation_commitment(StreamMsg, ChannelMsg) ->
             ChannelID == SigningChannelID
                 orelse {error, {channel_binding_mismatch, ChannelID, SigningChannelID}},
         PublicKeyHex = maps:get(<<"public-key">>, ChannelMsg),
-        ok ?= verify_claim_signature(
-            StreamMsg, Envelope, binary:decode_hex(PublicKeyHex), #{}
-        ),
+        ok ?=
+            verify_claim_signature(
+                StreamMsg,
+                Envelope,
+                binary:decode_hex(PublicKeyHex),
+                #{}
+            ),
         Signature = maps:get(<<"claim-signature">>, Envelope),
         TxIDHex = maps:get(<<"txid">>, StreamMsg),
         Nout = maps:get(<<"nout">>, StreamMsg),
@@ -664,17 +668,14 @@ channel_signature_verification(Base, Envelope, Opts) ->
                 orelse {error, unsigned_claim},
         {ok, ChannelMsg} ?= verified_channel_evidence(Base, Opts),
         ChannelID = lower_field(ChannelMsg, <<"claim-id">>, Opts),
-        ChannelID ?=
-            hb_util:to_hex(
-                reverse(maps:get(<<"signing-channel-hash">>, Envelope))
-            ),
+        Hash = maps:get(<<"signing-channel-hash">>, Envelope),
+        true ?=
+            ChannelID == hb_util:to_hex(reverse(Hash))
+                orelse {error, channel_signature_mismatch},
         PublicKeyHex = lower_field(ChannelMsg, <<"public-key">>, Opts),
         {ok, _, PublicKey} ?= native_id_bytes(PublicKeyHex),
         ok ?= verify_claim_signature(Base, Envelope, PublicKey, Opts),
         {ok, ChannelMsg}
-    else
-        {error, _} = Error -> Error;
-        _ -> {error, channel_signature_mismatch}
     end.
 
 %% Construction and replay both take the payment script from the same
@@ -686,16 +687,18 @@ verify_claim_signature(Base, Envelope, PublicKey, Opts) ->
                 hb_maps:get(<<"raw-transaction">>, Base, undefined, Opts)
             ),
         {ok, Tx} ?= lib_lbry_tx:parse(Raw),
-        [FirstInput | _] ?= maps:get(<<"inputs">>, Tx),
+        Inputs = maps:get(<<"inputs">>, Tx),
+        true ?= Inputs =/= [] orelse {error, missing_input},
         {ok, Output} ?= claim_output(Tx, integer_field(Base, <<"nout">>, Opts)),
-        Envelope ?= maps:get(<<"claim-envelope">>, Output),
-        Digest = lib_lbry_attestation:signature_digest(FirstInput, Output),
+        true ?=
+            Envelope == maps:get(<<"claim-envelope">>, Output)
+                orelse {error, claim_output_mismatch},
+        {ok, Digest} ?= lib_lbry_attestation:signature_digest(hd(Inputs), Output),
         Signature = maps:get(<<"claim-signature">>, Envelope),
-        {ok, true} ?=
+        {ok, Valid} ?=
             lib_lbry_attestation:verify_signature(Signature, Digest, PublicKey),
+        true ?= Valid orelse {error, invalid_claim_signature},
         ok
-    else
-        _ -> {error, invalid_claim_signature}
     end.
 
 verified_channel_evidence(Base, Opts) ->
@@ -834,7 +837,8 @@ co_evidence_vouched(Base, Req, Envelope, Opts) ->
         true ?=
             maps:get(<<"encoding">>, Envelope) =/= <<"v1-protobuf">> orelse
                 not lists:member(<<"signing-channel-id">>, Keys) orelse
-                lists:member(<<"channel-evidence">>, Keys),
+                lists:member(<<"channel-evidence">>, Keys) orelse
+                {error, co_evidence_mismatch},
         ok ?=
             vouch_sd_hash(
                 lists:member(<<"sd-hash">>, Keys),
@@ -852,17 +856,12 @@ co_evidence_vouched(Base, Req, Envelope, Opts) ->
                 Envelope,
                 Opts
             ),
-        ok ?=
-            vouch_signing_channel_id(
-                lists:member(<<"signing-channel-id">>, Keys),
-                Base,
-                Envelope,
-                Opts
-            ),
-        ok
-    else
-        {error, _} = Error -> Error;
-        _ -> {error, co_evidence_mismatch}
+        vouch_signing_channel_id(
+            lists:member(<<"signing-channel-id">>, Keys),
+            Base,
+            Envelope,
+            Opts
+        )
     end.
 
 vouch_sd_hash(false, _Base, _Envelope, _Opts) ->
@@ -1790,11 +1789,25 @@ v1_unusable_publisher_test() ->
     ?assertNot(maps:get(<<"signed">>, Unsigned)),
     lists:foreach(
         fun(Tail) ->
-            {ok, Signed} = lib_lbry_tx:parse_claim_envelope(<<Message/binary, Tail/binary>>),
+            {ok, Signed} =
+                lib_lbry_tx:parse_claim_envelope(<<Message/binary, Tail/binary>>),
             ?assert(maps:get(<<"signed">>, Signed)),
             ?assert(maps:is_key(<<"signature-error">>, Signed))
         end,
         [<<42, 0>>, <<42, 92, 8>>, <<40, 1>>, <<42, 0, 42, 0>>]
+    ).
+
+v1_payment_script_test() ->
+    Raw = v1_signed_tx(),
+    {ok, Tx} = lib_lbry_tx:parse(Raw),
+    {ok, Output} = claim_output(Tx, 0),
+    Script = maps:get(<<"payment-script">>, Output),
+    Bad = binary:replace(Raw, Script, <<0:200>>),
+    {ok, Stream} = stream_claim_message(Bad, 0),
+    {ok, Channel} = channel_output_message(v1_channel_tx(), 1),
+    ?assertEqual(
+        {error, unsupported_payment_script},
+        with_attestation_commitment(Stream, Channel)
     ).
 
 v1_signature_tamper_test() ->
@@ -1803,9 +1816,10 @@ v1_signature_tamper_test() ->
     {ok, Output} = claim_output(Tx, 0),
     Envelope = maps:get(<<"claim-envelope">>, Output),
     [First | _] = maps:get(<<"inputs">>, Tx),
+    {ok, Digest} = lib_lbry_attestation:signature_digest(First, Output),
     ?assertEqual(
         <<"399b1fd29106a154e8f7fbe173abc9cf563fabe9f170c10babc4a955bf7b402d">>,
-        hb_util:to_hex(lib_lbry_attestation:signature_digest(First, Output))
+        hb_util:to_hex(Digest)
     ),
     {ok, Channel} = channel_output_message(v1_channel_tx(), 1),
     % Rebuild the transaction and every commitment after each one-bit edit.

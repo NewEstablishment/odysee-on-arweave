@@ -5,13 +5,12 @@
 %% `value' map (title/description/thumbnail/tags/source/video/...), matching the
 %% shape produced for HyperBEAM-native uploads. This lets the client parse
 %% legacy and native content through one identical codepath. Returns
-%% `{ok, Value}' for a stream claim, or `not_found' for messages without a
-%% stream body (e.g. channel claims). Field numbers mirror the LBRY claim
-%% protobuf schema.
+%% `{ok, Value}' for a stream claim. V1 decoding errors pass through to
+%% the caller. V2 claims without a stream body return `not_found'.
 decode_metadata(#{ <<"encoding">> := <<"v1-protobuf">>, <<"message">> := Claim }) ->
-    case v1_stream(Claim) of
-        {ok, Metadata, Source, Hash} -> {ok, v1_value(Metadata, Source, Hash)};
-        _ -> not_found
+    maybe
+        {ok, {Metadata, Source, Hash}} ?= v1_stream(Claim),
+        {ok, v1_value(Metadata, Source, Hash)}
     end;
 decode_metadata(#{ <<"message">> := Message }) ->
     decode_metadata(Message);
@@ -29,20 +28,27 @@ decode_metadata(_) ->
 v1_stream(<<8, 1, 16, 1, Rest/binary>>) ->
     maybe
         {ok, Stream} ?= length_field(Rest, 3),
-        1 ?= varint_field(Stream, 1),
+        ok ?= v1_field(Stream, 1),
         {ok, Metadata} ?= length_field(Stream, 2),
         {ok, Source} ?= length_field(Stream, 3),
-        1 ?= varint_field(Source, 1),
-        1 ?= varint_field(Source, 2),
+        ok ?= v1_field(Source, 1),
+        ok ?= v1_field(Source, 2),
         {ok, Hash} ?= length_field(Source, 3),
         ok ?= valid_hash(Hash),
-        {ok, Metadata, Source, hb_util:to_hex(Hash)}
-    else
-        {error, _} = Error -> Error;
-        _ -> {error, invalid_v1_source}
+        {ok, {Metadata, Source, hb_util:to_hex(Hash)}}
     end;
 v1_stream(_) ->
     {error, not_a_stream_claim}.
+
+%% The stream, source and certificate versions and the LBRY source type
+%% are all encoded as the varint 1.
+v1_field(Message, Number) ->
+    case find_field(Message, Number) of
+        {ok, 0, 1} -> ok;
+        {ok, 0, _} -> {error, {invalid_v1_field, Number}};
+        {ok, WireType, _} -> {error, {invalid_wire_type, Number, WireType}};
+        Error -> Error
+    end.
 
 v1_value(Metadata, Source, Hash) ->
     MediaType = string_field(Source, 4),
@@ -51,7 +57,11 @@ v1_value(Metadata, Source, Hash) ->
             <<_, _/binary>> = Url -> #{ <<"url">> => Url };
             _ -> not_found
         end,
-    Tags = case varint_field(Metadata, 7) of 1 -> [<<"mature">>]; _ -> [] end,
+    Tags =
+        case varint_field(Metadata, 7) of
+            1 -> [<<"mature">>];
+            _ -> []
+        end,
     put_if_present(#{
         <<"title">> => string_field(Metadata, 3),
         <<"description">> => string_field(Metadata, 4),
@@ -63,7 +73,8 @@ v1_value(Metadata, Source, Hash) ->
         <<"tags">> => Tags,
         <<"stream_type">> => stream_type(MediaType),
         <<"source">> => put_if_present(#{
-            <<"sd_hash">> => Hash, <<"media_type">> => MediaType
+            <<"sd_hash">> => Hash,
+            <<"media_type">> => MediaType
         })
     }).
 
@@ -227,7 +238,7 @@ read_field(Message) ->
 
 stream_sd_hash(#{ <<"encoding">> := <<"v1-protobuf">>, <<"message">> := Claim }) ->
     maybe
-        {ok, _, _, Hash} ?= v1_stream(Claim),
+        {ok, {_, _, Hash}} ?= v1_stream(Claim),
         {ok, Hash}
     end;
 stream_sd_hash(#{ <<"message">> := Message }) ->
@@ -245,17 +256,18 @@ stream_sd_hash(Message) when is_binary(Message) ->
 %% protobuf (`Claim.channel.public_key'). The bytes are returned untouched:
 %% legacy channels store DER/SPKI-wrapped keys, which the caller must
 %% normalize before use.
-channel_public_key(#{ <<"encoding">> := <<"v1-protobuf">>, <<"message">> := Claim }) ->
+channel_public_key(#{
+    <<"encoding">> := <<"v1-protobuf">>,
+    <<"message">> := <<8, 1, 16, 2, Rest/binary>>
+}) ->
     maybe
-        <<8, 1, 16, 2, Rest/binary>> ?= Claim,
         {ok, Cert} ?= length_field(Rest, 4),
-        1 ?= varint_field(Cert, 1),
-        ok ?= v1_key_type(varint_field(Cert, 2)),
+        ok ?= v1_field(Cert, 1),
+        ok ?= v1_key_type(Cert),
         length_field(Cert, 4)
-    else
-        {error, _} = Error -> Error;
-        _ -> {error, not_a_channel_claim}
     end;
+channel_public_key(#{ <<"encoding">> := <<"v1-protobuf">> }) ->
+    {error, not_a_channel_claim};
 channel_public_key(#{ <<"message">> := Message }) ->
     channel_public_key(Message);
 channel_public_key(Message) when is_binary(Message) ->
@@ -272,31 +284,35 @@ v1_signature(<<8, 1, 16, 1, Rest/binary>> = Claim) ->
         {error, {missing_field, 5}} -> {ok, unsigned};
         {ok, Publisher} ->
             maybe
-                ok ?= v1_key_type(varint_field(Publisher, 2)),
-                v1_publisher(Claim, read_field(Rest))
+                ok ?= v1_key_type(Publisher),
+                v1_signed_stream(Claim, Rest)
             end;
         Error -> Error
     end;
 v1_signature(_) ->
     {ok, unsigned}.
 
-%% The stream must be followed by one publisherSignature containing
-%% the version, curve, compact signature and certificate ID.
-v1_publisher(
-    Claim,
-    {ok, 3, 2, _, <<42, 92, 8, 1, 16, 3, 26, 64, Sig:64/binary, 34, 20, ID:20/binary>> = Tail}
-) ->
-    Message = binary:part(Claim, 0, byte_size(Claim) - byte_size(Tail)),
-    {ok, {Message, Sig, ID}};
-v1_publisher(_, _) ->
-    {error, invalid_claim_signature}.
+%% Require one stream followed by one publisherSignature. Its fields are
+%% version 1, secp256k1, a compact signature and the certificate ID.
+v1_signed_stream(Claim, Rest) ->
+    {ok, Number, WireType, _, Tail} = read_field(Rest),
+    case {Number, WireType, Tail} of
+        {3, 2, <<42, 92, 8, 1, 16, 3, 26, 64, Sig:64/binary, 34, 20, ID:20/binary>>} ->
+            Message = binary:part(Claim, 0, byte_size(Claim) - byte_size(Tail)),
+            {ok, {Message, Sig, ID}};
+        _ -> {error, invalid_claim_signature}
+    end.
 
 %% Only key type 3 is secp256k1. The key bytes still have to normalize.
-v1_key_type(3) -> ok;
-v1_key_type(not_found) -> {error, invalid_key_type};
-v1_key_type(_) ->
-    hb_event:record(<<"lbry">>, <<"unsupported-channel-curve">>, #{}),
-    {error, unsupported_channel_curve}.
+v1_key_type(Message) ->
+    case find_field(Message, 2) of
+        {ok, 0, 3} -> ok;
+        {ok, 0, _} ->
+            hb_event:record(<<"lbry">>, <<"unsupported-channel-curve">>, #{}),
+            {error, unsupported_channel_curve};
+        {ok, WireType, _} -> {error, {invalid_wire_type, 2, WireType}};
+        Error -> Error
+    end.
 
 length_field(Message, FieldNum) ->
     case find_field(Message, FieldNum) of
