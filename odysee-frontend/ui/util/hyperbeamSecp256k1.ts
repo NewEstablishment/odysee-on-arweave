@@ -109,6 +109,14 @@ function decompressSecp256k1PublicKey(publicKeyHex: string) {
   return { x, y };
 }
 
+export function compressedSecp256k1PublicKey(publicKeyHex: string) {
+  const { x, y } = decompressSecp256k1PublicKey(publicKeyHex);
+  if (x >= SECP256K1_P || y >= SECP256K1_P || mod(y * y - x ** THREE - SEVEN, SECP256K1_P) !== ZERO) {
+    throw new Error('Invalid secp256k1 public key');
+  }
+  return (y & ONE ? '03' : '02') + x.toString(16).padStart(64, '0');
+}
+
 export function verifySecp256k1Signature(signatureHex: string, digestHex: string, publicKeyHex: string) {
   try {
     const signature = hexBytes(signatureHex);

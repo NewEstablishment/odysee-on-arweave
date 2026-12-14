@@ -1,4 +1,4 @@
-export function protoLengthField(message: Uint8Array, fieldNumber: number): Uint8Array | undefined {
+export function* protoFields(message: Uint8Array) {
   let offset = 0;
   while (offset < message.length) {
     const key = readProtoVarint(message, offset);
@@ -10,21 +10,30 @@ export function protoLengthField(message: Uint8Array, fieldNumber: number): Uint
       const item = readProtoVarint(message, offset);
       if (!item) return undefined;
       offset = item.offset;
+      yield { number, integer: item.value, end: offset };
     } else if (wireType === 1) {
       offset += 8;
+      yield { number, end: offset };
     } else if (wireType === 2) {
       const size = readProtoVarint(message, offset);
       if (!size || size.offset + size.value > message.length) return undefined;
       const bytes = message.slice(size.offset, size.offset + size.value);
-      if (number === fieldNumber) return bytes;
       offset = size.offset + size.value;
+      yield { number, bytes, end: offset };
     } else if (wireType === 5) {
       offset += 4;
+      yield { number, end: offset };
     } else {
       return undefined;
     }
   }
   return undefined;
+}
+
+export function protoLengthField(message: Uint8Array, fieldNumber: number): Uint8Array | undefined {
+  for (const field of protoFields(message)) {
+    if (field.number === fieldNumber && field.bytes) return field.bytes;
+  }
 }
 
 function readProtoVarint(message: Uint8Array, start: number): { value: number; offset: number } | undefined {
@@ -112,10 +121,10 @@ function reader(bytes: Uint8Array) {
     return take(op < 0x4c ? op : uint(2 ** (op - 0x4c)));
   }
 
-  return { take, uint, count, push };
+  return { take, uint, count, push, remaining: () => bytes.subarray(offset) };
 }
 
-function outputClaim(transaction: Uint8Array, nout: number) {
+export function claimOutput(transaction: Uint8Array, nout: number) {
   const tx = reader(transaction);
   tx.take(4); // version
   for (let inputs = tx.count(); inputs > 0; inputs--) {
@@ -133,20 +142,21 @@ function outputClaim(transaction: Uint8Array, nout: number) {
   const output = reader(script);
   const op = output.uint();
   if (op !== 0xb5 && op !== 0xb7) throw new Error('Expected a claim or update');
-  output.push(); // name
-  if (op === 0xb7 && output.push().length !== 20) throw new Error('Invalid update claim ID');
+  const name = output.push();
+  const update = op === 0xb7 ? output.push() : undefined;
+  if (update && update.length !== 20) throw new Error('Invalid update claim ID');
   const claim = output.push();
   if (output.uint() !== 0x6d || output.uint() !== (op === 0xb5 ? 0x75 : 0x6d)) {
     throw new Error('Invalid LBRY claim script');
   }
-  return claim;
+  return { claim, name, update, payment: output.remaining() };
 }
 
 export function repostTargetId(record: Record<string, any>): string | undefined {
   if (typeof record.claim !== 'string') return;
   const transaction = base64UrlToBytes(record['raw-transaction']);
   if (!transaction) return;
-  const claim = outputClaim(transaction, record.nout);
+  const { claim } = claimOutput(transaction, record.nout);
   // Without a claim envelope, field 4 is a certificate.
   if (claim[0] !== 0 && claim[0] !== 1) return;
   // Claim.repost (4) -> ClaimReference.claim_hash (1), in wire byte order.
@@ -172,7 +182,7 @@ export async function verifiedStreamSource(outpoint: string, record: Record<stri
 
   // V1 has no envelope byte. Claim.stream -> Stream.source -> descriptor
   // is 3 -> 3 -> 3 in v1 and 1 -> 1 -> 6 in v2.
-  const claim = outputClaim(raw, nout);
+  const { claim } = claimOutput(raw, nout);
   const v1 = claim[0] === 8 && claim[1] === 1 && claim[2] === 16 && claim[3] === 1;
   const stream = protoLengthField(claimEnvelope(claim).message, v1 ? 3 : 1);
   const source = stream && protoLengthField(stream, v1 ? 3 : 1);

@@ -435,11 +435,18 @@ describe('native record display', () => {
     ]);
   });
 
-  const txid = '58636c3ec08c12d55aedda056d602d5bcca72d8df6a69b519b72d32dc2428b4f';
+  const txid = '0c09df6cf0fba3b835bf0597fa602067ad220d7dc8ba8721c42da40aa72a5420';
 
   async function resolveLegacy(fields: Record<string, any>, byOutpoint = false) {
     const id = await lbryOutpointCommitmentId(txid, 0);
-    const output = { txid, nout: 0, 'raw-transaction': 'YWJj', name: 'movie', timestamp: 10, ...fields };
+    const output = {
+      txid,
+      nout: 0,
+      'raw-transaction': 'AQAAAAABAAAAAAAAAAANtQVtb3ZpZQMACgBtdQAAAAA',
+      name: 'movie',
+      timestamp: 10,
+      ...fields,
+    };
     const proof = {
       'commitment-device': 'lbry@1.0',
       'native-id-type': 'outpoint',
@@ -478,7 +485,7 @@ describe('native record display', () => {
       [upload]: { 'commitment-device': 'lbry@1.0', 'native-id-type': 'outpoint', evidence: 'claim' },
     };
     const claim = await resolveLegacy({ data: { txid, nout: 0, commitments } }, true);
-    expect(claim.claim_id).toBe('1I6AaJbf_f7vSCWHybCZKh7SBYABRGlWEjQh_-vdh2g');
+    expect(claim.claim_id).toBe('WQAT4oFqEgw4JeNOm2mPPlkrMbxM_OzCIcju6EP9gfw');
   });
 
   it('ignores verification markers supplied in legacy JSON', async () => {

@@ -1,4 +1,5 @@
 import { base64UrlToBytes, claimEnvelope, hexToBytes, protoLengthField, repostTargetId } from 'util/lbryClaim';
+import { fromClaimBytes } from 'util/lbryV1';
 import { SORT_BY } from 'constants/comment';
 import { allowHyperbeamCompatibilityReads } from 'util/hyperbeamMode';
 import { hyperbeamNodeOrigin } from 'util/hyperbeamNode';
@@ -3451,7 +3452,8 @@ function withSourceClaimMediaMetadata(claim: any, sourceClaim?: Record<string, a
 }
 
 function withClaimMediaMetadata(claim: any, mediaMetadata?: Record<string, any>): any {
-  if (!claim || !mediaMetadata || claim.hyperbeam?.commitment_verification === 'verified') return claim;
+  if (!claim || !mediaMetadata || claim[fromClaimBytes] || claim.hyperbeam?.commitment_verification === 'verified')
+    return claim;
   const sourceAudio = isObject(value(mediaMetadata, 'audio')) ? value(mediaMetadata, 'audio') : null;
   const sourceVideo = isObject(value(mediaMetadata, 'video')) ? value(mediaMetadata, 'video') : null;
   if (!sourceAudio && !sourceVideo) return claim;
@@ -4105,7 +4107,8 @@ function storeClaimFromHyperbeam(payload: any, channelPayload?: any, fallbackNam
         : {}),
     }),
   });
-  return legacyClaim(claim, isOutpointId(outpoint) ? outpoint : null, signingChannel);
+  const mapped = legacyClaim(claim, isOutpointId(outpoint) ? outpoint : null, signingChannel);
+  return mapped && payload[fromClaimBytes] ? { ...mapped, [fromClaimBytes]: true } : mapped;
 }
 
 function playbackPayloadFromStoreStream(payload: any): any | null {
@@ -4341,13 +4344,16 @@ async function resolveImmutableClaimById(
   }
   const decodedClaim = nativeRecord ? null : decodeClaimMetadata(payload);
   const nativeSigningChannelId = nativeRecord ? result['channel-id'] : value(payload, 'channel-id', 'channel_id');
-  const signingChannelId = nativeRecord
-    ? nativeSigningChannelId
-    : immutableSigningChannelId || nativeSigningChannelId || decodedClaim?.signedChannelId;
+  const signingChannelId = payload[fromClaimBytes]
+    ? payload['signing-channel-id']
+    : nativeRecord
+      ? nativeSigningChannelId
+      : immutableSigningChannelId || nativeSigningChannelId || decodedClaim?.signedChannelId;
   // An attested output already proves its signing channel. Only follow
   // a separate channel locator when the caller selected a specific version
   // or the output did not carry the channel.
-  let signingChannel = !nativeRecord && !immutableSigningChannelId ? payload['channel-evidence'] : null;
+  let signingChannel =
+    !nativeRecord && (payload[fromClaimBytes] || !immutableSigningChannelId) ? payload['channel-evidence'] : null;
   if (nativeRecord && nativeSigningChannelId) {
     const profile = await fetchVerifiedNativeMessage(String(nativeSigningChannelId));
     if (profile?.owner === nativeRecord.owner) signingChannel = nativeChannelFields(profile.payload);
@@ -4364,7 +4370,7 @@ async function resolveImmutableClaimById(
     canonicalImmutableId,
     signingChannel,
     decodedClaim,
-    nativeRecord ? undefined : name,
+    nativeRecord || payload[fromClaimBytes] ? undefined : name,
     signingChannelId
   );
   if (!claim) return null;
@@ -4381,7 +4387,9 @@ async function resolveImmutableClaimById(
     if (repost?.signing_channel && !repostChannel) return null;
     const repostedClaim = legacyClaim(repost, undefined, repostChannel);
     if (repost && !repostedClaim) return null;
-    return withCompatibilityDate(legacyClaim(claim, canonicalImmutableId, channel, repostedClaim));
+    const mapped = legacyClaim(claim, canonicalImmutableId, channel, repostedClaim);
+    if (mapped && payload[fromClaimBytes]) return { ...mapped, [fromClaimBytes]: true };
+    return withCompatibilityDate(mapped);
   }
   const revisedClaim = version ? await withCompatibilityDate(overlayNativeUploadTip(claim, version)) : claim;
   const activeOwner = await activeHyperbeamAccountOwner();

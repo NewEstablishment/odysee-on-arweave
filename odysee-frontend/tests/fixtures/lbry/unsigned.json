@@ -1,0 +1,27 @@
+{
+  "claim": "CAEQARrKAQgBEoIBCAQQARoMYW5pbWF0aW9uZ2lmIgAqB1NwZWUuY2gyADgASltodHRwczovL3NwZWUuY2gvQHRodW1ibmFpbHM6ZTdiMDYyMGY2ZTVhNTYwMzFjYmZjOGI5MzczYjAyZDZlZDYzYzM5Yy9hbmltYXRpb25naWYtdGh1bWIuanBnUgBaABpBCAEQARowJXmwddozE2bCR7cB-nVFo0H4fW8qJEN7CZ_k7tAX9BmVsSuewHjzPd0AiZYcKzutIgl2aWRlby9tcDQ",
+  "claim-id": "a6b8ef3d67d4f7ff84bb39dd75654db5868c281d",
+  "claim-name": "animationgif",
+  "claim-op": "update",
+  "claim-proof-strength": "asserted",
+  "nout": 0,
+  "raw-transaction": "AQAAAAJqDYxUo2Y_H76mP42ZnN4EMkujyxCgCv1638G7S2i3cgAAAABqRzBEAiADMsNstEyha9pAGzU2YL_OUneLRO-bKbHg9GbsbQjqvgIgTun-UZCGoF0rGVBL79p0wCoaGCvBkYlOqKROMcY6gqYBIQPQf-ig3rdCP1Ur0cGCJRyKkmlR9oiAHjsrpoEUh4OlBv_____KskTDvST1_AQAxnZNQP7RHFgqWbFYXJ8DcVwFwu6hmwEAAABrSDBFAiEAqiKVVjLw-AFFKAObwfIjzwqBOj0ZFmlsmxagcPnyBP8CIBk60ZvqsRQiVhnnvHqS6Xb-tPwTyv_hYVngZ3fniK1yASECM6tpAZSZ_e6bVunBSGV-ZB49ul4Rouc5HnWhsENJCvv_____AkBCDwAAAAAA_REBtwxhbmltYXRpb25naWYUHSiMhrVNZXXdObuE__fUZz3vuKZM0QgBEAEaygEIARKCAQgEEAEaDGFuaW1hdGlvbmdpZiIAKgdTcGVlLmNoMgA4AEpbaHR0cHM6Ly9zcGVlLmNoL0B0aHVtYm5haWxzOmU3YjA2MjBmNmU1YTU2MDMxY2JmYzhiOTM3M2IwMmQ2ZWQ2M2MzOWMvYW5pbWF0aW9uZ2lmLXRodW1iLmpwZ1IAWgAaQQgBEAEaMCV5sHXaMxNmwke3Afp1RaNB-H1vKiRDewmf5O7QF_QZlbErnsB48z3dAImWHCs7rSIJdmlkZW8vbXA0bW12qRQbo8mrjN2TZcH6G9mRBtNQyOl7gYisfDsCAAAAAAAZdqkUZ3qnnVbrEwt31jzep3tnBTB6zT6IrAAAAAA",
+  "sd-hash": "2579b075da331366c247b701fa7545a341f87d6f2a24437b099fe4eed017f41995b12b9ec078f33ddd0089961c2b3bad",
+  "txid": "8ecca5aa9fb4419a8f5a08127f306123841fb6af748d5ebf0388b4a245a575de",
+  "value": {
+    "author": "Spee.ch",
+    "description": "",
+    "languages": ["en"],
+    "license": "",
+    "license_url": "",
+    "source": {
+      "media_type": "video/mp4",
+      "sd_hash": "2579b075da331366c247b701fa7545a341f87d6f2a24437b099fe4eed017f41995b12b9ec078f33ddd0089961c2b3bad"
+    },
+    "stream_type": "video",
+    "thumbnail": {
+      "url": "https://spee.ch/@thumbnails:e7b0620f6e5a56031cbfc8b9373b02d6ed63c39c/animationgif-thumb.jpg"
+    },
+    "title": "animationgif"
+  }
+}

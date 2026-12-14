@@ -1,0 +1,37 @@
+{
+  "channel-evidence": {
+    "channel-id": "1b5723e5246bfab6839a9b6c89e5cb1c2cb921ca",
+    "claim": "CAEQAiJeCAEQAyJYMFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEyP1nb8k168RQW-3fAXa0OJq6JO2e2NiF_h3fqRbvIHZaVMGxGPKuJ5eCzCwG6ePsTU90J4TgrfGX2MVPcX9dCA",
+    "claim-id": "1b5723e5246bfab6839a9b6c89e5cb1c2cb921ca",
+    "claim-name": "@lbrytech",
+    "claim-op": "create",
+    "claim-proof-strength": "hash-derived",
+    "nout": 0,
+    "public-key": "02c8fd676fc935ebc4505beddf0176b4389aba24ed9ed8d885fe1ddfa916ef2076",
+    "raw-transaction": "AQAAAAGRybl6Azt_us2EF0BBXGK6bpiQvQbFufG_4SAhmZb_dQEAAABqRzBEAiBZqScJY2R-feYrGf_lEnejw_7XtbAE40l-UjbF_zN8yQIgKQksOOJt6scbVupOGiUMctYFKXv_yLWm_q47RHqfTMoBIQJbTzHiaakjCRUJy-51kHw9MXBUrzE0-DkMsORKPtRjQ_____8CgJaYAAAAAACMtQlAbGJyeXRlY2hMZAgBEAIiXggBEAMiWDBWMBAGByqGSM49AgEGBSuBBAAKA0IABMj9Z2_JNevEUFvt3wF2tDiauiTtntjYhf4d36kW7yB2WlTBsRjyrieXgswsBunj7E1PdCeE4K3xl9jFT3F_XQhtdXapFH4B2gDgkJbzZx1M75c1F3Qp2R-qiKyk9FwKAAAAABl2qRSXucRrk5boElkUhya-1n4FAsb6NIisAAAAAA",
+    "txid": "afd05523db81691da77e0c18f8c2b3f2dcd717e39710c3c6f6498184a13011ff"
+  },
+  "claim": "CAEQARpuCAESJggEEAEaCmRpc2NvcmQtYmciACoHU3BlZS5jaDIBIDgASgBSAFoAGkIIARABGjAHJbMPaVoKJMGg7DtvKaofPnqOvahBD0N9EIPrHFWoahm944_2Oq4v40KLJRAgLNoiCmltYWdlL2pwZWcqXAgBEAEaQD1yIlUXvkQ9WFXe6DU4b0uOOba7HGfFYnX5S-3QD5LFxG7_EaRKDQoC_lwhzPSn46tvi6KUyQS8c-BcrhUWCtEiFBtXI-Uka_q2g5qbbInlyxwsuSHK",
+  "claim-id": "b432346bfd641990f3dc3dbceda057b4ededa360",
+  "claim-name": "discord-bg",
+  "claim-op": "create",
+  "claim-proof-strength": "hash-derived",
+  "nout": 0,
+  "raw-transaction": "AQAAAAGSWDjwHxjIlyy-SaabGq6qCi2sitvbcuhEh7i2GK-SdgEAAABqRzBEAiB5POhUCefdr1aWx9UlE-5TsQ6jRe2R_pE5eQZ12S-DcgIgZEygTbMiqgdSTRtkA-cvKLFVXuF512-FJVJzSE2HvqQBIQNmKiJsSb6yYaBi6i5VEvb5PPMHpjvplSS379vt0bzGA_____8CQEIPAAAAAAD7tQpkaXNjb3JkLWJnTNIIARABGm4IARImCAQQARoKZGlzY29yZC1iZyIAKgdTcGVlLmNoMgEgOABKAFIAWgAaQggBEAEaMAclsw9pWgokwaDsO28pqh8-eo69qEEPQ30Qg-scVahqGb3jj_Y6ri_jQoslECAs2iIKaW1hZ2UvanBlZypcCAEQARpAPXIiVRe-RD1YVd7oNThvS445trscZ8VidflL7dAPksXEbv8RpEoNCgL-XCHM9Kfjq2-LopTJBLxz4FyuFRYK0SIUG1cj5SRr-raDmptsieXLHCy5IcptdXapFBujyauM3ZNlwfob2ZEG01DI6XuBiKwMVgIAAAAAABl2qRRcEk3IgSNdAd3tpBKz53JnBeQ-_oisAAAAAA",
+  "sd-hash": "0725b30f695a0a24c1a0ec3b6f29aa1f3e7a8ebda8410f437d1083eb1c55a86a19bde38ff63aae2fe3428b2510202cda",
+  "signing-channel-id": "1b5723e5246bfab6839a9b6c89e5cb1c2cb921ca",
+  "txid": "bb3edd270005d49ac18e824f047819a06e519f73ceca61dc23b93e8b85ec91d6",
+  "value": {
+    "author": "Spee.ch",
+    "description": "",
+    "languages": ["en"],
+    "license": " ",
+    "license_url": "",
+    "source": {
+      "media_type": "image/jpeg",
+      "sd_hash": "0725b30f695a0a24c1a0ec3b6f29aa1f3e7a8ebda8410f437d1083eb1c55a86a19bde38ff63aae2fe3428b2510202cda"
+    },
+    "stream_type": "image",
+    "title": "discord-bg"
+  }
+}
