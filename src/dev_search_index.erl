@@ -223,7 +223,7 @@ cursor_restart_test_() -> {timeout, 60, fun cursor_restart/0}.
 
 cursor_restart() ->
     Store = test_lmdb(),
-    Terms = #{<<"wturner">> => 1},
+    Terms = #{ <<"wturner">> => 1 },
     build(Store, [{-2, <<"first">>, Terms}, {-1, <<"second">>, Terms}]),
     ok = hb_store:stop(Store),
     Path = <<"/~search-index@1.0/query?q=turner&limit=1">>,
@@ -1352,6 +1352,53 @@ quoted_pairs() ->
     ?assertEqual([<<"2">>], search(Req#{<<"q">> := <<"blue blue">>}, Opts)),
     ?assertMatch({error, #{<<"status">> := 422}},
         request(Req, Opts#{<<"search-index-max-calls">> := 3})).
+
+%% @doc Put an exact pair in every position group after the first.
+%% The first group contains two overflow rows with opposite word order.
+pair_image() ->
+    Store = test_lmdb(),
+    Fields = #{ <<"search-index-fields">> => [<<"prose">>] },
+    Keys = [hb_util:bin(I) || I <- lists:seq(10, 21)],
+    Long = lists:append([[A, B] || A <- Keys, B <- Keys]),
+    Terms = maps:from_keys([<<$w, W/binary>> || W <- [<<"blue">>, <<"sea">> | Keys]], 0),
+    Words = fun
+        (0) -> Long ++ [<<"sea">>, <<"blue">>];
+        (1) -> Long ++ [<<"blue">>, <<"sea">>];
+        (I) when I rem 16 =:= 0 -> Keys ++ [<<"blue">>, <<"sea">>, <<"blue">>, <<"blue">>];
+        (_) -> Keys ++ [<<"sea">>, <<"blue">>, <<1>>, <<"blue">>]
+    end,
+    Source = fun(0, 512) -> [
+        {I - 512, hb_util:bin(I), Terms, {[], dev_search_index_text:sequence(Words(I))}}
+    ||
+        I <- lists:seq(0, 511)
+    ] end,
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    dev_search_index_build:build(Store, Dir, 512, Source, 1, Fields),
+    Fields#{ <<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 14 }.
+
+%% @doc Five state and root reads, eight locator groups and only one
+%% position group. Both overflow rows need verification in that group.
+proven_pair_test() ->
+    Opts = pair_image(),
+    Req = #{ <<"q">> => <<"blue sea">>, <<"mode">> => <<"phrase">>, <<"limit">> => 100 },
+    IDs = [<<"1">> | [hb_util:bin(I) || I <- lists:seq(16, 496, 16)]],
+    ?assertEqual(IDs, search(Req, Opts)),
+    ?assertMatch({error, #{ <<"status">> := 422 }},
+        request(Req, Opts#{ <<"search-index-max-calls">> := 13 })).
+
+%% @doc A repeated word has one scoring stream. Walking backwards must
+%% preserve adjacency and never join words across a value boundary.
+proven_repeat_test() ->
+    Opts = pair_image(),
+    Req = #{
+        <<"q">> => <<"blue blue">>, <<"mode">> => <<"phrase">>,
+        <<"sort">> => <<"oldest">>, <<"limit">> => 100
+    },
+    IDs = [hb_util:bin(I) || I <- lists:seq(496, 16, -16)],
+    ?assertEqual(IDs, search(Req, Opts#{ <<"search-index-max-calls">> := 15 })),
+    Longer = Req#{ <<"q">> := <<"blue blue sea">> },
+    ?assertEqual([], search(Longer, maps:remove(<<"search-index-max-calls">>, Opts))).
 
 %% @doc A phrase scan needs one position read per group, and no
 %% locator read at all for a lane with no actual phrase matches.

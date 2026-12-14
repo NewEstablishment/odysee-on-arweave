@@ -60,11 +60,13 @@ open(P, Roots, _) -> {P, Roots}.
 
 %% @doc Sparse blocks use two bytes per posting. A dense block has
 %% 6,144 bytes and at least 2,048 postings. Only covered windows can
-%% treat a missing pair posting as evidence of absence.
+%% treat a missing pair posting as evidence of absence. Return a second
+%% mask for rows where the posting itself proves adjacency.
 narrow(#{pair := {Left, Right, K}}, Blocks, Masks, Hits) ->
     case Blocks of
         #{Left := {L, _, _, _}, Right := {R, _, _, _}} when L >= 2 * ?MIN, R >= 2 * ?MIN ->
-            Hits band (maps:get(K, Masks) bor maps:get(?OVERFLOW, Masks));
-        _ -> Hits
+            Exact = maps:get(K, Masks),
+            {Hits band (Exact bor maps:get(?OVERFLOW, Masks)), Exact};
+        _ -> {Hits, 0}
     end;
-narrow(_, _, _, Hits) -> Hits.
+narrow(_, _, _, Hits) -> {Hits, 0}.

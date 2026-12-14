@@ -130,7 +130,7 @@ step(W, Streams, Ctx, P, Top) ->
         true -> maps:get(screen, P);
         false -> none
     end,
-    {Next, Words, Mask} = candidates(Ctx, W, Streams, P, Top, Screen),
+    {Next, Words, {Mask, Exact}} = candidates(Ctx, W, Streams, P, Top, Screen),
     Start = max(0, maps:get(start, P) - W * 16384),
     Stop = min(16384, maps:get(stop, P) - W * 16384),
     Bits = Mask band ((1 bsl Stop) - (1 bsl Start)),
@@ -141,7 +141,12 @@ step(W, Streams, Ctx, P, Top) ->
                 true -> lists:seq(255, 0, -1);
                 false -> lists:seq(0, 255)
             end,
-            lanes(Lanes, <<Bits:16384/little>>, W, Words, Ctx, P, Top)
+            Proof = case Exact of
+                0 -> <<0:16384>>;
+                _ -> <<Exact:16384/little>>
+            end,
+            Masks = {<<Bits:16384/little>>, Proof},
+            lanes(Lanes, Masks, W, Words, Ctx, P, Top)
     end,
     {Next, After}.
 
@@ -173,11 +178,11 @@ candidates(Ctx, W, Streams, P, Top, {Keys, Rest, Test}) ->
     Words = words(P, Blocks),
     Eligible = eligible(Ctx, Test, Floor, Blocks, Words),
     case Eligible of
-        0 -> {maps:merge(Later, Filters), Words, 0};
+        0 -> {maps:merge(Later, Filters), Words, {0, 0}};
         _ ->
             {Next, Data} = read_window(Ctx, W, Filters, false),
-            Mask = membership(P#{groups := Rest}, Data),
-            {maps:merge(Later, Next), Words, Eligible band Mask}
+            {Mask, Exact} = membership(P#{groups := Rest}, Data),
+            {maps:merge(Later, Next), Words, {Eligible band Mask, Exact}}
     end;
 candidates(Ctx, W, Streams, P, Top, phrase) ->
     Floor = floor_score(Top, P),
@@ -188,7 +193,7 @@ candidates(Ctx, W, Streams, P, Top, phrase) ->
     Max = lists:sum([Q * (M + 1) || {_, Q, {_, _, _, M}} <- Words]),
     Slack = Max - Floor - 1,
     case Slack < 0 of
-        true -> {Next, Words, 0};
+        true -> {Next, Words, {0, 0}};
         false ->
             Threshold = maps:from_list([
                 {K, max(0, M - Slack div Q)} || {K, Q, {_, _, _, M}} <- Words
@@ -302,17 +307,19 @@ membership(#{groups := Groups, exclude := Exclude} = P, Data, Threshold) ->
     dev_search_index_pairs:narrow(P, Data, Masks, Hits).
 
 lanes([], _, _, _, _, _, Top) -> Top;
-lanes([I | Rest], Bits, W, Words, Ctx, P, Top) ->
+lanes([I | Rest], Masks = {Bits, Exact}, W, Words, Ctx, P, Top) ->
     <<_:(I * 8)/binary, M:64/little, _/binary>> = Bits,
     Next = case M of
         0 -> Top;
         _ ->
+            <<_:(I * 8)/binary, Proven:64/little, _/binary>> = Exact,
             N = W * 16384 + I * 64,
             dev_search_index_query:charge(element(2, Ctx), 64),
             Numbers = numbers(Ctx, N, P),
-            collect(M, I * 64, Words, {N, none}, Numbers, Ctx, P#{base => N}, Top)
+            Plan = P#{base => N, proven => Proven},
+            collect(M, I * 64, Words, {N, none}, Numbers, Ctx, Plan, Top)
     end,
-    lanes(Rest, Bits, W, Words, Ctx, P, Next).
+    lanes(Rest, Masks, W, Words, Ctx, P, Next).
 
 numbers(Ctx, N, #{sort := Sort, ranges := Ranges, columns := Fields})
         when is_tuple(Sort); Ranges =/= [] ->
@@ -327,7 +334,7 @@ values({Size, Bin}, I) ->
 %% @doc Visit one lane in traversal order. Check eligibility before
 %% displacing a winner, and retain the locator block for the next bit.
 collect(0, _, _, _, _, _, _, Top) -> Top;
-collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort}, Top) ->
+collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort, proven := Proven}, Top) ->
     I = position(M, maps:get(reverse, P)),
     Bit = 1 bsl I,
     Values = values(Numbers, I),
@@ -340,6 +347,7 @@ collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort}, Top) ->
     ]),
     {Match, Current} = case dev_search_index_plan:ranges(Values, P) andalso competitive(S, Values, Top, P) of
         false -> {false, Block};
+        true when Proven band Bit =/= 0 -> {true, Block};
         true -> dev_search_index_column:phrase(Ctx, maps:get(base, P) + I, P, Block)
     end,
     {Later, Next} = case Match of
