@@ -493,6 +493,27 @@ describe('native record display', () => {
     else expect(claim.error?.code).toBe('NOT_FOUND');
   });
 
+  it('keeps the resolved channel transaction when its stream arrives later', async () => {
+    const stream = await resolveLegacy({}, currentStream(), true);
+    const { claim_id, immutable_id } = stream.signing_channel;
+    const uri = 'lbry://immutable_' + immutable_id;
+    const { fetchHyperbeamResolve } = await import('./hyperbeam');
+    const channel = (await fetchHyperbeamResolve({ urls: [uri] }))[uri];
+    const { claimsReducer } = await import('../redux/reducers/claims');
+    const { RESOLVE_URIS_SUCCESS } = await import('constants/action_types');
+    const resolve = (resolveInfo: any) => ({ type: RESOLVE_URIS_SUCCESS, data: { resolveInfo } });
+    const first = claimsReducer(undefined, resolve({ [uri]: { channel } }));
+    const next = claimsReducer(first, resolve({ [stream.permanent_url]: { stream } }));
+    const { txid, nout, outpoint, claim_op, amount, height, claim_sequence, address } = channel;
+    expect(outpoint).toBe(`${txid}:${nout}`);
+    const transaction = { txid, nout, outpoint, claim_op, amount, height, claim_sequence, address };
+    expect(next.byId[claim_id]).toMatchObject(transaction);
+    const batch = resolve({ [uri]: { channel }, [stream.permanent_url]: { stream } });
+    expect(claimsReducer(undefined, batch).byId[claim_id]).toMatchObject(transaction);
+    const another = { ...stream.signing_channel, immutable_id: upload };
+    expect(claimsReducer(first, resolve({ [uri]: { channel: another } })).byId[claim_id].txid).toBeUndefined();
+  });
+
   it('rejects a legacy output using a native claim ID', async () => {
     expect(await resolveLegacy({ 'claim-id': upload })).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
