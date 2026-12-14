@@ -17,7 +17,7 @@ export HB_CONFIG="$SEARCH_BENCH/local.json"
 cat > "$HB_CONFIG" <<'JSON'
 {"match-index":false,"store":[{"store-module":"hb_store_volatile","ao-types":"atom=(\"store-module\")","name":"bench"}]}
 JSON
-rebar3 device test -m dev_search_index
+rebar3 device test -m dev_search_index,hb_odysee_search_test
 export HB_PRELOADED_STORE="$PWD/_build/device-test-store"
 erlc -Werror -o "$SEARCH_BENCH/bin" src/dev_search_index_*.erl scripts/search/*.erl
 export WORKERS=12
@@ -72,7 +72,7 @@ url="http://127.0.0.1:$HB_PORT"
 for item in other root edit delete; do
     curl -fsS -H 'content-type: application/octet-stream' -H 'accept: application/json' -H 'accept-bundle: true' \
         --data-binary "@$SEARCH_BENCH/receipts/$item" \
-        "$url/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all" | jq .id
+        "$url/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all" | jq -er .body
     for word in ignoredtitleword winteririsoriginal winteririsedited; do
         curl -fsSG -H 'accept: application/json' -H 'accept-bundle: true' \
             -H 'cache-control: no-cache, no-store' --data-urlencode "q=$word" \
@@ -190,6 +190,45 @@ input, other stores and the OS. The builder publishes only after all
 runs have merged. After failure discard the incomplete output and the
 corresponding `-runs` directory. Before removing any store, close every
 reader and retain the measurements and reference comparisons.
+
+### Two million rows and quoted pairs
+
+Use the population prepared above with the matching node policy. Rebuild
+the population when the exact key format changes. The first command
+group builds a fresh image and scores the pair sample with an exhaustive
+scan of the original ordered input vectors. The scan reads no postings.
+
+```sh
+export CORPUS=2000000 RUN_NAME=pairs1 ANALYZE=0 WORKERS=10
+df -k "$SEARCH_BENCH"
+du -sk "$SEARCH_BENCH"
+run_search_benchmark -s search_build run -s init stop
+python3 -B scripts/search/pairs.py sample
+run_search_benchmark -s search_pairs run -s init stop
+```
+
+Start a fresh candidate as above with the stand-in bundler and
+`CANDIDATE_SEARCH_IMAGE="$SEARCH_BENCH/$RUN_NAME"`. Set `HB_PORT` to
+that node's port. Use Python 3.9 with assertions enabled. The checker
+reports first-page refusals separately, compares every returned ID and
+score and rejects any change of outcome between three shuffled trials.
+The walk checks all 19 reported pairs through the last page, counting
+an early refusal as a failure. The reference stores complete results for
+up to 512 hits, sufficient for all 19 on this snapshot.
+
+```sh
+python3 -B scripts/search/pairs.py check > "$SEARCH_BENCH/pair-pages.ndjson"
+python3 -B scripts/search/pairs.py walk > "$SEARCH_BENCH/pair-walks.ndjson"
+scripts/candidate.sh stop . "$HB_PORT"
+scripts/candidate-bundler.sh stop . 19401
+```
+
+To reproduce the [cutoff case](../../docs/search-fields.md#quoted-pairs)
+separately, check free space and run
+`run_search_benchmark -s search_pairs boundary -s init stop` with a fresh
+`pair-boundary` store name available. This builds two million synthetic
+rows and counts LMDB reads and lists inside the query, excluding device
+resolution. Each line reports phrase, sort, status and calls.
 
 ## Verification
 
