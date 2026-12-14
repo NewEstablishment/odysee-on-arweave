@@ -1,0 +1,32 @@
+{
+  "claim": "AAqaAQqAAQowy8YGhFmh1kDFtfyvF71eBI57cpy74xMk9rS4gTLuWUkwfpf41lIr9OgkajRmBKAzEglQVG9ydC5tcDQYvNbQzAEiCXZpZGVvL21wNDIw0u2e9Rjt0PQARWr6RvKEaQ6D3QP-QiIpOjiO7gGZdqgm-YS8i3J3RvqvYKq9fm6hGgROb25lKOn_45IGWgkIgAoQ0AUY9hZCD0V0IGxlIFRvcnQgdHVyZVJAKj5odHRwczovL3RodW1icy5vZHljZG4uY29tL2YwNjFlNGI3NzgwMjQwY2FiZWExZDI5ZmZjMDgwYTc5LmpwZ2ICCAE",
+  "claim-id": "3938e3a94665f7c79c16d4076fd7e84be8100a3d",
+  "claim-name": "PTort",
+  "claim-op": "create",
+  "claim-proof-strength": "hash-derived",
+  "nout": 0,
+  "raw-transaction": "AQAAAAGI5K3GNeOEcxKg28tNmu3Qob2uMg8oVV1HEFYKqz1k4AEAAABqRzBEAiAFjv295iBTqf97pGxebv_VWtonhSTmykDARGPuEuCoSQIgKjjhRMwrzSZYlVk7vy8XiomBoX7YCCE1fhXcLiPDoFMBIQMjHXqgwmrarajySFDWikL9lwyKHglQSGcceYj7f2SEVv____8CQEIPAAAAAAD9GQG1BVBUb3J0TPUACpoBCoABCjDLxgaEWaHWQMW1_K8XvV4EjntynLvjEyT2tLiBMu5ZSTB-l_jWUiv06CRqNGYEoDMSCVBUb3J0Lm1wNBi81tDMASIJdmlkZW8vbXA0MjDS7Z71GO3Q9ABFavpG8oRpDoPdA_5CIik6OI7uAZl2qCb5hLyLcndG-q9gqr1-bqEaBE5vbmUo6f_jkgZaCQiAChDQBRj2FkIPRXQgbGUgVG9ydCB0dXJlUkAqPmh0dHBzOi8vdGh1bWJzLm9keWNkbi5jb20vZjA2MWU0Yjc3ODAyNDBjYWJlYTFkMjlmZmMwODBhNzkuanBnYgIIAW11dqkUoyECCw_rL2EQLdtS8-U1DwCSbg2IrIjNDQEAAAAAGXapFKMhAgsP6y9hEC3bUvPlNQ8Akm4NiKwAAAAA",
+  "sd-hash": "d2ed9ef518edd0f400456afa46f284690e83dd03fe4222293a388eee019976a826f984bc8b727746faaf60aabd7e6ea1",
+  "txid": "10110b8298f3f9932b945b1300de3b129e61a388b9add1c090aacb22de6b7730",
+  "value": {
+    "license": "None",
+    "release_time": 1649999849,
+    "source": {
+      "hash": "cbc6068459a1d640c5b5fcaf17bd5e048e7b729cbbe31324f6b4b88132ee5949307e97f8d6522bf4e8246a346604a033",
+      "media_type": "video/mp4",
+      "name": "PTort.mp4",
+      "sd_hash": "d2ed9ef518edd0f400456afa46f284690e83dd03fe4222293a388eee019976a826f984bc8b727746faaf60aabd7e6ea1",
+      "size": 429140796
+    },
+    "stream_type": "video",
+    "thumbnail": {
+      "url": "https://thumbs.odycdn.com/f061e4b7780240cabea1d29ffc080a79.jpg"
+    },
+    "title": "Et le Tort ture",
+    "video": {
+      "duration": 2934,
+      "height": 720,
+      "width": 1280
+    }
+  }
+}

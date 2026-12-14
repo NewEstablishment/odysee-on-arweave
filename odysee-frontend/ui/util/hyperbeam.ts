@@ -32,6 +32,7 @@ import {
 } from 'util/nativeUploadRevisions';
 import { buildURI, parseURI, regexInvalidURI } from 'util/lbryURI';
 import {
+  committedOutput,
   hasLbryOutpointCommitment,
   lbryEvidenceCommitmentId,
   lbryOutpointCommitmentId,
@@ -430,16 +431,9 @@ async function storeClaimEntry(result: any): Promise<any | null> {
   return targetId ? resolveLegacyRepost(payload, targetId) : storeClaimWithChannel(payload);
 }
 
-// A claim evidence message names its signing channel inside the raw
-// claim-envelope; enrich the claim with the channel evidence message so the
-// UI can render channel name/title/thumbnail without a device round-trip.
 async function storeClaimWithChannel(payload: any) {
-  if (payload['channel-evidence']) return storeClaimFromHyperbeam(payload, payload['channel-evidence']);
-  const decoded = decodeClaimMetadata(payload);
-  const channelResult = decoded?.signedChannelId
-    ? await fetchLegacyOutput('channel', decoded.signedChannelId).catch(() => null)
-    : null;
-  return storeClaimFromHyperbeam(payload, storePayload(channelResult));
+  const verified = await withVerifiedPublisher(payload);
+  return verified && storeClaimFromHyperbeam(verified, verified['channel-evidence']);
 }
 
 function isChannelUri(uri: string): boolean {
@@ -456,9 +450,7 @@ export async function fetchHyperbeamGet(params: any): Promise<any | null> {
   const id = params?.id || params?.outpoint || params?.immutable_id || params?.immutableId;
   if (!uri && !id) return null;
 
-  const claim = uri
-    ? await resolveStoreClaimForUri(uri)
-    : isOutpointId(id) && (await fetchCachedImmutableJsonOrNull(id));
+  const claim = uri ? await resolveStoreClaimForUri(uri) : isOutpointId(id) && (await resolveImmutableClaimById(id));
   if (!claim) return null;
   const outpoint = claimOutpoint(claim.txid, claim.nout);
   if (isOutpointId(id) && outpoint !== id) return null;
@@ -3460,7 +3452,13 @@ function withSourceClaimMediaMetadata(claim: any, sourceClaim?: Record<string, a
 }
 
 function withClaimMediaMetadata(claim: any, mediaMetadata?: Record<string, any>): any {
-  if (!claim || !mediaMetadata || claim.hyperbeam?.commitment_verification === 'verified') return claim;
+  if (
+    !claim ||
+    !mediaMetadata ||
+    isOutpointId(claim.outpoint) ||
+    claim.hyperbeam?.commitment_verification === 'verified'
+  )
+    return claim;
   const sourceAudio = isObject(value(mediaMetadata, 'audio')) ? value(mediaMetadata, 'audio') : null;
   const sourceVideo = isObject(value(mediaMetadata, 'video')) ? value(mediaMetadata, 'video') : null;
   if (!sourceAudio && !sourceVideo) return claim;
@@ -4021,6 +4019,9 @@ function legacyClaim(claim: any, checkedId?: string | null, signingChannel?: any
   const point = checkedId ? outpointParts(claimOutpoint(claim.txid, claim.nout)) : null;
   const outpoint = point && claimOutpoint(point.txid, point.nout);
   const mediaUrl = outpoint && claim.value_type !== 'channel' ? hyperbeamMediaUrl(outpoint) : undefined;
+  const claimValue = claim.value && { ...claim.value };
+  if (claimValue?.source) claimValue.source = { ...claimValue.source, url: mediaUrl };
+  if (claimValue?.release_time === LEGACY_UNSET_RELEASE_TIME) delete claimValue.release_time;
   return compactParams({
     address: claim.address,
     amount: claim.amount,
@@ -4049,7 +4050,7 @@ function legacyClaim(claim: any, checkedId?: string | null, signingChannel?: any
     outpoint,
     streaming_url: mediaUrl,
     download_url: mediaUrl,
-    value: claim.value?.source ? { ...claim.value, source: { ...claim.value.source, url: mediaUrl } } : claim.value,
+    value: claimValue,
   });
 }
 
@@ -4279,6 +4280,8 @@ async function resolveImmutableClaimById(
   if (!nativeRecord && isContentRestriction(result)) {
     return contentRestrictionClaim(immutableUri(immutableId) || `lbry://immutable_${immutableId}`, result, immutableId);
   }
+  const separateChannel = immutableSigningChannelId || !result?.['channel-evidence'];
+  if (!nativeRecord) result = await withVerifiedPublisher(result, immutableSigningChannelId);
   const payload = nativeRecord?.payload || storePayload(result);
   if (!payload) return null;
   const outpoint = claimOutpoint(payload?.txid, payload?.nout);
@@ -4349,31 +4352,18 @@ async function resolveImmutableClaimById(
     if (!result) return null;
   }
   const decodedClaim = nativeRecord ? null : decodeClaimMetadata(payload);
-  const nativeSigningChannelId = nativeRecord ? result['channel-id'] : value(payload, 'channel-id', 'channel_id');
-  const signingChannelId = nativeRecord
-    ? nativeSigningChannelId
-    : immutableSigningChannelId || nativeSigningChannelId || decodedClaim?.signedChannelId;
-  // An attested output already proves its signing channel. Only follow
-  // a separate channel locator when the caller selected a specific version
-  // or the output did not carry the channel.
-  let signingChannel = !nativeRecord && !immutableSigningChannelId ? payload['channel-evidence'] : null;
-  if (nativeRecord && nativeSigningChannelId) {
-    const profile = await fetchVerifiedNativeMessage(String(nativeSigningChannelId));
+  let signingChannel = nativeRecord ? null : payload['channel-evidence'];
+  const checkedChannelId = signingChannel && (await lbryOutpointCommitmentId(signingChannel.txid, signingChannel.nout));
+  const signingChannelId = nativeRecord ? result['channel-id'] : separateChannel ? checkedChannelId : undefined;
+  if (nativeRecord && signingChannelId) {
+    const profile = await fetchVerifiedNativeMessage(String(signingChannelId));
     if (profile?.owner === nativeRecord.owner) signingChannel = nativeChannelFields(profile.payload);
-  } else if (!signingChannel && signingChannelId) {
-    signingChannel = await fetchCachedImmutableChannelJsonOrNull(signingChannelId).catch(() => null);
-    if (signingChannel) {
-      const attested = await verifySigningChannel(payload, signingChannel);
-      if (attested) result = attested;
-      else signingChannel = null;
-    }
   }
   const claim = immutableClaimFromHyperbeam(
     result,
     canonicalImmutableId,
     signingChannel,
     decodedClaim,
-    nativeRecord ? undefined : name,
     signingChannelId
   );
   if (!claim) return null;
@@ -4382,15 +4372,13 @@ async function resolveImmutableClaimById(
   if (!nativeRecord) {
     // Redux also stores the attached channels by claim ID.
     const repost = claim.reposted_claim;
-    const checkedChannelId =
-      signingChannel && (await lbryOutpointCommitmentId(signingChannel.txid, signingChannel.nout));
     const channel = legacyClaim(claim.signing_channel, checkedChannelId);
     if (claim.signing_channel && !channel) return null;
     const repostChannel = legacyClaim(repost?.signing_channel);
     if (repost?.signing_channel && !repostChannel) return null;
     const repostedClaim = legacyClaim(repost, undefined, repostChannel);
     if (repost && !repostedClaim) return null;
-    return withCompatibilityDate(legacyClaim(claim, canonicalImmutableId, channel, repostedClaim));
+    return legacyClaim(claim, canonicalImmutableId, channel, repostedClaim);
   }
   const revisedClaim = version ? await withCompatibilityDate(overlayNativeUploadTip(claim, version)) : claim;
   const activeOwner = await activeHyperbeamAccountOwner();
@@ -4415,20 +4403,25 @@ async function replayLbryOutpoint(request: Record<string, any>): Promise<boolean
   return answer?.body === true || answer?.body === 'true';
 }
 
-// Both outputs have passed individual verification. Include the selected
-// channel in the replay's field list so the codec also checks the signature.
-async function verifySigningChannel(claim: any, channel: any) {
-  const id = lbryClaimCommitmentId(claim);
-  if (!id || !lbryEvidenceCommitmentId(channel, 'channel')) return null;
+// Check a separately located certificate just like an embedded one.
+async function withVerifiedPublisher(claim: any, locator?: string) {
+  if (!claim?.[committedOutput]) return null;
+  const signer = claim['signing-channel-id'];
   const embedded = claim['channel-evidence'];
-  if (embedded && embedded.txid === channel.txid && embedded.nout === channel.nout) return claim;
+  if (!signer || (embedded && (!locator || locator === signer))) return claim;
+  if (
+    embedded &&
+    (locator === claimOutpoint(embedded.txid, embedded.nout) ||
+      locator === (await lbryOutpointCommitmentId(embedded.txid, embedded.nout)))
+  )
+    return claim;
+  const channel = await fetchCachedImmutableChannelJsonOrNull(locator || signer).catch(() => null);
+  const id = lbryClaimCommitmentId(claim);
+  if (!id || !channel?.[committedOutput] || !lbryEvidenceCommitmentId(channel, 'channel')) return null;
 
-  const { commitments, ...output } = claim;
-  const { commitments: _, ...evidence } = channel;
-  output['channel-evidence'] = evidence;
-  const proof = { ...commitments[id], committed: Object.keys(output) };
-  const valid = await replayLbryOutpoint({ 'outpoint-id': id, output, proof }).catch(() => false);
-  return valid ? output : null;
+  const output = { ...claim[committedOutput], 'channel-evidence': channel[committedOutput] };
+  const proof = { ...claim.commitments[id], committed: Object.keys(output) };
+  return verifyLbryOutpoint({ ...output, commitments: { [id]: proof } }, id, replayLbryOutpoint);
 }
 
 // Pre-2019 claims may have no release time in their verified claim bytes. The
@@ -4527,7 +4520,6 @@ function immutableClaimFromHyperbeam(
   immutableId: string,
   channelResult?: any,
   decodedClaim?: DecodedClaimMetadata | null,
-  fallbackName?: string,
   immutableSigningChannelId?: string
 ): any | null {
   const payload = storePayload(result);
@@ -4621,10 +4613,7 @@ function immutableClaimFromHyperbeam(
 
   const decodedTitle = value(decodedValue, 'title');
   const rawName =
-    fallbackName ||
-    value(payload, 'claim-name', 'claim_name', 'name') ||
-    value(claim, 'name') ||
-    slugFromText(decodedTitle);
+    value(payload, 'claim-name', 'claim_name', 'name') || value(claim, 'name') || slugFromText(decodedTitle);
   const isLegacyChannel = isClaimId(sourceClaimId) && isChannelEvidence(payload, rawName);
   const name =
     isNativeChannelProfile || isLegacyChannel

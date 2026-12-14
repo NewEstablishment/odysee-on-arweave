@@ -168,7 +168,10 @@ function updateIfValueChanged(original, delta, key, newValue) {
  * @param newClaim
  */
 function updateIfClaimChanged(original, delta, key, newClaim) {
-  const claim = preserveExistingMediaMeta(original[key], preserveExistingChannelMeta(original[key], newClaim));
+  const claim = preserveExistingMediaMeta(
+    original[key],
+    preserveExistingChannelMeta(delta[key] || original[key], newClaim)
+  );
 
   if (!original[key] || claimHasNewData(original[key], claim)) {
     delta[key] = claim;
@@ -193,6 +196,16 @@ function preserveExistingMediaMeta(originalClaim, newClaim) {
 
 function preserveExistingChannelMeta(originalClaim, newClaim) {
   if (!originalClaim || !newClaim || newClaim.value_type !== 'channel') return newClaim;
+
+  if (
+    originalClaim.outpoint &&
+    !newClaim.outpoint &&
+    originalClaim.immutable_id &&
+    originalClaim.immutable_id === newClaim.immutable_id
+  ) {
+    const { txid, nout, outpoint, claim_op, amount, height, claim_sequence, address } = originalClaim;
+    newClaim = { txid, nout, outpoint, claim_op, amount, height, claim_sequence, address, ...newClaim };
+  }
 
   if (newClaim.hyperbeam?.commitment_verification === 'verified' && newClaim.meta?.claims_in_channel !== undefined)
     return newClaim;

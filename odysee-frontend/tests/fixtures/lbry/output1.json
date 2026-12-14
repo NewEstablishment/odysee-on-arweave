@@ -1,0 +1,40 @@
+{
+  "channel-evidence": {
+    "channel-id": "31ebe27ec306508595d9976d3c1493e73777a5c8",
+    "claim": "CAEQAiJeCAEQAyJYMFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEGm0whTVhQcH8_oF0l4AEqhfJTLfVmQ1tj2lUYea7MEEIl8TDe4qMcpKZ5g8YqwaDVevI6THij_YqrWMcNCni6Q",
+    "claim-id": "31ebe27ec306508595d9976d3c1493e73777a5c8",
+    "claim-name": "@Chrzmaxx22157",
+    "claim-op": "create",
+    "claim-proof-strength": "hash-derived",
+    "nout": 0,
+    "public-key": "031a6d3085356141c1fcfe8174978004aa17c94cb7d5990d6d8f695461e6bb3041",
+    "raw-transaction": "AQAAAAGlZiEnYa9wzf56yS4wlHXxfDYhJDRZ1ptlQUkP13CSkQAAAABrSDBFAiEAh5xb-oFkTviI-v4Ihk50oCUTIlDF7kWIPPcmfmjxPTMCIBNfUfqRVSOmeY2td_KlpoL0woVmpGQa1vSEsu-Ly5PnASECJvnThHt5DhxqLJHgJ4e_1qWjLK3HFr2Y6AQwvXC9uJn_____AkBCDwAAAAAAkbUOQENocnptYXh4MjIxNTdMZAgBEAIiXggBEAMiWDBWMBAGByqGSM49AgEGBSuBBAAKA0IABBptMIU1YUHB_P6BdJeABKoXyUy31ZkNbY9pVGHmuzBBCJfEw3uKjHKSmeYPGKsGg1XryOkx4o_2Kq1jHDQp4ultdXapFOxjBw3TIjf-xQo9h0edfq5Tct-diKwA3W0AAAAAABl2qRSr89MRFs0WZkxCqLut3FCRRAzt0YisAAAAAA",
+    "txid": "2ae38bd42e049a8bf24361cdc41151c4c7f3d97a37c668ea9447fad708a70a98"
+  },
+  "claim": "CAEQARrvAQgBEqcBCAQQARoUWWEgbWFkcmU0NDg5NjM1OTQzNjkiLApodHRwczovL3d3dy55b3V0dWJlLmNvbS93YXRjaD92PVlnX2JqckJQQU1ZKg5DaHJ6bWF4eCAyMjE1NzIcQ29weXJpZ2h0ZWQgKGNvbnRhY3QgYXV0aG9yKTgASilodHRwczovL2JlcmsubmluamEvdGh1bWJuYWlscy9ZZ19ianJCUEFNWVIAWgAaQQgBEAEaMO-BRyx_CYpxl_3IVI_KV5ojyKGU2-uMzMqJqug9rywdQ6EzHRX-zUs8lnAPDwN7giIJdmlkZW8vbXA0KlwIARADGkDPO-7LNhrGUz3dyvBXvuEVWNYACKplzSBKILmS6zJn7Nt8-vc6CdmIt9s4E40eh2yqiGuoErEFAsbTVu1ajPS8IhQx6-J-wwZQhZXZl208FJPnN3elyA",
+  "claim-id": "81110a16cd8a86adb0cb9d919e4b248a8713e15e",
+  "claim-name": "ya-madre448963594369",
+  "claim-op": "create",
+  "claim-proof-strength": "hash-derived",
+  "nout": 1,
+  "raw-transaction": "AQAAAAKgdp8ZfCsMoFnneShV4xrB-lSL2hPhdNsPjA6IwXgqih4AAABqRzBEAiA1mDSEVFqfx718RehUSE_C-Sau54SWkMJQPKIOOhdpiAIgEGOwLmUSK8SwG5hUTjigWDHZRp-9yzMDjiVfnU_j2nkBIQO8IofnfeaQ1qcR6Wk5LwhYBvTGf1O3nJAPmKnzN3GiHv____-gdp8ZfCsMoFnneShV4xrB-lSL2hPhdNsPjA6IwXgqih8AAABrSDBFAiEAogMJMwyh7MMFRGq6ot3tAinYQGgMNQXiUrPtVDhRFBACIEMOKK7_6gDRg3gNXj2taGXXdIgf2CF9qi681peDhK0RASEDrkgmu3boe3hOnLIEUVb-__Wk4dGyJ--n8jBojY_Wpej_____AkB-BQAAAAAAGXapFOi8QA5pnH2jNmnox5dWF9iWUf0jiKxAQg8AAAAAAP2IAbUUeWEtbWFkcmU0NDg5NjM1OTQzNjlNVAEIARABGu8BCAESpwEIBBABGhRZYSBtYWRyZTQ0ODk2MzU5NDM2OSIsCmh0dHBzOi8vd3d3LnlvdXR1YmUuY29tL3dhdGNoP3Y9WWdfYmpyQlBBTVkqDkNocnptYXh4IDIyMTU3MhxDb3B5cmlnaHRlZCAoY29udGFjdCBhdXRob3IpOABKKWh0dHBzOi8vYmVyay5uaW5qYS90aHVtYm5haWxzL1lnX2JqckJQQU1ZUgBaABpBCAEQARow74FHLH8JinGX_chUj8pXmiPIoZTb64zMyomq6D2vLB1DoTMdFf7NSzyWcA8PA3uCIgl2aWRlby9tcDQqXAgBEAMaQM877ss2GsZTPd3K8Fe-4RVY1gAIqmXNIEoguZLrMmfs23z69zoJ2Yi32zgTjR6HbKqIa6gSsQUCxtNW7VqM9LwiFDHr4n7DBlCFldmXbTwUk-c3d6XIbXV2qRTovEAOaZx9ozZp6MeXVhfYllH9I4isAAAAAA",
+  "sd-hash": "ef81472c7f098a7197fdc8548fca579a23c8a194dbeb8cccca89aae83daf2c1d43a1331d15fecd4b3c96700f0f037b82",
+  "signing-channel-id": "31ebe27ec306508595d9976d3c1493e73777a5c8",
+  "txid": "dea1e804b3b55cf85c52b1b4232aefb118159aa169e1c18d0acc6eccc6d2032e",
+  "value": {
+    "author": "Chrzmaxx 22157",
+    "description": "\nhttps://www.youtube.com/watch?v=Yg_bjrBPAMY",
+    "languages": ["en"],
+    "license": "Copyrighted (contact author)",
+    "license_url": "",
+    "source": {
+      "media_type": "video/mp4",
+      "sd_hash": "ef81472c7f098a7197fdc8548fca579a23c8a194dbeb8cccca89aae83daf2c1d43a1331d15fecd4b3c96700f0f037b82"
+    },
+    "stream_type": "video",
+    "thumbnail": {
+      "url": "https://berk.ninja/thumbnails/Yg_bjrBPAMY"
+    },
+    "title": "Ya madre448963594369"
+  }
+}
