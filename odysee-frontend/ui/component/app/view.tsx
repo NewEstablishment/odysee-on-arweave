@@ -262,7 +262,10 @@ function App() {
   const shouldMountModalRouter = !embedPath && Boolean(currentModal || modalError || hasModalUrlParam);
   const publisherFloaterActive = usePublisherFloaterActive();
   const shouldMountFloatingPlayer =
-    !embedPath && !publisherFloaterActive && Boolean(playingUri?.uri || autoplayCountdownUri);
+    !embedPath &&
+    pathname !== `/$/${PAGES.UPLOAD}` &&
+    !publisherFloaterActive &&
+    Boolean(playingUri?.uri || autoplayCountdownUri);
   const isNewestPath = latestContentPath || liveContentPath || embedLatestPath;
   let path;
 
