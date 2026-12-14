@@ -405,7 +405,7 @@ async function fetchStoreChannelClaimForUri(uri: string): Promise<any | null> {
 }
 
 async function resolveLegacyRepost(payload: any, targetId: string, name?: string) {
-  const repost = storeClaimFromHyperbeam(payload);
+  const repost = await storeClaimWithChannel(payload);
   if (!repost || (name && name !== repost.name)) return null;
   const target = await fetchLegacyOutput('claim-id', targetId);
   if (!target?.['sd-hash'] || storePayload(target) !== target || repostTargetId(target)) return null;

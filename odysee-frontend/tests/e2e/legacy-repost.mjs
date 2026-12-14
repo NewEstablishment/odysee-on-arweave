@@ -33,6 +33,14 @@ for (const missing of [false, true]) {
     assert(requested, 'Missing target lookup');
     if (!missing) {
       await expect(page.locator('main')).toContainText('@VTM');
+      const channels = await page.evaluate((id) => {
+        const repost = window.store.getState().claims.byId[id];
+        return [repost.signing_channel?.claim_id, repost.reposted_claim.signing_channel?.claim_id];
+      }, home.hash.split(':').pop());
+      assert.deepEqual(channels, [
+        'be8a681efd5302f4fdc27fbf3b04ea51b6afdf78',
+        'ef6ef055b4319e33cd5275d6ba39d7db5e4cadb4',
+      ]);
       const player = page.locator('video:visible').first();
       await expect(player).toHaveAttribute('src', new RegExp(outpoint));
       await player.evaluate((video) => video.play());
