@@ -408,6 +408,7 @@ async function resolveLegacyRepost(payload: any, targetId: string, name?: string
   const repost = await storeClaimWithChannel(payload);
   if (!repost || (name && name !== repost.name)) return null;
   const target = await fetchLegacyOutput('claim-id', targetId);
+  if (isContentRestriction(target)) return contentRestrictionClaim(`lbry://restricted#${targetId}`, target, targetId);
   if (!target?.['sd-hash'] || storePayload(target) !== target || repostTargetId(target)) return null;
   const stream = await storeClaimWithChannel(target);
   if (stream?.value_type !== 'stream') return null;
