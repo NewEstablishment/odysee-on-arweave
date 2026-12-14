@@ -26,7 +26,7 @@ build(Store, Scratch, Count, Source, Workers, Options)
     N = (Count + ?WINDOW - 1) div ?WINDOW,
     Extended = dev_search_index_text:extended(Options),
     Width = length(dev_search_index_text:columns(Options)),
-    Write = fun(I) -> invert(I, Count, Source, Extended, Width) end,
+    Write = fun(I) -> invert(I, Count, Source, Extended, Width, Scratch) end,
     Spill = fun(Result, Acc) -> spill(Store, Scratch, Result, Acc) end,
     {_, Postings, Sizes} =
         parallel(lists:seq(0, N - 1), Workers, Write, Spill, {none, 0, #{}}),
@@ -41,7 +41,7 @@ build(Store, Scratch, Count, Source, Workers, Options)
         false -> #{}
     end,
     Layout = dev_search_index_text:layout(Options),
-    Meta = <<6, Count:32, ID/binary, Layout/binary>>,
+    Meta = <<7, Count:32, ID/binary, Layout/binary>>,
     ok = hb_store:write(Store, #{ ?STATE => Meta }, #{}),
     ok = hb_store:flush(Store, #{}),
     Stats#{documents => Count, terms => Terms, postings => Postings}.
@@ -72,7 +72,7 @@ collect([{Pid, Ref} | Jobs], Items, Work, Accept, Acc) ->
 
 %% @doc One worker holds a window, including its dictionary. The map
 %% stores small integers in reverse order until it is packed.
-invert(I, Total, Source, Extended, Width) ->
+invert(I, Total, Source, Extended, Width, Scratch) ->
     Offset = I * ?WINDOW,
     N = min(Total - Offset, ?WINDOW),
     Input = Source(Offset, N),
@@ -85,17 +85,17 @@ invert(I, Total, Source, Extended, Width) ->
     end,
     N = length(Rows),
     {Last, Words, TotalTerms} = documents(Rows, 0, none, #{}, 0),
-    {Index, Count} = case Extended of
-        true -> dev_search_index_pairs:index(Input, Words, TotalTerms);
-        false -> {Words, TotalTerms}
-    end,
     {Time, ID, _} = hd(Rows),
-    IDs = case Extended of
-        true -> dev_search_index_column:directory(Rows, Offset, #{});
-        false -> #{}
+    Emit = fun(K, V, A) -> partition(I, K, V, A) end,
+    Terms = maps:fold(Emit, #{}, Words),
+    {Pairs, Groups} = case Extended of
+        true ->
+            IDs = dev_search_index_column:directory(Rows, Offset, Terms),
+            Path = filename:join(hb_util:list(Scratch), "pairs-" ++ integer_to_list(I) ++ "-"),
+            dev_search_index_pairs:index(Input, Words, Path, Emit, IDs);
+        false -> {0, Terms}
     end,
-    Groups = maps:fold(fun(K, V, A) -> partition(I, K, V, A) end, IDs, Index),
-    {{Time, ID}, Last, Count, locators(Rows, Offset, Extra),
+    {{Time, ID}, Last, TotalTerms + Pairs, locators(Rows, Offset, Extra),
         maps:map(fun(_, Data) ->
             Raw = iolist_to_binary(Data),
             {byte_size(Raw), iolist_to_binary(zstd:compress(Raw))}

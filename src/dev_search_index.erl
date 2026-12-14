@@ -1311,7 +1311,7 @@ phrase_score() ->
 
 %% @doc A full window of unrelated co-occurrences cannot consume the
 %% position budget. Exercise a repeated word, a field boundary, a row
-%% with too many different pairs and a final sparse window.
+%% with many different pairs and a final sparse window.
 quoted_pairs_test_() -> {timeout, 60, fun quoted_pairs/0}.
 
 quoted_pairs() ->
@@ -1354,7 +1354,7 @@ quoted_pairs() ->
         request(Req, Opts#{<<"search-index-max-calls">> := 3})).
 
 %% @doc Put an exact pair in every position group after the first.
-%% The first group contains two overflow rows with opposite word order.
+%% The first group contains two long rows with opposite word order.
 pair_image() ->
     Store = test_lmdb(),
     Fields = #{ <<"search-index-fields">> => [<<"prose">>] },
@@ -1375,17 +1375,72 @@ pair_image() ->
     Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
     ok = filelib:ensure_dir(Dir),
     dev_search_index_build:build(Store, Dir, 512, Source, 1, Fields),
-    Fields#{ <<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 14 }.
+    Fields#{ <<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 12 }.
 
-%% @doc Five state and root reads, eight locator groups and only one
-%% position group. Both overflow rows need verification in that group.
+%% @doc Both orders are present in long rows. Only the row with
+%% forward adjacency contributes to the forward posting.
+exact_pair_test() ->
+    #{<<"search-index-segments">> := [Store]} = pair_image(),
+    Key = dev_search_index_block:term(true, <<$p, "blue", 0, "sea">>),
+    {ok, Bin} = hb_store:read(Store, Key, #{}),
+    ?assertMatch({32, _}, dev_search_index_block:root(Bin)),
+    ?assertEqual({error, not_found},
+        hb_store:read(Store, dev_search_index_block:term(true, <<$p>>), #{})).
+
+%% @doc Two large rows force separate runs. Deduplicate within each
+%% row, and merge the last ordinary row into the same posting.
+pair_spill_test() ->
+    Store = test_lmdb(),
+    Fields = #{<<"search-index-fields">> => [<<"prose">>]},
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    dev_search_index_build:build(Store, Dir, 512, fun spill_rows/2, 1, Fields),
+    Key = dev_search_index_block:term(true, <<$p, "74", 0, "10">>),
+    {ok, Bin} = hb_store:read(Store, Key, #{}),
+    ?assertMatch({3, _}, dev_search_index_block:root(Bin)),
+    Opts = Fields#{<<"search-index-segments">> => [Store]},
+    Req = #{<<"q">> => <<"74 10">>, <<"mode">> => <<"phrase">>},
+    ?assertEqual([<<"0">>, <<"1">>, <<"511">>], search(Req, Opts)),
+    ?assertNot(filelib:is_dir(Dir)).
+
+spill_rows(0, 512) ->
+    Keys = [hb_util:bin(I) || I <- lists:seq(10, 74)],
+    Terms = maps:from_keys([<<$w, K/binary>> || K <- Keys], 0),
+    Long = lists:append([[A, B] || A <- Keys, B <- Keys]),
+    Words = fun
+        (I) when I < 2 -> Long ++ [<<"74">>, <<"10">>];
+        (511) -> lists:reverse(Keys) ++ [<<"74">>, <<"10">>];
+        (_) -> Keys
+    end,
+    [{I - 512, hb_util:bin(I), Terms, {[], dev_search_index_text:sequence(Words(I))}}
+        || I <- lists:seq(0, 511)].
+
+%% @doc An unwritable spill partition prevents publication.
+pair_spill_failure_test() ->
+    Store = test_lmdb(),
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Source = fun(I, N) ->
+        ok = file:make_dir(filename:join(Dir, "pairs-0-0")),
+        spill_rows(I, N)
+    end,
+    try
+        ?assertError({'build-failed', _}, dev_search_index_build:build(
+            Store, Dir, 512, Source, 1, #{<<"search-index-fields">> => [<<"prose">>]})),
+        ?assertEqual({ok, <<"building">>}, hb_store:read(Store, <<"~search-index@1.0/s1/state">>, #{}))
+    after
+        file:del_dir_r(Dir)
+    end.
+
+%% @doc Four state and root reads and eight locator groups. Even the
+%% two long rows in the first group require no position read.
 proven_pair_test() ->
     Opts = pair_image(),
     Req = #{ <<"q">> => <<"blue sea">>, <<"mode">> => <<"phrase">>, <<"limit">> => 100 },
     IDs = [<<"1">> | [hb_util:bin(I) || I <- lists:seq(16, 496, 16)]],
     ?assertEqual(IDs, search(Req, Opts)),
     ?assertMatch({error, #{ <<"status">> := 422 }},
-        request(Req, Opts#{ <<"search-index-max-calls">> := 13 })).
+        request(Req, Opts#{ <<"search-index-max-calls">> := 11 })).
 
 %% @doc A repeated word has one scoring stream. Walking backwards must
 %% preserve adjacency and never join words across a value boundary.
@@ -1758,7 +1813,7 @@ namespace_test() ->
     ok = hb_store:write(S, #{<<"s1/state">> => <<"busy">>}, #{}),
     build(S, [{-1, <<"a">>, #{<<"wleaf">> => 1}}]),
     ?assertEqual({ok, <<"busy">>}, hb_store:read(S, <<"s1/state">>, #{})),
-    ?assertMatch({ok, <<6, _/binary>>}, hb_store:read(S, <<"~search-index@1.0/s1/state">>, #{})),
+    ?assertMatch({ok, <<7, _/binary>>}, hb_store:read(S, <<"~search-index@1.0/s1/state">>, #{})),
     ?assertEqual([<<"a">>], search(#{<<"q">> => <<"leaf">>}, #{<<"search-index-segments">> => [S]})),
     ?assertEqual({ok, [<<"state">>]}, hb_store:list(S, <<"s1">>, #{})).
 

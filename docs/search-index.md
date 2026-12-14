@@ -319,17 +319,18 @@ The reader checks adjacency within one value. In each frozen window of
 16,384 records, a word present in at least 512 records qualifies for
 an additional posting with each frequent word immediately following it.
 Order matters. A repeated pair contributes one posting per record.
-A row with more than 128 distinct qualifying pairs goes into a shared
-overflow list instead. The query can tell from the original word blocks
-whether both qualify in this window. Only then does it intersect their
-co-occurrences with the union of the pair and overflow lists. Every
-survivor still needs a position check. The original word frequencies
-determine relevance. The live tail and other phrase lengths keep their
-ordinary position checks.
+Every qualifying pair is indexed, including on long rows. The builder
+spills a window's pair postings after 524,288 entries or a row with
+more than 4,096 distinct qualifying pairs. Each of 32 temporary
+partitions has an 8 MiB limit. A failed spill or merge leaves the
+generation unpublished.
 
-A high count of co-occurrences alone no longer predicts refusal. Many
-possible matches outside the accelerated windows, many overflow records
-or scattered matches needing many position reads can still exhaust the
+The reader checks both word frequencies in the window. If both qualify,
+the ordered pair posting proves adjacency and a missing posting proves
+absence. The original word frequencies determine relevance. Sparse
+windows, the live tail and longer phrases still need position checks.
+
+Many possible matches outside the accelerated windows can exhaust the
 same budget. A ranked page then gives 422. A date scan can stop only if
 it can return a nonempty proven prefix. See the
 [two-million sample](search-fields.md#quoted-pairs) and
@@ -440,8 +441,9 @@ A caller must show the failure and retain the requested filters.
 ## Building, recovery and rotation
 
 All frozen and live keys belong under `~search-index@1.0/`. Rebuild
-images and replay live records into a fresh tail for format 6. Old
-frozen formats fail closed. The tail must never mix formats.
+frozen images for format 7. Readers reject older frozen images because
+their ordered pair postings may be incomplete. The live format is
+unchanged from format 6.
 
 Call `dev_search_index_build:build(Store, Scratch, N, Source, Workers)`
 on a started, empty store with a fresh scratch path. One owner controls

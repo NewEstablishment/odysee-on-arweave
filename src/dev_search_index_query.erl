@@ -72,7 +72,7 @@ dated([F | Rest], P, Acc) ->
 
 open(Ctx, Keys) ->
     case required(Ctx, dev_search_index_block:path(<<"s1/state">>)) of
-        <<6, Count:32, ID:16/binary, Layout:32/binary>> ->
+        <<7, Count:32, ID:16/binary, Layout:32/binary>> ->
             Layout =:= dev_search_index_text:layout(element(3, Ctx)) orelse throw('unavailable'),
             Roots = maps:from_list([{K, root(Ctx, K)} || K <- Keys]),
             {Count, ID, Ctx, Roots};
