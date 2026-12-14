@@ -1541,6 +1541,39 @@ phrase_cursor_tie_test() ->
     ?assertEqual([<<"13904">>, <<"13968">>, <<"14032">>, <<"10000">>],
         search(Next, Opts#{ <<"search-index-max-calls">> => 22 })).
 
+%% @doc The cursor consumed every pair. No nonempty candidate lane
+%% should survive, even though the two words occur in all 4,096 rows.
+phrase_spent_slots_test() ->
+    ?assertEqual([], slot_page({-2, -10, <<"10000">>}, 20, 0)).
+
+%% @doc One later tie and one lower earlier hit occupy two lanes.
+%% Rejecting the consumed scores must not hide either one.
+phrase_remaining_slots_test() ->
+    Expected = [{-4, -10, <<"14032">>}, {-2, -10, <<"10000">>}],
+    ?assertEqual(Expected, slot_page({-4, -10, <<"13968">>}, 20, 128)),
+    ?assertThrow('budget-exceeded', slot_page({-4, -10, <<"13968">>}, 20, 127)).
+
+%% @doc Supply a small slot allowance directly to the grouped reader.
+%% All term roots, membership, impacts and locators come from the image.
+slot_page(Cut, Limit, Slots) ->
+    #{<<"search-index-segments">> := [Store]} = Opts = phrase_cursor_image(),
+    Budget = atomics:new(3, []),
+    atomics:put(Budget, 1, 16384),
+    atomics:put(Budget, 2, 96 * 1024 * 1024),
+    atomics:put(Budget, 3, Slots),
+    Ctx = {Store, Budget, Opts},
+    Read = fun(K) ->
+        Key = dev_search_index_block:term(Ctx, K),
+        dev_search_index_block:root(dev_search_index_query:required(Ctx, Key))
+    end,
+    Req = #{<<"mode">> => <<"phrase">>, <<"q">> => <<"blue sea">>, <<"limit">> => Limit},
+    {P, <<>>} = dev_search_index_plan:parse(Req, Opts),
+    Keys = dev_search_index_plan:keys(P),
+    Roots = maps:from_list([{K, Read(K)} || K <- Keys]),
+    {Plan, Open} = dev_search_index_pairs:open(P, Roots, Read),
+    dev_search_index_select:search(Ctx, 4096, Open,
+        Plan#{weights => [{K, 1} || K <- Keys], cut => Cut}).
+
 %% @doc A phrase scan needs one position read per group, and no
 %% locator read at all for a lane with no actual phrase matches.
 phrase_group_test() ->

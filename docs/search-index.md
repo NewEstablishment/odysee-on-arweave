@@ -342,6 +342,15 @@ the ordered pair posting proves adjacency and a missing posting proves
 absence. The original word frequencies determine relevance. Sparse
 windows, the live tail and longer phrases still need position checks.
 
+For relevance, the reader intersects the two words’ impact levels.
+There are at most 16 combinations. It removes scores already consumed
+by the cursor or unable to improve the page before charging a surviving
+lane 64 slots. At the cursor score only later ordinals can win. Lower
+scores remain eligible on both sides. The reader tries later ordinals
+first to finish long ties quickly, except with numeric ranges, where
+earlier winners can save detail reads. Neither order discards a possible
+winner from the other side.
+
 Many possible matches outside the accelerated windows can exhaust the
 same budget. A ranked page then gives 422. A date scan can stop only if
 it can return a nonempty proven prefix. See the

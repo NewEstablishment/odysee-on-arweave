@@ -28,7 +28,28 @@ traverse(Ctx, Streams, P = #{
     }) when A < Z ->
     First = dev_search_index_rank:lower_bound(Ctx, {T, ID}, A, Z),
     Plan = P#{score_cut => {-Neg, First}, maximum := min(Max, -Neg)},
-    windows(Ctx, Streams, Plan, false, gb_sets:empty());
+    case is_map_key(pair, P) andalso -Neg =< Max of
+        false -> windows(Ctx, Streams, Plan, false, gb_sets:empty());
+        true when map_get(ranges, P) =/= [] ->
+            % A numeric predicate opens details for every surviving
+            % lane. Carry the earlier winners forward to prune those reads.
+            Before = Plan#{stop := First, ceiling => -Neg - 1},
+            Hits = windows(Ctx, Streams, Before, false, gb_sets:empty()),
+            windows(Ctx, Streams, Plan#{start := First}, false, gb_sets:from_list(Hits));
+        true ->
+            % Only the suffix can fill the page at the cursor score.
+            % Each half visits ties in order. A lower score can win
+            % in either half, so keep independent heaps until the merge.
+            K = maps:get(limit, P),
+            Later = windows(Ctx, Streams, Plan#{start := First}, false, gb_sets:empty()),
+            case length(Later) =:= K andalso element(1, lists:last(Later)) =:= Neg of
+                true -> Later;
+                false ->
+                    Before = Plan#{stop := First, ceiling => -Neg - 1},
+                    Earlier = windows(Ctx, Streams, Before, false, gb_sets:empty()),
+                    lists:sublist(lists:merge(Earlier, Later), K)
+            end
+    end;
 %% A long leading tie (often missing dates) is already in ID
 %% order. Seek past the previous ID, then scan that date forwards.
 %% Only if the page is still short do we need the newer dates.
@@ -193,6 +214,14 @@ candidates(Ctx, W, Streams, P, Top, {Keys, Rest, Test}) ->
             {Mask, Exact} = membership(P#{groups := Rest}, Data),
             {maps:merge(Later, Next), Words, {Eligible band Mask, Exact}}
     end;
+candidates(Ctx, W, Streams, #{pair := _, sort := <<"relevance">>} = P, Top, Screen) ->
+    Floor = case Screen of phrase -> floor_score(Top, P); none -> 0 end,
+    Ceiling = maps:get(ceiling, P, maps:get(maximum, P)),
+    {Next, Data} = read_window(Ctx, W, Streams, false),
+    Words = words(P, Data),
+    {Mask, Exact} = membership(P, Data),
+    Hits = pair_scores(Words, Mask, Floor, Ceiling),
+    {Next, Words, {Hits, Exact}};
 candidates(Ctx, W, Streams, P, Top, phrase) ->
     Floor = floor_score(Top, P),
     {Next, Data} = read_window(Ctx, W, Streams, false),
@@ -212,6 +241,25 @@ candidates(Ctx, W, Streams, P, Top, phrase) ->
 candidates(Ctx, W, Streams, P, _, none) ->
     {Next, Data} = read_window(Ctx, W, Streams, maps:get(reverse, P)),
     {Next, words(P, Data), membership(P, Data)}.
+
+%% @doc Intersect the four impact levels of each word before opening
+%% a lane. At most sixteen combinations survive the word intersection.
+%% A repeated word contributes once. Keep scores in (Floor, Ceiling].
+pair_scores(_, 0, _, _) -> 0;
+pair_scores([Only], Mask, Floor, Ceiling) ->
+    lists:sum([M || {S, M} <- levels(Only, Mask), S > Floor, S =< Ceiling]);
+pair_scores([Left, Right], Mask, Floor, Ceiling) ->
+    A = levels(Left, Mask),
+    B = levels(Right, Mask),
+    lists:sum([X band Y || {S, X} <- A, {T, Y} <- B, S + T > Floor, S + T =< Ceiling]).
+
+%% @doc Successive thresholds are nested. Their differences are
+%% disjoint, so the sum of any subset is its union.
+levels({_, Q, Block}, Mask) ->
+    A = Mask band mask(Block, 1),
+    B = A band mask(Block, 2),
+    C = B band mask(Block, 3),
+    [{Q, Mask bxor A}, {2 * Q, A bxor B}, {3 * Q, B bxor C}, {4 * Q, C}].
 
 floor_score(Top, P) ->
     {Cut, _, _} = gb_sets:largest(Top),
