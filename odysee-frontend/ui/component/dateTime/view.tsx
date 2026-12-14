@@ -45,7 +45,7 @@ function DateTimeInner({
 
   const clockFormat = clock24h ? 'HH:mm' : 'hh:mm A';
   return (
-    <span className="date_time" title={timeAgo && dayjs(date).format(`LL ${clockFormat}`)}>
+    <span className="date_time" title={timeAgo && date ? dayjs(date).format(`LL ${clockFormat}`) : undefined}>
       {date
         ? timeAgo
           ? getTimeAgoStr(date, showFutureDate, genericSeconds)

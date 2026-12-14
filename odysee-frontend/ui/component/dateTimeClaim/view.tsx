@@ -24,7 +24,7 @@ function DateTimeClaim(props: Props) {
   const tags = useAppSelector((state) => selectTagsRawForUri(state, uri));
   const date: Date | null | undefined = resolveDate(tags, claimTsList);
   const clockFormat = clock24h ? 'HH:mm' : 'hh:mm A';
-  const title = dayjs(date).format(`LL ${clockFormat}`);
+  const title = date ? dayjs(date).format(`LL ${clockFormat}`) : undefined;
 
   function resolveDate(tags: Array<string> | null | undefined, claimTsList: ClaimTsList): Date | null | undefined {
     // Defaults should match selectDateForUri()
