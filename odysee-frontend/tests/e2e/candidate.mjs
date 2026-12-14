@@ -664,6 +664,10 @@ try {
         .locator('.search .claim-preview__wrapper[data-hyperbeam-claim-id="' + upload.id + '"]:visible')
         .filter({ has: page.getByText(title, { exact: true }) })
         .first();
+      const checkResult = async () => {
+        evidence.native = await result.evaluateAll(([card]) => card?.dataset.hyperbeamClaimId);
+        return evidence.native === upload.id;
+      };
       try {
         await search(title, remaining);
         while (Date.now() < deadline) {
@@ -671,7 +675,7 @@ try {
             () => true,
             () => false
           );
-          if (found) break;
+          if (found && (await checkResult())) return;
           // Search publishes IDs before their claims finish resolving.
           const uris = await page.evaluate((term) => {
             if (!window.store) return;
@@ -693,8 +697,7 @@ try {
         if (error.name !== 'TimeoutError') throw error;
       }
       // A card can appear between the last visibility poll and its timeout.
-      evidence.native = await result.evaluateAll(([card]) => card?.dataset.hyperbeamClaimId);
-      if (evidence.native === upload.id) return;
+      if (await checkResult()) return;
       assert.fail(
         finished
           ? 'Search finished without the upload within 30 s'
