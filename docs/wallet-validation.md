@@ -153,11 +153,14 @@ listing those exact selector keys in `only`.
    MP4 with AAC-LC, approve the HLS playlist and descriptor. Check that
    the pieces require no prompts. Post a comment, like, follow and edit
    the profile.
-4. Confirm ANS-104 requests omit credentials. Wallet-signed metadata goes
-   to `/~arweave@2.9/tx?cache-control=no-cache,store`. WebM, HLS pieces and disposable
-   thumbnails must use the [local codec](../decisions/hls-video.md#where-the-signed-items-go).
-   Compare the signature hashes, receipts,
-   exact reads, owners, query paths and verification responses. The
+4. Confirm ANS-104 requests omit credentials. For each metadata item,
+   check that the node's `/~relay@1.0/call` targets the configured bundler's
+   `/~bundler@1.0/tx` and returns the item's signature hash in the `id`
+   header. The next POST for that item carries identical bytes to
+   `/~ans104@1.0/deserialize&cache-control=no-cache,store` and returns
+   an `ans104@1.0` commitment under that ID. WebM, HLS pieces and disposable
+   thumbnails use only the [local codec](../decisions/hls-video.md#where-the-signed-items-go).
+   Compare exact reads, owners, query paths and verification responses. The
    playlist and descriptor should have the wallet's address. The init
    and media pieces should share a disposable address on a fresh upload.
 5. Decline a comment and switch wallets. Confirm neither attempt posts as

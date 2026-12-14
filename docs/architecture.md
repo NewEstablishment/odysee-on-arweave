@@ -203,9 +203,13 @@ The [wallet signer](../decisions/wallet-signers.md) owns write transport.
    signed metadata without storing it. Gateway video is committed locally.
 2. Browser wallets sign ANS-104 data items. Check the active address, owner,
    signature, target, payload and tags before sending the original bytes.
-   [Both signers](../decisions/stock-writes.md#where-a-write-goes) forward
-   signed metadata without cookies through `~arweave@2.9/tx`. Require the
-   locally computed ID in the receipt. HLS playlists go with metadata.
+   For [both signers](../decisions/stock-writes.md#where-a-write-goes),
+   the page sends signed metadata, including HLS playlists, without cookies
+   to the node's `/~relay@1.0/call`. The relay posts the item itself to the
+   configured bundler's `/~bundler@1.0/tx`. Once the returned `id` header
+   matches the locally computed item ID, the page posts the same bytes to
+   the node's `/~ans104@1.0/deserialize&cache-control=no-cache,store` and
+   checks the ANS-104 commitment under that ID. Only the local store retries.
    Video and disposable-key thumbnails stay on the serving node.
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
