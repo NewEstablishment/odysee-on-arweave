@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { constants, createHash, createHmac, generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
-import { homepageBase } from '../../build/homepage.mjs';
+import { homepageBase, script } from '../../build/homepage.mjs';
 import { homepagePath, readHomepage } from '../../ui/util/homepageReceipt.ts';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -82,5 +83,73 @@ for (const [reason, change] of Object.entries({
 })) {
   test('rejects a mismatched or incomplete response (' + reason + ')', async () => {
     await assert.rejects(read(change), /homepage/);
+  });
+}
+
+const visibility = {
+  'c:unlisted': false,
+  'c:private': false,
+  ' C:Unlisted ': false,
+  'c:scheduled:hide': true,
+  'c:members-only': true,
+};
+
+// Run the program with the node's Lua interpreter. The source ignores not_tags
+// and the exact read is clean, so selection must check the returned candidate.
+const fixture = `
+    local banner = { txid = string.rep("a", 64), nout = 0, claim_id = "channel", value_type = "channel" }
+    local video = {
+        txid = string.rep("b", 64), nout = 0, value_type = "stream", signing_channel = banner,
+        sd_hash = "hash", value = { tags = {}, thumbnail = "image", release_time = 1,
+            source = { sd_hash = "hash", media_type = "video/mp4" } }
+    }
+    local candidate = copy(video)
+    candidate.claim_id = "video"
+    local result = { queries = {} }
+    ao = { resolve = function(req)
+        if req.device == "json@1.0" then return "ok", { items = { candidate } } end
+        if req.path == "/~search@1.0/query" then
+            result.filter = req.filter
+            return "ok", { "local" }
+        end
+        if req.read == "local" then return "ok", candidate end
+        local query = string.match(req.read, "^odysee/source%-claims/(.+)")
+        if query then
+            table.insert(result.queries, query)
+            return "ok", { body = "claims" }
+        end
+        if string.find(req.read, "odysee/claim/") or string.find(req.read, banner.txid) then return "ok", banner end
+        return "ok", video
+    end }
+    for _, tag in ipairs(read_json('${JSON.stringify(Object.keys(visibility))}')) do
+        candidate.value.tags = { tag }
+        local verified = { media = {}, channel = {} }
+        local row = collect_category({ pageSize = 1, pinnedClaimIds = { "video" } }, 2, 1, verified)
+        local search = collect_category({ pageSize = 1, source = "search" }, 2, 1, verified)
+        local featured = materialize_featured({ { url = "https://example.org/@channel" } }, 2, verified)
+        result[tag] = { category = row ~= nil, search = search ~= nil, featured = #featured > 0 }
+    end
+    return encode_json(result)
+`;
+const run =
+  '[Lua] = init:get_plain_arguments(), {ok, [Json], _} = luerl:do(Lua, luerl:init()), io:put_chars(Json), halt().';
+const args = ['-noshell', '-pa', '../_build/default/lib/luerl/ebin', '-eval', run, '-extra', script + fixture];
+const selection = JSON.parse(execFileSync('erl', args, { cwd: new URL('../../', import.meta.url), encoding: 'utf8' }));
+
+test('category, pinned and featured requests exclude mature, unlisted and private streams', () => {
+  for (const query of selection.queries) {
+    const tags = JSON.parse(decodeURIComponent(query)).not_tags.split(',');
+    for (const tag of ['mature', 'nsfw', 'c:unlisted', 'c:private']) assert.ok(tags.includes(tag), tag);
+    for (const tag of ['c:scheduled:hide', 'c:members-only']) assert.ok(!tags.includes(tag), tag);
+  }
+});
+
+test('local search excludes unlisted and private streams', () => {
+  assert.ok(selection.filter.includes('tags NOT IN ["c:unlisted", "c:private"]'));
+});
+
+for (const [tag, visible] of Object.entries(visibility)) {
+  test('category, local search and featured selection for ' + JSON.stringify(tag), () => {
+    assert.deepEqual(selection[tag], { category: visible, search: visible, featured: visible });
   });
 }

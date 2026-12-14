@@ -13,13 +13,13 @@ local DEFAULT_POOL_SIZE = 36
 local SEARCH_PAGE_SIZE = 36
 local MAX_SEARCH_PAGES = 15
 local STORE_READ_ATTEMPTS = 1
-local MATURE_TAG_LIST = {
+local EXCLUDED_TAG_LIST = {
     "porn", "porno", "nsfw", "mature", "xxx", "sex", "creampie", "blowjob",
     "handjob", "boobs", "big boobs", "big dick", "pussy", "cumshot", "anal",
-    "hard fucking", "ass", "fuck", "hentai"
+    "hard fucking", "ass", "fuck", "hentai", "c:unlisted", "c:private"
 }
-local MATURE_TAGS = {}
-for _, tag in ipairs(MATURE_TAG_LIST) do MATURE_TAGS[tag] = true end
+local EXCLUDED_TAGS = {}
+for _, tag in ipairs(EXCLUDED_TAG_LIST) do EXCLUDED_TAGS[tag] = true end
 
 local function copy(value)
     if type(value) ~= "table" then return value end
@@ -221,7 +221,7 @@ local function has_supported_media(item)
         (stream_type == "document" and string.match(media_type, "^text/markdown") ~= nil)
 end
 
-local function has_mature_tag(item)
+local function has_excluded_tag(item)
     local displayed = display_claim(item)
     local value = resolve_field(displayed, "value")
     local tags = type(value) == "table" and resolve_field(value, "tags") or nil
@@ -229,7 +229,7 @@ local function has_mature_tag(item)
         local tag = string.lower(tostring(raw_tag))
         tag = string.gsub(tag, "^%s+", "")
         tag = string.gsub(tag, "%s+$", "")
-        if MATURE_TAGS[tag] then return true end
+        if EXCLUDED_TAGS[tag] then return true end
     end
     return false
 end
@@ -247,7 +247,7 @@ end
 
 local function is_homepage_eligible(item, now)
     if is_repost(item) then return false end
-    if has_mature_tag(item) then return false end
+    if has_excluded_tag(item) then return false end
     if not has_supported_media(item) then return false end
     if not has_usable_thumbnail(item) then return false end
     local release_time = effective_release_time(item)
@@ -425,7 +425,10 @@ local function local_search(category, pool_size, now)
         path = "/~search@1.0/query",
         q = "",
         limit = math.min(100, pool_size),
-        filter = { 'claim_type IN ["stream"]', "nsfw = 0" },
+        filter = {
+            'claim_type IN ["stream"]', "nsfw = 0",
+            'tags NOT IN ["c:unlisted", "c:private"]'
+        },
         sort = { "release_time:desc" },
         ["cache-control"] = { "no-store", "no-cache" }
     })
@@ -464,7 +467,7 @@ local function category_query(category, now, page, page_size, relaxed)
         page = page,
         page_size = page_size,
         exclude_shorts = true,
-        not_tags = MATURE_TAG_LIST
+        not_tags = EXCLUDED_TAG_LIST
     }
 
     if type(category.channelIds) == "table" and #category.channelIds > 0 then
@@ -645,6 +648,7 @@ local function collect_category(category, now, pool_size, verified)
     if #pinned_claim_ids > 0 then
         local pinned_items = source_search({
             claim_ids = pinned_claim_ids,
+            not_tags = EXCLUDED_TAG_LIST,
             page = 1,
             page_size = #pinned_claim_ids,
             no_totals = true
@@ -724,6 +728,7 @@ local function materialize_featured(items, now, verified)
         if banner_id ~= nil and channel_id ~= nil then
             local candidates = source_search({
                 channel_ids = { tostring(channel_id) }, claim_type = { "stream" },
+                not_tags = EXCLUDED_TAG_LIST,
                 order_by = { "release_time" }, page = 1, page_size = 12,
                 release_time = "<" .. tostring(now), exclude_shorts = true
             })
