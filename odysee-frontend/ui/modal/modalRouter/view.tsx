@@ -216,7 +216,7 @@ function ModalRouter() {
       window.history.replaceState(
         window.history.state,
         '',
-        appHref(`${pathname}${newUrlParamsStr ? `?${newUrlParamsStr}` : ''}`)
+        appHref(`${pathname}${newUrlParamsStr ? `?${newUrlParamsStr}` : ''}`, window.location.search)
       );
     } // eslint-disable-next-line react-hooks/exhaustive-deps -- only needed on search
   }, [dispatch, search, modal]);

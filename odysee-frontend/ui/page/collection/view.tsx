@@ -186,7 +186,7 @@ const CollectionPage = (props: Props) => {
     };
     const closeEditView = () => {
       dispatch(doRemoveUnsavedAction(collectionId));
-      window.location.assign(appHref(getPagePath(collectionId)));
+      window.location.assign(appHref(getPagePath(collectionId), window.location.search));
     };
 
     return (
