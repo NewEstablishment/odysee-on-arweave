@@ -2,7 +2,7 @@
 %%% candidate has already matched all its words in the inverted index.
 %%% Codes need only distinguish the words of that one document.
 -module(dev_search_index_column).
--export([pack/2, phrase/4, directory/3, buckets/1, absent/3]).
+-export([pack/2, tokens/1, phrase/4, directory/3, buckets/1, absent/3]).
 
 %% @doc Bound a phrase read to one group. Length prefixes permit an
 %% unusually large value without shifting the following group.

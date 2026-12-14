@@ -41,7 +41,7 @@ build(Store, Scratch, Count, Source, Workers, Options)
         false -> #{}
     end,
     Layout = dev_search_index_text:layout(Options),
-    Meta = <<5, Count:32, ID/binary, Layout/binary>>,
+    Meta = <<6, Count:32, ID/binary, Layout/binary>>,
     ok = hb_store:write(Store, #{ ?STATE => Meta }, #{}),
     ok = hb_store:flush(Store, #{}),
     Stats#{documents => Count, terms => Terms, postings => Postings}.
@@ -84,7 +84,11 @@ invert(I, Total, Source, Extended, Width) ->
             {[{T, ID, Terms} || {T, ID, Terms, _} <- Input], extra(Input, Offset, Width, Positions)}
     end,
     N = length(Rows),
-    {Last, Index, Count} = documents(Rows, 0, none, #{}, 0),
+    {Last, Words, TotalTerms} = documents(Rows, 0, none, #{}, 0),
+    {Index, Count} = case Extended of
+        true -> dev_search_index_pairs:index(Input, Words, TotalTerms);
+        false -> {Words, TotalTerms}
+    end,
     {Time, ID, _} = hd(Rows),
     IDs = case Extended of
         true -> dev_search_index_column:directory(Rows, Offset, #{});

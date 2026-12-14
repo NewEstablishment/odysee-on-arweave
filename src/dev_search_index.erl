@@ -1267,6 +1267,50 @@ phrase_score() ->
     {ok, #{<<"ids">> := [<<"17000">>], <<"cursor">> := Cursor}} = request(Q, Opts),
     ?assertEqual([<<"0">>], search(Q#{<<"cursor">> => Cursor}, Opts)).
 
+%% @doc A full window of unrelated co-occurrences cannot consume the
+%% position budget. Exercise a repeated word, a field boundary, a row
+%% with too many different pairs and a final sparse window.
+quoted_pairs_test_() -> {timeout, 60, fun quoted_pairs/0}.
+
+quoted_pairs() ->
+    Fields = #{<<"search-index-fields">> => [<<"prose">>]},
+    Store = test_lmdb(),
+    Count = 16484,
+    Long = [hb_util:bin(1000 + I) || I <- lists:seq(1, 130)],
+    Blue = <<"blue">>,
+    Sea = <<"sea">>,
+    Terms = #{<<"wblue">> => 1, <<"wsea">> => 2},
+    Dense = maps:merge(Terms, maps:from_keys([<<$w, W/binary>> || W <- Long], 0)),
+    Words = fun
+        (0) -> Long ++ [Blue, Sea];
+        (1) -> [Blue, <<1>>, Sea];
+        (2) -> [Blue, Blue, Sea, Blue, Sea];
+        (16483) -> [Blue, Sea];
+        (_) -> [Sea, Blue]
+    end,
+    Source = fun(Start, N) ->
+        [
+            {I - Count, hb_util:bin(I), case I < 512 of true -> Dense; false -> Terms end,
+                {[], dev_search_index_text:sequence(Words(I))}}
+        ||
+            I <- lists:seq(Start, Start + N - 1)
+        ]
+    end,
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    dev_search_index_build:build(Store, Dir, Count, Source, 2, Fields),
+    Opts = Fields#{<<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 64},
+    Req = #{<<"q">> => <<"blue sea">>, <<"mode">> => <<"phrase">>},
+    IDs = [<<"0">>, <<"2">>, <<"16483">>],
+    {ok, #{<<"ids">> := IDs, <<"scores">> := Scores}} = request(Req, Opts),
+    ?assertEqual([5, 5, 5], Scores),
+    ?assertEqual(IDs, pages(Req#{<<"limit">> => 1}, Opts)),
+    ?assertEqual(IDs, search(Req#{<<"sort">> => <<"newest">>}, Opts)),
+    ?assertEqual(lists:reverse(IDs), search(Req#{<<"sort">> => <<"oldest">>}, Opts)),
+    ?assertEqual([<<"2">>], search(Req#{<<"q">> := <<"blue blue">>}, Opts)),
+    ?assertMatch({error, #{<<"status">> := 422}},
+        request(Req, Opts#{<<"search-index-max-calls">> := 3})).
+
 %% @doc A phrase scan needs one position read per group, and no
 %% locator read at all for a lane with no actual phrase matches.
 phrase_group_test() ->
@@ -1579,7 +1623,7 @@ namespace_test() ->
     ok = hb_store:write(S, #{<<"s1/state">> => <<"busy">>}, #{}),
     build(S, [{-1, <<"a">>, #{<<"wleaf">> => 1}}]),
     ?assertEqual({ok, <<"busy">>}, hb_store:read(S, <<"s1/state">>, #{})),
-    ?assertMatch({ok, <<5, _/binary>>}, hb_store:read(S, <<"~search-index@1.0/s1/state">>, #{})),
+    ?assertMatch({ok, <<6, _/binary>>}, hb_store:read(S, <<"~search-index@1.0/s1/state">>, #{})),
     ?assertEqual([<<"a">>], search(#{<<"q">> => <<"leaf">>}, #{<<"search-index-segments">> => [S]})),
     ?assertEqual({ok, [<<"state">>]}, hb_store:list(S, <<"s1">>, #{})).
 

@@ -71,7 +71,7 @@ dated([F | Rest], P, Acc) ->
 
 open(Ctx, Keys) ->
     case required(Ctx, dev_search_index_block:path(<<"s1/state">>)) of
-        <<5, Count:32, ID:16/binary, Layout:32/binary>> ->
+        <<6, Count:32, ID:16/binary, Layout:32/binary>> ->
             Layout =:= dev_search_index_text:layout(element(3, Ctx)) orelse throw('unavailable'),
             Roots = maps:from_list([{K, root(Ctx, K)} || K <- Keys]),
             {Count, ID, Ctx, Roots};
@@ -101,7 +101,10 @@ weight(_, _, _) -> 0.
 segment({Count, _, Ctx, Roots}, P = #{weights := Weights, limit := Limit, cut := Cut}) ->
     case dev_search_index_plan:simple(P) of
         true -> conjunction(Count, Ctx, Roots, Weights, Limit, Cut);
-        false -> dev_search_index_select:search(Ctx, Count, Roots, P)
+        false ->
+            Read = fun(K) -> root(Ctx, K) end,
+            {Plan, Open} = dev_search_index_pairs:open(P, Roots, Read),
+            dev_search_index_select:search(Ctx, Count, Open, Plan)
     end.
 
 conjunction(Count, Ctx, Roots, Weights, Limit, Cut) ->

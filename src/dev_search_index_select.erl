@@ -293,12 +293,13 @@ sparse(<<N:14, _:2, B/binary>>, Min, Base, Bits, Out) ->
 
 membership(P, Data) -> membership(P, Data, #{}).
 
-membership(#{groups := Groups, exclude := Exclude}, Data, Threshold) ->
+membership(#{groups := Groups, exclude := Exclude} = P, Data, Threshold) ->
     Masks = maps:map(fun(K, Block) -> mask(Block, maps:get(K, Threshold, 0)) end, Data),
     Union = fun(Keys) ->
         lists:foldl(fun(K, A) -> A bor maps:get(K, Masks) end, 0, Keys)
     end,
-    lists:foldl(fun(G, A) -> A band Union(G) end, bnot Union(Exclude), Groups).
+    Hits = lists:foldl(fun(G, A) -> A band Union(G) end, bnot Union(Exclude), Groups),
+    dev_search_index_pairs:narrow(P, Data, Masks, Hits).
 
 lanes([], _, _, _, _, _, Top) -> Top;
 lanes([I | Rest], Bits, W, Words, Ctx, P, Top) ->
