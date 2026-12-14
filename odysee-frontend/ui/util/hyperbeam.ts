@@ -1093,7 +1093,7 @@ async function saveHyperbeamPlaylist(params: NativePlaylistWriteParams): Promise
 export async function fetchHyperbeamPlaylistDelete(referenceId: string): Promise<Claim> {
   return serializeUploadWrite(playlistWriteKey(referenceId), async () => {
     const owner = await activeHyperbeamAccountOwner();
-    const init = await fetchNativePlaylistReferenceById(referenceId);
+    const init = await fetchNativePlaylistReferenceById(referenceId).catch(() => null);
     if (!owner || !init)
       throw new Error('Could not verify playlist ownership. Check your connection and sign-in, then retry.');
     if (init.owner !== owner) throw new Error('Only the playlist owner can delete this playlist');
