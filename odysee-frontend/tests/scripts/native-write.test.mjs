@@ -5,48 +5,48 @@ import { generateWallet, signDataItem } from '../../build/arweave-manifest.mjs';
 import { SIGN_ITEM_PATH } from '../../ui/util/nativeWrite.mjs';
 import { walletSigner } from '../../ui/util/walletSigner.ts';
 
-const { id, raw } = await signDataItem(generateWallet(), Buffer.from('hello'), 'text/plain');
+const key = generateWallet();
 const info = '/~meta@1.0/info/bundler-ans104';
 const tx =
   '/~relay@1.0/call?relay-path=https%3A%2F%2Fbundler.test%2F~bundler%401.0%2Ftx&relay-method=POST&content-type=application%2Fans104';
 const store = '/~ans104@1.0/deserialize&cache-control=no-cache,store';
 const video = store + '/id&committers=all';
-const commitments = { [id]: { 'commitment-device': 'ans104@1.0' } };
+const commitment = { 'commitment-device': 'ans104@1.0' };
 let node = 0;
 
-function setup(
-  t,
-  {
-    origin = 'https://bundler.test:443',
-    receipt = new Response(null, { headers: { id } }),
-    failures = [],
-    offline,
-  } = {}
-) {
+function setup(t, { origin = 'https://bundler.test:443', receipt, storeReplies = [], offline } = {}) {
   const base = 'http://node' + ++node + '.test';
   const requests = [];
+  const signed = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const path = url.startsWith(base + '/') ? url.slice(base.length) : url;
     requests.push({ path, ...options });
     if (path === offline) throw new TypeError('Failed to fetch');
     if (path === info) return origin === null ? new Response(null, { status: 404 }) : new Response(origin);
-    if (path === SIGN_ITEM_PATH) return new Response(raw);
-    if (path === tx) return receipt.clone();
-    if (path === video) return Response.json({ body: await new DataItem(Buffer.from(options.body)).id });
+    if (path === SIGN_ITEM_PATH) {
+      const { body = '', ...fields } = JSON.parse(options.body).payload;
+      const tags = Object.entries(fields).map(([name, value]) => ({ name, value }));
+      const item = await signDataItem(key, Buffer.from(body), 'application/json', tags);
+      signed.push(item);
+      return new Response(item.raw);
+    }
+    const id = await new DataItem(Buffer.from(options.body)).id;
+    if (path === tx) return receipt?.clone() || new Response(null, { headers: { id } });
+    if (path === video) return Response.json({ body: id });
     if (path === store) {
-      const failure = failures.shift();
-      if (failure instanceof Error) throw failure;
-      return failure || Response.json({ commitments });
+      const reply = storeReplies.shift();
+      return reply ? reply(id) : Response.json({ commitments: { [id]: commitment } });
     }
     throw new Error('Unexpected request to ' + url);
   });
   const write = () => walletSigner(base).write({ body: 'hello' }, 'comment');
-  return { base, write, requests, paths: () => requests.map((r) => r.path) };
+  return { base, write, signed, requests, paths: () => requests.map((r) => r.path) };
 }
 
 test('discover once across signers and submit identical signed bytes to the bundler before storage', async (t) => {
-  const { write, requests, paths } = setup(t);
-  assert.deepEqual(await Promise.all([write(), write()]), [id, id]);
+  const { write, signed, requests, paths } = setup(t);
+  const ids = await Promise.all([write(), write()]);
+  assert.deepEqual(ids.sort(), signed.map((item) => item.id).sort());
   assert.equal(requests.length, 7);
   assert.deepEqual(paths().slice(0, 3), [info, SIGN_ITEM_PATH, SIGN_ITEM_PATH]);
   for (const body of new Set(requests.slice(3).map((r) => r.body))) {
@@ -61,28 +61,39 @@ test('discover once across signers and submit identical signed bytes to the bund
     assert.equal(request.redirect, 'error');
     assert.equal(request.headers.accept, request.path === tx ? '*/*' : 'application/json');
     assert.equal(request.headers['content-type'], 'application/octet-stream');
-    assert.ok(raw.equals(request.body));
+    assert.ok(signed.some(({ raw }) => raw.equals(request.body)));
   }
 });
 
 test('a failed discovery is retried on the next write and a valid answer is reused', async (t) => {
-  const { write, paths } = setup(t);
+  const { write, paths, signed } = setup(t);
   fetch.mock.mockImplementationOnce(async () => {
     throw new TypeError('Connection dropped');
   });
   await assert.rejects(write(), /bundler/);
-  assert.equal(await write(), id);
-  assert.equal(await write(), id);
+  assert.equal(await write(), signed[0].id);
+  assert.equal(await write(), signed[1].id);
   assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx, store, SIGN_ITEM_PATH, tx, store]);
 });
 
 test('Gateway upload lists and maps are self-contained tags for the charging bundler', async (t) => {
   const { base, requests } = setup(t);
-  await walletSigner(base).write({ tags: ['one', 'two'], languages: ['en'], video: { width: 640 } }, 'upload');
-  assert.deepEqual(JSON.parse(requests[1].body).payload, {
+  const id = await walletSigner(base).write(
+    { tags: ['one', 'two'], languages: ['en'], video: { width: 640 } },
+    'upload'
+  );
+  const expected = {
     tags: '["one","two"]',
     languages: '["en"]',
     video: '{"width":640}',
+  };
+  assert.deepEqual(JSON.parse(requests[1].body).payload, expected);
+  const item = new DataItem(Buffer.from(requests.find((r) => r.path === tx).body));
+  assert.equal(await item.id, id);
+  assert.ok(await item.isValid());
+  assert.deepEqual(Object.fromEntries(item.tags.map(({ name, value }) => [name, value])), {
+    'Content-Type': 'application/json',
+    ...expected,
   });
 });
 
@@ -124,32 +135,35 @@ for (const [status, message] of [
 }
 
 test('only the store request retries after acceptance', async (t) => {
-  const { write, requests, paths } = setup(t, { failures: [new TypeError(), new Response(null, { status: 503 })] });
-  assert.equal(await write(), id);
+  const { write, signed, requests, paths } = setup(t, {
+    storeReplies: [() => Promise.reject(new TypeError()), () => new Response(null, { status: 503 })],
+  });
+  assert.equal(await write(), signed[0].id);
   assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx, store, store, store]);
-  for (const request of requests.slice(2)) assert.ok(raw.equals(request.body));
+  for (const request of requests.slice(2)) assert.ok(signed[0].raw.equals(request.body));
 });
 
 test('a reference receipt names its own commitment even when id resolves to its value', async (t) => {
   const snapshot = 's'.repeat(43);
-  const reference = {
-    device: 'reference@1.0',
-    'reference-value': snapshot,
-    id: snapshot,
-    commitments: { transport: { 'commitment-device': 'httpsig@1.0' }, ...commitments },
-  };
-  const { write, paths } = setup(t, { failures: [Response.json(reference)] });
-  assert.equal(await write(), id);
+  const reference = (id) =>
+    Response.json({
+      device: 'reference@1.0',
+      'reference-value': snapshot,
+      id: snapshot,
+      commitments: { transport: { 'commitment-device': 'httpsig@1.0' }, [id]: commitment },
+    });
+  const { write, signed, paths } = setup(t, { storeReplies: [reference] });
+  assert.equal(await write(), signed[0].id);
   assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx, store]);
 });
 
 test('only the exact ANS-104 commitment counts as storage', async (t) => {
-  const failures = [
-    Response.json({ id, body: id }),
-    Response.json({ commitments: { other: { 'commitment-device': 'ans104@1.0' } } }),
-    Response.json({ commitments: { [id]: { 'commitment-device': 'httpsig@1.0' } } }),
+  const storeReplies = [
+    (id) => Response.json({ id, body: id }),
+    () => Response.json({ commitments: { other: commitment } }),
+    (id) => Response.json({ commitments: { [id]: { 'commitment-device': 'httpsig@1.0' } } }),
   ];
-  const { write, paths } = setup(t, { failures });
+  const { write, paths } = setup(t, { storeReplies });
   await assert.rejects(write(), /accepted.*node.*[Dd]o not submit/);
   assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx, store, store, store]);
 });
@@ -180,7 +194,7 @@ test('one-time video items go straight to storage without even discovering a bun
   const { base, paths } = setup(t);
   const signer = walletSigner(base);
   const piece = new Blob(['video'], { type: 'video/mp4' });
-  const pieceId = await signer.write(piece, 'segment', { 'channel-id': id, 'hls-key': '1' });
+  const pieceId = await signer.write(piece, 'segment', { 'channel-id': 'c'.repeat(43), 'hls-key': '1' });
   assert.match(pieceId, /^[\w-]{43}$/);
   assert.deepEqual(paths(), [video]);
 });

@@ -1,7 +1,5 @@
-import { NATIVE_WRITE_PATH } from '../../../ui/util/nativeWrite.mjs';
-import { nativeWriteId } from '../../../ui/util/nativeMessageVerification';
 import { writeFixture } from './stock-writes';
-import { expect, test } from '@playwright/test';
+import { expect, test, waitForWrite } from './test';
 
 const manifestUrl = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
 
@@ -68,21 +66,13 @@ test.describe('native manifest social reliability', () => {
     const commentInput = page.locator('textarea#create__comment').first();
     await expect(commentInput).toBeVisible({ timeout: 20_000 });
     await commentInput.fill(commentText);
-    const commentWritePromise = page.waitForResponse((response) => {
-      const request = response.request();
-      return (
-        request.method() === 'POST' &&
-        new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
-        String(request.postData() || '').includes('odysee-comment@1.0')
-      );
-    });
+    const commentWritePromise = waitForWrite(page, (tags) => tags.schema === 'odysee-comment@1.0');
     await page
       .locator('form.comment-create')
       .getByRole('button', { name: /^Comment$/ })
       .click();
-    const commentWrite = await commentWritePromise;
-    expect(commentWrite.status()).toBe(200);
-    const commentId = nativeWriteId(await commentWrite.json());
+    const { id: commentId, tags } = await commentWritePromise;
+    const commentRef = tags['comment-ref'];
     expect(commentId).toMatch(/^[0-9A-Za-z_-]{43}$/);
     await expect(page.getByText(commentText, { exact: true })).toBeVisible({ timeout: 20_000 });
 
@@ -115,22 +105,16 @@ test.describe('native manifest social reliability', () => {
     await expect(page.locator('.button-like').first()).toHaveClass(/button--fire/, { timeout: 20_000 });
     await expect(page.getByText(commentText, { exact: true })).toBeVisible({ timeout: 20_000 });
 
-    const comment = page.locator(`li.comment[id="${commentId}"]`);
+    const comment = page.locator(`li.comment[id="${commentRef}"]`);
     await comment.locator('.comment__menu .menu__button').click();
-    await comment.getByText('Remove', { exact: true }).click();
-    const deleteWritePromise = page.waitForResponse((response) => {
-      const request = response.request();
-      const body = String(request.postData() || '');
-      return (
-        request.method() === 'POST' &&
-        new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
-        body.includes('odysee-comment@1.0') &&
-        body.includes('"operation":"delete"')
-      );
-    });
+    await page.getByRole('menuitem', { name: 'Remove', exact: true }).click();
+    const deleteWritePromise = waitForWrite(
+      page,
+      (tags) =>
+        tags.schema === 'odysee-comment@1.0' && tags.operation === 'delete' && tags['revision-of'] === commentRef
+    );
     await page.getByRole('button', { name: 'Remove', exact: true }).last().click();
-    const deleteWrite = await deleteWritePromise;
-    expect(deleteWrite.status()).toBe(200);
+    await deleteWritePromise;
     await expect(page.getByText(commentText, { exact: true })).not.toBeVisible({ timeout: 20_000 });
 
     await page.reload();
@@ -138,21 +122,15 @@ test.describe('native manifest social reliability', () => {
     await expect(page.getByText(commentText, { exact: true })).not.toBeVisible({ timeout: 20_000 });
 
     await page.goto(`${manifestUrl}/#/@veritasium:${legacyChannelId}`);
-    const followButton = page.getByRole('button', { name: 'Follow', exact: true }).first();
+    const channel = page.locator('.channel__quick-actions');
+    const followButton = channel.getByTitle('Follow this channel', { exact: true });
     await expect(followButton).toBeVisible({ timeout: 30_000 });
-    const followWritePromise = page.waitForResponse((response) => {
-      const request = response.request();
-      const body = String(request.postData() || '');
-      return (
-        request.method() === 'POST' &&
-        new URL(response.url()).pathname === NATIVE_WRITE_PATH &&
-        body.includes('odysee-subscription@1.0') &&
-        body.includes(`lbry:${legacyChannelId}`)
-      );
-    });
+    const followWritePromise = waitForWrite(
+      page,
+      (tags) => tags.schema === 'odysee-subscription@1.0' && tags['channel-ref'] === `lbry:${legacyChannelId}`
+    );
     await followButton.click();
-    const followWrite = await followWritePromise;
-    expect(followWrite.status()).toBe(200);
-    await expect(page.getByRole('button', { name: /Following/ }).first()).toBeVisible({ timeout: 20_000 });
+    await followWritePromise;
+    await expect(channel.getByTitle('Unfollow this channel', { exact: true })).toBeVisible({ timeout: 20_000 });
   });
 });

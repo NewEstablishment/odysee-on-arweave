@@ -31,12 +31,18 @@ The architectural points worth emphasizing are:
 
 ## Where a write goes
 
-All wallets, including Gateway, forward ANS-104 metadata and HLS playlists
-through `~arweave@2.9/tx`. A 402 refuses the save without retry. The receiving
-bundler pays for L1 and sets its own allowance policy. Video bytes and
+The selected wallet signs each metadata item, including HLS playlists.
+The page posts the signed bytes to the node's `/~relay@1.0/call`, which
+sends them to the configured bundler's `/~bundler@1.0/tx`. When the
+returned `id` header matches the item ID, the page stores the same bytes
+on the node through `/~ans104@1.0/deserialize&cache-control=no-cache,store`.
+Only the local store can retry. A 402 stops the save. Video bytes and
 disposable-key thumbnails stay on the serving node.
 
-For a local run start a separate held bundler, then the app. Stop both
+The bundler pays for L1 and sets its own allowance policy. For a local
+run start a separate held bundler, then the app. The test bundler starts
+with an empty ledger. The browser tests credit each signer before its
+first submission. A manual signup needs credit too. Stop both nodes
 with their matching commands.
 
 ```sh

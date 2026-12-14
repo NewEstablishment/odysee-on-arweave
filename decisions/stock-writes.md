@@ -2,38 +2,45 @@
 
 ## Where a write goes
 
-Use the same stock device paths on plain and named hosts. This decision
-supersedes the earlier local-bundler and HTTPSig experiments below.
+The page uses the same stock device paths on plain and named hosts.
+For metadata it reads the bundler origin from the node's
+`GET /~meta@1.0/info/bundler-ans104` and reuses a valid answer for that node
+until reload. A missing or invalid origin stops the write before signing.
 
-* **Metadata.** Send the unchanged signed item without cookies as
-  `Content-Type: application/ans104` to
-  `POST /~arweave@2.9/tx?cache-control=no-cache,store`. Require the receipt
-  `id` to match SHA-256 of the signature. Without the cache directive the
-  forward succeeded but both exact read and query returned 404. With it
-  the original signature, bytes and indexed fields were available immediately.
-  The node sends a multipart `POST /~bundler@1.0/tx` with `bundler-subject: body`.
-* **Gateway signing.** Set `commitment-device` to `ans104@1.0`. First
-  `POST /~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,no-store`
-  with the wallet cookies, JSON or multipart `payload` and
-  `Accept: application/ans104`. Forward the reply as above. Chaining
-  `/tx~arweave@2.9&arweave-subject=base&method=POST` returned 400
-  (no commitment). Existing HTTPSig records still verified after restart.
-* **HLS.** Forward the wallet-signed M3U8 and upload record as metadata.
+1. Browser wallets sign ANS-104 items locally. Gateway Wallet
+   signs the JSON or multipart `payload` with the wallet cookies and
+   `Accept: application/ans104` at
+   `POST /~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,no-store`.
+   The node's `commitment-device` is `ans104@1.0`.
+2. The page posts the signed item without cookies to the node's
+   `/~relay@1.0/call?relay-path=<target>&relay-method=POST&content-type=application%2Fans104`.
+   The page URL-encodes the full target `<bundler-origin>/~bundler@1.0/tx`.
+   It sends `Content-Type: application/octet-stream` and `Accept: */*`.
+   The relay posts the item itself as `application/ans104` so the bundler
+   can charge its signer. The page requires a successful response whose
+   `id` header matches the base64url SHA-256 of the signature.
+3. The page posts the same bytes without cookies to the node's
+   `/~ans104@1.0/deserialize&cache-control=no-cache,store` with
+   `Content-Type: application/octet-stream` and `Accept: application/json`.
+   The returned `commitments` map must contain the item's own ID with
+   `commitment-device` equal to `ans104@1.0`. This also works for references,
+   where resolving `/id` follows the reference to its value.
+
+A 402 stops the save with the free allowance message. The page never
+repeats the signature or relay automatically. Only the local store retries,
+after 250 ms and then 750 ms. If all three attempts fail, the page tells
+the user to contact the node operator with the item ID. The bundler pays
+for L1 and sets its own allowance policy.
+
+* **HLS.** The wallet-signed M3U8 and upload record follow the metadata steps.
   A one-time key signs the initialization and media pieces. A generated
   thumbnail uses a separate disposable key. All disposable signatures
   stay on this node.
-* **Video.** Post signed bytes as `application/octet-stream` to
+* **Video.** The page posts signed bytes as `application/octet-stream` to
   `/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all`.
   Gateway uses the multipart commit for whole videos with `no-cache,store` followed
   by `/id&committers=all` in the same request. Both return the ID in
   `body`. Neither forwards or queues bytes, including one-time-key items.
-
-Refuse failed saves. A stopped bundler returned 400 (`econnrefused`).
-A 402 after acceptance left the item on the bundler alone. Show the free
-allowance error and never retry automatically. The bundler pays for L1.
-Stock `dev_bundler.erl` meters bytes. The outer request in
-`dev_arweave.erl` is unsigned, so stock request metering establishes no
-per-wallet or shared allowance. The service decides that policy.
 
 ## Original subject commit experiment
 
