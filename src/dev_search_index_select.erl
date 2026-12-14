@@ -20,7 +20,37 @@ search(Ctx, Count, Roots, P = #{weights := Weights}) ->
         throw:{short, Hits} -> {short, Hits}
     end.
 
-%% @doc A long leading tie (often missing dates) is already in ID
+%% @doc The first ordinal past the cursor applies only at its score.
+%% Lower scores can still win anywhere in the original date range.
+traverse(Ctx, Streams, P = #{
+        phrase := _, sort := <<"relevance">>, cut := {Neg, T, ID},
+        start := A, stop := Z, maximum := Max
+    }) when A < Z ->
+    First = dev_search_index_rank:lower_bound(Ctx, {T, ID}, A, Z),
+    Plan = P#{score_cut => {-Neg, First}, maximum := min(Max, -Neg)},
+    case is_map_key(pair, P) andalso -Neg =< Max of
+        false -> windows(Ctx, Streams, Plan, false, gb_sets:empty());
+        true when map_get(ranges, P) =/= [] ->
+            % A numeric predicate opens details for every surviving
+            % lane. Carry the earlier winners forward to prune those reads.
+            Before = Plan#{stop := First, ceiling => -Neg - 1},
+            Hits = windows(Ctx, Streams, Before, false, gb_sets:empty()),
+            windows(Ctx, Streams, Plan#{start := First}, false, gb_sets:from_list(Hits));
+        true ->
+            % Only the suffix can fill the page at the cursor score.
+            % Each half visits ties in order. A lower score can win
+            % in either half, so keep independent heaps until the merge.
+            K = maps:get(limit, P),
+            Later = windows(Ctx, Streams, Plan#{start := First}, false, gb_sets:empty()),
+            case length(Later) =:= K andalso element(1, lists:last(Later)) =:= Neg of
+                true -> Later;
+                false ->
+                    Before = Plan#{stop := First, ceiling => -Neg - 1},
+                    Earlier = windows(Ctx, Streams, Before, false, gb_sets:empty()),
+                    lists:sublist(lists:merge(Earlier, Later), K)
+            end
+    end;
+%% A long leading tie (often missing dates) is already in ID
 %% order. Seek past the previous ID, then scan that date forwards.
 %% Only if the page is still short do we need the newer dates.
 traverse(Ctx, Streams, P = #{sort := <<"oldest">>, start := A, stop := Z}) when Z - A > 256 ->
@@ -130,7 +160,7 @@ step(W, Streams, Ctx, P, Top) ->
         true -> maps:get(screen, P);
         false -> none
     end,
-    {Next, Words, Mask} = candidates(Ctx, W, Streams, P, Top, Screen),
+    {Next, Words, {Mask, Exact}} = candidates(Ctx, W, Streams, P, Top, Screen),
     Start = max(0, maps:get(start, P) - W * 16384),
     Stop = min(16384, maps:get(stop, P) - W * 16384),
     Bits = Mask band ((1 bsl Stop) - (1 bsl Start)),
@@ -141,7 +171,12 @@ step(W, Streams, Ctx, P, Top) ->
                 true -> lists:seq(255, 0, -1);
                 false -> lists:seq(0, 255)
             end,
-            lanes(Lanes, <<Bits:16384/little>>, W, Words, Ctx, P, Top)
+            Proof = case Exact of
+                0 -> <<0:16384>>;
+                _ -> <<Exact:16384/little>>
+            end,
+            Masks = {<<Bits:16384/little>>, Proof, maxima(Ctx, W, P)},
+            lanes(Lanes, Masks, W, Words, Ctx, P, Top)
     end,
     {Next, After}.
 
@@ -173,12 +208,20 @@ candidates(Ctx, W, Streams, P, Top, {Keys, Rest, Test}) ->
     Words = words(P, Blocks),
     Eligible = eligible(Ctx, Test, Floor, Blocks, Words),
     case Eligible of
-        0 -> {maps:merge(Later, Filters), Words, 0};
+        0 -> {maps:merge(Later, Filters), Words, {0, 0}};
         _ ->
             {Next, Data} = read_window(Ctx, W, Filters, false),
-            Mask = membership(P#{groups := Rest}, Data),
-            {maps:merge(Later, Next), Words, Eligible band Mask}
+            {Mask, Exact} = membership(P#{groups := Rest}, Data),
+            {maps:merge(Later, Next), Words, {Eligible band Mask, Exact}}
     end;
+candidates(Ctx, W, Streams, #{pair := _, sort := <<"relevance">>} = P, Top, Screen) ->
+    Floor = case Screen of phrase -> floor_score(Top, P); none -> 0 end,
+    Ceiling = maps:get(ceiling, P, maps:get(maximum, P)),
+    {Next, Data} = read_window(Ctx, W, Streams, false),
+    Words = words(P, Data),
+    {Mask, Exact} = membership(P, Data),
+    Hits = pair_scores(Words, Mask, Floor, Ceiling),
+    {Next, Words, {Hits, Exact}};
 candidates(Ctx, W, Streams, P, Top, phrase) ->
     Floor = floor_score(Top, P),
     {Next, Data} = read_window(Ctx, W, Streams, false),
@@ -188,7 +231,7 @@ candidates(Ctx, W, Streams, P, Top, phrase) ->
     Max = lists:sum([Q * (M + 1) || {_, Q, {_, _, _, M}} <- Words]),
     Slack = Max - Floor - 1,
     case Slack < 0 of
-        true -> {Next, Words, 0};
+        true -> {Next, Words, {0, 0}};
         false ->
             Threshold = maps:from_list([
                 {K, max(0, M - Slack div Q)} || {K, Q, {_, _, _, M}} <- Words
@@ -198,6 +241,25 @@ candidates(Ctx, W, Streams, P, Top, phrase) ->
 candidates(Ctx, W, Streams, P, _, none) ->
     {Next, Data} = read_window(Ctx, W, Streams, maps:get(reverse, P)),
     {Next, words(P, Data), membership(P, Data)}.
+
+%% @doc Intersect the four impact levels of each word before opening
+%% a lane. At most sixteen combinations survive the word intersection.
+%% A repeated word contributes once. Keep scores in (Floor, Ceiling].
+pair_scores(_, 0, _, _) -> 0;
+pair_scores([Only], Mask, Floor, Ceiling) ->
+    lists:sum([M || {S, M} <- levels(Only, Mask), S > Floor, S =< Ceiling]);
+pair_scores([Left, Right], Mask, Floor, Ceiling) ->
+    A = levels(Left, Mask),
+    B = levels(Right, Mask),
+    lists:sum([X band Y || {S, X} <- A, {T, Y} <- B, S + T > Floor, S + T =< Ceiling]).
+
+%% @doc Successive thresholds are nested. Their differences are
+%% disjoint, so the sum of any subset is its union.
+levels({_, Q, Block}, Mask) ->
+    A = Mask band mask(Block, 1),
+    B = A band mask(Block, 2),
+    C = B band mask(Block, 3),
+    [{Q, Mask bxor A}, {2 * Q, A bxor B}, {3 * Q, B bxor C}, {4 * Q, C}].
 
 floor_score(Top, P) ->
     {Cut, _, _} = gb_sets:largest(Top),
@@ -302,17 +364,42 @@ membership(#{groups := Groups, exclude := Exclude} = P, Data, Threshold) ->
     dev_search_index_pairs:narrow(P, Data, Masks, Hits).
 
 lanes([], _, _, _, _, _, Top) -> Top;
-lanes([I | Rest], Bits, W, Words, Ctx, P, Top) ->
-    <<_:(I * 8)/binary, M:64/little, _/binary>> = Bits,
+lanes([I | Rest], Masks = {Bits, Exact, Bounds}, W, Words, Ctx, P, Top) ->
+    <<_:(I * 8)/binary, Lane:64/little, _/binary>> = Bits,
+    M = competitive_mask(Lane, I, Bounds, Top, maps:get(limit, P)),
     Next = case M of
         0 -> Top;
         _ ->
+            <<_:(I * 8)/binary, Proven:64/little, _/binary>> = Exact,
             N = W * 16384 + I * 64,
             dev_search_index_query:charge(element(2, Ctx), 64),
             Numbers = numbers(Ctx, N, P),
-            collect(M, I * 64, Words, {N, none}, Numbers, Ctx, P#{base => N}, Top)
+            Plan = P#{base => N, proven => Proven},
+            collect(M, I * 64, Words, {N, none}, Numbers, Ctx, Plan, Top)
     end,
-    lanes(Rest, Bits, W, Words, Ctx, P, Next).
+    lanes(Rest, Masks, W, Words, Ctx, P, Next).
+
+%% @doc Only descending numeric order can use the stored maxima.
+%% In forward ordinal order every later tie loses on date or ID.
+maxima(Ctx, W, #{sort := {I, -1}, ranges := Ranges}) ->
+    Limit = lists:min([infinity | [Hi || {J, _, Hi} <- Ranges, J =:= I]]),
+    {Limit, dev_search_index_query:required(Ctx, dev_search_index_build:maxima(W, I))};
+maxima(_, _, _) -> none.
+
+competitive_mask(0, _, _, _, _) -> 0;
+competitive_mask(M, _, none, _, _) -> M;
+competitive_mask(M, I, {Limit, Bounds}, Top, K) ->
+    case gb_sets:size(Top) =:= K of
+        false -> M;
+        true ->
+            {Neg, _, _} = gb_sets:largest(Top),
+            <<_:(20 * I)/binary, Max:48, Mid:48, High:64, _/binary>> = Bounds,
+            if
+                Max =< -Neg; Limit =< -Neg -> 0;
+                Mid =< -Neg -> M band High;
+                true -> M
+            end
+    end.
 
 numbers(Ctx, N, #{sort := Sort, ranges := Ranges, columns := Fields})
         when is_tuple(Sort); Ranges =/= [] ->
@@ -327,7 +414,7 @@ values({Size, Bin}, I) ->
 %% @doc Visit one lane in traversal order. Check eligibility before
 %% displacing a winner, and retain the locator block for the next bit.
 collect(0, _, _, _, _, _, _, Top) -> Top;
-collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort}, Top) ->
+collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort, proven := Proven}, Top) ->
     I = position(M, maps:get(reverse, P)),
     Bit = 1 bsl I,
     Values = values(Numbers, I),
@@ -338,9 +425,13 @@ collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort}, Top) ->
         IScore <- [dev_search_index_rank:match(N + I, [B], 0)],
         IScore =/= miss
     ]),
-    {Match, Current} = case dev_search_index_plan:ranges(Values, P) andalso competitive(S, Values, Top, P) of
+    Ordinal = maps:get(base, P) + I,
+    Check = after_cursor(S, Ordinal, P) andalso
+        dev_search_index_plan:ranges(Values, P) andalso competitive(S, Values, Top, P),
+    {Match, Current} = case Check of
         false -> {false, Block};
-        true -> dev_search_index_column:phrase(Ctx, maps:get(base, P) + I, P, Block)
+        true when Proven band Bit =/= 0 -> {true, Block};
+        true -> dev_search_index_column:phrase(Ctx, Ordinal, P, Block)
     end,
     {Later, Next} = case Match of
         false -> {Rows, Top};
@@ -355,6 +446,11 @@ collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort}, Top) ->
             {Loaded, dev_search_index_plan:keep(Key, P, Top, Eligible)}
     end,
     collect(M bxor Bit, N, Words, {Later, Current}, Numbers, Ctx, P, Next).
+
+%% @doc Apply the score and tie-break before reading positions or IDs.
+after_cursor(S, N, #{score_cut := {Score, First}}) ->
+    S < Score orelse (S =:= Score andalso N >= First);
+after_cursor(_, _, _) -> true.
 
 %% @doc Visit the oldest ordinal first even inside one lane. Splitting
 %% the high-bit lookup keeps a nearly full 64-bit mask from rounding up

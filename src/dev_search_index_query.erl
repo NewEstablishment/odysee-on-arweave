@@ -39,7 +39,8 @@ search(Plan, Cursor, Opts) ->
     Keys = dev_search_index_plan:keys(Query),
     Frozen = [open(C, Keys) || C <- Static],
     Generations = [ID || {_, ID, _, _} <- Frozen],
-    Digest = crypto:hash(sha256, term_to_binary({maps:remove(limit, Plan), Generations})),
+    Scope = {maps:remove(limit, Plan), Generations},
+    Digest = crypto:hash(sha256, term_to_binary(Scope, [deterministic])),
     Sort = maps:get(sort, Query),
     Weights = blend(Query, [{K, weight(K, Sort, Frozen)} || K <- Keys]),
     P = Query#{cut => cursor(Cursor, Digest), weights => Weights},
@@ -71,7 +72,7 @@ dated([F | Rest], P, Acc) ->
 
 open(Ctx, Keys) ->
     case required(Ctx, dev_search_index_block:path(<<"s1/state">>)) of
-        <<6, Count:32, ID:16/binary, Layout:32/binary>> ->
+        <<7, Count:32, ID:16/binary, Layout:32/binary>> ->
             Layout =:= dev_search_index_text:layout(element(3, Ctx)) orelse throw('unavailable'),
             Roots = maps:from_list([{K, root(Ctx, K)} || K <- Keys]),
             {Count, ID, Ctx, Roots};

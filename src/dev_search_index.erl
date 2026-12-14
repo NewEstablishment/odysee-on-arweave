@@ -217,6 +217,48 @@ paging(Opts) ->
         request(#{ <<"q">> => <<"turner">>, <<"cursor">> => C1 }, Opts)
     ).
 
+%% @doc Reopen the same generation in a fresh VM with the plan atoms
+%% interned in reverse order. The entire cursor must survive the restart.
+cursor_restart_test_() -> {timeout, 60, fun cursor_restart/0}.
+
+cursor_restart() ->
+    Store = test_lmdb(),
+    Terms = #{ <<"wturner">> => 1 },
+    build(Store, [{-2, <<"first">>, Terms}, {-1, <<"second">>, Terms}]),
+    ok = hb_store:stop(Store),
+    Path = <<"/~search-index@1.0/query?q=turner&limit=1">>,
+    First = fun(Node) ->
+        {ok, Page} = hb_http:get(Node, Path, #{}),
+        IDs = hb_util:message_to_ordered_list(hb_maps:get(<<"ids">>, Page)),
+        ?assertEqual([<<"first">>], IDs),
+        hb_maps:get(<<"cursor">>, Page)
+    end,
+    Keys = [<<"groups">>, <<"ranges">>],
+    Cursor = cursor_node(Store, Keys, First),
+    cursor_node(Store, lists:reverse(Keys), fun(Node) ->
+        ?assertEqual(Cursor, First(Node)),
+        Next = <<Path/binary, "&cursor=", Cursor/binary>>,
+        {ok, Page} = hb_http:get(Node, Next, #{}),
+        IDs = hb_util:message_to_ordered_list(hb_maps:get(<<"ids">>, Page)),
+        ?assertEqual([<<"second">>], IDs)
+    end).
+
+%% @doc Use standard I/O so the peers need neither distribution nor epmd.
+cursor_node(Store, Keys, Test) ->
+    {ok, Peer, _} = peer:start_link(#{connection => standard_io, args => ["+S", "2"]}),
+    try
+        [peer:call(Peer, erlang, binary_to_atom, [Key]) || Key <- Keys],
+        ok = peer:call(Peer, code, add_paths, [code:get_path()]),
+        {ok, _} = peer:call(Peer, application, ensure_all_started, [[hackney, prometheus]]),
+        Opts = #{
+            <<"port">> => 0,
+            <<"search-index-segments">> => [Store#{<<"read-only">> => true}]
+        },
+        Test(peer:call(Peer, hb_http_server, start_node, [Opts]))
+    after
+        peer:stop(Peer)
+    end.
+
 %% @doc Writing a message again leaves one key for each of its words.
 reindex_test() ->
     Opts = #{ <<"search-index-store">> := Store } = test_opts(),
@@ -1128,6 +1170,46 @@ oldest_budget() ->
     Expected = [ID(I) || I <- lists:seq(7, 16999) ++ lists:seq(0, 6)],
     ?assertEqual(Expected, pages(Q, Opts)).
 
+%% @doc The last partial group can improve a full page. At equal
+%% values and dates the earlier ID wins, including at a cursor.
+numeric_maximum_test() ->
+    Opts = maximum_image(false),
+    Req = #{<<"q">> => <<"leaf">>, <<"sort">> => <<"cost-desc">>, <<"limit">> => 2},
+    {ok, #{<<"ids">> := [<<"116384">>, <<"100000">>], <<"cursor">> := Cursor}} =
+        request(Req, Opts),
+    ?assertEqual([<<"100064">>, <<"100128">>], search(Req#{<<"cursor">> => Cursor}, Opts)),
+    ?assertEqual([<<"100000">>, <<"100064">>], search(Req#{<<"sort">> := <<"length-desc">>}, Opts)).
+
+%% @doc Every group has a large value outside the matching rows.
+%% A late winner above the median must survive the upper-half mask.
+numeric_filtered_maximum_test() ->
+    Opts = maximum_image(true),
+    Req = (where(#{<<"max-length">> => 2}))#{
+        <<"q">> => <<"leaf">>, <<"sort">> => <<"cost-desc">>, <<"limit">> => 2
+    },
+    ?assertEqual([<<"116383">>, <<"100000">>], search(Req, Opts)),
+    ?assertEqual([<<"100000">>, <<"100064">>], search(Req#{<<"sort">> := <<"length-desc">>}, Opts)).
+
+maximum_image(Filtered) ->
+    Fields = numeric_fields(),
+    Store = test_lmdb(),
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Row = fun(I) ->
+        {Terms, Length, Cost} = case I of
+            16384 when Filtered -> {#{<<"wleaf">> => 0}, 3, 20};
+            16384 -> {#{<<"wleaf">> => 0}, 1, (1 bsl 48) - 2};
+            16383 when Filtered -> {#{<<"wleaf">> => 0}, 2, 10};
+            _ when I rem 64 =:= 0 -> {#{<<"wleaf">> => 0}, 2, -1};
+            _ when I rem 64 =:= 1, Filtered -> {#{}, 5, 50};
+            _ -> {#{}, 1, 0}
+        end,
+        {-1, hb_util:bin(100000 + I), Terms, {[Length, Cost], <<>>}}
+    end,
+    Source = fun(A, N) -> [Row(I) || I <- lists:seq(A, A + N - 1)] end,
+    dev_search_index_build:build(Store, Dir, 16385, Source, 2, Fields),
+    Fields#{<<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 16}.
+
 %% @doc A full ranked page should not read every later numeric group.
 %% The better score in the second window fails the length predicate.
 %% The third window wins. Ties in the cost column keep ordinal order.
@@ -1269,7 +1351,7 @@ phrase_score() ->
 
 %% @doc A full window of unrelated co-occurrences cannot consume the
 %% position budget. Exercise a repeated word, a field boundary, a row
-%% with too many different pairs and a final sparse window.
+%% with many different pairs and a final sparse window.
 quoted_pairs_test_() -> {timeout, 60, fun quoted_pairs/0}.
 
 quoted_pairs() ->
@@ -1310,6 +1392,187 @@ quoted_pairs() ->
     ?assertEqual([<<"2">>], search(Req#{<<"q">> := <<"blue blue">>}, Opts)),
     ?assertMatch({error, #{<<"status">> := 422}},
         request(Req, Opts#{<<"search-index-max-calls">> := 3})).
+
+%% @doc Put an exact pair in every position group after the first.
+%% The first group contains two long rows with opposite word order.
+pair_image() ->
+    Store = test_lmdb(),
+    Fields = #{ <<"search-index-fields">> => [<<"prose">>] },
+    Keys = [hb_util:bin(I) || I <- lists:seq(10, 21)],
+    Long = lists:append([[A, B] || A <- Keys, B <- Keys]),
+    Terms = maps:from_keys([<<$w, W/binary>> || W <- [<<"blue">>, <<"sea">> | Keys]], 0),
+    Words = fun
+        (0) -> Long ++ [<<"sea">>, <<"blue">>];
+        (1) -> Long ++ [<<"blue">>, <<"sea">>];
+        (I) when I rem 16 =:= 0 -> Keys ++ [<<"blue">>, <<"sea">>, <<"blue">>, <<"blue">>];
+        (_) -> Keys ++ [<<"sea">>, <<"blue">>, <<1>>, <<"blue">>]
+    end,
+    Source = fun(0, 512) -> [
+        {I - 512, hb_util:bin(I), Terms, {[], dev_search_index_text:sequence(Words(I))}}
+    ||
+        I <- lists:seq(0, 511)
+    ] end,
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    dev_search_index_build:build(Store, Dir, 512, Source, 1, Fields),
+    Fields#{ <<"search-index-segments">> => [Store], <<"search-index-max-calls">> => 12 }.
+
+%% @doc Both orders are present in long rows. Only the row with
+%% forward adjacency contributes to the forward posting.
+exact_pair_test() ->
+    #{<<"search-index-segments">> := [Store]} = pair_image(),
+    Key = dev_search_index_block:term(true, <<$p, "blue", 0, "sea">>),
+    {ok, Bin} = hb_store:read(Store, Key, #{}),
+    ?assertMatch({32, _}, dev_search_index_block:root(Bin)),
+    ?assertEqual({error, not_found},
+        hb_store:read(Store, dev_search_index_block:term(true, <<$p>>), #{})).
+
+%% @doc Two large rows force separate runs. Deduplicate within each
+%% row, and merge the last ordinary row into the same posting.
+pair_spill_test() ->
+    Store = test_lmdb(),
+    Fields = #{<<"search-index-fields">> => [<<"prose">>]},
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    dev_search_index_build:build(Store, Dir, 512, fun spill_rows/2, 1, Fields),
+    Key = dev_search_index_block:term(true, <<$p, "74", 0, "10">>),
+    {ok, Bin} = hb_store:read(Store, Key, #{}),
+    ?assertMatch({3, _}, dev_search_index_block:root(Bin)),
+    Opts = Fields#{<<"search-index-segments">> => [Store]},
+    Req = #{<<"q">> => <<"74 10">>, <<"mode">> => <<"phrase">>},
+    ?assertEqual([<<"0">>, <<"1">>, <<"511">>], search(Req, Opts)),
+    ?assertNot(filelib:is_dir(Dir)).
+
+spill_rows(0, 512) ->
+    Keys = [hb_util:bin(I) || I <- lists:seq(10, 74)],
+    Terms = maps:from_keys([<<$w, K/binary>> || K <- Keys], 0),
+    Long = lists:append([[A, B] || A <- Keys, B <- Keys]),
+    Words = fun
+        (I) when I < 2 -> Long ++ [<<"74">>, <<"10">>];
+        (511) -> lists:reverse(Keys) ++ [<<"74">>, <<"10">>];
+        (_) -> Keys
+    end,
+    [{I - 512, hb_util:bin(I), Terms, {[], dev_search_index_text:sequence(Words(I))}}
+        || I <- lists:seq(0, 511)].
+
+%% @doc An unwritable spill partition prevents publication.
+pair_spill_failure_test() ->
+    Store = test_lmdb(),
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    Source = fun(I, N) ->
+        ok = file:make_dir(filename:join(Dir, "pairs-0-0")),
+        spill_rows(I, N)
+    end,
+    try
+        ?assertError({'build-failed', _}, dev_search_index_build:build(
+            Store, Dir, 512, Source, 1, #{<<"search-index-fields">> => [<<"prose">>]})),
+        ?assertEqual({ok, <<"building">>}, hb_store:read(Store, <<"~search-index@1.0/s1/state">>, #{}))
+    after
+        file:del_dir_r(Dir)
+    end.
+
+%% @doc Four state and root reads and eight locator groups. Even the
+%% two long rows in the first group require no position read.
+proven_pair_test() ->
+    Opts = pair_image(),
+    Req = #{ <<"q">> => <<"blue sea">>, <<"mode">> => <<"phrase">>, <<"limit">> => 100 },
+    IDs = [<<"1">> | [hb_util:bin(I) || I <- lists:seq(16, 496, 16)]],
+    ?assertEqual(IDs, search(Req, Opts)),
+    ?assertMatch({error, #{ <<"status">> := 422 }},
+        request(Req, Opts#{ <<"search-index-max-calls">> := 11 })).
+
+%% @doc A repeated word has one scoring stream. Walking backwards must
+%% preserve adjacency and never join words across a value boundary.
+proven_repeat_test() ->
+    Opts = pair_image(),
+    Req = #{
+        <<"q">> => <<"blue blue">>, <<"mode">> => <<"phrase">>,
+        <<"sort">> => <<"oldest">>, <<"limit">> => 100
+    },
+    IDs = [hb_util:bin(I) || I <- lists:seq(496, 16, -16)],
+    ?assertEqual(IDs, search(Req, Opts#{ <<"search-index-max-calls">> := 15 })),
+    Longer = Req#{ <<"q">> := <<"blue blue sea">> },
+    ?assertEqual([], search(Longer, maps:remove(<<"search-index-max-calls">>, Opts))).
+
+%% @doc One match per locator group, all dates tied. The first match
+%% scores lowest, the last two tie below the preceding 61 matches.
+phrase_cursor_image() ->
+    Store = test_lmdb(),
+    Fields = #{ <<"search-index-fields">> => [<<"prose">>] },
+    Row = fun(I) ->
+        Impact = case I of
+            0 -> 0;
+            _ when I >= 3968 -> 1;
+            _ -> 3
+        end,
+        Pair = #{ <<"wblue">> => Impact, <<"wsea">> => Impact },
+        {Terms, Text} = case I rem 64 of
+            0 -> {Pair#{ <<"wsky">> => 0 }, <<0,"blue",0,"sea",0,"sky",0>>};
+            _ -> {Pair, <<0,"sea",0,"blue",0>>}
+        end,
+        {-10, hb_util:bin(10000 + I), Terms, {[], Text}}
+    end,
+    Source = fun(0, 4096) -> [Row(I) || I <- lists:seq(0, 4095)] end,
+    Dir = filename:join("tmp", hb_util:list(hb_util:encode(crypto:strong_rand_bytes(12)))),
+    ok = filelib:ensure_dir(Dir),
+    dev_search_index_build:build(Store, Dir, 4096, Source, 1, Fields),
+    Fields#{ <<"search-index-segments">> => [Store] }.
+
+%% @doc Reject higher scores before opening positions. A lower score
+%% at ordinal zero still belongs on the next page.
+phrase_lower_score_test() ->
+    Opts = phrase_cursor_image(),
+    Req = #{ <<"q">> => <<"blue sea sky">>, <<"mode">> => <<"phrase">>, <<"limit">> => 63 },
+    {ok, #{ <<"ids">> := IDs, <<"cursor">> := Cursor }} = request(Req, Opts),
+    ?assertEqual([hb_util:bin(I) || I <- lists:seq(10064, 14032, 64)], IDs),
+    Next = Req#{ <<"cursor">> => Cursor },
+    ?assertEqual([<<"10000">>], search(Next, Opts#{ <<"search-index-max-calls">> => 20 })).
+
+%% @doc A page can end inside a score and date tie. The remaining
+%% equal score must win before either lower score, without rereading
+%% a locator group for each consumed hit.
+phrase_cursor_tie_test() ->
+    Opts = phrase_cursor_image(),
+    Req = #{ <<"q">> => <<"blue sea">>, <<"mode">> => <<"phrase">>, <<"limit">> => 60 },
+    {ok, #{ <<"ids">> := IDs, <<"cursor">> := Cursor }} = request(Req, Opts),
+    ?assertEqual([hb_util:bin(I) || I <- lists:seq(10064, 13840, 64)], IDs),
+    Next = Req#{ <<"cursor">> => Cursor },
+    ?assertEqual([<<"13904">>, <<"13968">>, <<"14032">>, <<"10000">>],
+        search(Next, Opts#{ <<"search-index-max-calls">> => 22 })).
+
+%% @doc The cursor consumed every pair. No nonempty candidate lane
+%% should survive, even though the two words occur in all 4,096 rows.
+phrase_spent_slots_test() ->
+    ?assertEqual([], slot_page({-2, -10, <<"10000">>}, 20, 0)).
+
+%% @doc One later tie and one lower earlier hit occupy two lanes.
+%% Rejecting the consumed scores must not hide either one.
+phrase_remaining_slots_test() ->
+    Expected = [{-4, -10, <<"14032">>}, {-2, -10, <<"10000">>}],
+    ?assertEqual(Expected, slot_page({-4, -10, <<"13968">>}, 20, 128)),
+    ?assertThrow('budget-exceeded', slot_page({-4, -10, <<"13968">>}, 20, 127)).
+
+%% @doc Supply a small slot allowance directly to the grouped reader.
+%% All term roots, membership, impacts and locators come from the image.
+slot_page(Cut, Limit, Slots) ->
+    #{<<"search-index-segments">> := [Store]} = Opts = phrase_cursor_image(),
+    Budget = atomics:new(3, []),
+    atomics:put(Budget, 1, 16384),
+    atomics:put(Budget, 2, 96 * 1024 * 1024),
+    atomics:put(Budget, 3, Slots),
+    Ctx = {Store, Budget, Opts},
+    Read = fun(K) ->
+        Key = dev_search_index_block:term(Ctx, K),
+        dev_search_index_block:root(dev_search_index_query:required(Ctx, Key))
+    end,
+    Req = #{<<"mode">> => <<"phrase">>, <<"q">> => <<"blue sea">>, <<"limit">> => Limit},
+    {P, <<>>} = dev_search_index_plan:parse(Req, Opts),
+    Keys = dev_search_index_plan:keys(P),
+    Roots = maps:from_list([{K, Read(K)} || K <- Keys]),
+    {Plan, Open} = dev_search_index_pairs:open(P, Roots, Read),
+    dev_search_index_select:search(Ctx, 4096, Open,
+        Plan#{weights => [{K, 1} || K <- Keys], cut => Cut}).
 
 %% @doc A phrase scan needs one position read per group, and no
 %% locator read at all for a lane with no actual phrase matches.
@@ -1623,7 +1886,7 @@ namespace_test() ->
     ok = hb_store:write(S, #{<<"s1/state">> => <<"busy">>}, #{}),
     build(S, [{-1, <<"a">>, #{<<"wleaf">> => 1}}]),
     ?assertEqual({ok, <<"busy">>}, hb_store:read(S, <<"s1/state">>, #{})),
-    ?assertMatch({ok, <<6, _/binary>>}, hb_store:read(S, <<"~search-index@1.0/s1/state">>, #{})),
+    ?assertMatch({ok, <<7, _/binary>>}, hb_store:read(S, <<"~search-index@1.0/s1/state">>, #{})),
     ?assertEqual([<<"a">>], search(#{<<"q">> => <<"leaf">>}, #{<<"search-index-segments">> => [S]})),
     ?assertEqual({ok, [<<"state">>]}, hb_store:list(S, <<"s1">>, #{})).
 

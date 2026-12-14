@@ -3,8 +3,8 @@
 The opt-in Forge device `search-index@1.0` runs in a stock node. Its
 reader and cache-write handler only use ordinary store operations. The
 [decision](../decisions/search-engine.md) records the survey, design review
-and targets. See the [current format at two million](search-fields.md)
-and compare the [earlier 44M builds](search-format4.md),
+and targets. See format 6 at [44 million](search-format6.md) and
+[two million](search-fields.md), the [earlier 44M builds](search-format4.md),
 [HTTP requests](search-suggestions.md) and [original prototype
 comparison](search-index-results.md#prototype-comparison-at-100k).
 See the [measurement guide](../scripts/search/README.md) for
@@ -313,26 +313,49 @@ The frozen segments supply both population and frequencies, shared with
 the live tail. A live-only node therefore weights all words equally.
 Refresh the frozen corpus to recalibrate.
 
+### Descending numeric order
+
+A frozen window stores one directory per configured numeric column.
+Each group of 64 rows contributes its maximum, its lower median and a
+bitmap of values strictly above that median (20 bytes total). Missing
+values sort as zero. Once the page fills, a later group can win only
+by exceeding the last retained value. At a tie, forward traversal
+already gives date and ID order. Intersecting the bitmap with the
+matching rows also skips groups whose largest values belong to
+unrelated records. The reader still checks every range on a surviving
+row. The directories do not affect ascending order or live writes.
+
 ### Quoted pairs
 
 The reader checks adjacency within one value. In each frozen window of
 16,384 records, a word present in at least 512 records qualifies for
 an additional posting with each frequent word immediately following it.
 Order matters. A repeated pair contributes one posting per record.
-A row with more than 128 distinct qualifying pairs goes into a shared
-overflow list instead. The query can tell from the original word blocks
-whether both qualify in this window. Only then does it intersect their
-co-occurrences with the union of the pair and overflow lists. Every
-survivor still needs a position check. The original word frequencies
-determine relevance. The live tail and other phrase lengths keep their
-ordinary position checks.
+Every qualifying pair is indexed, including on long rows. The builder
+spills a window's pair postings after 524,288 entries or a row with
+more than 4,096 distinct qualifying pairs. Each of 32 temporary
+partitions has an 8 MiB limit. A failed spill or merge leaves the
+generation unpublished.
 
-A high count of co-occurrences alone no longer predicts refusal. Many
-possible matches outside the accelerated windows, many overflow records
-or scattered matches needing many position reads can still exhaust the
+The reader checks both word frequencies in the window. If both qualify,
+the ordered pair posting proves adjacency and a missing posting proves
+absence. The original word frequencies determine relevance. Sparse
+windows, the live tail and longer phrases still need position checks.
+
+For relevance, the reader intersects the two words’ impact levels.
+There are at most 16 combinations. It removes scores already consumed
+by the cursor or unable to improve the page before charging a surviving
+lane 64 slots. At the cursor score only later ordinals can win. Lower
+scores remain eligible on both sides. The reader tries later ordinals
+first to finish long ties quickly, except with numeric ranges, where
+earlier winners can save detail reads. Neither order discards a possible
+winner from the other side.
+
+Many possible matches outside the accelerated windows can exhaust the
 same budget. A ranked page then gives 422. A date scan can stop only if
 it can return a nonempty proven prefix. See the
-[measured samples](search-fields.md#quoted-pairs).
+[two-million sample](search-fields.md#quoted-pairs) and
+[44-million walks and refusals](search-format6.md#quoted-pairs).
 
 ### Prefix suggestions
 
@@ -369,6 +392,8 @@ an existing cursor. Continuations are positions, not snapshots.
   Keep up to 1,000 distinct value words, 1,000 key words, 128 distinct
   exact field/value pairs and the signer. Exact names and values are
   at most 128 bytes each, including after any configured normalization.
+  The default walk starts over for each signed ID. See the
+  [measured costs and limits of a signed write](search-format6.md#a-signed-write-with-the-generic-defaults).
 * The query accepts 2,048 text bytes, 16 words before deduplication,
   2,048 filter values, a 192-byte cursor and a limit of 1–100 (default 20).
   Malformed scalars, unsupported sort, `offset`, `filter` and invalid
@@ -399,6 +424,10 @@ an existing cursor. Continuations are positions, not snapshots.
   breadth alone never triggers a refusal. No additional cache is used.
 
 ### Reproducing remaining refusals
+
+On [format 6 at 44 million](search-format6.md#previous-heavy-requests)
+both amount sorts below still failed. The `in go` request returned
+100 results in 3,691 calls.
 
 On the earlier format 4 image of 44 million generated rows with an
 empty live store, these requests returned 422 `query-budget-exceeded`. Each needs more than
@@ -433,8 +462,9 @@ A caller must show the failure and retain the requested filters.
 ## Building, recovery and rotation
 
 All frozen and live keys belong under `~search-index@1.0/`. Rebuild
-images and replay live records into a fresh tail for format 6. Old
-frozen formats fail closed. The tail must never mix formats.
+frozen images for format 7. Readers reject older frozen images because
+their ordered pair postings may be incomplete. The live format is
+unchanged from format 6.
 
 Call `dev_search_index_build:build(Store, Scratch, N, Source, Workers)`
 on a started, empty store with a fresh scratch path. One owner controls
