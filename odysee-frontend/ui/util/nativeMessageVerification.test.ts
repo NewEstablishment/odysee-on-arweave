@@ -162,9 +162,11 @@ describe('native message writes', () => {
       },
     });
     let bytes: Buffer;
-    vi.stubGlobal('fetch', async (_url: string, options: RequestInit) => {
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit = {}) => {
+      if (url.endsWith('/~meta@1.0/info/bundler-ans104')) return new Response('http://127.0.0.1:19544');
       bytes = Buffer.from(options.body as Uint8Array);
-      return Response.json({ id: await new DataItem(bytes).id });
+      const id = await new DataItem(bytes).id;
+      return Response.json({ id, commitments: { [id]: { 'commitment-device': 'ans104@1.0' } } }, { headers: { id } });
     });
     const id = await browser.write(message, 'playlist');
     expect.soft(new DataItem(bytes).tags.filter(({ name }) => /^topic:/i.test(name))).toHaveLength(1);
