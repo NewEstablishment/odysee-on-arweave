@@ -1,5 +1,9 @@
 # Candidate search measurements
 
+The [full measurements](search-format4.md) compare the current format
+with round 1. The [HTTP checks](search-suggestions.md) cover suggestions,
+quoted text and the refusal rates by request shape.
+
 ## Selection limits
 
 Keep **2,048 values total and 128 KiB of JSON**. All exact fields count,

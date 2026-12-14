@@ -3,8 +3,10 @@
 The opt-in Forge device `search-index@1.0` runs in a stock node. Its
 reader and cache-write handler only use ordinary store operations. The
 [decision](../decisions/search-engine.md) records the survey, design review
-and targets. The [results](search-index-results.md) include the 44M runs
-and the prototype comparison. See the [measurement guide](../scripts/search/README.md) for
+and targets. Compare the [configured 44M builds](search-format4.md),
+[HTTP requests](search-suggestions.md) and [original prototype
+comparison](search-index-results.md#prototype-comparison-at-100k).
+See the [measurement guide](../scripts/search/README.md) for
 the real-data loader, generator, offline builder, independent oracle and
 local ARLMDB rehearsal.
 
