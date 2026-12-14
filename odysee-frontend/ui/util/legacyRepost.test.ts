@@ -1,6 +1,7 @@
 import { Buffer as NodeBuffer } from 'node:buffer';
-import { describe, expect, it } from '@voidzero-dev/vite-plus-test';
-import { repostTargetId } from './lbryClaim';
+import { afterEach, describe, expect, it, vi } from '@voidzero-dev/vite-plus-test';
+import { base64UrlToBytes, repostTargetId, transactionId } from './lbryClaim';
+import { lbryOutpointCommitmentId } from './lbryCommitment';
 
 function record(claim: number[]) {
   const script = [0xb5, 1, 97, claim.length, ...claim, 0x6d, 0x75];
@@ -24,5 +25,52 @@ describe('legacy repost references', () => {
 
   it.each([[[]], [[10, 1, 7]]])('refuses a new repost with an invalid reference %j', (reference) => {
     expect(() => repostTargetId(record([0, 34, reference.length, ...reference]))).toThrow('Invalid repost target');
+  });
+});
+
+describe('legacy repost resolution', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  async function output(claim: number[], id: string, fields = {}) {
+    const bytes = record(claim);
+    const txid = await transactionId(base64UrlToBytes(bytes['raw-transaction']));
+    return { ...bytes, txid, 'claim-id': id, name: 'a', ...fields };
+  }
+
+  it.each(['direct', 'wrapped', 'value-type'])('stops at a second repost (%s)', async (kind) => {
+    const root = await output([0, 34, 22, 10, 20, ...Array(20).fill(0xbb)], 'a'.repeat(40));
+    const nested = await output([0, 34, 22, 10, 20, ...Array(20).fill(0xcc)], 'b'.repeat(40));
+    const fields = kind === 'wrapped' ? { data: nested } : { 'value-type': 'repost' };
+    const target = kind === 'direct' ? nested : await output([0, 10, 0], nested['claim-id'], fields);
+    const records = [root, { ...target, 'sd-hash': 'd'.repeat(96) }];
+    const ids = await Promise.all(records.map(({ txid }) => lbryOutpointCommitmentId(txid, 0)));
+    vi.stubGlobal('window', { location: new URL('http://127.0.0.1:19524') });
+    const read = vi.fn(async (url: string) => {
+      const params = new URL(url).searchParams;
+      if (url.endsWith('/verify-outpoint')) return Response.json({ body: true });
+      if (params.has('outpoint-id')) {
+        const output = records[ids.indexOf(params.get('outpoint-id'))];
+        const proof = {
+          'commitment-device': 'lbry@1.0',
+          'native-id-type': 'outpoint',
+          'native-id': output.txid + '00000000',
+          evidence: 'claim',
+          committed: Object.keys(output),
+        };
+        return Response.json({ output, proof });
+      }
+      const key = params.get('read');
+      if (key === 'odysee/stream-id/' + root.txid + ':0') return Response.json(root);
+      if (key === 'odysee/claim-id/' + nested['claim-id']) return Response.json(target);
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', read);
+    const { fetchHyperbeamResolve } = await import('./hyperbeam');
+    const uri = `lbry://out_${root.txid}_0`;
+    expect((await fetchHyperbeamResolve({ uri }))[uri].error?.code).toBe('NOT_FOUND');
+    expect(read).toHaveBeenCalledTimes(6);
   });
 });

@@ -408,9 +408,10 @@ async function resolveLegacyRepost(payload: any, targetId: string, name?: string
   const repost = storeClaimFromHyperbeam(payload);
   if (!repost || (name && name !== repost.name)) return null;
   const target = await fetchLegacyOutput('claim-id', targetId);
-  if (!target?.['sd-hash'] || repostTargetId(target)) return null;
-  const stream = await storeClaimEntry(target);
-  const uri = immutableUri(stream?.immutable_id);
+  if (!target?.['sd-hash'] || storePayload(target) !== target || repostTargetId(target)) return null;
+  const stream = await storeClaimWithChannel(target);
+  if (stream?.value_type !== 'stream') return null;
+  const uri = immutableUri(stream.immutable_id);
   if (!uri) return null;
   return {
     ...repost,
@@ -419,15 +420,18 @@ async function resolveLegacyRepost(payload: any, targetId: string, name?: string
   };
 }
 
-// A claim evidence message names its signing channel inside the raw
-// claim-envelope; enrich the claim with the channel evidence message so the
-// UI can render channel name/title/thumbnail without a device round-trip.
 async function storeClaimEntry(result: any): Promise<any | null> {
   const payload = storePayload(result);
   if (!payload) return null;
 
   const targetId = repostTargetId(payload);
-  if (targetId) return resolveLegacyRepost(payload, targetId);
+  return targetId ? resolveLegacyRepost(payload, targetId) : storeClaimWithChannel(payload);
+}
+
+// A claim evidence message names its signing channel inside the raw
+// claim-envelope; enrich the claim with the channel evidence message so the
+// UI can render channel name/title/thumbnail without a device round-trip.
+async function storeClaimWithChannel(payload: any) {
   if (payload['channel-evidence']) return storeClaimFromHyperbeam(payload, payload['channel-evidence']);
   const decoded = decodeClaimMetadata(payload);
   const channelResult = decoded?.signedChannelId
