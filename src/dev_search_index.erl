@@ -341,6 +341,18 @@ unicode_test() ->
     ?assertEqual([ID], search(#{ <<"q">> => <<"東京駅"/utf8>> }, Opts)),
     ?assertEqual([], search(#{ <<"q">> => <<"東京"/utf8>> }, Opts)).
 
+%% @doc A link ends at Unicode whitespace even before normalization.
+link_no_break_space_test() -> after_link(16#A0).
+link_line_separator_test() -> after_link(16#2028).
+
+after_link(Separator) ->
+    Msg = #{<<"prose">> => <<"before https://example.org/inside", Separator/utf8, "after">>},
+    Opts = #{<<"search-index-fields">> => [<<"prose">>]},
+    {Terms, _} = dev_search_index_text:project(Msg, Opts),
+    ?assert(is_map_key(<<"wbefore">>, Terms)),
+    ?assertNot(is_map_key(<<"winside">>, Terms)),
+    ?assert(is_map_key(<<"wafter">>, Terms)).
+
 %% @doc Filters are exact, do not split phrases, and derive the signer
 %% from the selected commitment even when the body names another signer.
 filters_test() ->

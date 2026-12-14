@@ -61,7 +61,7 @@ part(V, Weight, {Words, Parts, B, N}) when is_binary(V), byte_size(V) =< B, N > 
     Tokens = case unicode:characters_to_binary(V) of
         V ->
             Plain = re:replace(V, <<"(?:[a-z]+://|www\\.|\\b(?:[a-z0-9-]{1,63}\\.)+[a-z]{2,24}/)\\S+">>, <<" ">>,
-                [caseless, global, unicode, {return, binary}]),
+                [caseless, global, unicode, ucp, {return, binary}]),
             split(Plain);
         _ -> []
     end,
