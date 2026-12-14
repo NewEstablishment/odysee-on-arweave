@@ -17,9 +17,10 @@ import { collectUploads, uploadSearchDocuments } from './odysee-frontend/scripts
 const [, , node, target, stop] = process.argv;
 setInterval(() => { if (existsSync(stop)) process.exit(); }, 500);
 const submitted = new Set();
+const verifiedById = new Map();
 for (;;) {
   try {
-    const docs = uploadSearchDocuments(await collectUploads(node)).filter(doc => !submitted.has(doc.id));
+    const docs = uploadSearchDocuments(await collectUploads(node, fetch, verifiedById)).filter(doc => !submitted.has(doc.id));
     if (docs.length) {
       const response = await fetch(target, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(docs),

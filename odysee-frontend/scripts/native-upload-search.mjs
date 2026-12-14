@@ -94,7 +94,7 @@ export async function readVerifiedUpload(node, id, request = fetch) {
   return { messageId: id, payload, owner };
 }
 
-export async function collectUploads(node, request = fetch) {
+export async function collectUploads(node, request = fetch, verifiedById = new Map()) {
   const response = await request(`${node}/~query@1.0/only`, {
     method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/json' },
@@ -108,15 +108,20 @@ export async function collectUploads(node, request = fetch) {
   });
   if (!response.ok) throw new Error(`Upload discovery failed (${response.status})`);
   const ids = [...new Set(queryPaths(await response.json()))];
+  const read = async (id) => {
+    if (verifiedById.has(id)) return verifiedById.get(id);
+    const record = await readVerifiedUpload(node, id, request);
+    if (record) verifiedById.set(id, record);
+    return record;
+  };
   const result = [];
   // Abort on transport failure before touching search; don't mistake an outage for deletion.
-  for (let i = 0; i < ids.length; i += 8)
-    result.push(...(await Promise.all(ids.slice(i, i + 8).map((id) => readVerifiedUpload(node, id, request)))));
+  for (let i = 0; i < ids.length; i += 8) result.push(...(await Promise.all(ids.slice(i, i + 8).map(read))));
   const verified = result.filter(Boolean);
   for (const item of [...verified]) {
     const root = item.payload['revision-of'];
     if (root && !verified.some((entry) => entry.messageId === root)) {
-      const loaded = await readVerifiedUpload(node, root, request);
+      const loaded = await read(root);
       if (loaded) verified.push(loaded);
     }
   }
@@ -124,18 +129,19 @@ export async function collectUploads(node, request = fetch) {
   for (let cursor = 0; cursor < verified.length; cursor++) {
     const previous = verified[cursor].payload['previous-version'];
     if (/^[\w-]{43}$/.test(previous || '') && !verified.some((entry) => entry.messageId === previous)) {
-      const loaded = await readVerifiedUpload(node, previous, request);
+      const loaded = await read(previous);
       if (loaded) verified.push(loaded);
     }
   }
   const channels = new Map();
-  for (const item of verified) {
+  for (const [index, item] of verified.entries()) {
     if (item.payload['revision-of']) continue;
     const channelId = item.payload['channel-id'];
     if (!/^[\w-]{43}$/.test(channelId || '')) continue;
-    if (!channels.has(channelId)) channels.set(channelId, await readVerifiedUpload(node, channelId, request));
+    if (!channels.has(channelId)) channels.set(channelId, await read(channelId));
     const channel = channels.get(channelId);
-    item.channelVerified = channel?.owner === item.owner && channel?.payload?.type === 'channel';
+    const channelVerified = channel?.owner === item.owner && channel?.payload?.type === 'channel';
+    verified[index] = { ...item, channelVerified };
   }
   return verified;
 }

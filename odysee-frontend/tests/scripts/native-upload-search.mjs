@@ -82,3 +82,34 @@ await assert.rejects(
   /Exact upload read failed/,
   'unavailable discovered evidence aborts reconciliation rather than deleting its search document'
 );
+
+const channelId = 'c'.repeat(43);
+const tipId = 't'.repeat(43);
+const tip = nativeUploadRevisionMessage(normalized, editNormalized, { title: 'Latest' }, 'edit');
+const messages = new Map([
+  [channelId, { type: 'channel' }],
+  [rootId, { ...payload, 'channel-id': channelId }],
+  [editId, { ...editPayload, 'channel-id': channelId }],
+  [tipId, { ...tip, 'channel-id': channelId }],
+]);
+const verified = new Map();
+let requests = 0;
+let verification = () => new Response('', { status: 503 });
+const countingRequest = async (url) => {
+  requests++;
+  if (url.endsWith('/only')) return Response.json([tipId]);
+  const id = new URL(url).searchParams.get('read').split('/')[0];
+  if (url.includes('/verify')) return verification();
+  return Response.json(url.endsWith('/committer') ? 'owner' : messages.get(id));
+};
+const collect = () => collectUploads('http://test', countingRequest, verified);
+await assert.rejects(collect, /Exact upload read failed \(503\)/);
+verification = () => Response.json(false);
+assert.deepEqual(await collect(), [], 'unverified messages are dropped');
+verification = () => Response.json(true);
+const initial = uploadSearchDocuments(await collect());
+assert.equal(initial[0].id, tipId);
+assert.equal(initial[0].channel_claim_id, channelId);
+requests = 0;
+assert.deepEqual(uploadSearchDocuments(await collect()), initial);
+assert.equal(requests, 1, 'only discovery repeats for verified uploads, ancestors and channels');
