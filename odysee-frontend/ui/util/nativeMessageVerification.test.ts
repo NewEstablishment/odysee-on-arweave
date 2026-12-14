@@ -474,6 +474,14 @@ describe('native record display', () => {
     return claims[uri];
   }
 
+  it('omits the unset release time of a legacy stream', async () => {
+    const output = currentStream('unset-release');
+    expect(output.value.release_time).toBe(2_147_483_647);
+    const claim = await resolveLegacy({}, output);
+    expect(claim.claim_id).toBe(output['claim-id']);
+    expect(claim.value).not.toHaveProperty('release_time');
+  });
+
   it.each(['valid', 'absent', 'renamed', 'wrong'])('checks separate signing channel evidence (%s)', async (mode) => {
     const stream = currentStream();
     const channel = stream['channel-evidence'];

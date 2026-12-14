@@ -4010,6 +4010,9 @@ function legacyClaim(claim: any, checkedId?: string | null, signingChannel?: any
   const point = checkedId ? outpointParts(claimOutpoint(claim.txid, claim.nout)) : null;
   const outpoint = point && claimOutpoint(point.txid, point.nout);
   const mediaUrl = outpoint && claim.value_type !== 'channel' ? hyperbeamMediaUrl(outpoint) : undefined;
+  const claimValue = claim.value && { ...claim.value };
+  if (claimValue?.source) claimValue.source = { ...claimValue.source, url: mediaUrl };
+  if (claimValue?.release_time === LEGACY_UNSET_RELEASE_TIME) delete claimValue.release_time;
   return compactParams({
     address: claim.address,
     amount: claim.amount,
@@ -4038,7 +4041,7 @@ function legacyClaim(claim: any, checkedId?: string | null, signingChannel?: any
     outpoint,
     streaming_url: mediaUrl,
     download_url: mediaUrl,
-    value: claim.value?.source ? { ...claim.value, source: { ...claim.value.source, url: mediaUrl } } : claim.value,
+    value: claimValue,
   });
 }
 

@@ -1,0 +1,56 @@
+{
+  "channel-evidence": {
+    "channel-id": "22db8c308dce7261c1001b2d7553b56eb583215e",
+    "claim": "ABJaClgwVjAQBgcqhkjOPQIBBgUrgQQACgNCAARwq2Nn-rcJ2_1DrbE3FMsRlyGRLzecnr_iZZb71kdDej_y2RsXPgoZnY87ns8DK8DKDpyxV789sIDw0y_stcUW",
+    "claim-id": "22db8c308dce7261c1001b2d7553b56eb583215e",
+    "claim-name": "@mythiklion",
+    "claim-op": "create",
+    "claim-proof-strength": "hash-derived",
+    "nout": 0,
+    "public-key": "0270ab6367fab709dbfd43adb13714cb119721912f379c9ebfe26596fbd647437a",
+    "raw-transaction": "AQAAAAGa6RFZBKcr4rVF8U-wI67jLt-Vp2la0q2n-A2Jya3TEQEAAABrSDBFAiEArsm95x-WHpWMi3AGM8d_xyZdYpfr2tkrZP-DSL2X2ScCIH8fAQtqId0ENDnZlUsz0OumW4rKTJ7lNPIpKDtYrg6BASEDDsvUL_QaiNSczY2jiZZ-EMImTwEcHlfSMLvNZxJBgev_____AkBCDwAAAAAAh7ULQG15dGhpa2xpb25MXQASWgpYMFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEcKtjZ_q3Cdv9Q62xNxTLEZchkS83nJ6_4mWW-9ZHQ3o_8tkbFz4KGZ2PO57PAyvAyg6csVe_PbCA8NMv7LXFFm11dqkUr5jriccL3gWLBkg1oJELyUB2AHCIrBogiQAAAAAAGXapFK-Y64nHC94FiwZINaCRC8lAdgBwiKwAAAAA",
+    "txid": "875277159966b17afa5ae67784ab4595ad2fbdb417d0d5beace339743e63250a"
+  },
+  "claim": "AV4hg7VutVN1LRsAwWFyzo0wjNsihmyU34rc83joFu8qr_VeBwJl1gNI3BqGixjwJYVZOtRC-NDt10Yw8thIsOrJKU3-dG-F5nSNvurarslu7gVrbArgAQrGAQowPJpQKBXyMAKh4BkQLyRXbUEjGa0z5nlTWTL6KpULXn1uza8dSfKIaa38zzbOM7L0Ek8yMDIwMDUwMy1UMDIwOVpfQ3BsX19DX19Lb3JuZWdheV8xNm1fMTVzX3JlZGFjdGVkX19NaXNjX1B1Yl9DaXZpbF8yMC0xNjQzMDAubXA0GMOixsUDIgl2aWRlby9tcDQyMB9lKNhblR-uOrmGQF8URmWuhE4TQ9IjM-mJBjWhRLnjKXNpNiyiDcwZ1Xn8_YzLWBoETm9uZSj_____B1oJCIAKENAFGM8HQksyMDIwMDUwMy1UMDIwOVpfQ3BsX19DX19Lb3JuZWdheV8xNm1fMTVzX3JlZGFjdGVkX19NaXNjX1B1Yl9DaXZpbF8yMC0xNjQzMDBKSzIwMjAwNTAzLVQwMjA5Wl9DcGxfX0NfX0tvcm5lZ2F5XzE2bV8xNXNfcmVkYWN0ZWRfX01pc2NfUHViX0NpdmlsXzIwLTE2NDMwMFJBKj9odHRwczovL3RodW1icy5vZHljZG4uY29tL2YwOTIwZjE1NWVhYmZmYTA4YTBkYTBkZWI5OTI0OWFmLndlYnBaEmM6ZGlzYWJsZS1kb3dubG9hZFoZYzpkaXNhYmxlLXJlYWN0aW9ucy12aWRlb1oWYzpkaXNhYmxlLXNsaW1lcy12aWRlb1oSYzpkaXNhYmxlLWNvbW1lbnRzWhxjOmRpc2FibGUtcmVhY3Rpb25zLWNvbW1lbnRzWhljOmRpc2FibGUtc2xpbWVzLWNvbW1lbnRzWg9kaXNhYmxlLXN1cHBvcnRaCmM6dW5saXN0ZWRiAggB",
+  "claim-id": "04c52866fa40ac4fd0db5e597375eef88d2a0da4",
+  "claim-name": "20200503-T0209Z_Cpl__C__Kornegay_16m_15s_redacted__Misc_Pub_Civil_20-164300",
+  "claim-op": "create",
+  "claim-proof-strength": "hash-derived",
+  "nout": 0,
+  "raw-transaction": "AQAAAAFzqnZm_yXFbXmr0OEQ271YdXouNekI0z3W8Pmeqbk2bwEAAABqRzBEAiAK4ML4cHplU0Hc4dYFahOu_o6Nx_oPsskDtm6sSFblrQIgCsQgcj7bCHGTAOFW3B8BKFRXKTD8-zJT9Gp_Q5TCF1UBIQMOy9Qv9BqI1JzNjaOJln4QwiZPARweV9Iwu81nEkGB6_____8CoIYBAAAAAAD9NQO1SzIwMjAwNTAzLVQwMjA5Wl9DcGxfX0NfX0tvcm5lZ2F5XzE2bV8xNXNfcmVkYWN0ZWRfX01pc2NfUHViX0NpdmlsXzIwLTE2NDMwME3KAgFeIYO1brVTdS0bAMFhcs6NMIzbIoZslN-K3PN46BbvKq_1XgcCZdYDSNwahosY8CWFWTrUQvjQ7ddGMPLYSLDqySlN_nRvheZ0jb7q2q7Jbu4Fa2wK4AEKxgEKMDyaUCgV8jACoeAZEC8kV21BIxmtM-Z5U1ky-iqVC159bs2vHUnyiGmt_M82zjOy9BJPMjAyMDA1MDMtVDAyMDlaX0NwbF9fQ19fS29ybmVnYXlfMTZtXzE1c19yZWRhY3RlZF9fTWlzY19QdWJfQ2l2aWxfMjAtMTY0MzAwLm1wNBjDosbFAyIJdmlkZW8vbXA0MjAfZSjYW5Ufrjq5hkBfFEZlroROE0PSIzPpiQY1oUS54ylzaTYsog3MGdV5_P2My1gaBE5vbmUo_____wdaCQiAChDQBRjPB0JLMjAyMDA1MDMtVDAyMDlaX0NwbF9fQ19fS29ybmVnYXlfMTZtXzE1c19yZWRhY3RlZF9fTWlzY19QdWJfQ2l2aWxfMjAtMTY0MzAwSksyMDIwMDUwMy1UMDIwOVpfQ3BsX19DX19Lb3JuZWdheV8xNm1fMTVzX3JlZGFjdGVkX19NaXNjX1B1Yl9DaXZpbF8yMC0xNjQzMDBSQSo_aHR0cHM6Ly90aHVtYnMub2R5Y2RuLmNvbS9mMDkyMGYxNTVlYWJmZmEwOGEwZGEwZGViOTkyNDlhZi53ZWJwWhJjOmRpc2FibGUtZG93bmxvYWRaGWM6ZGlzYWJsZS1yZWFjdGlvbnMtdmlkZW9aFmM6ZGlzYWJsZS1zbGltZXMtdmlkZW9aEmM6ZGlzYWJsZS1jb21tZW50c1ocYzpkaXNhYmxlLXJlYWN0aW9ucy1jb21tZW50c1oZYzpkaXNhYmxlLXNsaW1lcy1jb21tZW50c1oPZGlzYWJsZS1zdXBwb3J0WgpjOnVubGlzdGVkYgIIAW11dqkUr5jriccL3gWLBkg1oJELyUB2AHCIrAIqCwAAAAAAGXapFK-Y64nHC94FiwZINaCRC8lAdgBwiKwAAAAA",
+  "sd-hash": "1f6528d85b951fae3ab986405f144665ae844e1343d22333e9890635a144b9e3297369362ca20dcc19d579fcfd8ccb58",
+  "signing-channel-id": "22db8c308dce7261c1001b2d7553b56eb583215e",
+  "txid": "3405bc2245b67d86a89b1db591914d6c3cbf42e5e4ffd15fde3c0acf9062a2dc",
+  "value": {
+    "description": "20200503-T0209Z_Cpl__C__Kornegay_16m_15s_redacted__Misc_Pub_Civil_20-164300",
+    "license": "None",
+    "release_time": 2147483647,
+    "source": {
+      "hash": "3c9a502815f23002a1e019102f24576d412319ad33e679535932fa2a950b5e7d6ecdaf1d49f28869adfccf36ce33b2f4",
+      "media_type": "video/mp4",
+      "name": "20200503-T0209Z_Cpl__C__Kornegay_16m_15s_redacted__Misc_Pub_Civil_20-164300.mp4",
+      "sd_hash": "1f6528d85b951fae3ab986405f144665ae844e1343d22333e9890635a144b9e3297369362ca20dcc19d579fcfd8ccb58",
+      "size": 951161155
+    },
+    "stream_type": "video",
+    "tags": [
+      "c:disable-download",
+      "c:disable-reactions-video",
+      "c:disable-slimes-video",
+      "c:disable-comments",
+      "c:disable-reactions-comments",
+      "c:disable-slimes-comments",
+      "disable-support",
+      "c:unlisted"
+    ],
+    "thumbnail": {
+      "url": "https://thumbs.odycdn.com/f0920f155eabffa08a0da0deb99249af.webp"
+    },
+    "title": "20200503-T0209Z_Cpl__C__Kornegay_16m_15s_redacted__Misc_Pub_Civil_20-164300",
+    "video": {
+      "duration": 975,
+      "height": 720,
+      "width": 1280
+    }
+  }
+}
