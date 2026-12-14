@@ -170,11 +170,13 @@ export async function verifiedStreamSource(outpoint: string, record: Record<stri
   }
   if ((await transactionId(raw)) !== txid) throw new Error('Wrong LBRY transaction');
 
-  // Claim.stream (1) -> Stream.source (1) -> Source.sd_hash (6).
-  const { message: claim } = claimEnvelope(outputClaim(raw, nout));
-  const stream = protoLengthField(claim, 1);
-  const source = stream && protoLengthField(stream, 1);
-  const sd = source && protoLengthField(source, 6);
+  // V1 has no envelope byte. Claim.stream -> Stream.source -> descriptor
+  // is 3 -> 3 -> 3 in v1 and 1 -> 1 -> 6 in v2.
+  const claim = outputClaim(raw, nout);
+  const v1 = claim[0] === 8 && claim[1] === 1 && claim[2] === 16 && claim[3] === 1;
+  const stream = protoLengthField(claimEnvelope(claim).message, v1 ? 3 : 1);
+  const source = stream && protoLengthField(stream, v1 ? 3 : 1);
+  const sd = source && protoLengthField(source, v1 ? 3 : 6);
   if (sd?.length !== 48 || bytesToHex(sd) !== record['sd-hash']) throw new Error('Wrong LBRY descriptor hash');
   const mediaType = new TextDecoder().decode(protoLengthField(source, 4));
   return { sdHash: bytesToHex(sd), mediaType };

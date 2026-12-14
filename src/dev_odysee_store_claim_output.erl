@@ -62,6 +62,8 @@ fetch_output(StoreOpts, TxID, Nout, NodeOpts) ->
     end.
 
 kind_result({ok, Msg}, _Label) -> {ok, Msg};
+kind_result({error, unsupported_channel_key_type_2} = Error, _) -> Error;
+kind_result({error, unsupported_channel_curve} = Error, _) -> Error;
 kind_result(_Error, Label) -> {error, Label}.
 
 %% @doc Build the create-ancestry proof for an update output when the

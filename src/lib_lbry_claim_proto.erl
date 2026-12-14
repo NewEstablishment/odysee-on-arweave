@@ -1,13 +1,19 @@
 -module(lib_lbry_claim_proto).
--export([stream_sd_hash/1, channel_public_key/1, decode_metadata/1]).
+-export([stream_sd_hash/1, channel_public_key/1, decode_metadata/1, v1_signature/1]).
 
 %% @doc Decode a stream claim protobuf message into a native, Odysee-shaped
 %% `value' map (title/description/thumbnail/tags/source/video/...), matching the
 %% shape produced for HyperBEAM-native uploads. This lets the client parse
 %% legacy and native content through one identical codepath. Returns
-%% `{ok, Value}' for a stream claim, or `not_found' for messages without a
-%% stream body (e.g. channel claims). Field numbers mirror the LBRY claim
-%% protobuf schema.
+%% `{ok, Value}' for a stream claim. V1 decoding errors pass through to
+%% the caller. V2 claims without a stream body return `not_found'.
+decode_metadata(#{ <<"encoding">> := <<"v1-protobuf">>, <<"message">> := Claim }) ->
+    maybe
+        {ok, {Metadata, Source, Hash}} ?= v1_stream(Claim),
+        {ok, v1_value(Metadata, Source, Hash)}
+    end;
+decode_metadata(#{ <<"message">> := Message }) ->
+    decode_metadata(Message);
 decode_metadata(Message) when is_binary(Message) ->
     case length_field(Message, 1) of
         {ok, Stream} ->
@@ -17,6 +23,78 @@ decode_metadata(Message) when is_binary(Message) ->
     end;
 decode_metadata(_) ->
     not_found.
+
+%% V1 starts with version and claim type. The source type must be LBRY.
+v1_stream(<<8, 1, 16, 1, Rest/binary>>) ->
+    maybe
+        {ok, Stream} ?= length_field(Rest, 3),
+        ok ?= v1_field(Stream, 1),
+        {ok, Metadata} ?= length_field(Stream, 2),
+        {ok, Source} ?= length_field(Stream, 3),
+        ok ?= v1_field(Source, 1),
+        ok ?= v1_field(Source, 2),
+        {ok, Hash} ?= length_field(Source, 3),
+        ok ?= valid_hash(Hash),
+        {ok, {Metadata, Source, hb_util:to_hex(Hash)}}
+    end;
+v1_stream(_) ->
+    {error, not_a_stream_claim}.
+
+%% The stream, source and certificate versions and the LBRY source type
+%% are all encoded as the varint 1.
+v1_field(Message, Number) ->
+    case find_field(Message, Number) of
+        {ok, 0, 1} -> ok;
+        {ok, 0, _} -> {error, {invalid_v1_field, Number}};
+        {ok, WireType, _} -> {error, {invalid_wire_type, Number, WireType}};
+        Error -> Error
+    end.
+
+v1_value(Metadata, Source, Hash) ->
+    MediaType = string_field(Source, 4),
+    Thumbnail =
+        case string_field(Metadata, 9) of
+            <<_, _/binary>> = Url -> #{ <<"url">> => Url };
+            _ -> not_found
+        end,
+    Tags =
+        case varint_field(Metadata, 7) of
+            1 -> [<<"mature">>];
+            _ -> []
+        end,
+    put_if_present(#{
+        <<"title">> => string_field(Metadata, 3),
+        <<"description">> => string_field(Metadata, 4),
+        <<"author">> => string_field(Metadata, 5),
+        <<"license">> => string_field(Metadata, 6),
+        <<"license_url">> => string_field(Metadata, 11),
+        <<"thumbnail">> => Thumbnail,
+        <<"languages">> => v1_languages(varint_field(Metadata, 2)),
+        <<"tags">> => Tags,
+        <<"stream_type">> => stream_type(MediaType),
+        <<"source">> => put_if_present(#{
+            <<"sd_hash">> => Hash,
+            <<"media_type">> => MediaType
+        })
+    }).
+
+%% Matching v1 metadata field 2 against claim_search languages gives
+%% English first, then the other ISO 639-1 codes in alphabetical order.
+v1_languages(N) when N >= 1, N =< 184 ->
+    Codes = <<
+        "en aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br "
+        "bs ca ce ch co cr cs cu cv cy da de dv dz ee el eo es et eu fa ff "
+        "fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id "
+        "ie ig ii ik io is it iu ja jv ka kg ki kj kk kl km kn ko kr ks ku "
+        "kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my "
+        "na nb nd ne ng nl nn no nr nv ny oc oj om or os pa pi pl ps pt qu "
+        "rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv "
+        "sw ta te tg th ti tk tl tn to tr ts tt tw ty ug uk ur uz ve vi vo "
+        "wa wo xh yi yo za zh zu"
+    >>,
+    [binary:part(Codes, (N - 1) * 3, 2)];
+v1_languages(_) ->
+    [].
 
 stream_value(Claim, Stream) ->
     Source = optional_field(Stream, 1),
@@ -159,6 +237,13 @@ read_field(Message) ->
         {ok, Number, WireType, Value, Tail}
     end.
 
+stream_sd_hash(#{ <<"encoding">> := <<"v1-protobuf">>, <<"message">> := Claim }) ->
+    maybe
+        {ok, {_, _, Hash}} ?= v1_stream(Claim),
+        {ok, Hash}
+    end;
+stream_sd_hash(#{ <<"message">> := Message }) ->
+    stream_sd_hash(Message);
 stream_sd_hash(Message) when is_binary(Message) ->
     maybe
         {ok, Stream} ?= length_field(Message, 1),
@@ -172,11 +257,85 @@ stream_sd_hash(Message) when is_binary(Message) ->
 %% protobuf (`Claim.channel.public_key'). The bytes are returned untouched:
 %% legacy channels store DER/SPKI-wrapped keys, which the caller must
 %% normalize before use.
+channel_public_key(#{
+    <<"encoding">> := <<"v1-protobuf">>,
+    <<"message">> := <<8, 1, 16, 2, Rest/binary>>
+}) ->
+    maybe
+        {ok, Cert} ?= length_field(Rest, 4),
+        ok ?= v1_field(Cert, 1),
+        ok ?= v1_key_type(Cert),
+        length_field(Cert, 4)
+    end;
+channel_public_key(#{ <<"encoding">> := <<"v1-protobuf">> }) ->
+    {error, not_a_channel_claim};
+channel_public_key(#{ <<"message">> := Message }) ->
+    channel_public_key(Message);
 channel_public_key(Message) when is_binary(Message) ->
     maybe
         {ok, Channel} ?= length_field(Message, 2),
         {ok, PublicKey} ?= length_field(Channel, 1),
         {ok, PublicKey}
+    end.
+
+%% Only an absent publisherSignature makes a v1 stream unsigned.
+%% The signed bytes end immediately before the final field 5.
+v1_signature(<<8, 1, 16, 1, Rest/binary>> = Claim) ->
+    case length_field(Rest, 5) of
+        {error, {missing_field, 5}} -> {ok, unsigned};
+        {ok, _} -> v1_signed_stream(Claim, Rest);
+        Error -> Error
+    end;
+v1_signature(_) ->
+    {ok, unsigned}.
+
+%% A single stream followed by a single publisherSignature. Preserve the
+%% original length and field encoding of the stream in the signed bytes.
+v1_signed_stream(Claim, Rest) ->
+    maybe
+        {ok, {_, Tail}} ?= next_field(Rest, 3, 2),
+        {ok, {Publisher, End}} ?= next_field(Tail, 5, 2),
+        true ?= End == <<>> orelse {error, invalid_claim_signature},
+        {ok, {Version, P1}} ?= next_field(Publisher, 1, 0),
+        true ?= Version == 1 orelse {error, invalid_claim_signature},
+        {ok, {Type, P2}} ?= next_field(P1, 2, 0),
+        ok ?= v1_signature_type(Type),
+        {ok, {Sig, P3}} ?= next_field(P2, 3, 2),
+        true ?= byte_size(Sig) == 64 orelse {error, invalid_claim_signature},
+        {ok, {ID, P4}} ?= next_field(P3, 4, 2),
+        true ?=
+            byte_size(ID) == 20 andalso P4 == <<>>
+                orelse {error, invalid_claim_signature},
+        Message = binary:part(Claim, 0, byte_size(Claim) - byte_size(Tail)),
+        {ok, {Message, Sig, ID}}
+    end.
+
+next_field(Message, Number, WireType) ->
+    case read_field(Message) of
+        {ok, Number, WireType, Value, Tail} -> {ok, {Value, Tail}};
+        {ok, _, _, _, _} -> {error, invalid_claim_signature};
+        Error -> Error
+    end.
+
+%% Publishers with either value sign with SHA-256 and secp256k1. The
+%% certificate declares the curve independently.
+v1_signature_type(1) -> ok;
+v1_signature_type(3) -> ok;
+v1_signature_type(2) -> {error, unsupported_signature_type_2};
+v1_signature_type(_) -> {error, unsupported_signature_type}.
+
+%% Only key type 3 is secp256k1. The key bytes still have to normalize.
+v1_key_type(Message) ->
+    case find_field(Message, 2) of
+        {ok, 0, 3} -> ok;
+        {ok, 0, Type} ->
+            hb_event:record(<<"lbry">>, <<"unsupported-channel-curve">>, #{}),
+            case Type of
+                2 -> {error, unsupported_channel_key_type_2};
+                _ -> {error, unsupported_channel_curve}
+            end;
+        {ok, WireType, _} -> {error, {invalid_wire_type, 2, WireType}};
+        Error -> Error
     end.
 
 length_field(Message, FieldNum) ->

@@ -162,8 +162,9 @@ fixture_server(Fixture, Overrides) ->
         ),
     StreamClaim = #{
         <<"claim_id">> => StreamClaimID,
+        <<"value_type">> => <<"stream">>,
         <<"txid">> => StreamTxID,
-        <<"nout">> => 0,
+        <<"nout">> => maps:get(stream_nout, Fixture, 0),
         <<"value">> => #{ <<"source">> => #{ <<"sd_hash">> => DescriptorHash } },
         <<"signing_channel">> => #{
             <<"claim_id">> => ChannelClaimID,
@@ -190,7 +191,8 @@ fixture_server(Fixture, Overrides) ->
             case maps:get(<<"qs">>, Req) of
                 <<"m=claim_search">> ->
                     [ID] = maps:get(<<"claim_ids">>, Params),
-                    {200, proxy_result(#{ <<"items">> => [maps:get(ID, Claims)] })};
+                    Items = maps:values(maps:with([ID], Claims)),
+                    {200, proxy_result(#{ <<"items">> => Items })};
                 <<"m=transaction_show">> ->
                     TxID = maps:get(<<"txid">>, Params),
                     {200, proxy_result(#{ <<"hex">> => maps:get(TxID, Txs) })}
