@@ -76,6 +76,11 @@ function fields(message: Uint8Array) {
   return { entries, bytes, integer, string };
 }
 
+function streamType(mediaType?: string) {
+  const type = mediaType?.split('/')[0];
+  return type && (['video', 'audio', 'image'].includes(type) ? type : 'document');
+}
+
 function streamValue(stream: Uint8Array) {
   const data = fields(stream);
   const metadata = fields(data.bytes(2));
@@ -87,7 +92,6 @@ function streamValue(stream: Uint8Array) {
   const thumbnail = metadata.string(9);
   const language = languages[metadata.integer(2) - 1];
   const mediaType = source.string(4);
-  const type = mediaType?.split('/')[0];
   return {
     title: metadata.string(3),
     description: metadata.string(4),
@@ -97,7 +101,7 @@ function streamValue(stream: Uint8Array) {
     thumbnail: thumbnail ? { url: thumbnail } : undefined,
     languages: language ? [language] : undefined,
     tags: metadata.integer(7) === 1 ? ['mature'] : undefined,
-    stream_type: type && (['video', 'audio', 'image'].includes(type) ? type : 'document'),
+    stream_type: streamType(mediaType),
     source: { sd_hash: bytesToHex(hash), media_type: mediaType },
   };
 }
@@ -136,20 +140,23 @@ async function channelEvidence(record: Evidence, output: Output) {
   return { ...channel, 'channel-id': id, 'public-key': publicKey };
 }
 
-async function signedChannel(record: Evidence, id: string, signature: Uint8Array, digest: Uint8Array) {
+async function signingCertificate(record: Evidence, id: string) {
   const evidence = record['channel-evidence'];
   const raw = base64UrlToBytes(evidence?.['raw-transaction']);
   if (!raw || (await transactionId(raw)) !== evidence.txid || id !== record['signing-channel-id']) {
     throw new Error('Missing or incorrect LBRY channel evidence');
   }
-  const channel = await channelEvidence(evidence, claimOutput(raw, evidence.nout));
-  if (
-    id !== channel['channel-id'] ||
-    !verifySecp256k1Signature(bytesToHex(signature), bytesToHex(digest), channel['public-key']).verified
-  ) {
+  const output = claimOutput(raw, evidence.nout);
+  const channel = await channelEvidence(evidence, output);
+  if (id !== channel['channel-id']) throw new Error('Wrong signing channel');
+  return { channel, v1: output.claim[0] === 8 };
+}
+
+function signedChannel(channel: Evidence, signature: Uint8Array, digest: Uint8Array) {
+  if (!verifySecp256k1Signature(bytesToHex(signature), bytesToHex(digest), channel['public-key']).verified) {
     throw new Error('Invalid LBRY signature');
   }
-  return { 'signing-channel-id': id, 'channel-evidence': channel };
+  return { 'signing-channel-id': channel['channel-id'], 'channel-evidence': channel };
 }
 
 async function publisher(record: Evidence, output: Output, end: number) {
@@ -178,12 +185,71 @@ async function publisher(record: Evidence, output: Output, end: number) {
   const address = new Uint8Array([85, ...payment.subarray(3, 23)]);
   const checksum = (await sha256(await sha256(address))).subarray(0, 4);
   const digest = await sha256(address, checksum, claim.subarray(0, end), id);
-  return signedChannel(record, bytesToHex(id), signature, digest);
+  const { channel } = await signingCertificate(record, bytesToHex(id));
+  return signedChannel(channel, signature, digest);
+}
+
+async function currentStream(record: Evidence, output: Output) {
+  const { claim, firstInput } = output;
+  const { message, signedChannelId } = claimEnvelope(claim);
+  const stream = protoLengthField(message, 1);
+  if (!stream) return record;
+  // V2 homepage entries can carry a separate channel locator. Preserve the
+  // fields needed for the second replay, without attributing the stream.
+  let publisher: Evidence;
+  if (!record['channel-evidence']) {
+    if (record['signing-channel-id'] !== signedChannelId) throw new Error('Missing LBRY publisher');
+    publisher = { 'signing-channel-id': signedChannelId, 'claim-proof-strength': record['claim-proof-strength'] };
+  } else {
+    const { channel, v1 } = await signingCertificate(record, signedChannelId);
+    if (!v1) return record;
+
+    // V2 signs the first input outpoint and the channel hash in wire order.
+    const digest = await sha256(firstInput, claim.subarray(1, 21), message);
+    publisher = signedChannel(channel, claim.subarray(21, 85), digest);
+  }
+  const data = fields(message);
+  const media = fields(stream);
+  const source = fields(media.bytes(1));
+  const hash = source.bytes(6);
+  if (hash?.length !== 48 || bytesToHex(hash) !== record['sd-hash']) throw new Error('Wrong LBRY descriptor hash');
+  const image = data.bytes(10) && fields(data.bytes(10));
+  const thumbnail = image?.string(5) || image?.string(1);
+  const tags = data.entries.filter((entry) => entry.number === 11).map((entry) => text.decode(entry.bytes));
+  const video = media.bytes(11) && fields(media.bytes(11));
+  const audio = media.bytes(12) && fields(media.bytes(12));
+  const mediaType = source.string(4);
+  return {
+    ...(await identity(record, output)),
+    ...publisher,
+    [fromClaimBytes]: Boolean(publisher['channel-evidence']),
+    'sd-hash': bytesToHex(hash),
+    value: {
+      title: data.string(8),
+      description: data.string(9),
+      thumbnail: thumbnail && { url: thumbnail },
+      tags: tags.length ? tags : undefined,
+      license: media.string(3),
+      release_time: media.integer(5),
+      stream_type: streamType(mediaType),
+      source: {
+        hash: source.bytes(1) && bytesToHex(source.bytes(1)),
+        name: source.string(2),
+        size: source.integer(3),
+        media_type: mediaType,
+        url: source.string(5),
+        sd_hash: bytesToHex(hash),
+      },
+      video: video && { width: video.integer(1), height: video.integer(2), duration: video.integer(3) },
+      audio: audio && { duration: audio.integer(2) },
+    },
+  };
 }
 
 export async function verifyV1Claim(record: Evidence, raw: Uint8Array, evidence: string) {
   const output = claimOutput(raw, record.nout);
   const { claim } = output;
+  if (claim[0] === 1) return currentStream(record, output);
   if (claim[0] !== 8) return record;
   if (evidence === 'channel') return { ...(await channelEvidence(record, output)), [fromClaimBytes]: true };
   const stream = fields(claim).entries[2];

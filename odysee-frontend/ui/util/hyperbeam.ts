@@ -439,6 +439,7 @@ async function storeClaimWithChannel(payload: any) {
   const channelResult = decoded?.signedChannelId
     ? await fetchLegacyOutput('channel', decoded.signedChannelId).catch(() => null)
     : null;
+  if (channelResult?.[fromClaimBytes]) return null;
   return storeClaimFromHyperbeam(payload, storePayload(channelResult));
 }
 
@@ -4359,6 +4360,7 @@ async function resolveImmutableClaimById(
     if (profile?.owner === nativeRecord.owner) signingChannel = nativeChannelFields(profile.payload);
   } else if (!signingChannel && signingChannelId) {
     signingChannel = await fetchCachedImmutableChannelJsonOrNull(signingChannelId).catch(() => null);
+    if (signingChannel?.[fromClaimBytes]) return null;
     if (signingChannel) {
       const attested = await verifySigningChannel(payload, signingChannel);
       if (attested) result = attested;

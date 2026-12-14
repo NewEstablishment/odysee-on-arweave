@@ -127,8 +127,10 @@ function reader(bytes: Uint8Array) {
 export function claimOutput(transaction: Uint8Array, nout: number) {
   const tx = reader(transaction);
   tx.take(4); // version
+  let firstInput: Uint8Array | undefined;
   for (let inputs = tx.count(); inputs > 0; inputs--) {
-    tx.take(36); // previous outpoint
+    const outpoint = tx.take(36);
+    firstInput ??= outpoint;
     tx.take(tx.count());
     tx.take(4); // sequence
   }
@@ -149,7 +151,7 @@ export function claimOutput(transaction: Uint8Array, nout: number) {
   if (output.uint() !== 0x6d || output.uint() !== (op === 0xb5 ? 0x75 : 0x6d)) {
     throw new Error('Invalid LBRY claim script');
   }
-  return { claim, name, update, payment: output.remaining() };
+  return { claim, name, update, payment: output.remaining(), firstInput };
 }
 
 export function repostTargetId(record: Record<string, any>): string | undefined {

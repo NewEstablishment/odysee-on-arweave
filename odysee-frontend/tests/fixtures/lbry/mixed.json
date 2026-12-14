@@ -1,0 +1,45 @@
+{
+  "channel-evidence": {
+    "channel-id": "da0900806300f2c9dadace8b62f56fc7ffe0fc3e",
+    "claim": "CAEQAiJeCAEQAyJYMFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEdJwr8336jfbzfMl59QmqcrYIGix2F5IyHbC5s-b-TtX_X2i7zj3_yfqb1AgAJTTEwgH-LE2mNwnEbrIemPqXrQ",
+    "claim-id": "da0900806300f2c9dadace8b62f56fc7ffe0fc3e",
+    "claim-name": "@ASolotripper",
+    "claim-op": "create",
+    "claim-proof-strength": "hash-derived",
+    "nout": 0,
+    "public-key": "03749c2bf37dfa8df6f37cc979f509aa72b6081a2c761792321db0b9b3e6fe4ed5",
+    "raw-transaction": "AQAAAAG6K-fMgslmFL3-dL6ZeSW2z495ATDMv46L_ufZY5yFNQEAAABqRzBEAiARkOLdXksbbiPMYcGhnZvdhSe-Ee6xqoIj9qxHZCOOCAIgLb7zYmeq8b_dIfsM2D8DdSjczc-7q1-oEAdyw3gxYQ0BIQO8-kREgY_dKqRTCHmxmrASMuJ0GrTtfOxo-eraME4lwv____8CAOH1BQAAAACQtQ1AQVNvbG90cmlwcGVyTGQIARACIl4IARADIlgwVjAQBgcqhkjOPQIBBgUrgQQACgNCAAR0nCvzffqN9vN8yXn1CapytggaLHYXkjIdsLmz5v5O1f9faLvOPf_J-pvUCAAlNMTCAf4sTaY3CcRush6Y-petbXV2qRTwR6WPajxOrLc4DZKxSFVOwNHRLIisbKWkNQAAAAAZdqkUJrn0zM4P950usnbcZR-09vJjW0qIrAAAAAA",
+    "txid": "b7ffd24ecaa805bb2b75ce333425396e557b70a658b18c8bb3ca8aec1eb5aade"
+  },
+  "claim": "AT784P_Hb_Vii87a2snyAGOAAAnaNGWDCSStQmkKI9PIKHBTaRuwbgkQEJBSYaXiJ4Oc0ro3NADSiRgHoxmHSouPrr5DphGsA3R4fAmBJd0R_eefLAqnAQqNAQowSlCnpAKvqI3Vs-ctGu7toq48Cjb8F6RH1BuIzb1aUwpV-ERvNjVuG_wvKFuF1pb8EhZQIGRpZGR5IGFuZCBDYXNzaWUubXA0GI_tzP8JIgl2aWRlby9tcDQyMKRj9yd0CcSX_uVJ5u1ipzj7KHcRAsYGS3uhz_UlAVpJrq9Ty-x0tF6abAYTvukanRoETm9uZSjMybeyBloJCIAKENAFGIELQhJQIERpZGR5IEFuZCBDYXNzaWVSQSo_aHR0cHM6Ly90aHVtYnMub2R5Y2RuLmNvbS82YTg2ZDViOGE3MzMxYjM1MDBkYzhkM2MyMzliZThmOS53ZWJwYgIIAQ",
+  "claim-id": "2555a06446a26de0078436316f26c67b9ee4a2fd",
+  "claim-name": "P-diddy-and-Cassie",
+  "claim-op": "create",
+  "claim-proof-strength": "hash-derived",
+  "nout": 0,
+  "raw-transaction": "AQAAAAGdgK3KRVXOaC75xN82KhXupSEybkzC0xe10-rYzmtoBAEAAABrSDBFAiEAnZpOC_vIxllICUTJFrlplcn2uksJ4arhEamLu7v5wf4CIDf4APYDVJIZPL_8WAwbPZz3D9Kb120QMixL3FyuukMZASECiEaOBt5QZrbvC263X4V1MH8xLkWQwq7VxpLKX3Med1r_____AqCGAQAAAAAA_YwBtRJQLWRpZGR5LWFuZC1DYXNzaWVNWgEBPvzg_8dv9WKLztrayfIAY4AACdo0ZYMJJK1CaQoj08gocFNpG7BuCRAQkFJhpeIng5zSujc0ANKJGAejGYdKi4-uvkOmEawDdHh8CYEl3RH9558sCqcBCo0BCjBKUKekAq-ojdWz5y0a7u2irjwKNvwXpEfUG4jNvVpTClX4RG82NW4b_C8oW4XWlvwSFlAgZGlkZHkgYW5kIENhc3NpZS5tcDQYj-3M_wkiCXZpZGVvL21wNDIwpGP3J3QJxJf-5Unm7WKnOPsodxECxgZLe6HP9SUBWkmur1PL7HS0XppsBhO-6RqdGgROb25lKMzJt7IGWgkIgAoQ0AUYgQtCElAgRGlkZHkgQW5kIENhc3NpZVJBKj9odHRwczovL3RodW1icy5vZHljZG4uY29tLzZhODZkNWI4YTczMzFiMzUwMGRjOGQzYzIzOWJlOGY5LndlYnBiAggBbXV2qRRsmNaQxtYG-I-glIX7VNzR-8Um44isKtUFAAAAAAAZdqkUbJjWkMbWBviPoJSF-1Tc0fvFJuOIrAAAAAA",
+  "sd-hash": "a463f7277409c497fee549e6ed62a738fb28771102c6064b7ba1cff525015a49aeaf53cbec74b45e9a6c0613bee91a9d",
+  "signing-channel-id": "da0900806300f2c9dadace8b62f56fc7ffe0fc3e",
+  "txid": "100829a29605014d7a36d08ce4be4e2d83a5a422161cea29139281a6c467cf32",
+  "value": {
+    "license": "None",
+    "release_time": 1716380876,
+    "source": {
+      "hash": "4a50a7a402afa88dd5b3e72d1aeeeda2ae3c0a36fc17a447d41b88cdbd5a530a55f8446f36356e1bfc2f285b85d696fc",
+      "media_type": "video/mp4",
+      "name": "P diddy and Cassie.mp4",
+      "sd_hash": "a463f7277409c497fee549e6ed62a738fb28771102c6064b7ba1cff525015a49aeaf53cbec74b45e9a6c0613bee91a9d",
+      "size": 2683516559
+    },
+    "stream_type": "video",
+    "thumbnail": {
+      "url": "https://thumbs.odycdn.com/6a86d5b8a7331b3500dc8d3c239be8f9.webp"
+    },
+    "title": "P Diddy And Cassie",
+    "video": {
+      "duration": 1409,
+      "height": 720,
+      "width": 1280
+    }
+  }
+}

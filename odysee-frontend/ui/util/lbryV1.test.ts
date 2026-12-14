@@ -74,3 +74,37 @@ describe('v1 LBRY outputs', () => {
     expect(await verify(output)).toBeNull();
   });
 });
+
+describe('current streams signed by a v1 channel', () => {
+  it('checks the original stream and certificate even if the projection changes', async () => {
+    const output = fixture('mixed');
+    const checked = await verify({ ...output, value: { title: 'Changed' } });
+    expect(checked?.value).toEqual(output.value);
+    const channel = output['channel-evidence'];
+    expect(checked?.['channel-evidence']['claim-name']).toBe(channel['claim-name']);
+    channel['claim-name'] = '@changed';
+    expect(await verify(output)).toBeNull();
+  });
+
+  it('keeps a detached stream unattributed and refuses a stripped publisher', async () => {
+    const output = fixture('mixed');
+    delete output['channel-evidence'];
+    const checked = await verify({ ...output, value: { title: 'Changed' } });
+    expect(checked?.value).toEqual(output.value);
+    expect(checked?.['channel-evidence']).toBeUndefined();
+    delete output['signing-channel-id'];
+    expect(await verify(output)).toBeNull();
+  });
+
+  it('refuses a different first input', async () => {
+    const output = fixture('mixed');
+    const raw = NodeBuffer.from(output['raw-transaction'], 'base64url');
+    raw[5] ^= 1;
+    output['raw-transaction'] = raw.toString('base64url');
+    output.txid = await transactionId(new Uint8Array(raw));
+    const point = NodeBuffer.concat([NodeBuffer.from(output.txid, 'hex').reverse(), NodeBuffer.alloc(4)]);
+    const digest = createHash('sha256').update(point).digest();
+    output['claim-id'] = createHash('ripemd160').update(digest).digest().reverse().toString('hex');
+    expect(await verify(output)).toBeNull();
+  });
+});
