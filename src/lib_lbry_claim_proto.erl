@@ -78,7 +78,8 @@ v1_value(Metadata, Source, Hash) ->
         })
     }).
 
-%% V1 numbers English first, then the other ISO 639-1 codes in order.
+%% Matching v1 metadata field 2 against claim_search languages gives
+%% English first, then the other ISO 639-1 codes in alphabetical order.
 v1_languages(N) when N >= 1, N =< 184 ->
     Codes = <<
         "en aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br "
