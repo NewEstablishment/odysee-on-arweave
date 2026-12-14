@@ -45,7 +45,7 @@ extended(Opts) ->
 %% @doc A reader must agree on word paths and the order of numeric slots.
 layout(Opts) ->
     Schema = {extended(Opts), columns(Opts)},
-    crypto:hash(sha256, term_to_binary(Schema)).
+    crypto:hash(sha256, term_to_binary(Schema, [deterministic])).
 
 filters(Opts) ->
     Default = case is_map_key(<<"search-index-fields">>, Opts) of

@@ -51,7 +51,7 @@ publish(Store, Root, ID, Rev, Binding, Effective, {Change, Deleted, Alias}, Opts
     Hash = digest(Change),
     Entry = hb_util:encode(<<Rev, Hash/binary, (flag(Deleted)), ID:43/binary, Ref/binary>>),
     Key = <<(directory(Root))/binary, "/", Entry/binary>>,
-    Meta = term_to_binary({Binding, Effective}),
+    Meta = term_to_binary({Binding, Effective}, [deterministic]),
     ok = hb_store:write(Store, #{metadata(ID) => Meta}, Opts),
     ok = hb_store:write(Store, #{Key => <<>>}, Opts).
 

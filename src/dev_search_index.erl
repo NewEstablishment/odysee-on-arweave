@@ -217,6 +217,48 @@ paging(Opts) ->
         request(#{ <<"q">> => <<"turner">>, <<"cursor">> => C1 }, Opts)
     ).
 
+%% @doc Reopen the same generation in a fresh VM with the plan atoms
+%% interned in reverse order. The entire cursor must survive the restart.
+cursor_restart_test_() -> {timeout, 60, fun cursor_restart/0}.
+
+cursor_restart() ->
+    Store = test_lmdb(),
+    Terms = #{<<"wturner">> => 1},
+    build(Store, [{-2, <<"first">>, Terms}, {-1, <<"second">>, Terms}]),
+    ok = hb_store:stop(Store),
+    Path = <<"/~search-index@1.0/query?q=turner&limit=1">>,
+    First = fun(Node) ->
+        {ok, Page} = hb_http:get(Node, Path, #{}),
+        IDs = hb_util:message_to_ordered_list(hb_maps:get(<<"ids">>, Page)),
+        ?assertEqual([<<"first">>], IDs),
+        hb_maps:get(<<"cursor">>, Page)
+    end,
+    Keys = [<<"groups">>, <<"ranges">>],
+    Cursor = cursor_node(Store, Keys, First),
+    cursor_node(Store, lists:reverse(Keys), fun(Node) ->
+        ?assertEqual(Cursor, First(Node)),
+        Next = <<Path/binary, "&cursor=", Cursor/binary>>,
+        {ok, Page} = hb_http:get(Node, Next, #{}),
+        IDs = hb_util:message_to_ordered_list(hb_maps:get(<<"ids">>, Page)),
+        ?assertEqual([<<"second">>], IDs)
+    end).
+
+%% @doc Use standard I/O so the peers need neither distribution nor epmd.
+cursor_node(Store, Keys, Test) ->
+    {ok, Peer, _} = peer:start_link(#{connection => standard_io, args => ["+S", "2"]}),
+    try
+        [peer:call(Peer, erlang, binary_to_atom, [Key]) || Key <- Keys],
+        ok = peer:call(Peer, code, add_paths, [code:get_path()]),
+        {ok, _} = peer:call(Peer, application, ensure_all_started, [[hackney, prometheus]]),
+        Opts = #{
+            <<"port">> => 0,
+            <<"search-index-segments">> => [Store#{<<"read-only">> => true}]
+        },
+        Test(peer:call(Peer, hb_http_server, start_node, [Opts]))
+    after
+        peer:stop(Peer)
+    end.
+
 %% @doc Writing a message again leaves one key for each of its words.
 reindex_test() ->
     Opts = #{ <<"search-index-store">> := Store } = test_opts(),

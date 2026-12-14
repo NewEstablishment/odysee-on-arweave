@@ -130,7 +130,7 @@ publish(Store, T, ID, Terms, Details, Opts) ->
             ]));
         false -> Postings
     end,
-    Vector = term_to_binary({Terms, Details}),
+    Vector = term_to_binary({Terms, Details}, [deterministic]),
     maybe
         ok ?= hb_store:write(Store, Index, Opts),
         ok ?= hb_store:write(Store, #{ record_key(Row) => Vector }, Opts)
