@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { constants, createHash, createHmac, generateKeyPairSync, sign } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { homepageBase, script } from '../../build/homepage.mjs';
 import { homepagePath, readHomepage } from '../../ui/util/homepageReceipt.ts';
@@ -133,11 +134,33 @@ const fixture = `
 `;
 const run =
   '[Lua] = init:get_plain_arguments(), {ok, [Json], _} = luerl:do(Lua, luerl:init()), io:put_chars(Json), halt().';
-const args = ['-noshell', '-pa', '../_build/default/lib/luerl/ebin', '-eval', run, '-extra', script + fixture];
-const selection = JSON.parse(execFileSync('erl', args, { cwd: new URL('../../', import.meta.url), encoding: 'utf8' }));
+
+function missingDependency(message) {
+  const error = new Error(message);
+  error.stack = '';
+  throw error;
+}
+
+let selection;
+function getSelection() {
+  if (selection) return selection;
+  const cwd = new URL('../../', import.meta.url);
+  const luerl = '../_build/default/lib/luerl/ebin';
+  if (!existsSync(new URL(luerl + '/luerl.beam', cwd))) {
+    missingDependency('Luerl is missing. Run rebar3 compile from the repository root.');
+  }
+  const args = ['-noshell', '-pa', luerl, '-eval', run, '-extra', script + fixture];
+  try {
+    selection = JSON.parse(execFileSync('erl', args, { cwd, encoding: 'utf8' }));
+    return selection;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    missingDependency('erl is missing. Install Erlang/OTP and add its bin directory to PATH.');
+  }
+}
 
 test('category, pinned and featured requests exclude mature, unlisted and private streams', () => {
-  for (const query of selection.queries) {
+  for (const query of getSelection().queries) {
     const tags = JSON.parse(decodeURIComponent(query)).not_tags.split(',');
     for (const tag of ['mature', 'nsfw', 'c:unlisted', 'c:private']) assert.ok(tags.includes(tag), tag);
     for (const tag of ['c:scheduled:hide', 'c:members-only']) assert.ok(!tags.includes(tag), tag);
@@ -145,11 +168,11 @@ test('category, pinned and featured requests exclude mature, unlisted and privat
 });
 
 test('local search excludes unlisted and private streams', () => {
-  assert.ok(selection.filter.includes('tags NOT IN ["c:unlisted", "c:private"]'));
+  assert.ok(getSelection().filter.includes('tags NOT IN ["c:unlisted", "c:private"]'));
 });
 
 for (const [tag, visible] of Object.entries(visibility)) {
   test('category, local search and featured selection for ' + JSON.stringify(tag), () => {
-    assert.deepEqual(selection[tag], { category: visible, search: visible, featured: visible });
+    assert.deepEqual(getSelection()[tag], { category: visible, search: visible, featured: visible });
   });
 }
