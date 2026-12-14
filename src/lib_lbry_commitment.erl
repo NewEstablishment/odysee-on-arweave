@@ -1583,7 +1583,12 @@ v1_wrong_curve_test() ->
     Raw = v1_channel_tx(),
     % Keep a valid secp256k1 point and change only the declared key type.
     Bad = binary:replace(Raw, <<8, 1, 16, 3, 34, 88>>, <<8, 1, 16, 1, 34, 88>>),
-    ?assertEqual({error, unsupported_channel_curve}, channel_output_message(Bad, 1)).
+    ?assertEqual({error, unsupported_channel_curve}, channel_output_message(Bad, 1)),
+    Type2 = binary:replace(Raw, <<8, 1, 16, 3, 34, 88>>, <<8, 1, 16, 2, 34, 88>>),
+    ?assertEqual(
+        {error, unsupported_channel_key_type_2},
+        channel_output_message(Type2, 1)
+    ).
 
 v1_channel_tx() ->
     hb_util:decode(<<
@@ -1765,6 +1770,49 @@ v1_attestation_test() ->
     {ok, Attested} = with_attestation_commitment(Quicktime, Signer),
     ?assert(verify_evidence(Attested, All, #{})).
 
+v1_publisher_type_one_test() ->
+    Raw = hb_util:decode(<<
+        "AQAAAAG6H6dD2m9CmNT784dCSryFyR2tYCABG8dGrt-EB3lwqwEAAABrSDBFAiEA3X4PoKnv"
+        "MCQWJNzC-BYzLf66_Kisbun8qlVS7DeXZGUCIFK-AWLMP1p4JjjEdfcN_RLV_SlTR3e110jY"
+        "FxYcv574ASEDP4xkPKl6LAXr9E_Zt7bQ79E1TSoalaAKXDxESP_wqU3_____AkBCDwAAAAAA"
+        "-LUJR2VvU2hhcGVzTNAIARABGmwIARIlCAQQARoJR2VvU2hhcGVzIgAqB1NwZWUuY2gyASA4"
+        "AEoAUgBaABpBCAEQARowPkUUVP_RiJJMCWNHG3Xoj6iJNnCii6kETvMVmjS3gSMOTjDPPfnj"
+        "MQ7aPnb6x52nIglpbWFnZS9wbmcqXAgBEAEaQCtTCnJmvGehH_LUPEDfu5OvSp_1QX1-82TL"
+        "eqtc2YBj-MsasTJylCqIbzDncQDdGPS_qCh2cQdVzVjwUsJg_-giFBtXI-Uka_q2g5qbbInl"
+        "yxwsuSHKbXV2qRQbo8mrjN2TZcH6G9mRBtNQyOl7gYiswJwCAAAAAAAZdqkUqb-51FU3EpVv"
+        "yyazzuxT3Tg9RziIrAAAAAA"
+    >>),
+    ChannelTx = hb_util:decode(<<
+        "AQAAAAGRybl6Azt_us2EF0BBXGK6bpiQvQbFufG_4SAhmZb_dQEAAABqRzBEAiBZqScJY2R-"
+        "feYrGf_lEnejw_7XtbAE40l-UjbF_zN8yQIgKQksOOJt6scbVupOGiUMctYFKXv_yLWm_q47"
+        "RHqfTMoBIQJbTzHiaakjCRUJy-51kHw9MXBUrzE0-DkMsORKPtRjQ_____8CgJaYAAAAAACM"
+        "tQlAbGJyeXRlY2hMZAgBEAIiXggBEAMiWDBWMBAGByqGSM49AgEGBSuBBAAKA0IABMj9Z2_J"
+        "NevEUFvt3wF2tDiauiTtntjYhf4d36kW7yB2WlTBsRjyrieXgswsBunj7E1PdCeE4K3xl9jF"
+        "T3F_XQhtdXapFH4B2gDgkJbzZx1M75c1F3Qp2R-qiKyk9FwKAAAAABl2qRSXucRrk5boElkU"
+        "hya-1n4FAsb6NIisAAAAAA"
+    >>),
+    {ok, Stream} = stream_claim_message(Raw, 0),
+    {ok, Channel} = channel_output_message(ChannelTx, 0),
+    {ok, Signed} = with_attestation_commitment(Stream, Channel),
+    ?assert(verify_evidence(Signed, #{ <<"ids">> => <<"all">> }, #{})),
+    Envelope = maps:get(<<"claim-envelope">>, Stream),
+    <<Byte, Tail/binary>> = Sig = maps:get(<<"claim-signature">>, Envelope),
+    {ok, Tx} = lib_lbry_tx:parse(Raw),
+    {ok, Output} = claim_output(Tx, 0),
+    [First | _] = maps:get(<<"inputs">>, Tx),
+    {ok, Digest} = lib_lbry_attestation:signature_digest(First, Output),
+    {OtherCurve, _} = crypto:generate_key(ecdh, secp256r1, <<1:256>>),
+    ?assertEqual(
+        {error, invalid_public_key},
+        lib_lbry_attestation:verify_signature(Sig, Digest, OtherCurve)
+    ),
+    Bad = binary:replace(Raw, Sig, <<(Byte bxor 1), Tail/binary>>),
+    {ok, Altered} = stream_claim_message(Bad, 0),
+    ?assertEqual(
+        {error, invalid_claim_signature},
+        with_attestation_commitment(Altered, Channel)
+    ).
+
 v1_unusable_publisher_test() ->
     Raw = v1_signed_tx(),
     {ok, Stream} = stream_claim_message(Raw, 0),
@@ -1780,11 +1828,14 @@ v1_unusable_publisher_test() ->
             ?assertEqual({error, Reason}, claim_output_message(Tx, 0))
         end,
         [
-            {<<8, 1, 16, 1, 26, 64>>, unsupported_channel_curve},
+            {<<8, 1, 16, 2, 26, 64>>, unsupported_signature_type_2},
+            {<<8, 1, 16, 4, 26, 64>>, unsupported_signature_type},
             {<<8, 1, 16, 3, 26, 63>>, invalid_claim_signature}
         ]
     ),
     Message = maps:get(<<"message">>, Envelope),
+    Extra = <<Claim/binary, 42, 0>>,
+    ?assertEqual({error, invalid_claim_signature}, lib_lbry_claim_proto:v1_signature(Extra)),
     {ok, Unsigned} = lib_lbry_tx:parse_claim_envelope(Message),
     ?assertNot(maps:get(<<"signed">>, Unsigned)),
     lists:foreach(

@@ -99,8 +99,11 @@ V1 signs `sha256(address || unsigned_claim || certificate_id)`. For a
 mainnet P2PKH claim output, the decoded address is byte 85 followed by the
 20-byte public key hash and the first four bytes of their double SHA-256.
 The unsigned claim is the original protobuf up to the final field 5.
-The 20-byte certificate ID is in display order. The publisher signature and
-certificate must both declare key type 3 (secp256k1). The stream acquires
+The 20-byte certificate ID is in display order. Publisher field 2 values
+1 and 3 both occur on SHA-256 signatures verified by type 3 (secp256k1)
+certificates. For example, `9c38db124b85736adbcca48cdf34877d2110bbcd`
+has publisher value 1. The certificate declares the key type independently.
+Publisher and certificate type 2 remain unsupported. The stream acquires
 `signing-channel-id` and `channel-evidence` together after verification.
 
 The digest a channel signs over a v2 claim:

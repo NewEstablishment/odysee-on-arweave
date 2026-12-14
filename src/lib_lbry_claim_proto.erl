@@ -283,34 +283,57 @@ channel_public_key(Message) when is_binary(Message) ->
 v1_signature(<<8, 1, 16, 1, Rest/binary>> = Claim) ->
     case length_field(Rest, 5) of
         {error, {missing_field, 5}} -> {ok, unsigned};
-        {ok, Publisher} ->
-            maybe
-                ok ?= v1_key_type(Publisher),
-                v1_signed_stream(Claim, Rest)
-            end;
+        {ok, _} -> v1_signed_stream(Claim, Rest);
         Error -> Error
     end;
 v1_signature(_) ->
     {ok, unsigned}.
 
-%% Require one stream followed by one publisherSignature. Its fields are
-%% version 1, secp256k1, a compact signature and the certificate ID.
+%% A single stream followed by a single publisherSignature. Preserve the
+%% original length and field encoding of the stream in the signed bytes.
 v1_signed_stream(Claim, Rest) ->
-    {ok, Number, WireType, _, Tail} = read_field(Rest),
-    case {Number, WireType, Tail} of
-        {3, 2, <<42, 92, 8, 1, 16, 3, 26, 64, Sig:64/binary, 34, 20, ID:20/binary>>} ->
-            Message = binary:part(Claim, 0, byte_size(Claim) - byte_size(Tail)),
-            {ok, {Message, Sig, ID}};
-        _ -> {error, invalid_claim_signature}
+    maybe
+        {ok, {_, Tail}} ?= next_field(Rest, 3, 2),
+        {ok, {Publisher, End}} ?= next_field(Tail, 5, 2),
+        true ?= End == <<>> orelse {error, invalid_claim_signature},
+        {ok, {Version, P1}} ?= next_field(Publisher, 1, 0),
+        true ?= Version == 1 orelse {error, invalid_claim_signature},
+        {ok, {Type, P2}} ?= next_field(P1, 2, 0),
+        ok ?= v1_signature_type(Type),
+        {ok, {Sig, P3}} ?= next_field(P2, 3, 2),
+        true ?= byte_size(Sig) == 64 orelse {error, invalid_claim_signature},
+        {ok, {ID, P4}} ?= next_field(P3, 4, 2),
+        true ?=
+            byte_size(ID) == 20 andalso P4 == <<>>
+                orelse {error, invalid_claim_signature},
+        Message = binary:part(Claim, 0, byte_size(Claim) - byte_size(Tail)),
+        {ok, {Message, Sig, ID}}
     end.
+
+next_field(Message, Number, WireType) ->
+    case read_field(Message) of
+        {ok, Number, WireType, Value, Tail} -> {ok, {Value, Tail}};
+        {ok, _, _, _, _} -> {error, invalid_claim_signature};
+        Error -> Error
+    end.
+
+%% Publishers with either value sign with SHA-256 and secp256k1. The
+%% certificate declares the curve independently.
+v1_signature_type(1) -> ok;
+v1_signature_type(3) -> ok;
+v1_signature_type(2) -> {error, unsupported_signature_type_2};
+v1_signature_type(_) -> {error, unsupported_signature_type}.
 
 %% Only key type 3 is secp256k1. The key bytes still have to normalize.
 v1_key_type(Message) ->
     case find_field(Message, 2) of
         {ok, 0, 3} -> ok;
-        {ok, 0, _} ->
+        {ok, 0, Type} ->
             hb_event:record(<<"lbry">>, <<"unsupported-channel-curve">>, #{}),
-            {error, unsupported_channel_curve};
+            case Type of
+                2 -> {error, unsupported_channel_key_type_2};
+                _ -> {error, unsupported_channel_curve}
+            end;
         {ok, WireType, _} -> {error, {invalid_wire_type, 2, WireType}};
         Error -> Error
     end.
