@@ -25,7 +25,8 @@ write(Rule = #{<<"map">> := Map}, Store, ID, Owner, Selected, Opts) ->
     Keys = [maps:get(<<"field">>, Reference, undefined) | Required] ++
         lists:flatten(maps:values(Map)) ++ keys(Versions),
     Lists = maps:get(<<"lists">>, Rule, []),
-    Columns = maps:with([<<"timestamp">>, <<"duration">>, <<"amount">>], Map),
+    Date = maps:get(<<"search-index-date">>, Opts, undefined),
+    Columns = maps:with([Date | dev_search_index_text:columns(Opts)], Map),
     Numbers = lists:flatten(maps:values(Columns)) ++ maps:get(<<"numbers">>, Rule, []),
     Msg = maps:map(
         fun(K, V) ->
@@ -69,7 +70,7 @@ scalar(V) when is_integer(V) -> V;
 scalar(_) -> undefined.
 
 %% @doc A numeric column may arrive as a structured integer on one
-%% version and a decimal tag on another. Preserve invalid values for
+%% version and decimal text on another. Preserve invalid values for
 %% comparison so that a malformed binding cannot stand in for zero.
 decimal(B) when is_binary(B), byte_size(B) =< 15 ->
     case hb_util:safe_int(B) of
@@ -194,10 +195,10 @@ publish(Rule, Store, Root, ID, {Owner, _} = Binding, Rev, Effective, Change, Del
         true -> ok;
         false ->
             Doc = document(Rule, Root, Owner, Effective, Opts),
-            {Terms, {D, A, Text}} = dev_search_index_text:project(Doc, Opts),
-            T = dev_search_index_text:time(maps:get(<<"timestamp">>, Doc, 0)),
+            {Terms, {Numbers, Text}} = dev_search_index_text:project(Doc, Opts),
+            T = dev_search_index_text:date(Doc, Opts),
             Vector = dev_search_index_text:signer(Owner, Terms),
-            ok = dev_search_index_live:publish(Store, T, ID, Vector, {D, A, Text, Root}, Opts)
+            ok = dev_search_index_live:publish(Store, T, ID, Vector, {Numbers, Text, Root}, Opts)
     end,
     Alias = maps:get(<<"alias">>, maps:get(<<"versions">>, Rule), undefined),
     Entry = {Change, Delete, maps:get(Alias, Change, undefined)},

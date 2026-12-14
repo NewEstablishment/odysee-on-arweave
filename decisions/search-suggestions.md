@@ -47,3 +47,54 @@ of that date and walk the IDs forwards from the cursor. Scan the
 remaining date range in reverse only if the page is short. The same
 request then took 75 calls. Both changes use existing columns, the
 original budget and the original cursor key.
+
+## Reading the first full-size image
+
+The five-page text matrix passed. Three other inventory cases still hit
+the budget. The related query spent 16 million slots scoring windows
+even after the weakest winner required the rare word. Shorts spent
+16,384 calls opening duration groups before it ruled out low scores.
+The channel amount sort loaded locators for ties which could not win
+in ordinal order. The channel finder also spent hundreds of milliseconds
+forming large sparse masks, even where only the highest impact could
+improve its page.
+
+Test a reader-only change on the same image. For ranked alternatives,
+look for a necessary sparse term using the upper bound of all the other
+terms. Charge its postings and screen on the word score before reading
+attributes. For a single prefix position, use the weakest winner to
+drop low impacts. Do not apply this transformation to an earlier word
+which is also a completion. An amount tie arriving later can never
+displace a full page because its time and locator follow the earlier
+row. Keep every attempt and candidate charge under the same caps.
+Compare every successful ordered digest before and after. Do not
+change the format or request contract to supplement missing columns.
+
+## Quoted pages near the limit
+
+At 44 million, unfiltered `in go` at 100 per page reached the call cap
+in both date directions. Twenty per page worked. Use completed posting
+windows as checkpoints for date-ordered phrases. Read the live lists
+first. Only the last frozen store can yield a shorter page, because an
+unread store might precede every known hit. Discard the interrupted
+window. In a reverse scan also discard the newest date among retained
+hits because that tie may straddle the window. The smallest proven count
+bounds the merged page. Send the ordinary cursor for its final hit. This
+does not prove rank or numeric order. Keep the refusal for those orders
+and when a date walk has no safe checkpoint.
+
+On the extra sixth relevance page, the same phrase with `nsfw=0`
+spent all 16 million candidate slots. For a full heap, bound the loss
+from each mandatory word by the sum of the window maxima minus the
+weakest winning score minus one. Use those minimum impacts to mask
+out rows before charging or visiting a nonempty lane. All remaining
+candidates still need actual adjacency, visibility and the full score.
+
+The complete oldest-first `in go` walk exposed one more case at page
+73. The export's timestamp 2147483647 occupied ordinals 6,305 through
+1,346,118 in the generated image. It came after a gap with no matching
+phrase. Discarding the first matching date as an incomplete tie left
+no checkpoint. When the first reverse window with hits finds a tie
+extending into the previous window, start again at that date in forward
+ID order. This is safe only before retaining any earlier date. The
+restart and tie seek share the original budget.

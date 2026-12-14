@@ -5,7 +5,8 @@ measurement tools. The [decision](../decisions/search-scale.md#review-before-reb
 explains the revisions. The [request contract](search-index.md#page-request-contract)
 through the coverage table was byte-identical to `b01f606` at `1f50ba5`.
 The later [suggestion rule](search-index.md#prefix-suggestions) supersedes
-the dictionary refusal.
+the dictionary refusal. See the [additional guards](search-suggestions.md#guards)
+and [full-size runs](search-format4.md) on the final format.
 
 ## Defect reproductions
 
@@ -55,8 +56,8 @@ empty page was required when the last page was full.
 
 The three medium device guards failed together before the changes
 (56 passed) and all 59 passed afterward. The separate importer guard
-failed before the collision check. The two Erlang offline tests and both
-Python tests passed. Reproduction commands are in the
+failed before the collision check. The two Erlang offline tests and all three
+Python tests passed, including `test_selection` for broad prefixes. Reproduction commands are in the
 [measurement guide](../scripts/search/README.md#verification).
 
 ## Storage cost of the device path
@@ -82,8 +83,10 @@ prefix throughout the current format.
 Stock v0.11.1 compiled the application, emitted six Forge archives and
 passed verification and the self-containment check. The complete candidate
 module list with `dev_search_index` and without the two retired modules
-passed **525 tests**. The first combined run failed 23 tests starting with
-`local_reference_test` in the packaged copy. LMDB returned `io_error` at
+passed **525 tests** at `1f50ba5`. The final count was **560** with
+the new guards and standalone configuration check. The first combined
+run failed 23 tests starting with `local_reference_test` in the
+packaged copy. LMDB returned `io_error` at
 environment open. The source and package suites share a VM. Each default
 fixture reserved a 2 TiB map. Limiting the test maps to 512 MiB made the
 combined run pass without changing assertions or serving stores.

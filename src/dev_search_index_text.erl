@@ -3,47 +3,87 @@
 -module(dev_search_index_text).
 -export([document/2, project/2, split/1, filter/2, time/1, signer/2, sequence/1]).
 
--export([public/1, linked/2]).
+-export([public/1, linked/2, filter/3, filters/1, columns/1, date/2, extended/1, layout/1]).
 
 -record(doc, {
-    keys = [], title = [], text = [], filters = #{},
+    keys = #{}, text = #{}, filters = #{},
     bytes = 65536, nodes = 1024, links = 32
 }).
 
 %% @doc Convert a public structured message to one impact per term.
 %% Only a writer with local store options can follow offloaded values.
 document(Msg, Opts) ->
-    Doc = walk(Msg, none, 0, #doc{}, Opts),
-    #doc{ keys = Keys, title = Title, text = Text, filters = Filters } = Doc,
-    Frequencies = count(split(iolist_to_binary(Title)), 2, #{}),
-    Words = count(split(iolist_to_binary(Text)), 1, Frequencies),
-    Length = map_size(Words),
-    Scored = maps:map(fun(_, TF) -> impact(TF, Length) end, Words),
-    Fields = count(split(iolist_to_binary(Keys)), 0, #{}),
-    maps:merge(Filters, maps:merge(Fields, Scored)).
+    #doc{keys = Keys, text = Values, filters = Filters} = walk(Msg, none, 0, #doc{}, Opts),
+    Words = maps:merge_with(fun(_, A, B) -> min(8, A + B) end, Keys, Values),
+    Terms = maps:merge(Filters, score(Words)),
+    case extended(Opts) orelse maps:is_key(<<"search-index-date">>, Opts) of
+        true -> Terms#{<<"*">> => 0};
+        false -> Terms
+    end.
+
+score(Words) ->
+    maps:map(fun(_, TF) -> impact(TF, map_size(Words)) end, Words).
+
+%% @doc Numeric fields are ordered by the node. The date is already in
+%% the locator and needs no extra column.
+columns(Opts) ->
+    Fields = maps:get(<<"search-index-numbers">>, Opts, []),
+    true = length(Fields) =< 16 andalso length(Fields) =:= length(lists:usort(Fields)),
+    true = lists:all(fun public/1, Fields),
+    Fields.
+
+date(Msg, Opts) ->
+    K = maps:get(<<"search-index-date">>, Opts, undefined),
+    case public(K) of
+        true -> time(maps:get(K, Msg, 0));
+        false -> 0
+    end.
+
+extended(Opts) ->
+    is_map_key(<<"search-index-fields">>, Opts) orelse columns(Opts) =/= [].
+
+%% @doc A reader must agree on word paths and the order of numeric slots.
+layout(Opts) ->
+    Schema = {extended(Opts), columns(Opts)},
+    crypto:hash(sha256, term_to_binary(Schema)).
+
+filters(Opts) ->
+    Default = case is_map_key(<<"search-index-fields">>, Opts) of
+        true -> [];
+        false -> all
+    end,
+    maps:get(<<"search-index-filters">>, Opts, Default).
+
+weight(K, Opts) ->
+    W = maps:get(K, maps:get(<<"search-index-weights">>, Opts, #{}), 1),
+    true = is_integer(W) andalso W >= 1 andalso W =< 8,
+    W.
 
 %% @doc Selected fields contribute their values only. Apply one shared
 %% byte and item allowance before normalization or regular expressions.
 project(Msg, Opts) ->
-    Fields = maps:get(<<"search-index-fields">>, Opts),
+    Numbers = [number(maps:get(K, Msg, undefined)) || K <- columns(Opts)],
+    {Terms, Text} = case maps:find(<<"search-index-fields">>, Opts) of
+        {ok, Fields} -> selected(Msg, Fields, Opts);
+        error -> {document(Msg, Opts), <<>>}
+    end,
+    {Terms, {Numbers, Text}}.
+
+selected(Msg, Fields, Opts) ->
     {Words, Parts, _, _} = lists:foldl(
         fun(Field, Acc) ->
-            Weight = case Field of <<"title">> -> 2; _ -> 1 end,
+            Weight = weight(Field, Opts),
             fold_values(Msg, Field, fun(Value, State) -> part(Value, Weight, State) end, Acc)
         end,
         {#{}, [], 65536, 1024}, Fields
     ),
-    Scored = maps:map(fun(_, TF) -> impact(TF, map_size(Words)) end, Words),
     Terms = lists:foldl(
         fun(Field, Acc) ->
-            fold_values(Msg, Field, fun(V, T) -> exact(Field, V, T) end, Acc)
+            fold_values(Msg, Field, fun(V, T) -> exact(Field, V, T, Opts) end, Acc)
         end,
-        #{<<"*">> => 0}, maps:get(<<"search-index-filters">>, Opts, [])
+        #{<<"*">> => 0}, filters(Opts)
     ),
-    D = duration(maps:get(<<"duration">>, Msg, undefined)),
-    A = time(maps:get(<<"amount">>, Msg, 0)),
-    Text = iolist_to_binary(lists:join(<<1>>, Parts)),
-    {maps:merge(Scored, Terms), {D, A, Text}}.
+    {maps:merge(score(Words), Terms), iolist_to_binary(lists:join(<<1>>, Parts))}.
 
 fold_values(Msg, K, Fun, Acc) ->
     case public(K) of
@@ -56,36 +96,38 @@ fold_values(Msg, K, Fun, Acc) ->
     end.
 
 %% @doc Addresses in prose are not words. Separate each value so a
-%% phrase cannot span e.g. two independent tags.
+%% phrase cannot span two independent values.
+part(V, Weight, Acc) when is_integer(V), abs(V) < 1 bsl 64; is_float(V); is_boolean(V) ->
+    part(hb_util:bin(V), Weight, Acc);
 part(V, Weight, {Words, Parts, B, N}) when is_binary(V), byte_size(V) =< B, N > 0 ->
     Tokens = case unicode:characters_to_binary(V) of
         V ->
             Plain = re:replace(V, <<"(?:[a-z]+://|www\\.|\\b(?:[a-z0-9-]{1,63}\\.)+[a-z]{2,24}/)\\S+">>, <<" ">>,
-                [caseless, global, unicode, {return, binary}]),
+                [caseless, global, unicode, ucp, {return, binary}]),
             split(Plain);
         _ -> []
     end,
     {count(Tokens, Weight, Words), [sequence(Tokens) | Parts], B - byte_size(V), N - 1};
 part(_, _, Acc) -> Acc.
 
-exact(K, N, M) when is_integer(N), N >= 0, N < 1 bsl 48 ->
-    exact(K, hb_util:bin(N), M);
-exact(K, V, M) when is_binary(V), byte_size(V) > 0, byte_size(V) =< 128,
-        map_size(M) < 129, K =/= <<"signer">> ->
+exact(_, _, M, _) when map_size(M) >= 129 -> M;
+exact(K, N, M, Opts) when is_integer(N), abs(N) < 1 bsl 64; is_float(N); is_boolean(N) ->
+    exact(K, hb_util:bin(N), M, Opts);
+exact(K, V, M, Opts) when is_binary(V), byte_size(V) > 0, byte_size(V) =< 128,
+        is_binary(K), byte_size(K) =< 128, K =/= <<"signer">> ->
     case unicode:characters_to_binary(V) of
         V ->
-            Key = filter(K, V),
-            case byte_size(Key) =< 129 orelse binary:first(Key) =:= $f of
-                true -> M#{Key => 0};
-                false -> M
+            case filter(K, V, Opts) of
+                invalid -> M;
+                Key -> M#{Key => 0}
             end;
         _ -> M
     end;
-exact(_, _, M) -> M.
+exact(_, _, M, _) -> M.
 
-%% @doc Four levels of saturating term frequency. A single occurrence
-%% in a title counts twice. Very short messages cannot gain by repetition.
-%% Above the pivot a longer text needs more evidence for the same impact.
+%% @doc Four levels of saturating term frequency. Very short messages
+%% cannot gain by repetition. Above the pivot longer texts need more
+%% evidence for the same impact.
 impact(_, Length) when Length < 4 -> 0;
 impact(TF, Length) ->
     K = 96 + max(96, Length),
@@ -118,10 +160,12 @@ walk({link, URI, _}, Field, Depth, Doc = #doc{ links = N }, Opts)
         {ok, Value} -> walk(Value, Field, Depth + 1, Next, Opts);
         _ -> Next
     end;
-walk(Text, Field, _, Doc = #doc{ bytes = B }, _)
+walk(V, Field, Depth, Doc, Opts) when is_integer(V), abs(V) < 1 bsl 64; is_float(V); is_boolean(V) ->
+    walk(hb_util:bin(V), Field, Depth, Doc, Opts);
+walk(Text, Field, _, Doc = #doc{ bytes = B }, Opts)
         when is_binary(Text), byte_size(Text) =< B ->
     case unicode:characters_to_binary(Text) of
-        Text -> add(Field, Text, Doc#doc{ bytes = B - byte_size(Text) });
+        Text -> add(Field, Text, Doc#doc{bytes = B - byte_size(Text)}, Opts);
         _ -> Doc
     end;
 walk(_, _, _, Doc, _) -> Doc.
@@ -144,7 +188,7 @@ fields(Iterator, Depth, Doc = #doc{ nodes = N, keys = Keys }, Opts) ->
                 false -> fields(Rest, Depth, Next, Opts);
                 true ->
                     Field = case Depth of 0 -> Key; _ -> none end,
-                    Acc = Next#doc{ keys = [Key, 32 | Keys] },
+                    Acc = Next#doc{ keys = count(split(Key), 1, Keys) },
                     After = walk(Value, Field, Depth + 1, Acc, Opts),
                     fields(Rest, Depth, After, Opts)
             end
@@ -159,54 +203,47 @@ public(<<"token">>) -> false;
 public(<<"ao-types">>) -> false;
 public(K) -> not hb_private:is_private(K).
 
-%% @doc Only top-level fields carry exact filters.
-add(<<"title">>, Text, Doc = #doc{ title = Title }) ->
-    Doc#doc{ title = [Text, 32 | Title] };
-add(Field, Text, Doc = #doc{ text = Values, filters = Filters }) ->
-    Next = Doc#doc{ text = [Text, 32 | Values] },
-    case field(Field) of
-        none -> Next;
-        Name when byte_size(Text) > 0, byte_size(Text) =< 128,
-                map_size(Filters) < 128 ->
-            case filter(Name, Text) of
-                Key when byte_size(Key) =< 129 ->
-                    Next#doc{ filters = Filters#{ Key => 0 } };
-                _ -> Next
-            end;
-        _ -> Next
+%% @doc Only top-level scalars and members of their lists are exact.
+add(Field, Text, Doc = #doc{text = Words, filters = Filters}, Opts) ->
+    Next = Doc#doc{text = count(split(Text), weight(Field, Opts), Words)},
+    Fields = filters(Opts),
+    case is_binary(Field) andalso map_size(Filters) < 128 andalso
+            (Fields =:= all orelse lists:member(Field, Fields)) of
+        true -> Next#doc{filters = exact(Field, Text, Filters, Opts)};
+        false -> Next
     end.
-
-field(<<"channel">>) -> <<"channel">>;
-field(<<"channel-id">>) -> <<"channel">>;
-field(<<"tag">>) -> <<"tag">>;
-field(<<"tags">>) -> <<"tag">>;
-field(<<"type">>) -> <<"type">>;
-field(_) -> none.
 
 %% @doc A committer is supplied separately from the public fields.
 signer(ID, Terms) when is_binary(ID), byte_size(ID) > 0, byte_size(ID) =< 128 ->
     Terms#{ filter(<<"signer">>, ID) => 0 };
 signer(_, Terms) -> Terms.
 
-%% @doc Preserve case in identifiers. Escape filters at the store boundary.
-filter(<<"channel">>, V) -> <<$c, V/binary>>;
-filter(<<"signer">>, V) -> <<$s, V/binary>>;
-filter(<<"tag">>, V) -> <<$g, (string:trim(normalize(V)))/binary>>;
-filter(<<"type">>, V) -> <<$t, (normalize(V))/binary>>;
+%% @doc Literal bytes are the default on both sides of a lookup.
+filter(K, V, Opts) ->
+    Fold = maps:get(<<"search-index-fold">>, Opts, []),
+    Value = case K =/= <<"signer">> andalso lists:member(K, Fold) of
+        true -> string:trim(normalize(V));
+        false -> V
+    end,
+    case byte_size(Value) of
+        N when N > 0, N =< 128 -> filter(K, Value);
+        _ -> invalid
+    end.
+
 filter(Field, V) -> <<$f, (byte_size(Field)), Field/binary, V/binary>>.
 
 %% @doc Words cannot contain NUL or SOH. Keep phrase matches at token
 %% boundaries, separating distinct field values with SOH.
 sequence(Words) -> iolist_to_binary([0, [[W, 0] || W <- Words]]).
 
-%% @doc Reserve -1 for missing durations, including malformed decimal text.
-duration(N) when is_integer(N), N >= 0, N < (1 bsl 48) - 1 -> N;
-duration(B) when is_binary(B), byte_size(B) =< 15 ->
+%% @doc Reserve -1 for missing numbers, including malformed decimal text.
+number(N) when is_integer(N), N >= 0, N < (1 bsl 48) - 1 -> N;
+number(B) when is_binary(B), byte_size(B) =< 15 ->
     case hb_util:safe_int(B) of
-        {ok, N} -> duration(N);
+        {ok, N} -> number(N);
         {error, invalid} -> -1
     end;
-duration(_) -> -1.
+number(_) -> -1.
 
 %% @doc UTC Unix seconds, zero for undated messages.
 time(N) when is_integer(N), N >= 0, N < 1 bsl 48 -> N;
@@ -218,7 +255,7 @@ time(B) when is_binary(B), byte_size(B) =< 15 ->
 time(_) -> 0.
 
 %% @doc Match identifiers before splitting hyphens and underscores. Keep
-%% years and other numbers written in prose. A typed number is metadata.
+%% years and other numbers written in prose.
 split(<<>>) -> [];
 split(Text) ->
     case normalize(Text) of

@@ -8,6 +8,8 @@ source(Count) -> source(Count, vectors).
 
 source(Count, Mode) ->
     {ok, Data} = file:read_file(search_corpus:path("population")),
+    % Load the fixed family atoms before decoding a profile in a fresh VM.
+    {module, search_sample} = code:ensure_loaded(search_sample),
     {Fit, Times, Samples} = binary_to_term(Data, [safe]),
     Tab = ets:new(population, [set, {read_concurrency, true}]),
     N = length(Times),
@@ -56,14 +58,14 @@ row(Tab, I, N, Count, Growth, Policy) ->
     B = ets:lookup_element(Tab, J, 3),
     Weights = element(Cycle + 1, Growth),
     ID = id(I),
-    {Pairs, {D, A, Text}, Aliases} = terms(B, Policy, Weights),
+    {Pairs, {Numbers, Text}, Aliases} = terms(B, Policy, Weights),
     Extra = case I rem 4 of
         0 -> [{<<"wleftquartile">>, 1} | Pairs];
         1 -> [{<<"wrightquartile">>, 1} | Pairs];
         _ -> Pairs
     end,
     Fields = [identity(K, V, ID) || {K, V} <- Extra],
-    search_corpus:pack({T, ID, Fields, {D, A, sequence(Text, Aliases)}}).
+    search_corpus:pack({T, ID, Fields, {Numbers, sequence(Text, Aliases)}}).
 
 %% @doc Give a new document its own exact identity while retaining
 %% the observed length and the original presence or absence of the field.
@@ -101,14 +103,17 @@ sequence(Text, Aliases) ->
 
 %% @doc Allocate successive aliases to the singleton tail. Stochastic
 %% rounding is stable per term. The prefix still distinguishes fields.
-variant(<<F, _/binary>> = K, Growth) ->
-    Rate = maps:get(F, Growth),
+variant(K, Growth) ->
+    Rate = maps:get(search_sample:family(K), Growth),
     Case = trunc(Rate + erlang:phash2(K, 65536) / 65536),
     case Case of
         0 -> K;
         _ ->
             V = <<K/binary, "zq", (integer_to_binary(Case))/binary>>,
-            Max = case F of $w -> 65; _ -> 129 end,
+            Max = case K of
+                <<$w, _/binary>> -> 65;
+                <<$f, N, _/binary>> -> 2 + N + 128
+            end,
             case byte_size(V) =< Max of true -> V; false -> K end
     end.
 

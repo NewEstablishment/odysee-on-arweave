@@ -2,7 +2,7 @@
 %%% candidate has already matched all its words in the inverted index.
 %%% Codes need only distinguish the words of that one document.
 -module(dev_search_index_column).
--export([pack/2, phrase/4, directory/3, buckets/1, absent/3]).
+-export([pack/2, tokens/1, phrase/4, directory/3, buckets/1, absent/3]).
 
 %% @doc Bound a phrase read to one group. Length prefixes permit an
 %% unusually large value without shifting the following group.
@@ -17,7 +17,7 @@ key(N) -> dev_search_index_block:path(<<"s3/x/", (hb_util:bin(N div 16))/binary>
 
 group([], _, Bin) -> {[], Bin};
 group(Rows, 0, Bin) -> {Rows, Bin};
-group([{_, _, Terms, {_, _, Text}} | Rest], Left, Bin) ->
+group([{_, _, Terms, {_, Text}} | Rest], Left, Bin) ->
     Encoded = encode(Text, Terms),
     group(Rest, Left - 1, <<Bin/binary, (byte_size(Encoded)):32, Encoded/binary>>).
 

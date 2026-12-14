@@ -10,6 +10,6 @@ committed records. The [build guide](../scripts/search/README.md) covers
 offline construction and verification. The [operator guide](search-index.md)
 covers admission, limits, recovery and replay.
 
-The [historical caller inventory](search-requests.md) and
-[comparison](search-parity.md) record the migration. For the current
-image format see [scale measurements](search-scale.md).
+See the [caller inventory](search-requests.md), [historical comparison](search-parity.md),
+[44 million measurements](search-format4.md), [selection limits](search-scale.md)
+and [HTTP checks](search-suggestions.md).

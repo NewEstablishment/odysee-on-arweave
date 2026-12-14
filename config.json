@@ -88,6 +88,11 @@
     }
   ],
   "search-index-fields": ["title", "name", "channel-name", "description", "tag"],
+  "search-index-weights": {"title": 2},
+  "search-index-date": "timestamp",
+  "search-index-numbers": ["duration", "amount"],
+  "search-index-fold": ["tag", "type"],
+  "search-index-flat": ["channel", "tag", "type"],
   "search-index-filters": ["channel", "type", "tag", "language", "media", "claim-id", "nsfw", "fee"],
   "search-index-store": {
     "store-module": "hb_store_lmdb",
