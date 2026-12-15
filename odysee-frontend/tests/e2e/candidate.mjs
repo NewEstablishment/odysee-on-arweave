@@ -1,4 +1,4 @@
-// node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh> [--video]
+// node tests/e2e/candidate.mjs <local manifest URL> [--video | --legacy-only]
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -25,8 +25,9 @@ assert(
     !base.password,
   'Pass the local candidate URL'
 );
-const checkForward = await checkBundler(origin);
-const home = origin + base.pathname.replace(/\/*$/, '/');
+const legacyOnly = process.argv.includes('--legacy-only');
+const checkForward = legacyOnly ? null : await checkBundler(origin);
+const home = origin + base.pathname + base.search;
 const stamp = Date.now().toString(36);
 const handle = 'viewer-' + stamp;
 const title = 'Candidate ' + stamp;
@@ -136,6 +137,13 @@ async function readBack(write, step) {
 // Keep external image requests observable, prevent any off-node submissions.
 await context.route('**/*', (route) => {
   const req = route.request();
+  if (legacyOnly) {
+    const { hostname, pathname } = new URL(req.url());
+    const read =
+      ['GET', 'HEAD', 'OPTIONS'].includes(req.method()) ||
+      (req.method() === 'POST' && pathname === '/~lbry@1.0/verify-outpoint');
+    return hostname === base.hostname && read ? route.continue() : route.abort();
+  }
   const external = new URL(req.url()).origin !== origin;
   return external && (req.isNavigationRequest() || !['GET', 'HEAD', 'OPTIONS'].includes(req.method()))
     ? route.abort()
@@ -262,6 +270,7 @@ async function attempt(label, run) {
 let stepNumber = 0;
 async function step(name, run) {
   stepNumber++;
+  if (legacyOnly && name !== 'legacy-play') return;
   if (videoOnly && !['signup', 'upload', 'native-play'].includes(name)) return;
   const file = String(stepNumber).padStart(2, '0') + '-' + name;
   current = { name, file, errors: [], network: [], console: [], media: [], writes: [], evidence: {} };
@@ -726,7 +735,7 @@ try {
     steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),
   };
   save('report.json', report);
-  const expected = videoOnly ? 3 : 12;
+  const expected = legacyOnly ? 1 : videoOnly ? 3 : 12;
   console.log(report.passed + '/' + expected + ' passed', report.hosts);
   if (report.passed !== expected) process.exitCode = 1;
 }
