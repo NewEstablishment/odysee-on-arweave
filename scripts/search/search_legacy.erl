@@ -15,6 +15,11 @@ options(Path) ->
 
 page(File) ->
     {ok, B} = file:read_file(File),
+    rows(B).
+
+%% @doc Pages of the full export are gzip-compressed.
+rows(<<31, 139, _/binary>> = B) -> rows(zlib:gunzip(B));
+rows(B) ->
     [row(D) || D = #{<<"source_system">> := <<"legacy-chainquery">>} <-
         maps:get(<<"results">>, json:decode(B))].
 

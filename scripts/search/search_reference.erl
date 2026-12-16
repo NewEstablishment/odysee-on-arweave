@@ -10,6 +10,7 @@ run() ->
     {N, Source} = case Mode of
         "real" -> search_sample:real(100000);
         "all" -> search_sample:real(all);
+        "full" -> search_full:source();
         _ -> search_generate:source(list_to_integer(Mode))
     end,
     Keys = maps:from_keys(lists:append([K || {_, K, _} <- predicates()]), true),
