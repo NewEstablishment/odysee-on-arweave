@@ -37,7 +37,7 @@ function serve() {
     const body = typeof options.body === 'string' ? JSON.parse(options.body) : undefined;
     requests.push({ path: pathname, read, accept, body });
     if (pathname.endsWith('/~search-index@1.0/query'))
-      return Response.json({ ids: store.hits(JSON.parse(body.where)) });
+      return Response.json({ ids: store.hits(JSON.parse(body.where || '{}')) });
     if (pathname === '/~query@1.0/only') return Response.json([]);
     if (read && read === store.restricted) return Response.json({ body: 'Restricted by this node' }, { status: 451 });
     const plain = pathname.match(/^\/([\w-]{43})\/raw$/)?.[1];
