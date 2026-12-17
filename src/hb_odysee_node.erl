@@ -115,9 +115,27 @@ configured_indexes_test() ->
         Devices(#{ <<"search-index-store">> => hb_test_utils:test_store() })
     ).
 
+%% The node reads from its LMDB cache, the claim table, the legacy Odysee
+%% store, which keeps its records in the cache, and then Arweave as the kernel
+%% reads it by default. The legacy store answers a miss in about a tenth of
+%% the time that Arweave does (see `docs/lbry-units.md').
 configured_stores_test() ->
     {ok, Config} = hb_opts:load("config.json", #{}),
-    ?assertEqual(hb_opts:get(store), hb_opts:get(store, [], Config)),
+    [Primary, _FS, Arweave] = hb_opts:get(store),
+    ?assertMatch(
+        [
+            Primary,
+            #{ <<"store-module">> := hb_store_lmdb, <<"read-only">> := true },
+            #{
+                <<"store-module">> := hb_store_device,
+                <<"device">> := <<"odysee-store@1.0">>,
+                <<"access">> := [<<"read">>],
+                <<"index-store">> := [Primary]
+            },
+            Arweave
+        ],
+        hb_opts:get(store, [], Config)
+    ),
     ?assertEqual(hb_opts:get(match_index), hb_opts:get(match_index, [], Config)).
 
 %% `ids => all' selects every commitment, including those without a
