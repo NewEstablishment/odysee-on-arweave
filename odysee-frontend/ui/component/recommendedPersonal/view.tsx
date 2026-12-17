@@ -6,8 +6,6 @@ import I18nMessage from 'component/i18nMessage';
 import * as ICONS from 'constants/icons';
 import * as PAGES from 'constants/pages';
 import { useIsLargeScreen, useIsSmallScreen } from 'effects/use-screensize';
-// TODO: recsysFyp will be moved into 'RecSys', so the redux import in a jsx
-// violation is just temporary.
 import { recsysFyp } from 'redux/actions/search';
 import { useAppSelector, useAppDispatch } from 'redux/hooks';
 import { doFetchPersonalRecommendations } from 'redux/actions/search';

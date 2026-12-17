@@ -8,7 +8,7 @@ import ChannelSelector from 'component/channelSelector';
 import { FormField } from 'component/common/form';
 import { parseURI, isNameValid, isURIValid, normalizeURI } from 'util/lbryURI';
 import { creditsToString } from 'util/format-credits';
-import analytics from 'analytics';
+import { linkPublish } from 'util/linkPublish';
 import LbcSymbol from 'component/common/lbc-symbol';
 import ClaimPreview from 'component/claimPreview';
 import { REPOST_PARAMS } from 'constants/repost';
@@ -285,7 +285,7 @@ function RepostCreate(props: Props) {
         })
       ).then((repostClaim: StreamClaim) => {
         dispatch(doCheckPendingClaims(() => {}));
-        analytics.apiLog.publish(repostClaim);
+        linkPublish(repostClaim);
         dispatch(
           doToast({
             message: __('Woohoo! Successfully reposted this claim.'),

@@ -59,7 +59,6 @@ type Props = {
   setVideoPlaybackRate: (rate: number) => void;
   authenticated?: boolean;
   userId?: string | number;
-  shareTelemetry?: boolean;
   doPlayNextUri: (params: { uri: string; collectionId?: string; navigateInline?: boolean }) => void;
   recomendedContent?: string[];
   nextPlaylistUri?: string | null;
@@ -112,7 +111,6 @@ function VideoViewer(props: Props) {
     setVideoPlaybackRate,
     authenticated,
     userId,
-    shareTelemetry,
     doPlayNextUri,
     recomendedContent,
     nextPlaylistUri,
@@ -408,7 +406,6 @@ function VideoViewer(props: Props) {
           title={claim && ((claim.value && claim.value.title) || claim.name)}
           channelTitle={channelTitle}
           userId={userId}
-          shareTelemetry={shareTelemetry}
           playNext={handlePlayNextUri}
           playPrevious={handlePlayPreviousUri}
           embedded={isEmbedded}

@@ -204,7 +204,8 @@ link. A reference shows its head the same way.
 - A HyperBEAM manifest must render remote historical thumbnails directly and
   unwrap inherited `thumbnails.odycdn.com` URLs to their original source.
   Built-in placeholders and wallpaper assets must use manifest-local files.
-- HyperBEAM mode must not send playback telemetry to the legacy Watchman host.
+- The page carries no third-party telemetry, analytics or error reporting.
+  View counts go to the node's `~views@1.0` device.
 - HyperBEAM mode must not poll the Odysee Web2 degraded-performance status
   endpoint; node health is the relevant availability boundary.
 

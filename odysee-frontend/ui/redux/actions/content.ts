@@ -37,13 +37,11 @@ import { doCollectionEdit, doLocalCollectionCreate, doFetchItemsInCollection } f
 import { doToast } from 'redux/actions/notifications';
 import { doPurchaseUri, doFileGetForUri } from 'redux/actions/file';
 import Lbry from 'lbry';
-import RecSys from 'recsys';
 import * as SETTINGS from 'constants/settings';
 import { Lbryio } from 'lbryinc';
 import { selectClientSetting } from 'redux/selectors/settings';
 import { selectIsActiveLivestreamForUri } from 'redux/selectors/livestream';
 import {
-  selectRecsysEntries,
   selectPlayingUri,
   selectPlayingCollection,
   selectCollectionForIdIsPlayingShuffle,
@@ -932,33 +930,6 @@ export function doSetLastViewedAnnouncement(hash: string) {
       type: ACTIONS.SET_LAST_VIEWED_ANNOUNCEMENT,
       data: hash,
     });
-  };
-}
-export function doSetRecsysEntries(entries: Record<ClaimId, RecsysEntry>) {
-  return (dispatch: Dispatch) => {
-    dispatch({
-      type: ACTIONS.SET_RECSYS_ENTRIES,
-      data: entries,
-    });
-  };
-}
-
-/**
- * Sends any lingering recsys entries from the previous session and deletes it.
- *
- * Should only be called on startup, before a new cycle of recsys data is
- * collected.
- *
- * @returns {(function(Dispatch, GetState): void)|*}
- */
-export function doSendPastRecsysEntries() {
-  return (dispatch: Dispatch, getState: GetState) => {
-    const state = getState();
-    const entries = selectRecsysEntries(state);
-
-    if (entries) {
-      RecSys.sendEntries(entries, true);
-    }
   };
 }
 export const doSetShowAutoplayCountdownForUri =

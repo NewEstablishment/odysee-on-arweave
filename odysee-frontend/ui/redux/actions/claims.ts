@@ -501,11 +501,10 @@ export function doFetchClaimListMine(
   fetchViewCount: boolean = false,
   channelIds: Array<string | null | undefined> = []
 ) {
-  return (dispatch: Dispatch, getState: GetState) => {
+  return (dispatch: Dispatch) => {
     dispatch({
       type: ACTIONS.FETCH_CLAIM_LIST_MINE_STARTED,
     });
-    const state = getState();
     let claimTypes = ['stream', 'repost'];
 
     if (filterBy && filterBy.length !== 0) {
@@ -516,23 +515,6 @@ export function doFetchClaimListMine(
       if (legacyFailed && (!result.items || result.items.length === 0)) {
         dispatch({ type: ACTIONS.FETCH_CLAIM_LIST_MINE_FAILED });
         return;
-      }
-
-      // Log stuck claims
-      const claims = result.items;
-      const pendingClaimsById = selectPendingClaimsById(state);
-
-      for (let i = 0; i < claims.length - 1; i++) {
-        if (Object.keys(pendingClaimsById).includes(claims[i].claim_id)) {
-          continue;
-        }
-
-        if (claims[i].confirmations > claims[i + 1].confirmations) {
-          Lbryio.call('event', 'desktop_error', {
-            error_message: `CLAIM STUCK IN UPLOADS: ${claims[i].claim_id}`,
-          });
-          break;
-        }
       }
 
       dispatch({

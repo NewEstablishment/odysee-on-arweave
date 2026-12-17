@@ -32,7 +32,6 @@ const FILTERS = {
     'history',
     'remoteHistoryLastFetched',
     'lastViewedAnnouncement',
-    'recsysEntries',
     'uriAccessKeys',
     'collectionLastPlayedUris',
   ]),

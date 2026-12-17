@@ -34,7 +34,6 @@ export const selectPlayingCollectionLoop = (state: State) => selectPlayingCollec
 export const selectPlayingCollectionShuffleUrls = (state: State) => selectPlayingCollection(state).shuffle?.newUrls;
 export const selectPrimaryUri = (state: State) => selectState(state).primaryUri;
 export const selectLastViewedAnnouncement = (state: State) => selectState(state).lastViewedAnnouncement;
-export const selectRecsysEntries = (state: State) => selectState(state).recsysEntries;
 export const selectAutoplayCountdownUri = (state: State) => selectState(state).autoplayCountdownUri;
 export const selectCollectionLastPlayedUriForId = (state: State, collectionId: string | null | undefined) =>
   collectionId ? selectState(state).collectionLastPlayedUris?.[collectionId] : undefined;

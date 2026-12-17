@@ -27,9 +27,6 @@ import { LocalStorage, LS } from 'util/storage';
 // ****************************************************************************
 // FYP
 // ****************************************************************************
-// TODO: This should be part of `extras/recsys/recsys`, but due to the circular
-// dependency problem with `extras`, I'm temporarily placing it. The recsys
-// object should be moved into `ui`, but that change will require more testing.
 assert(RECSYS_FYP_ENDPOINT, 'RECSYS_FYP_ENDPOINT not defined!');
 const recsysFyp = {
   fetchPersonalRecommendations: (userId: string) => {
@@ -168,8 +165,6 @@ export const doSearch =
               cursor: nextCursor,
               now,
               loading,
-              poweredBy: 'HyperBEAM',
-              uuid: '',
             },
           });
 

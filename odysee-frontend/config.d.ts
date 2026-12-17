@@ -17,7 +17,6 @@ interface Config {
   DOMAIN: string | undefined;
   SHARE_DOMAIN_URL: string | undefined;
   URL: string | undefined;
-  RECSYS_ENDPOINT: string | undefined;
   RECSYS_FYP_ENDPOINT: string | undefined;
   IMAGE_PROXY_URL: string | undefined;
   THUMBNAIL_CDN_URL: string | undefined;

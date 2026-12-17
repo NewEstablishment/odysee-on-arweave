@@ -18,12 +18,6 @@ type ResolvedSource = {
 
 type ResolveSourceResult = {
   resolved: ResolvedSource | null;
-  playerServer: string | null;
-  errorEvent: {
-    url: string;
-    redirected: boolean;
-    status: number;
-  } | null;
   cancelled: boolean;
 };
 
@@ -121,7 +115,7 @@ export async function resolveNonLivestreamSource(options: ResolveSourceOptions):
   } = options;
 
   if (!source) {
-    return { resolved: null, playerServer: null, errorEvent: null, cancelled: false };
+    return { resolved: null, cancelled: false };
   }
 
   if (shouldSkipHeadProbeForSource(source, sourceType, isProtectedContent)) {
@@ -136,8 +130,6 @@ export async function resolveNonLivestreamSource(options: ResolveSourceOptions):
         hlsSrc: isHls ? { src: source, type: HLS_FILETYPE } : null,
         thumbnailBasePath: isHls && !digest ? source.substring(0, source.lastIndexOf('/')) : null,
       },
-      playerServer: null,
-      errorEvent: null,
       cancelled: false,
     };
   }
@@ -165,20 +157,17 @@ export async function resolveNonLivestreamSource(options: ResolveSourceOptions):
           hlsSrc: null,
           thumbnailBasePath: null,
         },
-        playerServer: null,
-        errorEvent: null,
         cancelled: isCancelled(),
       };
     } finally {
       clearTimeout(timeout);
     }
-    if (isCancelled()) return { resolved: null, playerServer: null, errorEvent: null, cancelled: true };
+    if (isCancelled()) return { resolved: null, cancelled: true };
     if (response.status < 400 || attempt === MAX_RETRIES) break;
     await wait(RETRY_DELAYS[attempt] || 5000);
-    if (isCancelled()) return { resolved: null, playerServer: null, errorEvent: null, cancelled: true };
+    if (isCancelled()) return { resolved: null, cancelled: true };
   }
 
-  const playerServer = response.headers.get('x-powered-by');
   const originalSrc = { type: sourceType, src: source };
   const trimmedUrl = new URL(response.url);
   trimmedUrl.hash = '';
@@ -210,15 +199,6 @@ export async function resolveNonLivestreamSource(options: ResolveSourceOptions):
 
   return {
     resolved,
-    playerServer,
-    errorEvent:
-      response.status >= 400
-        ? {
-            url: response.url,
-            redirected: response.redirected,
-            status: response.status,
-          }
-        : null,
     cancelled: false,
   };
 }

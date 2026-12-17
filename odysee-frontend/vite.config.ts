@@ -878,7 +878,7 @@ const codeSplittingGroups = [
   },
   {
     name: 'vendor-video-plugins',
-    test: /node_modules[\\/](videojs-vtt-thumbnails|videojs-contrib-quality-levels|videojs-event-tracking|videojs-.+)[\\/]/,
+    test: /node_modules[\\/](videojs-vtt-thumbnails|videojs-contrib-quality-levels|videojs-.+)[\\/]/,
     priority: 55,
     entriesAware: true,
   },
@@ -931,7 +931,6 @@ export default defineConfig({
       config: path.resolve(__dirname, 'config.ts'),
       ...(useLocalUsagi ? { 'odysee-media-usagi': LOCAL_USAGI_ROOT } : {}),
       lbryinc: path.resolve(__dirname, 'extras/lbryinc'),
-      recsys: path.resolve(__dirname, 'extras/recsys'),
       '__router-dom-real__': path.resolve(__dirname, 'node_modules/react-router-dom/dist/index.js'),
       homepage: path.resolve(UI_ROOT, 'util/homepage'),
       homepages: useCustomHomepages ? CUSTOM_HOMEPAGES_ROOT : path.resolve(__dirname, 'homepages'),

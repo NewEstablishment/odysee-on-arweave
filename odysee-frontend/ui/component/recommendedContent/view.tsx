@@ -8,7 +8,6 @@ import { useIsMobile, useIsSmallScreen } from 'effects/use-screensize';
 import Button from 'component/button';
 import { FYP_ID } from 'constants/urlParams';
 import classnames from 'classnames';
-import RecSys from 'recsys';
 import LangFilterIndicator from 'component/langFilterIndicator';
 import { useLocation } from 'react-router-dom';
 import './style.scss';
@@ -38,19 +37,16 @@ export default React.memo<Props>(function RecommendedContent(props: Props) {
   const recommendedContentUris = useAppSelector((state) => selectRecommendedContentForUri(state, uri));
   const query = useAppSelector((state) => selectRecommendationQueryForUri(state, uri));
   const error = useAppSelector((state) => selectRecommendedContentRawForUri(state, uri)?.error);
-  const nextRecommendedUri = recommendedContentUris && recommendedContentUris[0];
   const isSearching = useAppSelector(selectIsSearching);
   const isLoadingRecommendations = isSearching && !recommendedContentUris?.length;
   const searchInLanguage = useAppSelector((state) => selectClientSetting(state, SETTINGS.SEARCH_IN_LANGUAGE));
 
   const currentLocation = location || routeLocation;
-  const claimId: string | null | undefined = claim && claim.claim_id;
   const [viewMode, setViewMode] = React.useState(VIEW_ALL_RELATED);
   const signingChannel = claim && claim.signing_channel;
   const channelName = signingChannel ? signingChannel.name : null;
   const isMobile = useIsMobile();
   const isSmall = useIsSmallScreen();
-  const { onRecsLoaded: onRecommendationsLoaded, onClickedRecommended: onRecommendationClicked } = RecSys;
   // Assume this component always resides in a page where the `uri` matches
   // e.g. never in a floating popup. With that, we can grab the FYP ID from
   // the search param directly. Otherwise, the parent component would need to
@@ -77,24 +73,6 @@ export default React.memo<Props>(function RecommendedContent(props: Props) {
         : null;
     dispatch(doFetchRecommendedContent(uri, fypParam));
   }, [uri, query, dispatch, fypId, search, uuid]);
-  React.useEffect(() => {
-    // Right now we only want to record the recs if they actually saw them.
-    if (
-      claimId &&
-      recommendedContentUris &&
-      recommendedContentUris.length &&
-      nextRecommendedUri &&
-      viewMode === VIEW_ALL_RELATED
-    ) {
-      onRecommendationsLoaded(claimId, recommendedContentUris, uuid);
-    }
-  }, [recommendedContentUris, onRecommendationsLoaded, claimId, nextRecommendedUri, viewMode, uuid]);
-
-  function handleRecommendationClicked(e, clickedClaim) {
-    if (claim) {
-      onRecommendationClicked(claim.claim_id, clickedClaim.claim_id);
-    }
-  }
 
   return (
     <Card
@@ -142,7 +120,6 @@ export default React.memo<Props>(function RecommendedContent(props: Props) {
               loading={isLoadingRecommendations}
               uris={recommendedContentUris}
               empty={error ? <div role="alert">{error}</div> : __('No related content found')}
-              onClick={handleRecommendationClicked}
             />
           )}
           {viewMode === VIEW_MORE_FROM && signingChannel && (

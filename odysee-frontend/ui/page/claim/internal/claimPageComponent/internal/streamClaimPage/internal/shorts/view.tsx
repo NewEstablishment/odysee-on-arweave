@@ -2,7 +2,6 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { createSelector } from 'reselect';
 import { useIsShortsMobile } from 'effects/use-screensize';
-import RecSys from 'recsys';
 import { v4 as Uuidv4 } from 'uuid';
 import { PRIMARY_PLAYER_WRAPPER_CLASS } from '../videoPlayers/view';
 import ShortsActions from 'component/shortsActions';
@@ -198,7 +197,6 @@ export default function ShortsPage(props: Props) {
     isShortFromChannelPage ? 'channel' : reduxViewMode || 'related'
   );
   const [panelMode, setPanelMode] = React.useState<'info' | 'comments'>('info');
-  const { onRecsLoaded: onRecommendationsLoaded, onClickedRecommended: onRecommendationClicked } = RecSys;
   const [isTransitioning, setIsTransitioning] = React.useState(false);
   const [transitionDirection, setTransitionDirection] = React.useState<ReelDirection | null | undefined>(null);
   const [transitionThumbnailUrl, setTransitionThumbnailUrl] = React.useState<string | null | undefined>(null);
@@ -503,11 +501,6 @@ export default function ShortsPage(props: Props) {
     }
   }, [reduxViewMode, localViewMode]);
   React.useEffect(() => {
-    if (claimId && hasPlaylist) {
-      onRecommendationsLoaded(claimId, shortsRecommendedUris, uuid);
-    }
-  }, [shortsRecommendedUris, claimId, onRecommendationsLoaded, uuid, hasPlaylist]);
-  React.useEffect(() => {
     if (shortsRecommendedUris && shortsRecommendedUris.length > 0) {
       const currentUriInPlaylist = shortsRecommendedUris.includes(uri);
 
@@ -615,12 +608,6 @@ export default function ShortsPage(props: Props) {
         doClearPlayingUri();
         navigate(getShortsUrl(activeTransition.targetUri), { replace: true });
 
-        if (activeTransition.direction === 'next' && claimId) {
-          const nextClaimId =
-            activeTransition.targetUri.split('#').pop() || activeTransition.targetUri.split('/').pop();
-          onRecommendationClicked(claimId, nextClaimId);
-        }
-
         transitionFallbackTimerRef.current = setTimeout(() => {
           transitionQueueRef.current = [];
           finishTransitionRef.current(false);
@@ -637,8 +624,6 @@ export default function ShortsPage(props: Props) {
     clearTransitionTimers,
     clearPosition,
     getShortsUrl,
-    claimId,
-    onRecommendationClicked,
     doClearPlayingUri,
     navigate,
   ]);

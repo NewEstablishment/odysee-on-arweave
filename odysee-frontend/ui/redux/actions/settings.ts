@@ -6,7 +6,6 @@ import * as ACTIONS from 'constants/action_types';
 import * as MODALS from 'constants/modal_types';
 import * as SHARED_PREFERENCES from 'constants/shared_preferences';
 import { doToast } from 'redux/actions/notifications';
-import analytics from 'analytics';
 import { selectClientSetting } from 'redux/selectors/settings';
 import { doSyncLoop, doSyncUnsubscribe, doSetSyncLock } from 'redux/actions/sync';
 import { doAlertWaitingForSync, doGetAndPopulatePreferences, doOpenModal } from 'redux/actions/app';
@@ -26,7 +25,6 @@ const UPDATE_IS_NIGHT_INTERVAL = 5 * 60 * 1000;
 export function doFetchDaemonSettings() {
   return (dispatch: Dispatch) => {
     Lbry.settings_get().then((settings) => {
-      analytics.setState(settings.share_usage_data);
       dispatch({
         type: ACTIONS.DAEMON_SETTINGS_RECEIVED,
         data: {
@@ -92,7 +90,6 @@ export function doClearDaemonSetting(key: string) {
       }
     });
     Lbry.settings_get().then((settings) => {
-      analytics.setState(settings.share_usage_data);
       dispatch({
         type: ACTIONS.DAEMON_SETTINGS_RECEIVED,
         data: {
@@ -134,7 +131,6 @@ export function doSetDaemonSetting(key: string, value: any, doNotDispatch: boole
       }
     });
     Lbry.settings_get().then((settings) => {
-      analytics.setState(settings.share_usage_data);
       dispatch({
         type: ACTIONS.DAEMON_SETTINGS_RECEIVED,
         data: {

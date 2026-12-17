@@ -126,7 +126,6 @@ function VideoViewerWithRedux(props: any) {
     claim,
     homepageData,
     authenticated,
-    shareTelemetry: true,
     videoTheaterMode,
     activeLivestreamForChannel,
     isLivestreamClaim,

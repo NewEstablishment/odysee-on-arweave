@@ -15,7 +15,6 @@ const defaultState: ContentState = {
   positions: {},
   history: [],
   lastViewedAnnouncement: [],
-  recsysEntries: {},
   autoplayCountdownUri: null,
 };
 
@@ -90,11 +89,6 @@ const contentSlice = createSlice({
             state.lastViewedAnnouncement.length = N_ENTRIES_TO_KEEP;
           }
         }
-      })
-      .addCase(ACTIONS.SET_RECSYS_ENTRIES, (state, action: any) => {
-        // action.data is already deep-cloned in recsys.saveEntries() to prevent
-        // Immer from freezing the live recsys.entries object.
-        state.recsysEntries = action.data;
       })
       .addCase(ACTIONS.SHOW_AUTOPLAY_COUNTDOWN, (state, action: any) => {
         const { uri, show } = action.data;

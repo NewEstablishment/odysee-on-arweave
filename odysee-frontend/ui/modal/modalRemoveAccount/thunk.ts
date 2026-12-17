@@ -1,4 +1,3 @@
-import analytics from 'analytics';
 import { doUpdateBalance, doSpendEverything, doSendCreditsToOdysee } from 'redux/actions/wallet';
 import { doUserFetch, doUserDeleteAccount } from 'redux/actions/user';
 import { selectTotalBalance } from 'redux/selectors/wallet';
@@ -15,7 +14,6 @@ export function doRemoveAccountSequence() {
     const isMembershipsMineFetched = selectMembershipMineFetched(state);
 
     if (!isMembershipsMineFetched) {
-      analytics.error(`doRemoveAccountSequence: Memberships not fetched`);
       return 'error_occurred';
     }
 
@@ -37,8 +35,7 @@ export function doRemoveAccountSequence() {
 
         try {
           await dispatch(doMembershipCancelForMembershipId(id, false));
-        } catch (err) {
-          analytics.error(`doRemoveAccountSequence: ${err.message || err}`);
+        } catch {
           return 'error_occurred';
         }
       }
@@ -86,8 +83,7 @@ export function doRemoveAccountSequence() {
       }
 
       return 'success';
-    } catch (err) {
-      analytics.error(`doRemoveAccountSequence: ${err.message || err}`);
+    } catch {
       return 'error_occurred';
     }
   };

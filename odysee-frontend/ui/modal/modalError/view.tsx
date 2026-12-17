@@ -1,8 +1,6 @@
-import { Lbryio } from 'lbryinc';
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Modal } from 'modal/modal';
-import { useAppDispatch, useAppSelector } from 'redux/hooks';
-import { selectAssignedLbrynetServer } from 'redux/selectors/app';
+import { useAppDispatch } from 'redux/hooks';
 import { doDismissError } from 'redux/actions/notifications';
 import { doHideModal } from 'redux/actions/app';
 
@@ -20,42 +18,11 @@ type Props = {
 function ModalError(props: Props) {
   const { error } = props;
   const dispatch = useAppDispatch();
-  const assignedLbrynetServer = useAppSelector(selectAssignedLbrynetServer);
 
   const closeModal = () => {
     dispatch(doDismissError());
     dispatch(doHideModal());
   };
-
-  useEffect(() => {
-    // Yuck
-    // https://github.com/lbryio/lbry-sdk/issues/1118
-    // The sdk logs failed downloads, they happen so often that it's mostly noise in the desktop logs
-    // The thumbnail error shouldn't be routed here, but it's troublesome to create a different path.
-    let errorMessage = cleanErrorText(typeof error === 'string' ? error : error.message);
-    const skipLog =
-      (errorMessage && errorMessage.startsWith('Failed to download')) ||
-      /^Thumbnail size over (.*)MB, please edit and reupload.$/.test(errorMessage);
-
-    if (typeof error !== 'string' && error.cause) {
-      try {
-        errorMessage += ' => ' + cleanErrorText(JSON.stringify(error.cause, null, '\t') || '');
-      } catch (e) {
-        console.error(e); // eslint-disable-line no-console
-      }
-    }
-
-    if (!skipLog) {
-      if (process.env.NODE_ENV === 'production') {
-        Lbryio.call('event', 'desktop_error', {
-          error_message: `${errorMessage} | assignedLbrynetServer: ${assignedLbrynetServer || 'undefined'}`,
-        });
-      } else {
-        console.log(`%c'event/desktop_error' (skipped):\n${errorMessage}`, 'color:yellow'); // eslint-disable-line no-console
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const errorObj =
     typeof error === 'string'

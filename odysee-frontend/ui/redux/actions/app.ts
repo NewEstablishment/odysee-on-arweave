@@ -39,7 +39,6 @@ import { selectUser, selectUserAuthenticated, selectUserIsNative, selectUserVeri
 import { doSetPrefsReady, doPreferenceGet, doPopulateSharedUserState, syncInvalidated } from 'redux/actions/sync';
 import { doAuthenticate } from 'redux/actions/user';
 import { doMembershipMine } from 'redux/actions/memberships';
-import analytics from 'analytics';
 import { doSignOutCleanup } from 'util/saved-passwords';
 import { LocalStorage, LS } from 'util/storage';
 import { doNotificationSocketConnect } from 'redux/actions/websocket';
@@ -392,9 +391,7 @@ function doSignOutAction() {
             await localForage.setItem('preservedAcrossLogout', preserved);
           } catch (e) {}
         })
-        .catch((err) => {
-          analytics.error(`\`doSignOut\`: ${err.message || err}`);
-        })
+        .catch(() => {})
         .finally(() => location.reload());
     }
   };

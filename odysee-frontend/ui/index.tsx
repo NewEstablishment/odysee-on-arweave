@@ -86,7 +86,6 @@ import {
   syncRouterLocation,
 } from 'redux/router';
 import { useAppDispatch } from 'redux/hooks';
-import { doSendPastRecsysEntries } from 'redux/actions/content';
 import { reloadOnceForDynamicImportError } from 'util/importFailure';
 import { installHyperbeamFetchDebug } from 'util/hyperbeamDebug';
 import { isServedFromManifest } from 'util/manifest-prefix';
@@ -240,15 +239,6 @@ function RouterSyncBridge() {
 
 function AppWrapper() {
   const [persistDone, setPersistDone] = useState(false);
-  useEffect(() => {
-    if (persistDone) {
-      const cancelIdle = scheduleWhenIdle(() => {
-        app.store.dispatch(doSendPastRecsysEntries());
-      });
-
-      return cancelIdle;
-    }
-  }, [persistDone]);
   useEffect(() => {
     if (persistDone) {
       app.store.dispatch(doDaemonReady());

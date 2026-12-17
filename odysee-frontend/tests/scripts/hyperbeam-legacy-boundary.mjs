@@ -23,7 +23,6 @@ const productionBases = hyperbeamLegacyFetchBases({
   lbryApiUrl: 'https://api.odysee.com',
   proxyUrl: mainProxy,
   proxyUrlNoCf: proxy,
-  recsysEndpoint: 'https://recsys.example',
   recsysFypEndpoint: 'https://fyp.example',
 });
 assert.equal(productionBases.includes(mainProxy), true, 'the production boundary must include the primary SDK proxy');
