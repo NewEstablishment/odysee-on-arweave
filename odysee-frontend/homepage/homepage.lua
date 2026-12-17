@@ -23,6 +23,10 @@ local CHANNEL_KEY = "signing-channel-id"
 local NAME_KEY = "claim-name"
 local TAG_KEY = "tags"
 local LANGUAGE_KEY = "languages"
+local STREAM_TYPE_KEY = "stream_type"
+-- The kinds of stream a row can show; channels, reposts and collections have
+-- no stream type.
+local STREAM_TYPES = { "video", "audio", "image", "document" }
 -- Odysee's shorts: at most three minutes long, and at most 0.8 as wide as high.
 local SHORTS_DURATION = 180
 local SHORTS_ASPECT_RATIO = 0.8
@@ -437,10 +441,11 @@ local function listed(value)
     return type(value) == "table" and #value > 0
 end
 
--- The listing behind a category: the plan's channels, tags and languages as
--- exact values of the keys a claim output carries, never an excluded tag.
+-- The listing behind a category: streams, with the plan's channels, tags and
+-- languages as exact values of the keys a claim output carries, never with an
+-- excluded tag.
 local function category_filters(category)
-    local where = {}
+    local where = { [STREAM_TYPE_KEY] = STREAM_TYPES }
     local exclude = { [TAG_KEY] = EXCLUDED_TAG_LIST }
     if listed(category.channelIds) then where[CHANNEL_KEY] = category.channelIds end
     if listed(category.excludedChannelIds) then exclude[CHANNEL_KEY] = category.excludedChannelIds end
@@ -600,7 +605,11 @@ local function materialize_featured(items, now, selection)
             local cursor = nil
             for _ = 1, MAX_SEARCH_PAGES do
                 local ids
-                ids, cursor = search({ [CHANNEL_KEY] = { claim_id } }, { [TAG_KEY] = EXCLUDED_TAG_LIST }, cursor)
+                ids, cursor = search(
+                    { [CHANNEL_KEY] = { claim_id }, [STREAM_TYPE_KEY] = STREAM_TYPES },
+                    { [TAG_KEY] = EXCLUDED_TAG_LIST },
+                    cursor
+                )
                 for _, id in ipairs(ids) do
                     local transaction = unit(selection.units, id)
                     if transaction ~= nil then append_candidate(state, id, transaction) end

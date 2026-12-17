@@ -202,8 +202,10 @@ test('category and featured listings exclude mature, unlisted and private stream
   }
 });
 
-test("a featured channel's listing filters on its claim ID", () => {
-  assert.ok(getSelection().listings.some(({ where }) => where['signing-channel-id']?.[0] === channelClaim));
+test("listings ask for streams, and a featured channel's for its claim ID", () => {
+  const { listings } = getSelection();
+  for (const { where } of listings) assert.deepEqual(where.stream_type, ['video', 'audio', 'image', 'document']);
+  assert.ok(listings.some(({ where }) => where['signing-channel-id']?.[0] === channelClaim));
 });
 
 test('rows name transactions and their channels by transaction ID', () => {
@@ -227,7 +229,12 @@ test('portrait shorts and unreleased streams are left out', () => {
 
 test("a category's channels, tags and languages become exact filters", () => {
   const { where, not } = getSelection().filters;
-  assert.deepEqual(where, { languages: ['en'], 'signing-channel-id': ['e'], tags: ['gaming'] });
+  assert.deepEqual(where, {
+    languages: ['en'],
+    'signing-channel-id': ['e'],
+    stream_type: ['video', 'audio', 'image', 'document'],
+    tags: ['gaming'],
+  });
   assert.deepEqual(not['signing-channel-id'], ['f']);
   assert.ok(not.tags.includes('c:unlisted'));
 });
