@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
+import { checkBundler } from './stock-bundler.mjs';
 
 const frontend = process.env.BASE_URL || 'http://127.0.0.1:1337';
 const nodeBase = process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18809';
@@ -8,6 +9,8 @@ const browser = await chromium.launch({
   ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}),
 });
 const harness = `${frontend}/${'h'.repeat(43)}/`;
+// The stand-in bundler meters every signer; fund each before its first item.
+const bundler = await checkBundler(nodeBase);
 const modulePath = '/ui/util/hyperbeam.ts';
 const contexts = [];
 const appErrors = [];
@@ -29,6 +32,7 @@ async function actor(name) {
         body: '<!doctype html><html><body>Native notification integration</body></html>',
       });
     if (/^\/(?:id(?:\?|\/|$)|~|[A-Za-z0-9_-]{43}(?:\/|$))/.test(url.pathname)) {
+      if (nodeBase + url.pathname + url.search === bundler.url) await bundler.credit(route.request().postDataBuffer());
       try {
         const response = await route.fetch({
           url: `${nodeBase}${url.pathname}${url.search}`,
@@ -54,6 +58,10 @@ async function actor(name) {
     { frontend }
   );
   await page.goto(harness);
+  // The wallet signer encodes items with Buffer, which the app's entry provides.
+  await page.evaluate(async () => {
+    window.Buffer = (await import('/node_modules/.vite/deps/buffer.js')).Buffer;
+  });
   const profile = await page.evaluate(
     async (name) => (await import('/ui/util/hyperbeamAccount.ts')).signUpHyperbeam(name),
     name
@@ -178,6 +186,8 @@ try {
     true
   );
   await viewer.page.reload();
+  // Mounting the page resets the inbox; read it once the page is up.
+  await viewer.page.getByRole('heading', { name: 'Notifications', exact: true }).waitFor({ timeout: 60000 });
   await eventually(
     () => list(viewer.page),
     (items) => items.length === 2 && items.every((item) => item.is_read),
@@ -194,6 +204,7 @@ try {
     'dismiss from the header drawer'
   );
   await viewer.page.reload();
+  await viewer.page.getByRole('heading', { name: 'Notifications', exact: true }).waitFor({ timeout: 60000 });
   await eventually(
     () => list(viewer.page),
     (items) => items.length === 1 && items[0].notification_rule === 'new_content',

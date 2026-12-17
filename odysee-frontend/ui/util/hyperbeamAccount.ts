@@ -8,6 +8,8 @@ import {
   type BrowserWallet,
 } from 'util/walletSigner';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
+import { nativeChannelItem } from 'util/nativeChannels';
+import { referenceInitMessage } from 'util/nativeReferences';
 
 const ACCOUNT_KEY = 'hyperbeam-account';
 const SAVED_KEY = 'hyperbeam-account-saved';
@@ -52,7 +54,9 @@ export async function signUpHyperbeam(
   const wallet = await connectWallet(choice);
   if (!wallet) await createGatewayWallet(base);
   const signer = walletSigner(base, wallet);
-  const id = await signer.write({ type: 'channel', name: trimmed }, 'signup');
+  // The channel is a reference to its profile item; its ID is the reference's.
+  const item = await signer.write(nativeChannelItem(trimmed), 'signup');
+  const id = await signer.write(referenceInitMessage(item, Date.now()), 'channel');
   const account = { name: trimmed, id, wallet };
   const { verifyHyperbeamAccountProfile } = await import('util/hyperbeam');
   const owner = await signer.owner();

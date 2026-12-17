@@ -60,13 +60,19 @@ test.describe('native manifest social reliability', () => {
     const commentInput = page.locator('textarea#create__comment').first();
     await expect(commentInput).toBeVisible({ timeout: 20_000 });
     await commentInput.fill(commentText);
+    // A comment is its item and a reference@1.0 init naming it; the init is its ID.
     const commentWritePromise = waitForWrite(page, (tags) => tags.schema === 'odysee-comment@1.0');
+    const commentInitPromise = waitForWrite(
+      page,
+      (tags) => tags.device === 'reference@1.0' && !tags['reference-type'] && !tags['reference-id']
+    );
     await page
       .locator('form.comment-create')
       .getByRole('button', { name: /^Comment$/ })
       .click();
-    const { id: commentId, tags } = await commentWritePromise;
-    const commentRef = tags['comment-ref'];
+    const { id: commentItem } = await commentWritePromise;
+    const { id: commentId, tags: init } = await commentInitPromise;
+    expect(init['reference-value']).toBe(commentItem);
     expect(commentId).toMatch(/^[0-9A-Za-z_-]{43}$/);
     await expect(page.getByText(commentText, { exact: true })).toBeVisible({ timeout: 20_000 });
 
@@ -92,20 +98,20 @@ test.describe('native manifest social reliability', () => {
       },
       { target: recordId }
     );
-    expect(indexedCommentIds).toContain(commentId);
+    expect(indexedCommentIds).toContain(commentItem);
 
     await page.reload();
     await expect(page.getByText('Native UI reliability video', { exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('.button-like').first()).toHaveClass(/button--fire/, { timeout: 20_000 });
     await expect(page.getByText(commentText, { exact: true })).toBeVisible({ timeout: 20_000 });
 
-    const comment = page.locator(`li.comment[id="${commentRef}"]`);
+    const comment = page.locator(`li.comment[id="${commentId}"]`);
     await comment.locator('.comment__menu .menu__button').click();
     await page.getByRole('menuitem', { name: 'Remove', exact: true }).click();
+    // A delete is a set to a tombstone.
     const deleteWritePromise = waitForWrite(
       page,
-      (tags) =>
-        tags.schema === 'odysee-comment@1.0' && tags.operation === 'delete' && tags['revision-of'] === commentRef
+      (tags) => tags.state === 'deleted' && !tags.device && tags['reference-id'] === commentId
     );
     await page.getByRole('button', { name: 'Remove', exact: true }).last().click();
     await deleteWritePromise;

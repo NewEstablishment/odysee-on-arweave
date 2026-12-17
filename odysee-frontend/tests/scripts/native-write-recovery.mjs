@@ -91,7 +91,7 @@ for (const actor of ['owner', 'foreign', null]) {
   const writes = [];
   const context = {
     exports: {},
-    fetchNativeCommentByIdRaw: async () => ({ claim_id: 'video', comment_id: 'comment' }),
+    fetchNativeComment: async () => ({ claim_id: 'video', comment_id: 'comment' }),
     nativeCommentTargetOwner: async () => 'owner',
     activeHyperbeamAccountOwner: async () => actor,
     getHyperbeamAccount: () => ({ name: 'claimed owner' }),
@@ -117,10 +117,10 @@ for (const actor of ['owner', 'foreign', null]) {
   }
 }
 const byIdStart = source.indexOf('async function fetchNativeCommentById(id:');
-const byIdEnd = source.indexOf('async function fetchNativeCommentByIdRaw(', byIdStart);
+const byIdEnd = source.indexOf('type NativeCommentHead = {', byIdStart);
 for (const suppressed of [false, true]) {
   const context = {
-    fetchNativeCommentByIdRaw: async (id) => ({
+    fetchNativeComment: async (id) => ({
       comment_id: id,
       claim_id: 'video',
       parent_id: id === 'reply' ? 'root' : undefined,

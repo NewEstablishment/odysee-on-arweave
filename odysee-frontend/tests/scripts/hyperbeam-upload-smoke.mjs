@@ -1,4 +1,4 @@
-import { writeMessage } from './stock-writes.mjs';
+import { writeChannel, writeMessage } from './stock-writes.mjs';
 import { referenceInitMessage } from '../../ui/util/nativeReferences.ts';
 import { nativeUploadItem } from '../../ui/util/nativeUploads.ts';
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ const name = `hb-smoke-${Date.now()}`;
 const svg =
   '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="#111827"/><circle cx="64" cy="60" r="32" fill="#22c55e"/><text x="112" y="68" font-family="Arial" font-size="22" fill="white">HB upload</text></svg>';
 
-const profile = await writeJson({ type: 'channel', name });
+const profile = await writeChannel(baseUrl, name);
 assert.ok(profile.cookie, 'the profile write must mint an identity cookie');
 
 const { id: dataId } = await writeJson(new Blob([svg], { type: 'image/svg+xml' }), profile.cookie);

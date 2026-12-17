@@ -108,12 +108,12 @@ Keep the manifest and node on the same origin for Gateway Wallet cookies.
 
 ## Reads, playback, and hydration
 
-Native profile edits belong in the integration boundary and use generic
-`odysee-profile-revision@1.0` snapshots. Preserve the root profile ID/handle;
-only display name, bio and immutable avatar/banner IDs change. Verify contiguous
-same-owner ancestry and preserve exact historical routes. See
-`../decisions/native-profile-revisions.md`. Do not route edits to legacy channel
-updates or modify Google authentication for this feature.
+A native channel is a stock `reference@1.0` whose value is a signed profile
+item (`type: channel`, the handle, and the display name, bio and avatar/banner
+IDs). The init's ID is the channel's ID, and the init's signer owns it: every
+channel check compares the init's committer. A profile edit writes a new item
+with the same handle and sets the reference. Do not route edits to legacy
+channel updates or modify Google authentication for this feature.
 
 Read native IDs through `~cache@1.0/read` on plain and named hosts.
 For page-written records, including references, request `application/ans104`.
@@ -374,7 +374,7 @@ Run after changing the frontend integration:
 pnpm run typecheck:tsc
 pnpm run check
 pnpm run test:native-write
-pnpm run test:native-comment-revisions
+pnpm run test:native-comments
 pnpm run test:native-message-verification
 pnpm run test:hyperbeam-session
 pnpm run test:native-comment-controls

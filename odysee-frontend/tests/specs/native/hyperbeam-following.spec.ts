@@ -1,4 +1,4 @@
-import { walletCookie, writeMessage } from '../../scripts/stock-writes.mjs';
+import { walletCookie, writeChannel, writeMessage } from '../../scripts/stock-writes.mjs';
 import { referenceInitMessage } from '../../../ui/util/nativeReferences';
 import { nativeUploadItem } from '../../../ui/util/nativeUploads';
 import { expect, test, waitForWrite } from './test';
@@ -18,7 +18,7 @@ test('Following paginates past unavailable locators and persists unfollow after 
   const write = async (data: any) => (await writeMessage(origin, data, creator)).id;
   for (const suffix of ['a', 'b']) {
     const name = `feed-${suffix}-${stamp}`;
-    profiles.push({ id: await write({ type: 'channel', name }), name });
+    profiles.push({ id: (await writeChannel(origin, name, creator)).id, name });
   }
   const dataId = await write({ body: 'Following acceptance media fixture' });
   for (let i = 0; i < 66; i++) {

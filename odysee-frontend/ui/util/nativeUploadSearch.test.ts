@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it, vi } from '@voidzero-dev/vite-plus-test';
-import {
-  nativeUploadItem,
-  nativeUploadSearchFields,
-  normalizeNativeUpload,
-  nativeUploadTombstone,
-} from './nativeUploads';
+import { nativeUploadItem, nativeUploadSearchFields, normalizeNativeUpload } from './nativeUploads';
+import { referenceTombstone } from './nativeReferences';
 import { walletSigner } from './walletSigner';
 
 const data = 'D'.repeat(43);
@@ -14,7 +10,7 @@ const root = normalizeNativeUpload(rootMessage);
 const mature = nativeUploadItem(root.source, root.content, { ...root.metadata, tags: ['news', '  MaTuRe '] });
 const edited = normalizeNativeUpload(mature);
 const clear = nativeUploadItem(root.source, root.content, { ...edited.metadata, tags: [] });
-const deletion = nativeUploadTombstone('R'.repeat(43));
+const deletion = referenceTombstone('R'.repeat(43));
 const bundlerPath = '/~meta@1.0/info/bundler-ans104';
 const bundler = 'http://127.0.0.1:19544';
 

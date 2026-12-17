@@ -7,6 +7,15 @@ import {
   flatMessage,
 } from '../../ui/util/nativeWrite.mjs';
 import { committerAddress, nativeWriteId } from '../../ui/util/nativeMessageVerification.ts';
+import { nativeChannelItem } from '../../ui/util/nativeChannels.ts';
+import {
+  normalizeReferenceMessage,
+  referenceAuthority,
+  referenceInitMessage,
+  referenceQueryPage,
+  referenceSetsQuery,
+  selectReferenceSet,
+} from '../../ui/util/nativeReferences.ts';
 
 export async function walletCookie(node) {
   const response = await fetch(node + GATEWAY_WALLET_PATH, { headers: { accept: 'application/json' } });
@@ -68,4 +77,29 @@ export async function verified(node, id) {
 
 export async function committer(node, id) {
   return committerAddress((await exact(node, id)).commitments[id].committer);
+}
+
+// A channel: its first profile item, then a reference init that names it.
+// The init's ID is the channel's.
+export async function writeChannel(node, name, cookie) {
+  const item = await writeMessage(node, nativeChannelItem(name), cookie);
+  const init = await writeMessage(node, referenceInitMessage(item.id, Date.now()), item.cookie);
+  return { id: init.id, item: item.id, cookie: init.cookie };
+}
+
+export async function referenceMessage(node, id) {
+  const record = await verifiedRecord(node, id);
+  return record && normalizeReferenceMessage(record, id, committerAddress(record.commitments[id].committer));
+}
+
+// The device's discovery query on the node's stock GraphQL, then its ranking.
+export async function referenceHead(node, init) {
+  const response = await fetch(node + '/~query@1.0/graphql', {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify({ query: referenceSetsQuery(referenceAuthority(init), init.id), variables: {} }),
+  });
+  assert.equal(response.ok, true);
+  const page = referenceQueryPage(await response.json());
+  return (await selectReferenceSet(init, page.candidates, (id) => referenceMessage(node, id))) || init;
 }

@@ -16,7 +16,7 @@ const verified = stock.verified.bind(null, nodeBase);
 const committer = stock.committer.bind(null, nodeBase);
 const target = `reaction-smoke-${Date.now()}`;
 
-const profileA = await write({ type: 'channel', name: `reaction-a-${Date.now()}` });
+const profileA = await stock.writeChannel(nodeBase, `reaction-a-${Date.now()}`);
 const ownerA = await committer(profileA.id);
 const rootRef = randomUUID();
 const rootVersion = randomUUID();
@@ -61,7 +61,7 @@ assert.equal(await committer(removeA.id), ownerA);
 const removePayload = unwrap(await read(removeA.id));
 const removeVersion = removePayload['version-ref'];
 
-const profileB = await write({ type: 'channel', name: `reaction-b-${Date.now()}` });
+const profileB = await stock.writeChannel(nodeBase, `reaction-b-${Date.now()}`);
 const ownerB = await committer(profileB.id);
 const rootB = await write(
   reactionMessage({ ref: randomUUID(), version: randomUUID(), target, reaction: 'like', timestamp: Date.now() + 1 }),

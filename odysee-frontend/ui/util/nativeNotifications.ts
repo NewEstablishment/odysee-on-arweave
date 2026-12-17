@@ -30,6 +30,7 @@ type NotificationPorts = {
   subscriptions: (profile: string) => Promise<Array<NativeSubscription>>;
   ownComments: (profile: string) => Promise<Array<any>>;
   comments: (target: string) => Promise<Array<any>>;
+  channel: (id: string) => Promise<{ owner: string; name: string } | null>;
   claim: (id: string) => Promise<any | null>;
   channelUri: (id: string, name: string) => string;
   seal: (plaintext: string) => Promise<NativePreferenceEnvelope>;
@@ -134,34 +135,18 @@ export function enabledNotificationSubscriptions(versions: Array<NativeSubscript
     });
 }
 
+// A deleted comment is never listed: its reference's head is a tombstone.
 function visibleComment(comment: any) {
-  return (
-    comment &&
-    !comment.removed &&
-    !comment.hidden &&
-    !comment.blocked &&
-    comment.state !== 'deleted' &&
-    comment.operation !== 'delete'
-  );
+  return comment && !comment.removed && !comment.hidden && !comment.blocked;
 }
 
+// A comment's ID is its reference's, so a reply keeps its ID across edits.
 export function nativeReplyNotifications(comments: Array<any>, identity: NotificationIdentity, target: any) {
-  const byAlias = new Map<string, any>();
-  for (const comment of comments) {
-    for (const alias of [
-      comment.comment_id,
-      comment.revision_of,
-      comment.comment_ref,
-      comment.hyperbeam_message_id,
-      comment.version_ref,
-    ]) {
-      if (alias) byAlias.set(alias, comment);
-    }
-  }
+  const byId = new Map<string, any>(comments.map((comment) => [comment.comment_id, comment]));
   const notifications: Array<WebNotification> = [];
   for (const comment of comments) {
-    const rootId = comment.revision_of || comment.comment_id;
-    const parent = byAlias.get(comment.parent_id);
+    const rootId = comment.comment_id;
+    const parent = byId.get(comment.parent_id);
     if (
       !validNotificationId(`reply:${rootId}`) ||
       !visibleComment(comment) ||
@@ -179,7 +164,7 @@ export function nativeReplyNotifications(comments: Array<any>, identity: Notific
     const visited = new Set<any>();
     while (ancestor && visibleComment(ancestor) && !visited.has(ancestor)) {
       visited.add(ancestor);
-      ancestor = byAlias.get(ancestor.parent_id);
+      ancestor = byId.get(ancestor.parent_id);
     }
     if (ancestor) continue;
     const timestamp = Number(comment.timestamp) * 1000;
@@ -317,8 +302,8 @@ export function createNativeNotificationInbox(ports: NotificationPorts) {
       enabledNotificationSubscriptions(subscriptions, identity),
       async (subscription) => {
         check();
-        const channel = await ports.read(subscription.channel_id);
-        if (!channel || field(channel.payload, 'type') !== 'channel' || channel.owner === identity.owner) return [];
+        const channel = await ports.channel(subscription.channel_id);
+        if (!channel || channel.owner === identity.owner) return [];
         // A new upload is a reference init by the channel's owner that points
         // to one of the channel's upload items. Its sets are edits.
         const items = await Promise.all(
@@ -350,12 +335,11 @@ export function createNativeNotificationInbox(ports: NotificationPorts) {
             return null;
           const claim = await ports.claim(id);
           if (!claim?.permanent_url || claim.value_type !== 'stream' || !claim.value?.source) return null;
-          const channelName = String(field(channel.payload, 'name') || '');
           return notification(`upload:${id}`, 'new_content', timestamp, {
             device: { target: claim.permanent_url, title: 'New upload', text: claim.value?.title || claim.name || '' },
             dynamic: {
               claim_id: id,
-              channel_url: ports.channelUri(subscription.channel_id, channelName),
+              channel_url: ports.channelUri(subscription.channel_id, channel.name),
               claim_thumbnail: claim.value?.thumbnail?.url,
             },
           });

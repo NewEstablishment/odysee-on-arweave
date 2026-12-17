@@ -45,7 +45,8 @@ describe('channel-scoped upload links', () => {
       items.set(id, item.getRaw());
       return id;
     }
-    const channel = await sign({ type: 'channel', name: 'creator' });
+    const profile = await sign({ type: 'channel', name: 'creator' });
+    const channel = await sign({ device: 'reference@1.0', 'reference-value': profile });
     const movie = await sign({
       Type: 'video',
       Title: 'Movie',

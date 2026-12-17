@@ -472,11 +472,14 @@ try {
         : page.waitForResponse(origin + GATEWAY_WALLET_PATH).then((res) => res.json()),
       button('Create account').click(),
     ]);
-    account = await stored('channel');
-    assert.equal(account.data.name, handle);
+    // The channel is a reference@1.0 init naming its first profile item.
+    const item = await stored('channel');
+    account = { ...(await referenceTo(item.id)), item };
+    assert.equal(item.data.name, handle);
     evidence.owner = generated['wallet-address'];
     assert.match(evidence.owner, idPattern);
     assert.equal(committerAddress(account.signer), evidence.owner);
+    assert.equal(account.signer, item.signer);
     await profile.waitFor({ timeout: 60000 });
     await reload();
     await profile.click();
@@ -496,9 +499,11 @@ try {
     const display = 'Viewer ' + stamp;
     await page.locator('input[name="profile_display_name"]').fill(display);
     await button('Save profile').click();
-    const revision = await stored('odysee-profile-revision@1.0');
-    assert.equal(revision.data['profile-id'], account.id);
-    assert.equal(revision.data.title, display);
+    // An edit is a new channel item and a set on the channel.
+    const edit = await committed((write) => write.kind === 'channel' && write.id !== account.item.id, 'profile edit');
+    assert.equal(edit.data.name, handle);
+    assert.equal(edit.data.title, display);
+    assert.equal((await setOf(account.id)).data['reference-value'], edit.id);
     await page.waitForURL((url) => !url.hash.includes('view=edit'));
     await reload();
     await visible(page.getByText(display, { exact: true }));
@@ -616,9 +621,10 @@ try {
       await page.locator('form.comment-create').getByRole('button', { name: 'Comment', exact: true }).click();
       const saved = await stored('odysee-comment@1.0');
       assert.equal(saved.data['claim-id'], upload.id);
+      assert.equal(saved.data.author, account.id);
       assert.equal(saved.data.body, comment);
       await visible(posted);
-      evidence.comment = saved.id;
+      evidence.comment = (await referenceTo(saved.id)).id;
     });
     await attempt('like', async () => {
       await like.click();

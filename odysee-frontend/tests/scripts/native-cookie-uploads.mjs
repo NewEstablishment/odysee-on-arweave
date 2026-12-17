@@ -7,14 +7,10 @@ import {
   referenceQueryPage,
   referenceSetMessage,
   referenceSetsQuery,
+  referenceTombstone,
   selectReferenceSet,
 } from '../../ui/util/nativeReferences.ts';
-import {
-  isNativeUploadTombstone,
-  nativeUploadItem,
-  nativeUploadTombstone,
-  normalizeNativeUpload,
-} from '../../ui/util/nativeUploads.ts';
+import { nativeUploadItem, normalizeNativeUpload } from '../../ui/util/nativeUploads.ts';
 import { hyperbeamSearchRequest, SEARCH_HEADERS, SEARCH_PATH } from '../../ui/util/hyperbeamSearch.ts';
 import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 
@@ -112,11 +108,13 @@ const order = (await candidates(init)).map((candidate) => candidate.id);
 assert.deepEqual([...order].sort(), [edit.id, tie.id].sort());
 assert.equal((await head(init)).id, order[0]);
 
-const tombstone = await write(nativeUploadTombstone(init.id), raw.cookie);
+const tombstone = await write(referenceTombstone(init.id), raw.cookie);
 const deleted = await write(referenceSetMessage(init.id, tombstone.id, 4000), raw.cookie);
 const last = await head(init);
 assert.equal(last.id, deleted.id);
-assert.ok(isNativeUploadTombstone((await read(last.reference_value)).payload, init.id));
+const ended = (await read(last.reference_value)).payload;
+assert.equal(ended.state, 'deleted');
+assert.equal(ended['reference-id'], init.id);
 assert.equal((await upload(second.id)).metadata.title, `${slug}renamed`, 'deletion does not remove exact history');
 console.log(
   'live upload item, reference init, edit set, foreign set, timestamp tie, tombstone and exact history passed'

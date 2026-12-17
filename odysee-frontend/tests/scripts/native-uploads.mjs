@@ -7,14 +7,10 @@ import {
   referenceQueryPage,
   referenceSetMessage,
   referenceSetsQuery,
+  referenceTombstone,
   selectReferenceSet,
 } from '../../ui/util/nativeReferences.ts';
-import {
-  isNativeUploadTombstone,
-  nativeUploadItem,
-  nativeUploadTombstone,
-  normalizeNativeUpload,
-} from '../../ui/util/nativeUploads.ts';
+import { nativeUploadItem, normalizeNativeUpload } from '../../ui/util/nativeUploads.ts';
 
 const id = (letter) => letter.repeat(43);
 const authority = id('a');
@@ -212,9 +208,6 @@ const long = nativeUploadItem(source, { playlist }, { title: 'Long', description
 assert.equal(long.description.length, 300);
 assert.equal(normalizeNativeUpload(verified(long)).description_id, id('t'));
 
-const tombstone = nativeUploadTombstone(id('r'));
-assert.equal(isNativeUploadTombstone(tombstone, id('r')), true);
-assert.equal(isNativeUploadTombstone(tombstone, id('o')), false, 'a tombstone ends only its own reference');
-assert.equal(normalizeNativeUpload(tombstone), null);
+assert.equal(normalizeNativeUpload(referenceTombstone(id('r'))), null, 'a tombstone is no upload');
 
 console.log('native upload reference tests passed');

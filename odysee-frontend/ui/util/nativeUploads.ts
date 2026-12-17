@@ -7,14 +7,13 @@ import { HLS_TYPE } from './nativeHls.ts';
 // shows). A video's item is its HLS playlist. Any other file's item names
 // the stored bytes by `data-id`, so that reading the metadata never reads the
 // file. A metadata edit is a new item with the same content and a `set` on
-// the reference. A delete is a `set` to a tombstone item.
+// the reference. A delete is a `set` to a tombstone (`referenceTombstone`).
 
 export const NATIVE_UPLOAD_TYPES = ['video', 'music', 'image', 'blog-post', 'social-post'];
 // ANS-110 bounds. A longer description is its own text item, `description-id`.
 export const NATIVE_UPLOAD_TITLE_CHARS = 150;
 export const NATIVE_UPLOAD_DESCRIPTION_CHARS = 300;
 export const NATIVE_UPLOAD_DESCRIPTION_TYPE = 'text/plain; charset=utf-8';
-const NATIVE_UPLOAD_DELETED = 'deleted';
 
 export type NativeUploadMetadata = {
   title?: string;
@@ -138,15 +137,6 @@ export function nativeUploadItem(
       Array.from(topics.values(), (topic) => [`Topic:${encodeURIComponent(topic).replaceAll('.', '%2E')}`, topic])
     ),
   });
-}
-
-// A tombstone names the reference it ends, so that it is never another's.
-export function nativeUploadTombstone(referenceId: string): Record<string, any> {
-  return { state: NATIVE_UPLOAD_DELETED, 'reference-id': referenceId };
-}
-
-export function isNativeUploadTombstone(payload: Record<string, any>, referenceId: string): boolean {
-  return payload?.state === NATIVE_UPLOAD_DELETED && payload['reference-id'] === referenceId && !payload.type;
 }
 
 // Inputs must already have exact commitment verification. Returns null for
