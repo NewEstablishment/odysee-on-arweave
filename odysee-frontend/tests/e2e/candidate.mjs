@@ -1046,7 +1046,7 @@ try {
     steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),
   };
   save('report.json', report);
-  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 14;
+  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 15;
   console.log(report.passed + '/' + expected + ' passed', report.hosts);
   if (report.passed !== expected) process.exitCode = 1;
 }
