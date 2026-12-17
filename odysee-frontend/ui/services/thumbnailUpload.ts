@@ -1,6 +1,6 @@
-import { hyperbeamStoreReadPath } from 'util/hyperbeam';
 import { activeWalletSigner, getHyperbeamAccount } from 'util/hyperbeamAccount';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
+import { hyperbeamReadUrl } from 'util/hyperbeamRead';
 import { sha256 } from 'util/nativeHls';
 import { storeVideoItem } from './hyperbeamUpload';
 
@@ -18,5 +18,5 @@ export default async function uploadThumbnail(data: FormData, forVideo = false):
   const id = profile
     ? await storeVideoItem(image, await sha256(await image.arrayBuffer()), profile, signer)
     : await signer.write(image, 'thumbnail');
-  return { type: 'success', message: `${base}/${hyperbeamStoreReadPath(id)}` };
+  return { type: 'success', message: hyperbeamReadUrl(base, id) };
 }

@@ -16,7 +16,6 @@ import {
   fetchHyperbeamUploadDelete,
   fetchHyperbeamUploadUpdate,
   fetchVerifiedNativeMessage,
-  hyperbeamStoreReadPath,
 } from 'util/hyperbeam';
 import { sha256 } from 'util/nativeHls';
 import { referenceInitMessage } from 'util/nativeReferences';
@@ -130,12 +129,7 @@ export async function publishThroughHyperbeam(
     if (hls) content = { playlist: hls.playlist };
   }
   if (!content) {
-    const dataId = await signer.write(file, 'media');
-    // Single-file reads select the byte field.
-    content = {
-      data_id: dataId,
-      streaming_url: `/${hyperbeamStoreReadPath(dataId, account.wallet ? 'data' : 'body')}`,
-    };
+    content = { data_id: await signer.write(file, 'media') };
   }
   const long = nativeUploadLongDescription(metadata.description);
   const descriptionId = long ? await signer.write(nativeUploadDescriptionItem(long), 'upload description') : undefined;

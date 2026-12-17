@@ -2,7 +2,6 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { legacyPlaybackUrl, requirePlaybackWorker } from 'util/hyperbeam-playback';
-import { hyperbeamStoreReadPath } from 'util/hyperbeam';
 import { hyperbeamReadUrl } from 'util/hyperbeamRead';
 import { claimPathParts } from 'util/hyperbeam-route';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
@@ -108,9 +107,8 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
 
       setState({ loading: true, baseUrl, requests: {} });
 
-      const claimUrl = baseUrl && claimId ? `${baseUrl}/${hyperbeamStoreReadPath(`~lbry@1.0/claims/${claimId}`)}` : '';
-      const channelClaimUrl =
-        baseUrl && channelId ? `${baseUrl}/${hyperbeamStoreReadPath(`~lbry@1.0/claims/${channelId}`)}` : '';
+      const claimUrl = baseUrl && claimId ? hyperbeamReadUrl(baseUrl, `~lbry@1.0/claims/${claimId}`) : '';
+      const channelClaimUrl = baseUrl && channelId ? hyperbeamReadUrl(baseUrl, `~lbry@1.0/claims/${channelId}`) : '';
 
       const [claimRequest, playbackRequest, channelClaim] = await Promise.all([
         claimUrl ? fetchDebugRequest('LOCATOR', claimUrl) : Promise.resolve(undefined),

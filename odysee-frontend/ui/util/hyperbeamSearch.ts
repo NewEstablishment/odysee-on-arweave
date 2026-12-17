@@ -53,9 +53,41 @@ const STREAM_TYPE: Record<string, string> = {
   model: 'document',
 };
 const MIME_TYPES: Record<string, Array<string>> = { document: ['text', 'application'], binary: ['application'] };
-// A listing asks for content. Decoded LBRY claims name their `claim-type`;
-// the page's upload and channel items their ANS-110 `type`. Other messages
-// the node holds, such as the page's own assets, have none of these values.
+// A listing asks for what the page can show: a message whose `content-type`
+// the page plays or views, or an Odysee kind. The index matches exact values,
+// so the types are listed. Decoded LBRY claims name their `claim-type`; the
+// page's upload and channel items their ANS-110 `type`. A requested claim
+// type, or a channel, asks for those kinds only. Scripts, styles and fonts,
+// such as the page's own assets, are none of these; its untitled images and
+// text, and video pieces, are left out when hits resolve.
+const TEXT_TYPES = ['text/plain', 'text/markdown', 'text/html', 'text/csv', 'application/json'];
+export const VIEWABLE_TYPES = [
+  'video/mp4',
+  'video/webm',
+  'video/ogg',
+  'video/quicktime',
+  'video/x-matroska',
+  'video/mpeg',
+  'video/m4v',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/ogg',
+  'audio/wav',
+  'audio/webm',
+  'audio/flac',
+  'audio/aac',
+  'audio/opus',
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/svg+xml',
+  'image/avif',
+  'image/bmp',
+  ...TEXT_TYPES.flatMap((type) => [type, `${type}; charset=utf-8`, `${type};charset=utf-8`]),
+  'application/pdf',
+  'application/epub+zip',
+];
 const CLAIM_KINDS: Record<string, Filter> = {
   stream: { 'claim-type': 'stream', type: NATIVE_UPLOAD_TYPES },
   repost: { 'claim-type': 'repost' },
@@ -125,7 +157,7 @@ export function hyperbeamSearchRequest(
   const media = MEDIA_TYPES.filter((type) => options[type]);
   const claimTypes = normalizedClaimTypes(options.claimType);
   if (claimTypes.join() !== 'channel') excludeMedia(not, media);
-  kinds(any, claimTypes);
+  kinds(any, claimTypes, !stringList(options.channel_ids).length);
   if (options.related_to) not['claim-id'] = options.related_to;
   alternatives(where, 'claim-id', options.claim_ids);
   scope(where, any, options.channel_ids);
@@ -195,7 +227,7 @@ export function hyperbeamClaimSearchRequest(
   const channels = options.channel_ids || options.channelIds || options.channel_id || options['channel-id'];
   excludeMedia(not, stringList(options.stream_types || options.media_type));
   excludeTags(not, options, options.nsfw !== true);
-  kinds(any, normalizedClaimTypes(options.claim_type || options['claim-type']));
+  kinds(any, normalizedClaimTypes(options.claim_type || options['claim-type']), !stringList(channels).length);
   alternatives(where, 'languages', options.any_languages || options.language);
   scope(where, any, channels, options.name);
   excludeChannels(not, stringList(options.not_channel_ids));
@@ -248,9 +280,10 @@ function tagFilter(filter: Filter, tags: Array<string>, complete = true) {
   return filter;
 }
 
-// One `any` object: a message of any requested kind, or of every kind.
-function kinds(any: Array<Filter>, claimTypes: Array<string>) {
-  const either: Filter = {};
+// One `any` object: a message of any requested kind, or of every kind or
+// one the page can show.
+function kinds(any: Array<Filter>, claimTypes: Array<string>, viewable = false) {
+  const either: Filter = viewable && !claimTypes.length ? { 'content-type': VIEWABLE_TYPES } : {};
   for (const kind of claimTypes.length ? claimTypes : Object.keys(CLAIM_KINDS)) {
     for (const [key, values] of Object.entries(CLAIM_KINDS[kind])) {
       alternatives(either, key, [...new Set([...stringList(either[key]), ...stringList(values)])]);

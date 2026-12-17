@@ -17,7 +17,7 @@ const node = 'http://127.0.0.1:19760';
 type Store = {
   units: Map<string, Uint8Array>;
   table: Map<string, Uint8Array>;
-  hits: (where: Record<string, any>) => Array<string>;
+  hits: (where: Record<string, any>, any: Array<Record<string, any>>) => Array<string>;
   restricted?: string;
 };
 
@@ -29,6 +29,27 @@ function add(output: Record<string, any>, bytes = base64UrlToBytes(output['raw-t
   store.table.set(output['claim-id'], bytes);
 }
 
+// The node's reply to a read by ID, in its default form: a transaction's
+// fields as parts, with its bytes as `raw`. A plain read names the lbry@1.0
+// commitment; a cache read carries only the node's own.
+function transactionReply(bytes: Uint8Array, plain: boolean) {
+  const boundary = 'B'.repeat(43);
+  const part = (name: string, body: string | Uint8Array) => [
+    new TextEncoder().encode(`--${boundary}\r\ncontent-disposition: form-data;name="${name}"\r\n\r\n`),
+    typeof body === 'string' ? new TextEncoder().encode(body) : body,
+    new TextEncoder().encode('\r\n'),
+  ];
+  const parts = [...part('outputs/0', 'claim'), ...part('raw', bytes), new TextEncoder().encode(`--${boundary}--`)];
+  return new Response(new Uint8Array(parts.flatMap((chunk) => Array.from(chunk))), {
+    headers: {
+      'content-type': `multipart/form-data; boundary="${boundary}"`,
+      'signature-input': plain
+        ? 'comm-a=("outputs" "raw");alg="lbry@1.0/transaction"'
+        : 'comm-b=("content-digest" "content-type" "outputs");alg="hmac-sha256", comm-c=("hashpath");alg="rsa-pss-sha512"',
+    },
+  });
+}
+
 function serve() {
   vi.stubGlobal('fetch', async (url: string, options: RequestInit = {}) => {
     const { pathname, searchParams } = new URL(url, node);
@@ -37,9 +58,14 @@ function serve() {
     const body = typeof options.body === 'string' ? JSON.parse(options.body) : undefined;
     requests.push({ path: pathname, read, accept, body });
     if (pathname.endsWith('/~search-index@1.0/query'))
-      return Response.json({ ids: store.hits(JSON.parse(body.where || '{}')) });
+      return Response.json({ ids: store.hits(JSON.parse(body.where || '{}'), JSON.parse(body.any || '[]')) });
     if (pathname === '/~query@1.0/only') return Response.json([]);
     if (read && read === store.restricted) return Response.json({ body: 'Restricted by this node' }, { status: 451 });
+    const unit = pathname.match(/^\/([\w-]{43})$/)?.[1] || (pathname === '/~cache@1.0/read' ? read : undefined);
+    if (unit && accept !== 'application/ans104') {
+      const tx = store.units.get(unit);
+      return tx ? transactionReply(tx, unit !== read) : new Response(null, { status: 404 });
+    }
     const plain = pathname.match(/^\/([\w-]{43})\/raw$/)?.[1];
     const bytes = plain
       ? store.units.get(plain)
@@ -98,7 +124,7 @@ describe('legacy claims read by ID', () => {
     );
     // Only reads by ID: the transaction, then the channel through the claim table.
     expect(requests.map(({ path, read }) => `${path}?${read}`)).toEqual([
-      `/~cache@1.0/read/raw?${txIdFromTxid(stream.txid)}`,
+      `/~cache@1.0/read?${txIdFromTxid(stream.txid)}`,
       `/~cache@1.0/read/raw?~lbry@1.0/claims/${channel['claim-id']}`,
     ]);
   });
@@ -113,7 +139,7 @@ describe('legacy claims read by ID', () => {
     expect((await resolve(uri))[uri].is_channel_signature_valid).toBe(true);
     const txId = txIdFromTxid(stream.txid);
     expect(requests.map(({ path, read }) => (read ? `${path}?${read}` : path))).toEqual([
-      plain ? `/${txId}/raw` : `/~cache@1.0/read/raw?${txId}`,
+      plain ? `/${txId}` : `/~cache@1.0/read?${txId}`,
       `/~cache@1.0/read/raw?~lbry@1.0/claims/${channel['claim-id']}`,
     ]);
   });
@@ -181,8 +207,10 @@ describe('legacy claims read by ID', () => {
       value: { title: 'Veritasium', cover: { url: 'https://thumbnails.lbry.com/banner-UCHnyfMqiRRG1u-2MsSQLbXA' } },
     });
     expect(claim.streaming_url).toBeUndefined();
-    const { fetchHyperbeamChannel } = await import('./hyperbeam');
-    expect(await fetchHyperbeamChannel(claim)).toMatchObject({ claim_id: channel['claim-id'], name: '@veritasium' });
+    const { fetchHyperbeamClaimsByIds } = await import('./hyperbeam');
+    expect(await fetchHyperbeamClaimsByIds([channel['claim-id']])).toMatchObject([
+      { claim_id: channel['claim-id'], name: '@veritasium' },
+    ]);
   });
 
   it('omits the unset release time of a legacy stream and keeps its whole name', async () => {
@@ -247,6 +275,18 @@ describe('legacy names', () => {
     }
   );
 
+  it('finds a bare name with one search over both name keys', async () => {
+    const name = stream['claim-name'];
+    store.hits = (_, any) =>
+      any.some((object) => object['claim-name'] === name && object.name === name)
+        ? [`${txIdFromTxid(stream.txid)}/outputs/0`]
+        : [];
+    const uri = `lbry://${name}`;
+    expect((await resolve(uri))[uri]).toMatchObject({ claim_id: stream['claim-id'] });
+    expect(requests.filter(({ path }) => path.endsWith('/~search-index@1.0/query'))).toHaveLength(1);
+    expect(requests.some(({ path }) => path.startsWith('/~query@1.0'))).toBe(false);
+  });
+
   it('lets a claim ID decide over a native upload with the same name', async () => {
     const uri = `lbry://${stream['claim-name']}#${stream['claim-id']}`;
     expect((await resolve(uri))[uri].claim_id).toBe(stream['claim-id']);
@@ -255,14 +295,11 @@ describe('legacy names', () => {
 });
 
 describe('other permaweb items', () => {
-  it('shows a signed item from its own ANS-110 tags and plays its data by type', async () => {
+  // A signed item the page did not write. The node's reply to a read by ID
+  // carries its fields as headers and names its commitment's device; the
+  // page checks it from its ANS-104 form.
+  async function serveItem(tags: Record<string, string>, ans104 = true) {
     const signer = new ArweaveSigner(generateWallet());
-    const tags = {
-      Title: 'A permaweb picture',
-      Description: 'Not from Odysee',
-      Type: 'image',
-      'Content-Type': 'image/png',
-    };
     const item = createData(new Uint8Array([137, 80, 78, 71]), signer, {
       tags: Object.entries(tags).map(([name, value]) => ({ name, value })),
     });
@@ -270,20 +307,71 @@ describe('other permaweb items', () => {
     const id = await item.id;
     vi.stubGlobal('fetch', async (url: string, options: RequestInit = {}) => {
       const { searchParams } = new URL(url, node);
-      const ans104 = new Headers(options.headers).get('accept') === 'application/ans104';
-      return searchParams.get('read') === id && ans104
-        ? new Response(new Uint8Array(item.getRaw()))
-        : new Response(null, { status: 404 });
+      requests.push({ path: new URL(url, node).pathname, read: searchParams.get('read') });
+      if (url.endsWith('/~search-index@1.0/query')) return Response.json({ ids: store.hits({}, []) });
+      if (searchParams.get('read') !== id) return new Response(null, { status: 404 });
+      if (new Headers(options.headers).get('accept') === 'application/ans104')
+        return ans104 ? new Response(new Uint8Array(item.getRaw())) : new Response(null, { status: 404 });
+      const fields = Object.fromEntries(Object.entries(tags).map(([name, value]) => [name.toLowerCase(), value]));
+      return new Response(new Uint8Array([137, 80, 78, 71]), {
+        headers: { ...fields, 'signature-input': 'comm-a=("data" "content-type");alg="ans104@1.0/rsa-pss-sha256"' },
+      });
     });
+    return id;
+  }
+
+  it('shows a signed item from its own ANS-110 tags and plays its data by type', async () => {
+    const tags = {
+      Title: 'A permaweb picture',
+      Description: 'Not from Odysee',
+      Type: 'image',
+      'Content-Type': 'image/png',
+    };
+    const id = await serveItem(tags);
     const uri = 'lbry://immutable_' + id;
     const claim = (await resolve(uri))[uri];
     expect(claim).toMatchObject({
       claim_id: id,
       name: 'a-permaweb-picture',
       value: { title: tags.Title, description: tags.Description, stream_type: 'image' },
+      hyperbeam: { commitment_verification: 'verified' },
     });
     expect(claim.signing_channel).toBeUndefined();
-    expect(claim.streaming_url).toBe(`${node}/~cache@1.0/read/data?read=${id}`);
+    expect(claim.streaming_url).toBe(`${node}/~cache@1.0/read?read=${id}`);
     expect(claim.value.source.media_type).toBe('image/png');
+    // One read by ID, then its ANS-104 form for the verifier.
+    expect(requests.map(({ path, read }) => `${path}?${read}`)).toEqual([
+      `/~cache@1.0/read?${id}`,
+      `/~cache@1.0/read?${id}`,
+    ]);
+  });
+
+  it('shows a message the verifier cannot check as unverified, named by its ID without a title', async () => {
+    const id = await serveItem({ 'Content-Type': 'image/png' }, false);
+    const uri = 'lbry://immutable_' + id;
+    const claim = (await resolve(uri))[uri];
+    expect(claim).toMatchObject({
+      claim_id: id,
+      name: id,
+      value: { title: id, stream_type: 'image' },
+      hyperbeam: { commitment_verification: 'unverified', untitled: true },
+    });
+    expect(claim.streaming_url).toBe(`${node}/~cache@1.0/read?read=${id}`);
+  });
+
+  it('hides an unverified message that claims to be an Odysee record', async () => {
+    const id = await serveItem({ device: 'reference@1.0', 'Reference-Value': 'R'.repeat(43) }, false);
+    const uri = 'lbry://immutable_' + id;
+    expect((await resolve(uri))[uri].error?.code).toBe('NOT_FOUND');
+  });
+
+  it('lists only titled messages from a search', async () => {
+    const untitled = await serveItem({ 'Content-Type': 'image/png' });
+    store.hits = () => [untitled];
+    const { fetchHyperbeamSearch } = await import('./hyperbeam');
+    expect((await fetchHyperbeamSearch({ page_size: 20 })).items).toEqual([]);
+    const titled = await serveItem({ Title: 'Listed', 'Content-Type': 'image/png' });
+    store.hits = () => [titled];
+    expect((await fetchHyperbeamSearch({ page_size: 20 })).items.map((claim) => claim.claim_id)).toEqual([titled]);
   });
 });

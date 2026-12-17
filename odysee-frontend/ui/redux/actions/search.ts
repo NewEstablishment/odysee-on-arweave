@@ -178,7 +178,8 @@ export const doSearch =
         // this page before using its cursor, even if some claims cannot be resolved.
         // Every version of an upload is a hit: show its reference once, at its best
         // rank, not among the results related to it, and only if its head still
-        // matches the mature filter.
+        // matches the mature filter. Untitled data, such as the page's own
+        // assets, shows by its ID but is not listed.
         const claimIds = new Map<string, string>();
         const shown = new Set([
           searchOptions.related_to,
@@ -195,7 +196,9 @@ export const doSearch =
             const resolved = await dispatch(doResolveUri(uri, false, true));
             const claim = selectClaimForUri(getState(), uri);
             const error =
-              Boolean(resolved?.[uri]?.error) || (searchOptions.nsfw === false && claim && isClaimNsfw(claim));
+              Boolean(resolved?.[uri]?.error) ||
+              Boolean(claim?.hyperbeam?.untitled) ||
+              (searchOptions.nsfw === false && claim && isClaimNsfw(claim));
             const claimId = !error && selectClaimIdForUri(getState(), uri);
             if (!error && !claimId) return;
             if (claimId) claimIds.set(uri, claimId);

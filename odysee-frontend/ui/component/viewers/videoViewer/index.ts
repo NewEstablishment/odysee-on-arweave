@@ -41,7 +41,6 @@ import { parseURI } from 'util/lbryURI';
 import { doToast } from 'redux/actions/notifications';
 import withPlaybackUris from 'hocs/withPlaybackUris';
 import { isEmbedPath } from 'util/embed';
-import { fetchHyperbeamChannel } from 'util/hyperbeam';
 
 function VideoViewerWithRedux(props: any) {
   const { uri, ...rest } = props;
@@ -62,7 +61,6 @@ function VideoViewerWithRedux(props: any) {
 
   const claim = useAppSelector((state) => selectClaimForUri(state, uri));
   const claimId = claim?.claim_id;
-  const [hyperbeamChannel, setHyperbeamChannel] = React.useState<any>(null);
   const channelId = getChannelIdFromClaim(claim);
   const storedPosition = useAppSelector((state) => selectContentPositionForUri(state, uri));
   const position = startTime || (urlParams.get('t') !== null ? urlParams.get('t') : storedPosition);
@@ -107,19 +105,6 @@ function VideoViewerWithRedux(props: any) {
 
   const match = { params, path: pathname, url: pathname, isExact: true };
 
-  React.useEffect(() => {
-    let cancelled = false;
-    setHyperbeamChannel(null);
-
-    fetchHyperbeamChannel(claim).then((channel) => {
-      if (!cancelled) setHyperbeamChannel(channel);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [claim, uri]);
-
   return React.createElement(VideoViewer, {
     ...rest,
     uri,
@@ -139,7 +124,6 @@ function VideoViewerWithRedux(props: any) {
     videoPlaybackRate,
     thumbnail,
     claim,
-    hyperbeamChannel,
     homepageData,
     authenticated,
     shareTelemetry: true,

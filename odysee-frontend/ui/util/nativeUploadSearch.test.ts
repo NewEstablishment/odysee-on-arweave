@@ -4,7 +4,7 @@ import { referenceTombstone } from './nativeReferences';
 import { walletSigner } from './walletSigner';
 
 const data = 'D'.repeat(43);
-const content = { data_id: data, streaming_url: `/~cache@1.0/read/body?read=${data}` };
+const content = { data_id: data };
 const rootMessage = nativeUploadItem({ name: 'example', media_type: 'video/mp4' }, content, { title: 'Example' });
 const root = normalizeNativeUpload(rootMessage);
 const mature = nativeUploadItem(root.source, root.content, { ...root.metadata, tags: ['news', '  MaTuRe '] });

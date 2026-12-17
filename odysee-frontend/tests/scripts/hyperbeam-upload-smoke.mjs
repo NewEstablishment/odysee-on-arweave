@@ -34,7 +34,7 @@ const index = await writeJson(
       channel_id: profile.id,
       channel_name: name,
     },
-    { data_id: dataId, streaming_url: `/~cache@1.0/read/body?read=${dataId}` },
+    { data_id: dataId },
     { title: 'HB Smoke' }
   ),
   profile.cookie

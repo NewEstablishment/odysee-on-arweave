@@ -228,7 +228,7 @@ async function run(mode) {
         if (claim.value.description !== 'Signed upload'.repeat(220)) throw new Error('Lost the video description.');
         const target = claim.claim_id;
         const list = await hb.fetchHyperbeamPlaylistSave({ title: name, items: [target], visibility: 'public' });
-        const saved = await hb.fetchHyperbeamPlaylistById(list.claim_id);
+        const [saved] = await hb.fetchHyperbeamClaimsByIds([list.claim_id]);
         if (saved?.hyperbeam.message_id !== list.hyperbeam.message_id) throw new Error('Playlist readback failed');
         if (preference) {
           const { nativePreferenceReferenceInitMessage } = await import('/public/ui/util/nativePreferences.ts');

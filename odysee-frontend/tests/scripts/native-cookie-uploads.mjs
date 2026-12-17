@@ -66,7 +66,7 @@ async function search(q) {
 const slug = `uploadtest${Date.now()}`;
 const raw = await write({ body: 'immutable media bytes', 'content-type': 'text/plain' });
 const source = { name: slug, media_type: 'video/mp4' };
-const content = { data_id: raw.id, streaming_url: `/~cache@1.0/read/body?read=${raw.id}` };
+const content = { data_id: raw.id };
 const first = await write(
   nativeUploadItem(source, content, { title: `${slug}original`, description: 'clear me' }),
   raw.cookie

@@ -75,6 +75,13 @@ function capture(promise, record) {
     .finally(() => pending.delete(promise));
 }
 
+// The ID a page read names: `GET /<ID>` on a plain host, else the cache
+// device's `read`.
+function readId(url) {
+  const plain = /^\/([\w-]{43})$/.exec(url.pathname)?.[1];
+  return plain || url.searchParams.get('read');
+}
+
 // Fetch exact committed evidence without a browser cookie. Keep the binary
 // itself for each video item. Never dump browser headers or session storage.
 async function readBack(write, step) {
@@ -206,8 +213,11 @@ context.on('response', (res) => {
   const url = new URL(res.url());
   if (url.origin !== origin) return;
   if (res.headers()['content-range']) entry.contentRange = res.headers()['content-range'];
-  const id = url.searchParams.get('read');
-  if (step.name === 'native-play' && (id === upload?.item.id || pieces?.includes(id))) {
+  const id = readId(url);
+  // The playlist is checked in its signed form; other reads of its ID are
+  // the page's reads by ID.
+  const signed = id !== upload?.item.id || req.headers().accept === 'application/ans104';
+  if (step.name === 'native-play' && signed && (id === upload?.item.id || pieces?.includes(id))) {
     capture(
       res.body().then((bytes) => {
         entry.bytes = bytes.length;
@@ -423,7 +433,7 @@ async function play(evidence, expected) {
   const { src, buffered } = evidence.after;
   assert.equal(new URL(src).origin, base.origin);
   if (native) {
-    const reads = current.network.filter((r) => new URL(r.url).searchParams.get('read') === expected);
+    const reads = current.network.filter((r) => readId(new URL(r.url)) === expected);
     assert(
       reads.some((r) => r.status === 200),
       'Missing playlist ' + expected
@@ -607,7 +617,7 @@ try {
     assert.deepEqual(Buffer.from(item.rawData), Buffer.from(playlist));
     for (const request of current.network) {
       assert(!request.range, 'Unexpected Range request to ' + request.url);
-      if (received.has(new URL(request.url).searchParams.get('read'))) {
+      if (received.has(readId(new URL(request.url)))) {
         assert.equal(request.status, 200);
         assert(!request.contentRange);
       }

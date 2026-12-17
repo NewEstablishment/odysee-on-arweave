@@ -1,6 +1,7 @@
 import type Hls from 'hls.js';
 import type { LoaderCallbacks, LoaderConfiguration, LoaderContext } from 'hls.js';
-import { fetchVerifiedNativeMessage, hyperbeamStoreReadPath } from 'util/hyperbeam';
+import { fetchVerifiedNativeMessage } from 'util/hyperbeam';
+import { hyperbeamReadUrl } from 'util/hyperbeamRead';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import { sha256 } from 'util/nativeHls';
 
@@ -22,8 +23,7 @@ async function readItem(id: string, digest: string, signal?: AbortSignal, playli
     if (!item) throw new Error('Invalid signed video playlist');
     data = new Uint8Array(item.rawData).buffer;
   } else {
-    const url = `${hyperbeamNodeBase()}/${hyperbeamStoreReadPath(id)}`;
-    const response = await fetch(url, { signal, redirect: 'error' });
+    const response = await fetch(hyperbeamReadUrl(hyperbeamNodeBase(), id), { signal, redirect: 'error' });
     if (response.status !== 200) throw new Error('Missing video item');
     data = await response.arrayBuffer();
   }

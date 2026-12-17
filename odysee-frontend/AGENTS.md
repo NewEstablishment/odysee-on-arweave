@@ -120,21 +120,35 @@ For page-written records, including references, request `application/ans104`.
 Verify the signature, requested ID and owner in `nativeMessageVerification.ts`.
 Both signers encode structured fields as JSON text in the item. Use signed
 fields only and reject any record containing an unresolved AO link.
-Legacy LBRY data is read by ID: a transaction by its TxID, a claim's current
-transaction through `~cache@1.0/read?read=~lbry@1.0/claims/<claim-id>`,
-descriptors and blobs by the SHA-256 of their SHA-384. `ui/util/hyperbeamRead.ts`
-picks the form: `GET /<ID>` on the node serving the page under
-`/<ManifestID>/`, `~cache@1.0/read` anywhere else. Names resolve through exact `~search-index@1.0` filters; the URI's
-claim ID decides. `ui/util/lbryUnits.ts` checks the TxID, decodes the claim
-and verifies its channel signature against the channel's own transaction.
-Other permaweb items show their own ANS-110 tags.
+Every message is read the same way: one read by its ID, in the node's own
+reply form, then a branch on the commitment device its `signature-input`
+names (`resolveImmutableClaimById`). A message committed by `lbry@1.0` is an
+LBRY transaction, held to that codec's rule: its `raw` part hashes to the ID.
+A cache read replaces that commitment with the node's own httpsig, so a
+multipart reply with no other device is held to the same rule. Every other
+message goes to `verifyNativeMessage`; one it cannot check shows unverified,
+unless it claims to be an Odysee record (a schema, a reference, an upload or
+channel item). A 40-digit hex string is a claim ID and reads the claim table,
+`~lbry@1.0/claims/<claim-id>`; descriptors and blobs are read by the SHA-256
+of their SHA-384. `ui/util/hyperbeamRead.ts` picks the form of every read
+and media URL: `GET /<ID>` on the node serving the page under
+`/<ManifestID>/`, `~cache@1.0/read` anywhere else. Names resolve through
+exact `~search-index@1.0` filters; the URI's claim ID decides.
+`ui/util/lbryUnits.ts` checks the TxID, decodes the claim and verifies its
+channel signature against the channel's own transaction. Any other message
+shows by its own fields: a `title` or `name`, else its ID, and its data by
+content type (image, media, text, PDF), else an ID card with a download
+link. A reference shows its head the same way.
 
 - Preserve immutable IDs through Redux and navigation.
 - Normalize native channels into SDK-compatible channel claims at this
   boundary. Bind friendly channel URIs to the full 43-character channel ID
   and do not spread raw HTTP or codec fields into Redux claim state.
-- A bare native `lbry://<name>` resolves by querying upload items by name
-  and showing the head of the `reference@1.0` that names them.
+- A bare `lbry://<name>` resolves with one search for `claim-name` or
+  `name`: an upload item shows the head of the `reference@1.0` that names
+  it, else the LBRY claim holding the name at its current output.
+- An upload item names its file by `data-id` only; the page reads it by
+  that ID and never stores a node path in the item.
 - Legacy playback and downloads require control by `web/src/legacy-playback.ts`.
   Keep whole-object reads in `ui/util/lbryUnits.ts` and verify the selected
   output, descriptor and each blob before releasing plaintext. Only the

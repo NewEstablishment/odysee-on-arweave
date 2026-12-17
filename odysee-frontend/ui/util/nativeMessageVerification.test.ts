@@ -234,7 +234,6 @@ describe('native record display', () => {
         name: 'movie',
         'media-type': 'video/mp4',
         'data-id': piece,
-        'streaming-url': `/~cache@1.0/read/body?read=${piece}`,
         ...fields,
       },
       '',
@@ -281,7 +280,7 @@ describe('native record display', () => {
     });
   }
 
-  it('rejects other signed kinds in both immutable resolution and search', async () => {
+  it('shows other signed kinds only as themselves, in immutable resolution and search', async () => {
     const fields = { 'claim-id': upload };
     const message = { ...fields, schema: 'odysee-comment@1.0', type: 'comment', 'ao-data-key': 'body' };
     const body = JSON.stringify({ title: 'Forged by a comment', signing_channel: { name: '@official' } });
@@ -310,23 +309,26 @@ describe('native record display', () => {
     const { fetchHyperbeamResolve, fetchHyperbeamSearch } = await import('./hyperbeam');
     const urls = wrong.map(({ id }) => 'lbry://immutable_' + id);
     const result = await fetchHyperbeamResolve({ urls });
-    // A bare record, and an item with upload tags but no upload content, are
-    // any other permaweb item: shown by their own ID and tags, never as the
-    // upload they name, under a reference or under a channel.
-    const bare = wrong[2].id;
-    const noMedia = wrong[4].id;
-    expect(result[urls[2]]).toMatchObject({ claim_id: bare, value: { title: 'Forged by a bare record' } });
-    expect(result[urls[4]]).toMatchObject({ claim_id: noMedia, value: { title: 'No media' } });
-    for (const uri of [urls[2], urls[4]]) {
-      expect(result[uri].signing_channel).toBeUndefined();
-      expect(result[uri].hyperbeam.reference_id).toBeUndefined();
+    // Every verified message shows by its own ID and fields, never as the
+    // upload or channel it names, nor with what its body claims. A reference
+    // shows its head's fields under its own ID. A reference whose head its
+    // authority did not sign shows nothing.
+    const shown = wrong.filter((_, index) => index !== 7 && index !== 10);
+    for (const { id } of shown) {
+      const claim = result['lbry://immutable_' + id];
+      expect.soft(claim).toMatchObject({ claim_id: id, hyperbeam: { commitment_verification: 'verified' } });
+      expect.soft(claim.signing_channel).toBeUndefined();
+      expect.soft(claim.hyperbeam.reference_id).toBeUndefined();
+      expect.soft(claim.value.title).not.toBe('Forged by a comment');
     }
-    for (const uri of urls.filter((_, index) => index !== 2 && index !== 4))
-      expect.soft(result[uri]?.error?.code).toBe('NOT_FOUND');
+    expect(result[urls[2]].value.title).toBe('Forged by a bare record');
+    expect(result[urls[4]].value.title).toBe('No media');
+    expect(result[urls[6]].value.title).toBe(wrong[6].id);
+    for (const uri of [urls[7], urls[10]]) expect.soft(result[uri]?.error?.code).toBe('NOT_FOUND');
+    // Search lists what has a title, each upload and channel once at its head.
     const search = await fetchHyperbeamSearch({ page_size: 20 });
     expect(search.items.map((claim) => claim.claim_id)).toEqual([
-      bare,
-      noMedia,
+      ...[2, 3, 4, 5, 8, 9].map((index) => wrong[index].id),
       listed.reference.id,
       channel.reference.id,
     ]);
@@ -370,7 +372,10 @@ describe('native record display', () => {
       name: '@author',
       hyperbeam: { reference_id: channel.reference.id, item_id: channel.item.id },
     });
-    expect(result[urls[5]]).toMatchObject({ error: { code: 'NOT_FOUND' } });
+    // An item no reference names shows only as itself.
+    expect(result[urls[5]]).toMatchObject({ claim_id: unreferenced.id, value: { title: 'Never published' } });
+    expect(result[urls[5]].signing_channel).toBeUndefined();
+    expect(result[urls[5]].hyperbeam.reference_id).toBeUndefined();
   });
 
   it('shows a head found by an older version only if the head matches the filters', async () => {
@@ -400,10 +405,10 @@ describe('native record display', () => {
     const requests = vi.spyOn(globalThis, 'fetch');
     const result = await fetchHyperbeamResolve({ urls: [uri] });
     expect(result[uri].meta.creation_timestamp).toBe(123);
-    // Its own bytes only: the LBRY transaction check, then the reference,
-    // its sets and the item it names.
+    // Its own bytes only: one read by ID, its ANS-104 form, then the
+    // reference's sets and the item it names.
     expect(requests.mock.calls.map(([url]) => (url as string).replace(window.location.origin, ''))).toEqual([
-      '/~cache@1.0/read/raw?read=' + reference.id,
+      '/~cache@1.0/read?read=' + reference.id,
       '/~cache@1.0/read?read=' + reference.id,
       '/~query@1.0/graphql',
       '/~cache@1.0/read?read=' + item.id,
@@ -484,7 +489,7 @@ describe('native record display', () => {
       flatMessage(
         nativeUploadItem(
           { name: 'movie', media_type: 'video/mp4', channel_id: channel.id },
-          { data_id: piece, streaming_url: `/~cache@1.0/read/body?read=${piece}` },
+          { data_id: piece },
           { title: 'Movie' }
         )
       )
@@ -627,15 +632,8 @@ describe('native record display', () => {
 
   it('requires the signed name even when discovery and JSON agree on a different name', async () => {
     const { item, reference } = await uploaded({ name: 'clip-mxm49uoh', Title: 'Candidate mxm49uoh' });
-    const items = [item, reference];
-    serve(items);
-    // Discovery answers every selector with the upload.
-    const discover = globalThis.fetch;
-    vi.stubGlobal('fetch', async (url: string, options: RequestInit) =>
-      new URL(url).pathname === '/~query@1.0/only' && JSON.parse(options.body as string).name
-        ? Response.json(JSON.parse(options.body as string).type === 'video' ? [item.id] : [])
-        : discover(url, options)
-    );
+    // Discovery answers every name with the upload.
+    serve([item, reference]);
     const { fetchHyperbeamResolve } = await import('./hyperbeam');
     const urls = ['lbry://clip-mxm49uoh', 'lbry://wrong-name'];
     const claims = await fetchHyperbeamResolve({ urls });
@@ -703,12 +701,17 @@ describe('native record display', () => {
       const { fetchHyperbeamResolve } = await import('./hyperbeam');
       const uri = 'lbry://immutable_' + upload;
       const result = await fetchHyperbeamResolve({ urls: [uri] });
-      // The LBRY transaction check, then the signed bytes decide. Here they
-      // are a retired record kind, not an upload, and the relabelled output
-      // is never read.
-      expect(requests.slice(0, 2)).toEqual(['/~cache@1.0/read/raw', 'application/ans104']);
-      if (signed) expect(requests).toEqual(['/~cache@1.0/read/raw', 'application/ans104']);
-      expect(result[uri]).toMatchObject({ error: { code: 'NOT_FOUND' } });
+      // One read by ID names no LBRY commitment, so the signed bytes decide.
+      // Here they are a retired record kind, not an upload, which shows as
+      // itself; without them the message shows unverified, by its ID. The
+      // relabelled body is never read.
+      expect(requests).toEqual(['/~cache@1.0/read', 'application/ans104']);
+      expect(result[uri]).toMatchObject({
+        claim_id: upload,
+        value: { title: signed ? 'Candidate mxm49uoh' : upload },
+        hyperbeam: { commitment_verification: signed ? 'verified' : 'unverified' },
+      });
+      expect(result[uri].hyperbeam.reference_id).toBeUndefined();
     }
   );
 });
