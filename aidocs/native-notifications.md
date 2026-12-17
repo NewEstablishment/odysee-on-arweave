@@ -34,12 +34,13 @@ query results are not authority.
 Read, seen, and dismissed state uses append-only
 `odysee-notification-receipt@1.0` messages with type `notification-receipt` and
 signature scope `native-notification-receipt-v1`. Public fields contain the
-AES-GCM envelope, owner selector, and update time. Plaintext contains the same
+WeaveMail envelope, owner selector, and update time. Plaintext contains the same
 schema, active profile ID, operation, and notification IDs. Stable IDs are
 `reply:<comment-reference-ID>` and `upload:<immutable-upload-ID>`.
 
-The existing authenticated `seal@1.0` seal/open boundary supplies
-cryptography only. Receipts are ordinary cookie-signed messages written through
+The browser encrypts and decrypts receipts as it does preferences, with the
+WeaveMail primitives and the owner's Gateway Wallet. Receipts are ordinary
+cookie-signed messages written through
 `/~message@1.0/commit`; they are separate from the shared preferences
 blob. Exact readback verifies the committer, envelope, profile, and plaintext
 before acknowledging a save. No custom notification device, fan-out database,
@@ -103,7 +104,7 @@ Backend EUnit/core device suites were not run for this frontend-only change.
 ## Reproducing the browser test
 
 Use a disposable local node with cookie auth, generic query/write support,
-match indexing, and the existing preference seal/open device. The test creates
+match indexing, and `~secret@1.0/export`. The test creates
 two accounts and immutable fixtures. With the node running, start Vite in
 `odysee-frontend/`:
 

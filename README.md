@@ -51,7 +51,7 @@ code, this store-first architecture wins.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search-index@1.0`, `odysee-store@1.0`, `peer-store@1.0`, `seal@1.0`, `views@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
+| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search-index@1.0`, `odysee-store@1.0`, `peer-store@1.0`, `views@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
 | `src/hb_odysee_*.erl` | The UI publisher, and tests of the node options and of the page's searches. |
 | `odysee-frontend/` | The static React application and its HyperBEAM integration layer. It builds and deploys on its own. |
 | `docs/` | Architecture, data sourcing, evidence model, search, and node-operation documentation. |
@@ -78,7 +78,6 @@ The application minimizes custom device surface:
 | `views@1.0` | Counts [daily viewers](docs/views.md) of any subject ID and adds a read-only frozen baseline. |
 | `search-index@1.0` | Generic [store-backed full-text search](docs/search-index.md) over every committed message, served by the candidate launcher from a frozen image and a writable tail. It names no application key and has no node policy. It is not an Odysee SDK proxy. The page names message keys in its [requests](docs/search-requests.md). See the [write contract](docs/search-index.md#what-the-page-writes). |
 | `blacklist@1.0` (upstream) | Checks request IDs against the node's configured blacklist. |
-| `seal@1.0` | Seals and opens private data for the request's authenticated wallet. It stores no state and owns no reference semantics. |
 
 There are no `odysee-claim@1.0`, `odysee-stream@1.0`,
 `odysee-upload@1.0`, or `odysee-comment@1.0` application devices in the active
@@ -350,16 +349,15 @@ persists no key of its own.
 ### User preferences
 
 Private user settings are cookie-signed immutable
-`odysee-preferences@1.0` snapshots whose public fields contain only an
-AES-256-GCM envelope. The pinned generic `reference@1.0` init commitment is
+`odysee-preferences@1.0` snapshots whose public fields contain only a
+WeaveMail envelope. The pinned generic `reference@1.0` init commitment is
 the stable preference ID; each update writes a new snapshot and a strictly
 newer same-owner set message. Earlier snapshots remain exactly addressable.
 
-- `seal@1.0` seals and opens preference plaintext with an
-  owner-bound key derived inside the authenticated cookie wallet boundary. It
-  does not persist snapshots, implement references, or return wallet material.
-- Seal/open responses are `no-store, private`. Cookies and plaintext never
-  enter a committed preference message or the match index.
+- The browser encrypts and decrypts with the WeaveMail primitives and the
+  owner's Gateway Wallet, exactly as for private playlists. The node receives
+  only ciphertext. Cookies and plaintext never enter a committed preference
+  message or the match index.
 - `query@1.0` returns reference locators scoped by the authenticated owner. The
   frontend hydrates and verifies the exact init, set, and selected snapshot
   messages, requires the indexed owner to equal their commitment committer,
@@ -404,8 +402,8 @@ this slice.
 The inbox derives replies to a viewer's native comments and uploads from
 bell-enabled native follows using generic queries and exact verified reads.
 Read, seen, and dismissed state is a union of encrypted, cookie-signed
-`odysee-notification-receipt@1.0` messages. The existing stateless seal/open
-boundary protects receipt contents; it owns no notification storage.
+`odysee-notification-receipt@1.0` messages, encrypted in the browser as
+preferences are.
 
 See [`aidocs/native-notifications.md`](aidocs/native-notifications.md) for the
 receipt contract, lifecycle, limits, and browser validation workflow.

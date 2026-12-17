@@ -258,18 +258,15 @@ reference. That transition is one-way because immutable public history cannot
 be made secret later.
 
 Private user preferences use the same separation. Each version is an immutable
-cookie-signed `odysee-preferences@1.0` message containing only an AES-256-GCM
+cookie-signed `odysee-preferences@1.0` message containing only a WeaveMail
 envelope. A generic `reference@1.0` init commitment is the stable preference
 identity and same-owner set messages select newer snapshots. Readers discover
 only locators whose indexed preference owner is the authenticated cookie
 owner, hydrate and verify every exact reference/snapshot commitment, bind the
 indexed owner to the verified committer, and fail closed on foreign ownership,
-stale changes, or conflicting tied heads. The narrow
-`seal@1.0` device is not a write device: it
-authenticates the cookie wallet and seals or opens owner-bound
-ciphertext without storing preference state. Its private/no-store response is
-the only plaintext boundary; credentials and key material never enter public
-messages.
+stale changes, or conflicting tied heads. The browser encrypts and decrypts
+with the owner's Gateway Wallet, as for private playlists, so plaintext never
+leaves the page; credentials and key material never enter public messages.
 
 Preference writes use exact readback as their acknowledgement. Query/listener
 discovery is eventually consistent and is never required to expose the new

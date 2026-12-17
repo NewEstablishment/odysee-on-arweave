@@ -12,10 +12,9 @@ storage and revisions would also violate the generic-write architecture.
 - The persisted value is a cookie-signed immutable
   `odysee-preferences@1.0` snapshot written through
   `/~message@1.0/commit`.
-- Snapshot payloads contain only an authenticated-encryption envelope:
-  `aes-256-gcm`, key version, owner, IV, ciphertext, tag, and update time.
-  Preference plaintext, cookie values, and cookie wallet material are never
-  committed.
+- Snapshot payloads contain only a `weavemail@1.0` envelope (ciphertext,
+  wrapped content key, IV and tag), its owner and update time. Preference
+  plaintext, cookie values, and cookie wallet material are never committed.
 - The pinned generic `reference@1.0` init commitment is the stable preference
   identity. A successful update writes a new snapshot and a strictly newer
   same-owner set message. Earlier snapshots remain exactly readable.
@@ -24,11 +23,11 @@ storage and revisions would also violate the generic-write architecture.
   foreign writers, foreign-owned snapshots, stale updates, and ambiguous
   equal-time updates. If one owner has duplicate init messages, the oldest
   timestamp and then lowest message ID chooses the canonical root.
-- The narrow `seal@1.0` device is an authenticated cryptographic
-  boundary only. It obtains the caller's Gateway Wallet through
-  `secret@1.0/export`, derives an owner-bound encryption key, and seals or
-  opens ciphertext for that same authenticated owner. It stores no preference
-  state and all responses are `no-store, private`.
+- The browser encrypts and decrypts exactly as for
+  [private playlists](private-playlists.md): the shared WeaveMail primitives,
+  with the owner's Gateway Wallet exported through `~secret@1.0/export` and
+  held in memory only. No device sees preference plaintext (12 Dec: an
+  "encrypted bundle on Arweave, the weavemail way"; nodes serve data).
 - The frontend keeps one SDK-shaped `preference_get` / `preference_set`
   integration. When HyperBEAM is configured it does not fall back to the
   legacy daemon on native errors.
@@ -52,8 +51,10 @@ storage and revisions would also violate the generic-write architecture.
 
 ## Consequences
 
-Preference contents are private at rest in public message stores, while their
-history and current-head movement remain append-only and auditable. Recovery
-currently inherits the cookie account's limitation: the browser must still hold
-the same wallet cookies, so cross-node/device recovery requires
-a future portable identity or secret-sync contract.
+Preference contents are private at rest in public message stores and in
+transit to the node, while their history and current-head movement remain
+append-only and auditable. Recovery currently inherits the cookie account's
+limitation: the browser must still hold the same wallet cookies, so
+cross-node/device recovery requires a future portable identity or secret-sync
+contract. As for private playlists, browser wallets have no private settings,
+and the Gateway Wallet keyfile is in page memory once settings load.

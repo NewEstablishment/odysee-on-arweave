@@ -27,8 +27,7 @@ the generic committed-message and reference contracts.
 - The generic `reference@1.0` init commitment remains the playlist's stable
   route. Reference messages bind `playlist-owner` to their exact verified
   committer. Discovery is owner-scoped, and readers verify the exact reference
-  and ciphertext commitments before asking the authenticated boundary to open
-  the snapshot.
+  and ciphertext commitments before the browser opens the snapshot.
 - Making a private playlist public writes a plaintext
   `odysee-playlist@1.0` snapshot and advances the existing reference. The UI
   requires explicit irreversible confirmation. Public-to-private is rejected

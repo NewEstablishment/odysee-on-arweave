@@ -332,15 +332,15 @@ logical comment links. Exact historical message reads remain unchanged.
   commitment committers, never local profile metadata or query order. Fail
   closed on foreign writers, foreign-owned snapshots, stale updates, and
   conflicting timestamp ties.
-- `seal@1.0` only derives the authenticated owner and seals/opens
-  AES-GCM envelopes. Its responses are private/no-store; plaintext, cookies,
-  and wallet keys must never appear in public messages or browser storage.
+- Encrypt and decrypt in the browser exactly as private playlists do: a
+  WeaveMail envelope to the owner's Gateway Wallet, exported through
+  `~secret@1.0/export` and held in memory only. Plaintext never reaches the
+  node; plaintext, cookies, and wallet keys never appear in public messages or
+  browser storage.
 - The native shared blob includes settings, tags, welcome state, analytics
   sharing choice, and announcement state. Exclude subscriptions/follows,
   blocked/moderation state, coin-swap state, and private/local collections so
   their authoritative domains cannot be overwritten during hydration.
-- The page calls the node's `~seal@1.0` directly with cookie credentials, from
-  a manifest and from the web server alike.
 - During startup, restore a native user only after the cookie owner and exact
   profile committer match, then hydrate shared preferences. Native Retry repeats
   this preference read and never starts the legacy sync loop.
@@ -358,7 +358,7 @@ logical comment links. Exact historical message reads remain unchanged.
 - Receipt IDs use the logical comment reference or immutable upload ID.
 - Seen, read, and dismiss actions append encrypted
   `odysee-notification-receipt@1.0` messages through the generic cookie-signed
-  write. Reuse authenticated seal/open only for cryptography; no notification
+  write, encrypted in the browser as preferences are; no notification
   device or notification fields in the shared preference blob.
 - Verify and decrypt exact receipt readback before acknowledging. Merge
   receipt batches by union, retain acknowledged writes through index lag, and
