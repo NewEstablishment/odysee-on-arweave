@@ -3092,16 +3092,13 @@ export async function fetchHyperbeamSearch(params: ClaimSearchOptions): Promise<
 
   const request = hyperbeamClaimSearchRequest(options, now);
   const { ids: locators, cursor, continuation } = await fetchSearchPage(request, page, previous, fetchSearchLocators);
-  // Search has no claim type, so drop the kinds the caller did not ask for.
   // Every version of an upload is a hit. Each shows its reference's head once,
   // if the head itself still matches the filters that an older version matched.
-  const types = paramValues(options, 'claim_type', 'claim-type');
   const items = (
     await Promise.all(locators.map((locator) => resolveImmutableClaimById(locator).catch(() => null)))
   ).filter(
     (claim, index, claims) =>
       claim &&
-      (!types.length || types.includes(claim.value_type)) &&
       claims.findIndex((other) => other?.claim_id === claim.claim_id) === index &&
       (!claim.hyperbeam?.reference_id ||
         ((options.nsfw === true || !isClaimNsfw(claim)) && nativeClaimMatchesSearchFilters(claim, options)))

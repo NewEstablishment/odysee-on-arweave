@@ -19,14 +19,14 @@ const native = 'N'.repeat(43);
 const legacy = 'a'.repeat(40);
 const other = 'c'.repeat(40);
 // Each item holds the channel key of its kind: LBRY claims name the signing
-// channel, the page's uploads their profile. A resolved hit has a claim ID;
-// search shows each claim once.
+// channel and their claim type, the page's uploads their profile and ANS-110
+// type. A resolved hit has a claim ID; search shows each claim once.
 const corpus = [
   ...Array.from({ length: 9 }, (_, i) => ({
     id: `exact-${i}`,
     claim_id: `exact-${i}`,
     channel: i % 2 ? legacy : other,
-    keys: { 'signing-channel-id': i % 2 ? legacy : other },
+    keys: { 'signing-channel-id': i % 2 ? legacy : other, 'claim-type': i === 4 ? 'channel' : 'stream' },
     release_time: 100 - i,
     value_type: i === 4 ? 'channel' : 'stream',
   })),
@@ -34,7 +34,7 @@ const corpus = [
     id: `upload-${i}`,
     claim_id: `upload-${i}`,
     channel: native,
-    keys: { 'channel-id': native },
+    keys: { 'channel-id': native, type: 'video' },
     release_time: 50 - i,
     value_type: 'stream',
   })),
@@ -52,8 +52,14 @@ const context = {
     uri === 'lbry://@channel' ? { claim_id: legacy, value_type: 'channel' } : null,
   fetchSearchLocators: async (request) => {
     requests.push(request);
+    // Every pair of `where`, and some pair of each `any` object, must hold.
     const where = Object.entries(JSON.parse(request.where));
-    const ranked = corpus.filter((item) => where.every(([key, value]) => [].concat(value).includes(item.keys[key])));
+    const any = JSON.parse(request.any).map((object) => Object.entries(object));
+    const holds =
+      (item) =>
+      ([key, value]) =>
+        [].concat(value).includes(item.keys[key]);
+    const ranked = corpus.filter((item) => where.every(holds(item)) && any.every((pairs) => pairs.some(holds(item))));
     if (request.sort === 'oldest') ranked.reverse();
     const start = request.cursor ? ranked.findIndex((item) => item.id === request.cursor) + 1 : 0;
     const ids = ranked.slice(start, start + request.limit).map((item) => item.id);
@@ -125,9 +131,10 @@ assert.deepEqual(
   Array.from(profiles.items, (item) => item.id),
   ['upload-0', 'upload-1', 'upload-2']
 );
-// Search has no claim type, so hydration drops the kinds a list did not ask for.
+// A list asks the search for the kinds it shows.
 const streams = await search({ ...options, page: 1, page_size: 10, claim_type: ['stream', 'repost'] });
 assert.deepEqual(JSON.parse(requests.at(-1).where), { 'signing-channel-id': [other, legacy] });
+assert.deepEqual(JSON.parse(requests.at(-1).any)[0]['claim-type'], ['stream', 'repost']);
 assert.deepEqual(
   Array.from(streams.items, (item) => item.id),
   ['exact-0', 'exact-1', 'exact-2', 'exact-3', 'exact-5', 'exact-6', 'exact-7', 'exact-8']
@@ -135,14 +142,24 @@ assert.deepEqual(
 assert.equal(streams.has_more, false);
 
 const latest = await search({ channel: 'lbry://@channel', page: 1, stream_types: ['audio', 'video'] });
+const sent = requests.at(-1);
 assert.deepEqual(
-  { ...requests.at(-1), where: JSON.parse(requests.at(-1).where), not: JSON.parse(requests.at(-1).not) },
+  { ...sent, where: JSON.parse(sent.where), any: JSON.parse(sent.any), not: JSON.parse(sent.not) },
   {
     where: { 'signing-channel-id': legacy },
+    any: [
+      {
+        'claim-type': ['stream', 'repost', 'channel', 'collection'],
+        type: ['video', 'music', 'image', 'blog-post', 'social-post', 'channel'],
+        schema: 'odysee-profile-revision@1.0',
+      },
+    ],
     not: {
       stream_type: ['image', 'document'],
       media: ['text', 'image', 'application'],
       tags: ['c:unlisted', 'c:private', ...MATURE_TAGS],
+      'topic:c%3aunlisted': 'c:unlisted',
+      'topic:c%3aprivate': 'c:private',
       nsfw: '1',
     },
     sort: 'newest',
@@ -155,7 +172,7 @@ const before = requests.length;
 await assert.rejects(search({ channel: 'lbry://@missing' }), /Search channel unavailable/);
 assert.equal(requests.length, before, 'a failed channel resolution cannot broaden a search');
 const followed = Array.from({ length: 2048 }, (_, i) => String(i).padStart(40, '0'));
-await assert.rejects(search({ channel_ids: followed }), /2048 values and 128 KiB/);
+await assert.rejects(search({ channel_ids: followed }), /2048 values, 64 keys each and 128 KiB/);
 assert.equal(requests.length, before, 'a feed over budget with nsfw must not send a partial subscription list');
 
 // Exercise the production reducer, not just the standalone pagination helper.

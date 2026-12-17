@@ -22,6 +22,30 @@ const channel = 'a'.repeat(40);
 const profile = 'N'.repeat(43);
 const channels = [channel, profile];
 const files = ['stream', 'repost'];
+// Every listing asks for content: LBRY claims by `claim-type`, the page's
+// uploads and channels by their ANS-110 `type`, profile edits by `schema`.
+// Other messages, such as the page's own assets, have none of these.
+const KINDS = {
+  stream: { 'claim-type': ['stream'], type: ['video', 'music', 'image', 'blog-post', 'social-post'] },
+  repost: { 'claim-type': ['repost'] },
+  channel: { 'claim-type': ['channel'], type: ['channel'], schema: ['odysee-profile-revision@1.0'] },
+  collection: { 'claim-type': ['collection'] },
+};
+const ALL = Object.keys(KINDS);
+function content(kinds = ALL) {
+  const merged = {};
+  for (const kind of kinds) {
+    for (const [key, values] of Object.entries(KINDS[kind])) merged[key] = [...(merged[key] || []), ...values];
+  }
+  return Object.fromEntries(
+    Object.entries(merged).map(([key, values]) => [key, values.length === 1 ? values[0] : values])
+  );
+}
+// LBRY claims list `tags`; the page's uploads sign one `Topic:<tag>` key per
+// tag, which the node reads in lower case.
+const topic = (tag) => `topic:${encodeURIComponent(tag).replaceAll('.', '%2E')}`.toLowerCase();
+const topics = (tags) => Object.fromEntries(tags.map((tag) => [topic(tag), tag]));
+const tagged = (...tags) => ({ tags: tags.length === 1 ? tags[0] : tags, ...topics(tags) });
 const blocked = ['b'.repeat(40), 'X'.repeat(43)];
 // Excluding a channel names it under the key its kind of message holds.
 const blockedBy = { 'signing-channel-id': blocked[0], 'channel-id': blocked[1] };
@@ -30,9 +54,13 @@ const either = { 'signing-channel-id': channel, 'channel-id': profile };
 const related = { mode: 'any', video: true, free_only: true, nsfw: false, language: 'en', related_to: 'current' };
 // Unlisted and private claims stay out of every list that does not ask for their tags.
 const visibility = ['c:unlisted', 'c:private'];
-const listed = { tags: visibility };
+const listed = { tags: visibility, ...topics(visibility) };
 // Hiding mature content excludes LBRY tags and the `nsfw` the page's uploads sign.
-const safe = (...tags) => ({ tags: [...new Set([...tags, ...visibility, ...MATURE_TAGS])], nsfw: '1' });
+const safe = (...tags) => ({
+  tags: [...new Set([...tags, ...visibility, ...MATURE_TAGS])],
+  ...topics([...new Set([...tags, ...visibility])]),
+  nsfw: '1',
+});
 const hidden = safe();
 // Media choices exclude the other kinds by LBRY stream type and upload MIME major type.
 const only = {
@@ -46,6 +74,9 @@ const text = (query, options) => hyperbeamSearchRequest(query, options, now);
 const list = (options) => hyperbeamClaimSearchRequest(options, now);
 const BODY = ['q', 'mode', 'where', 'any', 'not', 'signer', 'sort', 'since', 'until', 'limit', 'cursor'];
 const KEYS = [
+  'claim-type',
+  'type',
+  'schema',
   'signing-channel-id',
   'channel-id',
   'claim-name',
@@ -59,7 +90,8 @@ const KEYS = [
 ];
 
 // Compare the entire POST body, allowing only the order of keys inside the JSON strings to vary.
-function check(request, expected) {
+// The first `any` object is the content the request asks for.
+function check(request, { kinds = ALL, ...expected }) {
   const { where, any, not, ...body } = request;
   assert.deepEqual(
     Object.keys(request).filter((key) => !BODY.includes(key)),
@@ -70,7 +102,7 @@ function check(request, expected) {
     assert.equal(typeof filter, 'string');
     for (const object of [JSON.parse(filter)].flat()) {
       assert.deepEqual(
-        Object.keys(object).filter((key) => !KEYS.includes(key)),
+        Object.keys(object).filter((key) => !KEYS.includes(key) && !key.startsWith('topic:')),
         []
       );
     }
@@ -82,7 +114,7 @@ function check(request, expected) {
       ...(any && { any: JSON.parse(any) }),
       ...(not && { not: JSON.parse(not) }),
     },
-    expected
+    { ...expected, any: [content(kinds), ...(expected.any || [])] }
   );
 }
 
@@ -91,16 +123,22 @@ function listing(options, limit, filters, order = newest) {
 }
 
 test('controls without a key stay hidden', () => {
-  assert.deepEqual(SEARCH_FILTERS, { claimType: false, duration: false, lbcFee: false, amountOrder: false });
+  assert.deepEqual(SEARCH_FILTERS, { claimType: true, duration: false, lbcFee: false, amountOrder: false });
 });
 
 test('T1 results, options, phrases and date order', () => {
-  check(text('  green tea  ', { claimType: 'file,channel' }), { q: 'green tea', limit: 20, not: listed });
+  check(text('  green tea  ', { claimType: 'file,channel' }), {
+    q: 'green tea',
+    limit: 20,
+    kinds: [...files, 'channel'],
+    not: listed,
+  });
   check(text('green tea', { exact: true }), { q: 'green tea', mode: 'phrase', limit: 20, not: listed });
   check(text('green "tea"', {}), { q: 'green "tea"', limit: 20, not: listed });
   check(text('tea', { claimType: 'file,channel', video: true, audio: true, nsfw: false }), {
     q: 'tea',
     limit: 20,
+    kinds: [...files, 'channel'],
     not: { ...only.av, ...hidden },
   });
   check(
@@ -121,6 +159,7 @@ test('T1 results, options, phrases and date order', () => {
       q: 'green tea',
       mode: 'phrase',
       limit: 20,
+      kinds: files,
       sort: 'oldest',
       since: 395200,
       where: { languages: 'en' },
@@ -130,6 +169,7 @@ test('T1 results, options, phrases and date order', () => {
   check(text('tea', { claimType: 'channel', audio: true, video: true, sort_by: 'release_time' }), {
     q: 'tea',
     limit: 20,
+    kinds: ['channel'],
     ...newest,
     not: listed,
   });
@@ -142,6 +182,7 @@ test('T2 related excludes the subject at the node', () => {
     q: 'music music video',
     mode: 'any',
     limit: 20,
+    kinds: files,
     where: { languages: 'en' },
     not: { ...only.video, 'claim-id': 'current', ...blockedBy, ...safe(...paid) },
   });
@@ -152,6 +193,7 @@ test('T3 shorts', () => {
     q: 'Music Motion',
     mode: 'any',
     limit: 50,
+    kinds: ['stream'],
     where: { languages: 'en' },
     not: { ...only.video, 'claim-id': 'current', ...safe(...paid) },
   });
@@ -171,6 +213,7 @@ test('T4 channel results keep release order and relevance', () => {
     check(hyperbeamChannelSearchRequest('music', { ...options, sortAscending }, now), {
       q: 'music',
       limit: 24,
+      kinds: files,
       since: 100,
       where: { 'signing-channel-id': channel },
       not: { ...only.audio, ...hidden },
@@ -179,6 +222,7 @@ test('T4 channel results keep release order and relevance', () => {
   check(hyperbeamChannelSearchRequest('music', { channelId: channel, limit: 24, sortField: 'release_time' }, now), {
     q: 'music',
     limit: 24,
+    kinds: files,
     ...newest,
     where: { 'signing-channel-id': channel },
     not: hidden,
@@ -189,7 +233,7 @@ test('T4 channel results keep release order and relevance', () => {
       { channelId: profile, limit: 24, showMature: true, sortField: 'release_time', sortAscending: true },
       now
     ),
-    { q: 'music', limit: 24, sort: 'oldest', where: { 'channel-id': profile }, not: listed }
+    { q: 'music', limit: 24, kinds: files, sort: 'oldest', where: { 'channel-id': profile }, not: listed }
   );
 });
 
@@ -217,6 +261,7 @@ test('T6 mentions', () => {
     q: 'infinity',
     mode: 'prefix',
     limit: 10,
+    kinds: ['channel'],
     not: hidden,
   });
 });
@@ -226,6 +271,7 @@ test('T7 channel finder', () => {
     q: 'philadelp',
     mode: 'prefix',
     limit: 15,
+    kinds: ['channel'],
     not: hidden,
   });
 });
@@ -261,14 +307,15 @@ test('L1 Discover intersects groups and both bounds', () => {
     },
     24,
     {
-      where: { languages: ['en', 'es'], tags: ['science', 'tea'] },
-      any: [either, { tags: 'c:purchase' }, { tags: 'tutorial' }],
+      kinds: files,
+      where: { languages: ['en', 'es'] },
+      any: [either, tagged('science', 'tea'), tagged('c:purchase'), tagged('tutorial')],
       not: { ...only.av, ...safe('mature', 'hidden') },
     },
     { sort: 'newest', since: 501, until: 899 }
   );
   listing({ page_size: 24, any_tags: ['science', 'tea'] }, 24, {
-    where: { tags: ['science', 'tea'] },
+    any: [tagged('science', 'tea')],
     not: hidden,
   });
 });
@@ -278,11 +325,12 @@ test('L2 Following includes full channel sets and exclusions', () => {
   listing(
     { page_size: 36, claim_type: files, channel_ids: followed, not_channel_ids: blocked, release_time: '>700' },
     36,
-    { where: { 'signing-channel-id': followed }, not: { ...blockedBy, ...hidden } },
+    { kinds: files, where: { 'signing-channel-id': followed }, not: { ...blockedBy, ...hidden } },
     { ...newest, since: 701 }
   );
   const profiles = [profile, 'M'.repeat(43)];
   listing({ page_size: 36, claim_type: files, channel_ids: profiles }, 36, {
+    kinds: files,
     where: { 'channel-id': profiles },
     not: hidden,
   });
@@ -290,13 +338,15 @@ test('L2 Following includes full channel sets and exclusions', () => {
 
 test('L3 followed tags', () => {
   listing({ page_size: 24, any_tags: ['tea', 'coffee'], not_tags: ['mature'], any_languages: ['en'] }, 24, {
-    where: { tags: ['tea', 'coffee'], languages: 'en' },
+    where: { languages: 'en' },
+    any: [tagged('tea', 'coffee')],
     not: safe('mature'),
   });
 });
 
 test('L4 channel suggestions exclude subscriptions', () => {
   listing({ page_size: 24, claim_type: 'channel', not_channel_ids: channels, not_tags: ['hidden'] }, 24, {
+    kinds: ['channel'],
     not: { 'signing-channel-id': channel, 'channel-id': profile, ...safe('hidden') },
   });
 });
@@ -315,7 +365,12 @@ test('L5 channel content and oldest order', () => {
       duration: ['>=5', '>20', '<180'],
     },
     24,
-    { where: { 'signing-channel-id': channel, tags: 'music' }, not: { ...only.video, ...hidden } },
+    {
+      kinds: files,
+      where: { 'signing-channel-id': channel },
+      any: [tagged('music')],
+      not: { ...only.video, ...hidden },
+    },
     { sort: 'oldest', since: 400 }
   );
 });
@@ -324,7 +379,7 @@ test('L6 active subscriptions before the minute', () => {
   listing(
     { page_size: 10, claim_type: files, channel_ids: channels, release_time: '<999960', limit_claims_per_channel: 1 },
     10,
-    { any: [either], not: hidden },
+    { kinds: files, any: [either], not: hidden },
     { sort: 'newest', until: 999959 }
   );
 });
@@ -342,7 +397,7 @@ test('L7 upcoming live and scheduled rows', () => {
         release_time: '>999900',
       },
       50,
-      { where: { tags: tag }, any: [either], not: safe('mature') },
+      { kinds: ['stream'], any: [either, tagged(tag)], not: safe('mature') },
       { sort: 'oldest', since: 999901 }
     );
   }
@@ -352,9 +407,10 @@ test('L8 home content and collection fallback', () => {
   listing(
     { page_size: 12, claim_type: 'stream', channel_ids: [channel], stream_types: ['audio'], not_tags: ['nsfw'] },
     12,
-    { where: { 'signing-channel-id': channel }, not: { ...only.audio, ...safe('nsfw') } }
+    { kinds: ['stream'], where: { 'signing-channel-id': channel }, not: { ...only.audio, ...safe('nsfw') } }
   );
   listing({ page_size: 1, channel_ids: [channel], claim_type: 'collection' }, 1, {
+    kinds: ['collection'],
     where: { 'signing-channel-id': channel },
     not: hidden,
   });
@@ -370,6 +426,7 @@ test('L9 Shorts detection', () => {
 
 test('L10 channel Shorts', () => {
   listing({ page_size: 50, channel_ids: [channel], claim_type: ['stream'], duration: '<=180' }, 50, {
+    kinds: ['stream'],
     where: { 'signing-channel-id': channel },
     not: hidden,
   });
@@ -377,12 +434,12 @@ test('L10 channel Shorts', () => {
 
 test('L11 library', () => {
   const own = { claim_type: ['stream'], channel_ids: channels, order_by: ['height'], page_size: 20 };
-  listing({ ...own, any_tags: paid }, 20, { where: { tags: paid }, any: [either], not: hidden });
-  listing({ ...own, fee_amount: '>0' }, 20, { any: [either], not: hidden });
+  listing({ ...own, any_tags: paid }, 20, { kinds: ['stream'], any: [either, tagged(...paid)], not: hidden });
+  listing({ ...own, fee_amount: '>0' }, 20, { kinds: ['stream'], any: [either], not: hidden });
   listing(
     { ...own, any_tags: ['c:scheduled:show'], order_by: ['^release_time'], release_time: '>1000000' },
     20,
-    { where: { tags: 'c:scheduled:show' }, any: [either], not: hidden },
+    { kinds: ['stream'], any: [either, tagged('c:scheduled:show')], not: hidden },
     { sort: 'oldest', since: 1000001 }
   );
 });
@@ -392,16 +449,16 @@ test('L12 hidden and scheduled', () => {
   listing(
     { claim_type: 'stream', any_tags: tags, release_time: '>997200', order_by: ['^release_time'] },
     20,
-    { where: { tags }, not: hidden },
+    { kinds: ['stream'], any: [tagged(...tags)], not: hidden },
     { sort: 'oldest', since: 997201 }
   );
 });
 
 test('L13 recent publish filters', () => {
   listing({ page_size: 100, claim_type: 'stream', channel_ids: channels, any_tags: ['c:unlisted'] }, 100, {
-    where: { tags: 'c:unlisted' },
-    any: [either],
-    not: { tags: ['c:private', ...MATURE_TAGS], nsfw: '1' },
+    kinds: ['stream'],
+    any: [either, tagged('c:unlisted')],
+    not: { tags: ['c:private', ...MATURE_TAGS], ...topics(['c:private']), nsfw: '1' },
   });
 });
 
@@ -429,6 +486,7 @@ test('L15 latest link with resolved channel', () => {
 
 test('L16 no-source setup', () => {
   listing({ channel_ids: [channel], claim_type: ['stream'], has_no_source: true }, 20, {
+    kinds: ['stream'],
     where: { 'signing-channel-id': channel },
     not: hidden,
   });
@@ -448,9 +506,10 @@ test('L17 dynamic tiles', () => {
     },
     8,
     {
-      where: { languages: 'en', tags: 'music' },
-      any: [either],
-      not: { ...only.video, tags: ['hidden', ...visibility] },
+      kinds: files,
+      where: { languages: 'en' },
+      any: [either, tagged('music')],
+      not: { ...only.video, tags: ['hidden', ...visibility], ...topics(['hidden', ...visibility]) },
     }
   );
 });
@@ -477,59 +536,87 @@ test('media kinds map to LBRY stream types and upload MIME types', () => {
   check(text('notes', { claimType: 'file', text: true, application: true, nsfw: true }), {
     q: 'notes',
     limit: 20,
+    kinds: files,
     not: { stream_type: ['audio', 'video', 'image'], media: ['audio', 'video', 'image'], ...listed },
   });
 });
 
 test('unlisted and private claims are excluded unless a list requests their tags', () => {
   listing({ any_tags: ['c:unlisted'] }, 20, {
-    where: { tags: 'c:unlisted' },
-    not: { tags: ['c:private', ...MATURE_TAGS], nsfw: '1' },
+    any: [tagged('c:unlisted')],
+    not: { tags: ['c:private', ...MATURE_TAGS], ...topics(['c:private']), nsfw: '1' },
   });
   listing({ all_tags: ['c:private'] }, 20, {
-    any: [{ tags: 'c:private' }],
-    not: { tags: ['c:unlisted', ...MATURE_TAGS], nsfw: '1' },
+    any: [tagged('c:private')],
+    not: { tags: ['c:unlisted', ...MATURE_TAGS], ...topics(['c:unlisted']), nsfw: '1' },
   });
   listing({ not_tags: ['mature'] }, 20, { not: safe('mature') });
 });
 
 const ids = Array.from({ length: 2048 }, (_, i) => String(i).padStart(40, '0'));
 const over = ids.concat(channel);
-const limitError = { message: 'Search filters are limited to 2048 values and 128 KiB.' };
-// Values the default exclusions take from the budget: tags and `nsfw`.
-const defaults = hidden.tags.length + 1;
+const limitError = { message: 'Search filters are limited to 2048 values, 64 keys each and 128 KiB.' };
+// Values every listing spends: the content it asks for and the excluded
+// visibility tags, under `tags` and their topic keys.
+const spent = Object.values(content()).flat().length + 2 * visibility.length;
+// Values the default exclusions take from the budget: tags, topics and `nsfw`.
+const defaults = spent + MATURE_TAGS.length + 1;
 
 for (const [option, filter, key] of [
   ['channel_ids', 'where', 'signing-channel-id'],
-  ['any_tags', 'where', 'tags'],
   ['claim_ids', 'where', 'claim-id'],
   ['not_channel_ids', 'not', 'signing-channel-id'],
-  ['not_tags', 'not', 'tags'],
 ]) {
   test(`${filter} ${key} is kept in full at 2048 values and refused one over`, () => {
-    const kept = ids.slice(visibility.length);
-    const values = option === 'not_tags' ? kept.concat(visibility) : kept;
-    const not = option === 'not_tags' ? { tags: values } : { ...listed, ...(filter === 'not' && { [key]: values }) };
-    listing({ nsfw: true, [option]: kept }, 20, { ...(filter === 'where' && { where: { [key]: values } }), not });
+    const kept = ids.slice(spent);
+    const not = { ...listed, ...(filter === 'not' && { [key]: kept }) };
+    listing({ nsfw: true, [option]: kept }, 20, { ...(filter === 'where' && { where: { [key]: kept } }), not });
     assert.throws(() => list({ nsfw: true, [option]: kept.concat(channel) }), limitError);
   });
 }
 
+// A filter has at most 64 keys. Excluded tags need every topic key; a list
+// of alternatives finds uploads by its first tags only.
+test('excluded tags are kept in full at 64 keys and refused one over', () => {
+  const excluded = Array.from({ length: 64 - 1 - visibility.length }, (_, i) => `tag ${i}.`);
+  listing({ nsfw: true, not_tags: excluded }, 20, {
+    not: { tags: [...excluded, ...visibility], ...topics([...excluded, ...visibility]) },
+  });
+  assert.equal(topic('tag 0.'), 'topic:tag%200%2e');
+  assert.throws(() => list({ nsfw: true, not_tags: [...excluded, 'one more'] }), limitError);
+});
+
+test('tag alternatives match LBRY tags in full and uploads by the first 63', () => {
+  const many = Array.from({ length: 100 }, (_, i) => `tag${i}`);
+  listing({ nsfw: true, any_tags: many }, 20, {
+    any: [{ tags: many, ...topics(many.slice(0, 63)) }],
+    not: listed,
+  });
+  listing({ nsfw: true, any_tags: ['News', 'news', 'Été'] }, 20, {
+    any: [
+      {
+        tags: ['News', 'news', 'Été'],
+        'topic:news': ['News', 'news'],
+        'topic:%c3%89t%c3%a9': 'Été',
+        'topic:%c3%a9t%c3%a9': 'Été',
+      },
+    ],
+    not: listed,
+  });
+});
+
 test('the related claim exclusion stays mandatory even when other exclusions consume the budget', () => {
-  const excluded = ids.slice(1 + visibility.length);
+  const excluded = ids.slice(1 + spent);
   check(text('clip', { related_to: channel, not_channel_ids: excluded }), {
     q: 'clip',
     limit: 20,
     not: { 'claim-id': channel, 'signing-channel-id': excluded, ...listed },
   });
-  assert.throws(
-    () => text('clip', { related_to: channel, not_channel_ids: ids.slice(visibility.length) }),
-    SearchLimitError
-  );
+  assert.throws(() => text('clip', { related_to: channel, not_channel_ids: ids.slice(spent) }), SearchLimitError);
 });
 
 test('only render-hidden channels can be cut, after all required filters', () => {
-  const room = ids.length - visibility.length;
+  const room = ids.length - spent;
   for (const channels of [ids, over]) {
     listing({ nsfw: true, hidden_channel_ids: channels }, 20, {
       not: { 'signing-channel-id': ids.slice(0, room), ...listed },
@@ -558,30 +645,30 @@ test('only render-hidden channels can be cut, after all required filters', () =>
 });
 
 test('128 KiB and one byte over count escaped UTF-8 in each filter', () => {
-  const tags = Array.from({ length: 1000 }, (_, i) => String(i).padEnd(124, 'x'));
-  function fill(filter, extra = []) {
-    const values = [...tags, 'é"\\'];
-    const bytes = Buffer.byteLength(JSON.stringify({ ...filter, tags: [...values, ...extra] }));
-    values[values.length - 1] += 'x'.repeat(128 * 1024 - bytes);
-    return values;
+  const values = Array.from({ length: 1000 }, (_, i) => String(i).padEnd(124, 'x'));
+  function fill(filter, key) {
+    const filled = [...values, 'é"\\'];
+    const bytes = Buffer.byteLength(JSON.stringify({ ...filter, [key]: filled }));
+    filled[filled.length - 1] += 'x'.repeat(128 * 1024 - bytes);
+    return filled;
   }
-  const required = fill({});
-  assert.equal(Buffer.byteLength(list({ any_tags: required }).where), 128 * 1024);
+  const required = fill({}, 'languages');
+  assert.equal(Buffer.byteLength(list({ any_languages: required }).where), 128 * 1024);
   required[0] += 'x';
-  assert.throws(() => list({ any_tags: required }), SearchLimitError);
+  assert.throws(() => list({ any_languages: required }), SearchLimitError);
 
-  const excluded = fill({ nsfw: '1' }, hidden.tags);
-  assert.equal(Buffer.byteLength(list({ not_tags: excluded }).not), 128 * 1024);
+  const excluded = fill(hidden, 'channel-id');
+  assert.equal(Buffer.byteLength(list({ not_channel_ids: excluded }).not), 128 * 1024);
   excluded[0] += 'x';
-  assert.throws(() => list({ not_tags: excluded }), SearchLimitError);
+  assert.throws(() => list({ not_channel_ids: excluded }), SearchLimitError);
 
-  const tag = fill({ nsfw: '1', 'signing-channel-id': channel }, hidden.tags);
-  const options = { not_tags: tag, hidden_channel_ids: [channel, ...blocked] };
-  listing(options, 20, { not: { ...safe(...tag), 'signing-channel-id': channel } });
+  const named = fill({ ...hidden, 'signing-channel-id': channel }, 'channel-id');
+  const options = { not_channel_ids: named, hidden_channel_ids: [channel, ...blocked] };
+  listing(options, 20, { not: { ...hidden, 'channel-id': named, 'signing-channel-id': channel } });
   assert.equal(Buffer.byteLength(list(options).not), 128 * 1024);
-  tag[0] += 'x';
-  listing(options, 20, { not: safe(...tag) });
-  assert.throws(() => list({ not_tags: tag, not_channel_ids: [channel] }), SearchLimitError);
+  named[0] += 'x';
+  listing(options, 20, { not: { ...hidden, 'channel-id': named } });
+  assert.throws(() => list({ not_channel_ids: [...named, channel] }), SearchLimitError);
 });
 
 test('inclusive equality, tighter ceilings and malformed ranges', () => {

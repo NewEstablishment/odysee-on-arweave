@@ -96,9 +96,49 @@ transaction_test() ->
     ?assertEqual([], search(#{<<"q">> => ClaimID}, Opts)),
     ?assertEqual([], search(Where#{<<"not">> => json(#{<<"claim-op">> => maps:get(<<"claim-op">>, Output)})}, Opts)).
 
+%% @doc The content every page listing asks for (`hyperbeamSearch.ts'):
+%% decoded LBRY claims by `claim-type', the page's uploads and channels by
+%% `type', profile edits by `schema'.
+page_kinds() ->
+    #{
+        <<"claim-type">> => [<<"stream">>, <<"repost">>, <<"channel">>, <<"collection">>],
+        <<"type">> => [<<"video">>, <<"music">>, <<"image">>, <<"blog-post">>, <<"social-post">>,
+            <<"channel">>],
+        <<"schema">> => <<"odysee-profile-revision@1.0">>
+    }.
+
+%% @doc The device indexes every message the node caches, the page's own
+%% published assets too. A page listing asks for content, so it finds a
+%% decoded LBRY stream and an upload item (`nativeUploadItem', whose tags are
+%% `Topic:<tag>' keys, read in lower case), never an asset. Tags match LBRY
+%% `tags' and upload topics alike.
+listing_kinds_test_() -> {timeout, 30, fun listing_kinds/0}.
+listing_kinds() ->
+    Opts = candidate(),
+    {ok, Tx} = lib_lbry_commitment:transaction_message(binary:decode_hex(lib_lbry_tx:task0_tx_hex())),
+    {ok, _} = hb_cache:write(Tx, Opts),
+    [TxID] = maps:keys(maps:get(<<"commitments">>, Tx)),
+    Asset = write(#{<<"content-type">> => <<"application/javascript">>,
+        <<"body">> => <<"export function store(direct) { return direct; }">>}, Opts),
+    Upload = write(#{<<"type">> => <<"video">>, <<"title">> => <<"Direct store tour">>,
+        <<"name">> => <<"store-tour">>, <<"media-type">> => <<"video/mp4">>, <<"media">> => <<"video">>,
+        <<"nsfw">> => <<"0">>, <<"topic:news">> => <<"News">>}, Opts),
+    Find = fun(Fields) ->
+        lists:sort(search(maps:map(fun(<<"q">>, V) -> V; (_, V) -> json(V) end, Fields), Opts))
+    end,
+    Kinds = page_kinds(),
+    News = #{<<"tags">> => <<"news">>, <<"topic:news">> => <<"news">>},
+    ?assertEqual(lists:sort([TxID, Asset, Upload]), Find(#{<<"q">> => <<"direct">>})),
+    ?assertEqual(lists:sort([TxID, Upload]), Find(#{<<"q">> => <<"direct">>, <<"any">> => [Kinds]})),
+    ?assertEqual(lists:sort([TxID, Upload]), Find(#{<<"any">> => [Kinds]})),
+    ?assertEqual([Upload], Find(#{<<"any">> => [Kinds, News]})),
+    ?assertEqual([TxID], Find(#{<<"any">> => [Kinds], <<"not">> => News})),
+    ?assertEqual([], Find(#{<<"any">> => [#{<<"claim-type">> => <<"channel">>, <<"type">> => <<"channel">>}]})).
+
 %% @doc The home page script's own listings, sent by the stock Lua device to
 %% this index, find a decoded LBRY transaction by the keys of its claim
-%% output. The device accepts every request that the script sends.
+%% output, its English stream among them. The device accepts every request
+%% that the script sends.
 homepage_listings_test_() -> {timeout, 30, fun homepage_listings/0}.
 homepage_listings() ->
     Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
@@ -125,7 +165,7 @@ homepage_listings() ->
     ?assertMatch(
         #{
             <<"row">> := ID, <<"featured">> := ID, <<"named">> := ID,
-            <<"excluded">> := <<>>, <<"tagged">> := <<>>, <<"language">> := <<>>,
+            <<"excluded">> := <<>>, <<"tagged">> := <<>>, <<"language">> := ID,
             <<"later">> := <<>>, <<"earlier">> := <<>>
         },
         Found

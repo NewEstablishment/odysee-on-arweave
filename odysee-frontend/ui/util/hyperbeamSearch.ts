@@ -1,4 +1,6 @@
 import { MATURE_TAGS, PURCHASE_TAG, RENTAL_TAG, VISIBILITY_TAGS } from '../constants/tags.ts';
+import { NATIVE_PROFILE_SCHEMA } from './nativeProfileRevisions.ts';
+import { NATIVE_UPLOAD_TYPES } from './nativeUploads.ts';
 
 export const SEARCH_PATH = '/~search-index@1.0/query';
 export const SEARCH_HEADERS = {
@@ -9,9 +11,9 @@ export const SEARCH_HEADERS = {
 };
 
 // The query matches exact values of keys that messages hold. It has no
-// numeric ranges or amount order, and no key holds an LBC fee or marks a
-// legacy channel, repost or playlist. The page hides these controls.
-export const SEARCH_FILTERS = { claimType: false, duration: false, lbcFee: false, amountOrder: false };
+// numeric ranges or amount order, and no key holds an LBC fee. The page hides
+// these controls.
+export const SEARCH_FILTERS = { claimType: true, duration: false, lbcFee: false, amountOrder: false };
 
 export type HyperbeamSearchRequest = {
   q?: string;
@@ -33,6 +35,7 @@ type Bounds = { since?: number; until?: number };
 const MEDIA_TYPES = ['audio', 'video', 'text', 'image', 'application'];
 const STREAM_TYPES = ['audio', 'video', 'image', 'document'];
 const MAX_FILTER_VALUES = 2048;
+const MAX_FILTER_KEYS = 64;
 const MAX_FILTER_BYTES = 128 * 1024;
 const LBRY_CLAIM_ID = /^[0-9a-f]{40}$/i;
 // Decoded LBRY claims and the page's uploads name channels and names under
@@ -48,10 +51,22 @@ const STREAM_TYPE: Record<string, string> = {
   model: 'document',
 };
 const MIME_TYPES: Record<string, Array<string>> = { document: ['text', 'application'], binary: ['application'] };
+// A listing asks for content. Decoded LBRY claims name their `claim-type`;
+// the page's uploads and channels their ANS-110 `type`, and profile edits
+// their `schema`. Other messages the node holds, such as the page's own
+// assets, have none of these values.
+const CLAIM_KINDS: Record<string, Filter> = {
+  stream: { 'claim-type': 'stream', type: NATIVE_UPLOAD_TYPES },
+  repost: { 'claim-type': 'repost' },
+  channel: { 'claim-type': 'channel', type: 'channel', schema: NATIVE_PROFILE_SCHEMA },
+  collection: { 'claim-type': 'collection' },
+};
 
 export class SearchLimitError extends Error {
   constructor() {
-    super(`Search filters are limited to ${MAX_FILTER_VALUES} values and ${MAX_FILTER_BYTES / 1024} KiB.`);
+    super(
+      `Search filters are limited to ${MAX_FILTER_VALUES} values, ${MAX_FILTER_KEYS} keys each and ${MAX_FILTER_BYTES / 1024} KiB.`
+    );
   }
 }
 
@@ -64,7 +79,8 @@ export function encodeSearchFilters(
   any: Array<Filter> = []
 ) {
   const remaining = [where, not, ...any].reduce((count, filter) => count - valueCount(filter), MAX_FILTER_VALUES);
-  if (remaining < 0) throw new SearchLimitError();
+  if (remaining < 0 || [where, not, ...any].some((filter) => Object.keys(filter).length > MAX_FILTER_KEYS))
+    throw new SearchLimitError();
 
   const encoder = new TextEncoder();
   const fits = (filter: Filter | Array<Filter>) => {
@@ -106,7 +122,9 @@ export function hyperbeamSearchRequest(
   const any: Array<Filter> = [];
   const not: Filter = {};
   const media = MEDIA_TYPES.filter((type) => options[type]);
-  if (normalizedClaimTypes(options.claimType).join() !== 'channel') excludeMedia(not, media);
+  const claimTypes = normalizedClaimTypes(options.claimType);
+  if (claimTypes.join() !== 'channel') excludeMedia(not, media);
+  kinds(any, claimTypes);
   if (options.related_to) not['claim-id'] = options.related_to;
   alternatives(where, 'claim-id', options.claim_ids);
   scope(where, any, options.channel_ids);
@@ -152,7 +170,9 @@ export function hyperbeamChannelSearchRequest(
 ): HyperbeamSearchRequest {
   const request: HyperbeamSearchRequest = { ...searchText(query), limit: searchLimit(params.limit) };
   const where: Filter = {};
-  scope(where, [], params.channelId);
+  const any: Array<Filter> = [];
+  scope(where, any, params.channelId);
+  kinds(any, ['stream', 'repost']);
   const not: Filter = {};
   if (params.mediaType) excludeMedia(not, [params.mediaType]);
   excludeTags(not, {}, !params.showMature);
@@ -161,7 +181,7 @@ export function hyperbeamChannelSearchRequest(
     request.sort = params.sortAscending ? 'oldest' : 'newest';
     if (!params.sortAscending) request.until = nowSeconds;
   }
-  return { ...request, ...encodeSearchFilters(where, not) };
+  return { ...request, ...encodeSearchFilters(where, not, [], any) };
 }
 
 export function hyperbeamClaimSearchRequest(
@@ -174,12 +194,14 @@ export function hyperbeamClaimSearchRequest(
   const channels = options.channel_ids || options.channelIds || options.channel_id || options['channel-id'];
   excludeMedia(not, stringList(options.stream_types || options.media_type));
   excludeTags(not, options, options.nsfw !== true);
+  kinds(any, normalizedClaimTypes(options.claim_type || options['claim-type']));
   alternatives(where, 'languages', options.any_languages || options.language);
   scope(where, any, channels, options.name);
   excludeChannels(not, stringList(options.not_channel_ids));
   alternatives(where, 'claim-id', options.claim_ids);
-  alternatives(where, 'tags', options.any_tags);
-  for (const tag of stringList(options.all_tags)) any.push({ tags: tag });
+  const anyTags = stringList(options.any_tags);
+  if (anyTags.length) any.push(tagFilter({}, anyTags, false));
+  for (const tag of stringList(options.all_tags)) any.push(tagFilter({}, [tag]));
 
   const sort = stringList(options.order_by)[0] === '^release_time' ? 'oldest' : 'newest';
   const bounds: Bounds = sort === 'newest' ? { until: nowSeconds } : {};
@@ -199,11 +221,41 @@ export function excludedTags(options: Record<string, any> = {}): Array<string> {
   return [...new Set([...stringList(options.not_tags), ...hidden])];
 }
 
-// The page's uploads sign `nsfw` from their tags.
+// The page's uploads sign `nsfw` from their tags, so mature tags need no
+// key of theirs.
 function excludeTags(not: Filter, options: Record<string, any>, hideMature: boolean) {
   const tags = excludedTags(options);
-  alternatives(not, 'tags', hideMature ? [...new Set([...tags, ...MATURE_TAGS])] : tags);
+  tagFilter(not, tags);
+  if (hideMature) alternatives(not, 'tags', [...new Set([...stringList(not.tags), ...MATURE_TAGS])]);
   if (hideMature) not.nsfw = '1';
+}
+
+// LBRY claims list `tags`. The page's uploads sign one `Topic:<tag>` key per
+// tag, URI-encoded with `.` as `%2E`, which the node reads in lower case;
+// its value is the tag. A filter has at most 64 keys: an exclusion needs
+// every key, or the request is refused, but alternatives stop at the limit,
+// so uploads are found by the first tags only.
+function tagFilter(filter: Filter, tags: Array<string>, complete = true) {
+  alternatives(filter, 'tags', [...new Set([...stringList(filter.tags), ...tags])]);
+  for (const tag of tags) {
+    for (const spelling of new Set([tag, tag.toLowerCase()])) {
+      const key = `topic:${encodeURIComponent(spelling).replaceAll('.', '%2E')}`.toLowerCase();
+      if (!complete && !(key in filter) && Object.keys(filter).length >= MAX_FILTER_KEYS) return filter;
+      alternatives(filter, key, [...new Set([...stringList(filter[key]), tag])]);
+    }
+  }
+  return filter;
+}
+
+// One `any` object: a message of any requested kind, or of every kind.
+function kinds(any: Array<Filter>, claimTypes: Array<string>) {
+  const either: Filter = {};
+  for (const kind of claimTypes.length ? claimTypes : Object.keys(CLAIM_KINDS)) {
+    for (const [key, values] of Object.entries(CLAIM_KINDS[kind])) {
+      alternatives(either, key, [...new Set([...stringList(either[key]), ...stringList(values)])]);
+    }
+  }
+  any.push(either);
 }
 
 // Without a page profile in scope, names are those of LBRY claims.
@@ -270,7 +322,7 @@ function stringList(value: any): Array<string> {
 function normalizedClaimTypes(value: any): Array<string> {
   const requested = stringList(value);
   const mapped = requested.flatMap((item) => (item === 'file' ? ['stream', 'repost'] : [item]));
-  return Array.from(new Set(mapped.filter((item) => ['stream', 'repost', 'channel'].includes(item))));
+  return Array.from(new Set(mapped.filter((item) => Object.hasOwn(CLAIM_KINDS, item))));
 }
 
 export function earliestReleaseTime(timeFilter: any, nowSeconds: number): number | null {
