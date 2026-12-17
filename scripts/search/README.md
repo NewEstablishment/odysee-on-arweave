@@ -43,6 +43,7 @@ python3 -B scripts/search/parity.py controls > "$SEARCH_BENCH/controls.json"
 run_search_benchmark -s search_controls run -s init stop
 export CANDIDATE_ROOT="$SEARCH_BENCH/runtime"
 export CANDIDATE_SEARCH_IMAGE="$SEARCH_BENCH/$IMAGE"
+export CANDIDATE_CLAIM_TABLE=/absolute/path/to/claim-table
 export CANDIDATE_BUNDLER_URL=http://127.0.0.1:19401
 export CANDIDATE_LOCAL_STORES=1
 BUNDLER_SINK_PORT=19419 scripts/candidate-bundler.sh start . 19401

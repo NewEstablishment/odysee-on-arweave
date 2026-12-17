@@ -24,14 +24,13 @@ Boot the node with this environment. The Forge index supplies both
 implementations. No application ebin directory or remote signer is needed.
 The full demo also uses application hooks, so preload all of `src` for that
 configuration. A two-device seed can omit the homepage job and search
-hooks. Leave `store` and `match-index` at their kernel defaults.
+hooks. Take `store` from `config.json`, with the claim table's path, and
+leave `match-index` at its kernel default.
 
-Ask `/~odysee-store@1.0/read?read=odysee%2Fclaim-id%2F<id>` for evidence,
-or `/~odysee-store@1.0/list?list=<channel-id>%2Fclaims` for locators.
-The operator selects the device code. Readers rely on the node for path
-answers. See [source checks](data-sourcing.md) for the limits of native
-proof. Use `/descriptor?hash=` and `/blob?hash=` on the same device to
-retrieve whole objects for verification in the browser.
+Read legacy transactions, descriptors and blobs by ID (`GET /<ID>`), and a
+claim's transaction through the claim table; [LBRY units](lbry-units.md)
+gives the reads and the store list. Each unit verifies from its own bytes, so
+readers need not rely on the node for its answers.
 
 ## Serving node
 
@@ -103,8 +102,8 @@ See [the trust model](architecture.md#trust-model) for limitations.
 ```
 
 `always` caches every HTTP-resolved result. That is correct for the immutable
-namespaces (outpoints, txids, hashes) and wrong for mutable ones —
-`odysee/claim-id/<id>` resolves to the *current* outpoint, and `~query@1.0`
+namespaces (txids, hashes) and wrong for mutable ones —
+`~lbry@1.0/claims/<claim-id>` resolves to the *current* transaction, and `~query@1.0`
 results change with every write. The UI sends
 `cache-control: no-store, no-cache` on its mutable reads; a node fronting
 other clients should either rely on that or drop `always`:

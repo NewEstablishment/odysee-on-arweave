@@ -1,8 +1,9 @@
 # The verifiable LBRY data model
 
-Byte-precise specification of every LBRY structure the system verifies, and of
-the commitment representation that carries the proofs. This is the normative
-reference for the `lbry@1.0` device and for browser-side re-verification.
+Byte-precise specification of every LBRY structure the system verifies. This
+is the reference for the `lbry@1.0` codec and for browser-side
+re-verification; the messages and their commitment are in
+[LBRY units](lbry-units.md).
 System context: [architecture.md](architecture.md); where the bytes come from:
 [data-sourcing.md](data-sourcing.md).
 
@@ -72,13 +73,9 @@ input's P2PKH signature:
   the proof material, and exactly one input of each child may spend an output
   carrying the claim ID. Cycles rejected; walk depth limited (default 128).
 
-Proof construction degrades gracefully — missing or unsupported evidence
-yields an honest `asserted` label — but proof *verification* fails closed.
-
-This gives three **proof strengths**, recorded on claim evidence as
-`claim-proof-strength`: `hash-derived` (create), `ancestor-derived` (update
-with verified ancestry), `asserted` (update without). Where a stream proof
-combines with a channel proof, the combined strength is the weaker of the two.
+`lbry@1.0` does not walk ancestry: an update's `claim-id` is the claim hash
+its script names, an assertion. The claim table, built from the claim export,
+names a claim's current output.
 
 ## Claim value envelopes
 
@@ -103,8 +100,9 @@ The 20-byte certificate ID is in display order. Publisher field 2 values
 1 and 3 both occur on SHA-256 signatures verified by type 3 (secp256k1)
 certificates. For example, `9c38db124b85736adbcca48cdf34877d2110bbcd`
 has publisher value 1. The certificate declares the key type independently.
-Publisher and certificate type 2 remain unsupported. The stream acquires
-`signing-channel-id` and `channel-evidence` together after verification.
+Publisher and certificate type 2 remain unsupported. A claim output's
+`signing-channel-id` and `claim-signature` are what the envelope says; the
+reader checks them against the channel's own transaction.
 
 The digest a channel signs over a v2 claim:
 
@@ -189,101 +187,19 @@ attempted.
 
 ## The commitment representation
 
-Evidence messages are plain `message@1.0` maps; all proofs live in their
-`commitments` map with `commitment-device => <<"lbry@1.0">>`. Commitments are
-content-addressed: no wallet, no committer.
-
-Every value in an evidence message is header-safe on the wire. LBRY
-identifiers (`claim-id`, `txid`, `sd-hash`, `blob-hash`, `public-key`)
-keep their natural lowercase-hex display identity; embedded raw byte
-fields (`claim`, `raw-transaction`, transaction `raw`, ancestry entry
-transactions) are base64url (unpadded, the standard HyperBEAM binary
-encoding). Verifiers decode with a canonicality check — a value that
-does not round-trip through encode fails closed. Descriptor `raw` is
-the ASCII JSON of the descriptor blob itself.
-
-### Commitment message fields
-
-| key | value |
-|---|---|
-| `commitment-device` | `<<"lbry@1.0">>` |
-| `evidence` | kind: `claim` \| `channel` \| `stream` \| `descriptor` \| `blob` \| `transaction` \| `attestation` |
-| `type` | proof recipe (table below) |
-| `signature` | base64url (unpadded) of the native-ID bytes; for `attestation`, of the 64-byte compact channel signature |
-| `committed` | numbered map of committed keys, in TABM wire form |
-| `native-id` | the native identifier in display hex |
-| `native-id-type` | `outpoint` \| `txid` \| `sd-hash` \| `blob-hash` |
-| kind extras | e.g. `claim-op`, `claim-proof-strength` (claim family); `channel-id`, `public-key` (channel); `sd-hash` (stream) |
-
-### Native-ID bytes and commitment IDs
-
-```
-outpoint  = decode_hex(txid_display)(32, display order) || nout:32/big   %% 36 bytes
-txid      = decode_hex(txid_display)                                     %% 32 bytes
-sd-hash   = decode_hex(sd_hash_hex)                                      %% 48 bytes
-blob-hash = decode_hex(blob_hash_hex)                                    %% 48 bytes
-```
-
-The commitment's key in the `commitments` map (its commitment ID) is the
-base64url human ID of the native-ID bytes, **sha256-folded when not already
-32 bytes**:
-
-```
-commitment_id = base64url(NativeID)            when byte_size(NativeID) == 32
-              = base64url(sha256(NativeID))    otherwise   %% outpoint 36 B, sd/blob 48 B,
-                                                           %% attestation signature 64 B
-```
-
-Because a message with commitments derives its ID by accumulating its
-commitment IDs, an evidence message's AO-Core ID is a pure function of its
-native LBRY identity — content addressing composes upward.
-
-### Proof-recipe types
-
-| `type` | evidence kinds | verify recomputes |
-|---|---|---|
-| `sha-256d` | transaction | display txid from raw bytes |
-| `sha-384` | descriptor, blob | sha384 of raw bytes (+ structural parse for descriptors) |
-| `hash160-outpoint` | claim, channel, stream | claim ID by the create derivation |
-| `ancestor-hash160-outpoint` | claim, channel, stream | ancestry walk to a hash-derived create |
-| `asserted-claim-id` | claim, channel, stream | script re-parse only; ID remains asserted |
-| `secp256k1-sha256` | attestation | the channel-signature check, including key normalization and the binding check |
-
-### Anti-forgery rules
-
-Verification enforces four structural rules beyond the byte recipes:
-
-1. **Committed-key allowlists.** Each evidence kind has a fixed allowlist of
-   keys its commitment may cover. A commitment claiming coverage of a foreign
-   key fails verification — a node cannot smuggle an unverified key under a
-   valid commitment.
-2. **Co-evidence vouching.** Each claim-family commitment independently
-   re-derives any `sd-hash` it covers from the claim protobuf and checks
-   any embedded channel evidence it covers. A claim carrying `sd-hash`
-   must also carry the stream commitment.
-3. **Shared committed lists.** Sibling commitments on one message commit the
-   union of the message's committed keys. Committed-key queries intersect
-   across selected commitments, so without sharing, cache narrowing
-   (`with_only_committed`) would silently strip keys bound by only one
-   sibling.
-4. **Canonical committed-list rebuild on transport.** The httpsig wire
-   encoding cannot express body-subset commitments, so committed lists are
-   rebuilt canonically when messages cross a remote read; verifiers must work
-   from the decoded message plus the transported commitment fields, not raw
-   wire bytes.
-
-The source store calls
-`lib_lbry_commitment:verify_evidence(Msg, #{ <<"ids">> => <<"all">> }, Opts)`.
-This verifies the selected commitments through `hb_message:verify/3` and
-checks for the stream commitment on the whole message. HyperBEAM passes
-each recipe only the commitment under verification.
+Each unit (transaction, stream descriptor, blob) is one message with one
+`lbry@1.0` commitment: no wallet, no committer. Its key is the unit's ID, the
+base64url of the native ID bytes (the 32 display-order txid bytes), or of
+their SHA-256 when they are not 32 bytes (the 48-byte sd-hash and blob-hash).
+`verify` re-derives the whole unit from its bytes. See
+[LBRY units](lbry-units.md#commitment).
 
 ## Known gaps
 
 - **No ClaimTrie currentness proof.** Name → claim resolution, and
   claim-id → *current* outpoint, are trusted-locator concerns: the SDK could
-  serve a stale or losing claim for a name. Everything at and below the
-  outpoint is verified; which outpoint is "the" current one is not.
+  serve a stale or losing claim for a name. Everything in a transaction is
+  verified; which output is "the" current one is not.
 - **No block inclusion / SPV by default.** A verified transaction is
   internally consistent but not proven to be on the LBRY chain. An optional
   stronger tier exists: MMR commitments over block headers (peak bagging by
@@ -295,7 +211,4 @@ each recipe only the commitment under verification.
   JSON metadata and independently validating `sources.lbry_sd_hash` in
   the commitment codec and the browser playback worker.
 - **V1 attribution is limited to mainnet P2PKH outputs and secp256k1.**
-  Signed stream reads fail if the certificate or signature cannot be
-  verified. Unsigned videos have no channel attribution.
-  Unsupported key types increment the `lbry/unsupported-channel-curve`
-  event counter.
+  Unsigned videos have no channel attribution.

@@ -70,8 +70,7 @@ follow cursors, including short pages. Hydration preserves locator order.
   outpoint, and projects their fields with the policy in `config.json`.
 * The checked-in `cache-write` pipeline calls `match@1.0/index` and
   `search-index@1.0/index`. The second hook validates the commitment,
-  maps signed native versions, checks channel ownership locally and
-  resolves `~odysee-store@1.0/search-document` for admitted claims.
+  maps signed native versions and checks channel ownership locally.
   See [the policy and edit rules](search-index.md#operator-policy).
 * The launcher attaches the image to that writable tail. Queries combine
   them before selecting results. Exact reads, owner enumeration, explicit

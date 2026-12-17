@@ -13,9 +13,9 @@ Static manifest frontend
 ```
 
 Legacy Odysee and LBRY services locate or transport source bytes for historical
-content. They are not browser backends. The source device validates those bytes
-and produces content-addressed `lbry@1.0` evidence before serving or caching
-them.
+content. They are not browser backends. The legacy store turns those bytes into
+messages with content-addressed `lbry@1.0` commitments, which any node that
+loads `lbry@1.0` verifies.
 
 ## Source of truth
 
@@ -72,8 +72,8 @@ The application minimizes custom device surface:
 
 | Device | Role |
 | --- | --- |
-| `odysee-store@1.0` | Resolves historical locators and serves evidence, whole descriptors and encrypted blobs. |
-| `lbry@1.0` | Verifies transactions, claim outputs, channels, streams, descriptors, blobs, and attestations from their native evidence. |
+| `odysee-store@1.0` | Serves legacy transactions, stream descriptors and encrypted blobs by ID, as a store behind `hb_store_device`. |
+| `lbry@1.0` | The codec of LBRY transactions, stream descriptors and blobs: their messages, commitments and verification. |
 | `search@1.0` | Generic local full-text indexing and lookup. It is not an Odysee SDK proxy. |
 | `odysee-file@1.0` | Counts [daily viewers](docs/views.md) and adds the read-only historical snapshot. |
 | `search-index@1.0` | [Store-backed search](docs/search-index.md) in the candidate launcher. [Node policy](scripts/search/odysee.json) binds native fields and selects a legacy store projection. See the [write contract](docs/search-index.md#what-the-page-writes) and [parity report](docs/search-parity.md). |
@@ -111,33 +111,17 @@ the default relative paths remain private to that run.
 | Native preference state | The canonical `reference@1.0` init commitment ID; same-owner set messages advance its snapshot value. |
 
 Read exact native IDs through `/~cache@1.0/read` on both plain and named
-hosts. Resolve mutable names and claim IDs through `odysee-store@1.0`.
+hosts. Resolve legacy claim IDs through the [claim table](docs/lbry-units.md#reads).
 
 ## Historical reads and playback
 
-Fetch an exact legacy output with
-`GET /~odysee-store@1.0/outpoint?outpoint-id=<ID>&accept-bundle=true` and
-`Accept: application/json`. The device returns `output` and `proof` from
-local storage on both plain and named hosts. A missing record or one
-without that LBRY outpoint commitment returns 404.
-The browser checks the transaction and outpoint hashes,
-then sends the committed fields and proof to `POST /~lbry@1.0/verify-outpoint`.
-See [exact evidence replay](decisions/legacy-exact-id.md).
-
-Percent-encode the query values in these examples.
-
-```text
-/~odysee-store@1.0/read?read=odysee/claim/<uri>
-/~odysee-store@1.0/read?read=odysee/claim-id/<claim-id>
-/~odysee-store@1.0/read?read=odysee/stream-id/<txid>:<nout>&accept-bundle=true
-/~odysee-store@1.0/read?read=odysee/outpoint/<txid>/<nout>
-/~odysee-store@1.0/list?list=<channel-id>/claim-outputs
-/~odysee-store@1.0/descriptor?hash=<descriptor-sha384-hex>
-/~odysee-store@1.0/blob?hash=<blob-sha384-hex>
-```
-
-The source device verifies the transaction, descriptor and encrypted blobs
-before serving them. Mutable reads use `cache-control: no-store, no-cache`.
+Legacy LBRY data is read by ID like any other message: `GET /<TxID>` for a
+transaction, `GET /<descriptor ID>` and `GET /<blob ID>` for a stream's
+descriptor and encrypted blobs, and the claim table at
+`/~cache@1.0/read?read=~lbry@1.0/claims/<claim-id>` for the transaction of a
+claim's current output. Each unit carries one `lbry@1.0` commitment named by
+its ID. [LBRY units](docs/lbry-units.md) gives the messages, their IDs, the
+node's stores and the reads.
 
 The manifest [playback worker](decisions/legacy-playback.md) checks the
 raw transaction against the selected outpoint, reads the descriptor hash

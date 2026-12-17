@@ -121,15 +121,71 @@ committed key, or another commitment field (a `committer`, say).
 
 | Read | Gives |
 |---|---|
-| `GET /<TxID>` | the transaction |
-| `GET /~cache@1.0/read?read=~lbry@1.0/claims/<claim-id>` | the transaction holding the claim's current output (claim table) |
-| `GET /<descriptor ID>` | the stream descriptor |
-| `GET /<blob ID>` | the blob |
+| `GET /<TxID>` | the transaction, with its `lbry@1.0` commitment |
+| `GET /~cache@1.0/read?read=~lbry@1.0/claims/<claim-id>` | the keys of the transaction holding the claim's current output (claim table), committed by the node, not by `lbry@1.0` |
+| `GET /<descriptor ID>` | the stream descriptor, with its commitment |
+| `GET /<blob ID>` | the blob, with its commitment |
 
-The claim table maps `~lbry@1.0/claims/<claim-id>` to `ao:<TxID>`. Find the
-claim in the transaction's `outputs` by `claim-id`.
+A transaction's `outputs` is a nested message: ask with `accept-bundle: true`
+(the HyperBEAM client sends it), or the reply links `outputs` by an ID that
+no store holds.
 
-A node's `odysee-store@1.0` store finds a transaction by its ID through the
-LBRY SDK. It records each stream's descriptor ID when it serves the
-transaction, and each blob ID when it serves the descriptor, so a descriptor
-or blob is found once the unit naming it has been read through that node.
+The claim table maps `~lbry@1.0/claims/<claim-id>` to `ao:<TxID>`
+(`scripts/build-claim-table.escript` builds it from the claim export). A stock
+node answers the claim path with the transaction's `raw` and `outputs`, but
+as a result of `~cache@1.0/read`: a result without a signer gets the node's
+own unsigned HTTP commitment in place of the `lbry@1.0` one. Both forms are
+checked from `raw`: decode it with the codec (`from`, type `transaction`),
+which gives the unit with its commitment and ID, and compare its keys with
+the reply's; or take the TxID from that ID and `GET /<TxID>`. Then find the
+claim in `outputs` by `claim-id`.
+
+An ID that no store has answers with status 500 after about 1 to 4 s, when
+Arweave's miss fails.
+
+## Stores
+
+`config.json` gives the node's stores, in order:
+
+1. its LMDB cache, `cache-mainnet/lmdb`;
+2. the claim table, read-only LMDB (`claim-table`; `scripts/candidate.sh`
+   takes it from `CANDIDATE_CLAIM_TABLE`);
+3. `odysee-store@1.0` through `hb_store_device`, untrusted: IDs only, and only
+   replies that have the ID read;
+4. `hb_store_arweave`, as the v0.11.1 kernel's default store list gives it.
+
+`odysee-store@1.0` finds a transaction by its ID through the LBRY SDK. It
+records each stream's descriptor ID when it serves the transaction, and each
+blob ID when it serves the descriptor, under
+`~odysee-store@1.0/descriptors/<ID>` and `~odysee-store@1.0/blobs/<ID>` in its
+own `index-store` (the LMDB cache), as the SHA-384 in hex. A descriptor or blob
+is found once the unit naming it has been read through that node. Its other
+options: `lbry-proxy-node` (the SDK), `blob-node` and `edge-token` (the blob
+node), `http-client`.
+
+The legacy store comes before Arweave because it misses faster. Measured on
+one node, three reads each, store by store and through the whole list:
+
+| Read | Time |
+|---|---|
+| LBRY TxID through `hb_store_arweave` alone (miss) | 950, 960, 1650 ms |
+| Arweave ID through `odysee-store@1.0` alone (miss) | 73, 89, 108 ms |
+| LBRY TxID through `odysee-store@1.0` alone (hit) | 71, 71, 73 ms |
+| LBRY TxID, Arweave before the legacy store | 995, 1076, 1990 ms |
+| LBRY TxID, the legacy store before Arweave | 64, 87, 114 ms |
+| absent ID, Arweave before the legacy store | 1087, 1332, 3540 ms |
+| absent ID, the legacy store before Arweave | 956, 1002, 1043 ms |
+
+So an Arweave ID that the cache does not have costs one SDK request, about
+0.1 s, more; every legacy read (a video is a transaction, a descriptor and
+its blobs) saves about 1 s or more.
+
+## Reading through another node
+
+A node without the legacy store that lists the serving node with
+`hb_store_remote_node` does not serve the units on v0.11.1: the remote store
+asks `/~cache@1.0/read=<ID>`, whose reply has lost the `lbry@1.0` commitment
+(as above), and keeps only signed commitments of what it receives. The fix,
+on `fix/remote-read-keeps-asked-commitment` in the kernel, reads an ID at
+`/<ID>` and keeps the unsigned commitment that the ID names when the message
+without commitments does not have that ID.

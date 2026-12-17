@@ -166,12 +166,11 @@ hook. It declines to publish a projected record if it cannot check
 membership locally. Reading a remote frozen segment for queries is
 independent of this restriction.
 
-The candidate requires an `lbry@1.0` outpoint proof of a claim or channel.
-A signed claim-name alone never qualifies. The existing
-`~odysee-store@1.0/search-document` key builds the outpoint locator and
-flattens the decoded fields. It cannot infer missing fee, language or
-channel metadata. The offline loader checks that the immutable ID and
-outpoint agree in the trusted legacy export. It does not reverify
+The candidate configures no projected rule: legacy claims are in the
+offline image, and the legacy store has no search projection (a transaction
+is one message with its claims under `outputs`; see
+[LBRY units](lbry-units.md)). The offline loader checks that the immutable
+ID and outpoint agree in the trusted legacy export. It does not reverify
 transaction bytes or authorize playback.
 
 ### What the page writes

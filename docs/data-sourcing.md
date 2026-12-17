@@ -76,83 +76,43 @@ structured reads.
 
 ## Sources in `odysee-store@1.0`
 
-The source device maps its `read` argument to one of the readers below.
-Missing objects return HTTP 404. The `descriptor` and `blob` keys serve the
-verified bytes of one whole object. The node selects the device, so a
-client relying on the result trusts that implementation.
+The legacy store answers `read` of a 43-character ID through
+`hb_store_device`, untrusted, and nothing else. A missing unit is not found.
+Each unit is built by the `lbry@1.0` codec from bytes the store checks first.
+See [LBRY units](lbry-units.md).
 
-### `transaction`
+### Transactions
 
-- **Keys**: bare 64-hex txid.
-- **Fetches**: `transaction_show` via the SDK proxy.
-- **Verifies**: recomputed `reverse(sha256d(raw))` equals the requested txid;
-  mismatch is a hard failure.
-- **Returns**: transaction evidence (raw bytes + parsed structure) with a
-  `transaction` commitment (`type: sha-256d`, `native-id-type: txid`).
+- **Read by**: the base64url of the display-order txid.
+- **Fetches**: `transaction_show` via the SDK proxy (`lbry-proxy-node`). An
+  unknown txid is not found.
+- **Checks**: the codec's ID for the bytes, `reverse(sha256d(raw))`, is the ID
+  read.
+- **Records**: the descriptor ID of each stream output's `sd-hash`, in the
+  store's `index-store`.
 
-### `claim-output`
+### Stream descriptors
 
-- **Keys**: `<txid>:<nout>` outpoint.
-- **Store opts**: `kind` ∈ `claim` (default) | `channel` | `stream` selects
-  the evidence constructor; `walk-ancestry` (with `ancestry-depth-limit`)
-  enables update-claim ancestry proofs. Store opts arrive JSON-decoded — a
-  boolean may be the binary `<<"true">>`; handle both.
-- **Fetches**: the containing raw transaction (as above); for ancestry, parent
-  transactions recursively (one retry per parent fetch).
-- The constructor parses claim scripts, derives create IDs and can walk
-  update ancestry. An update without sufficient evidence retains an
-  `asserted` claim ID. Channel evidence includes the normalized public key
-  from the protobuf. Stream evidence includes the 48-byte descriptor hash.
-  The facade handles channel attestation separately.
+- **Read by**: a recorded descriptor ID (SHA-256 of the sd-hash bytes).
+- **Fetches**: `GET <blob-node>/blob?hash=<96hex>` (default
+  `http://blobcache-eu.odycdn.com:5569`), with the optional `edge-token`
+  store option as the `edge_token` query parameter.
+- **Checks**: `sha384(bytes)` equals the sd-hash, and the descriptor parses
+  (hex fields, ordered blob list, zero-length terminator, blob sizes,
+  `stream_hash`).
+- **Records**: the ID of each blob it lists.
 
-### `descriptor`
+### Blobs
 
-- **Keys**: 96-hex sd-hash (also reachable via the facade's namespaced path).
-- **Fetches**: the descriptor blob from the blob CDN (layered over the blob
-  store's fetch path).
-- **Verifies**: `sha384(bytes)` equals the sd-hash; full structural parse —
-  hex-field decode, ordered blob list, zero-length terminator, blob size
-  rules, `stream_hash` recomputation. On a bare hash, a parse miss falls through to
-  the blob reader. Explicit descriptor paths return the parse error.
-- **Returns**: descriptor evidence (raw JSON + parsed blob table) with a
-  `descriptor` commitment (`type: sha-384`, `native-id-type: sd-hash`).
+- **Read by**: a recorded blob ID (SHA-256 of the blob-hash bytes).
+- **Fetches**: as descriptors.
+- **Checks**: `sha384(bytes)` equals the blob hash before any message is
+  built.
 
-### `blob`
-
-- **Keys**: bare 96-hex sha384; `lbry/blob/<96hex>`; `odysee/blob/<96hex>`.
-- **Fetches**: `GET <base>/blob?hash=<96hex>` against the configured blob
-  base (default `http://blobcache-eu.odycdn.com:5569`), with optional
-  `edge-token` store opt appended as the `edge_token` query parameter.
-- **Verifies**: `sha384(bytes)` equals the requested hash before any message
-  is constructed.
-- **Returns**: blob evidence (raw encrypted bytes) with a `blob` commitment
-  (`type: sha-384`, `native-id-type: blob-hash`).
-
-### `odysee` — the facade
-
-- **Keys**: the `odysee/` namespace — `odysee/claim-id/<40hex>`,
-  `odysee/claim/<encoded lbry uri>`, `odysee/channel-id/<40hex>`,
-  `odysee/outpoint/<txid>/<nout>`, `odysee/transaction/<64hex>`,
-  `odysee/descriptor/<96hex>`, `odysee/blob/<96hex>` — plus bare-key
-  classification: `txid:nout` → claim output, 96-hex → blob, 64-hex →
-  transaction, 40-hex → claim ID.
-- **Fetches**: for the *mutable* namespaces (`claim-id`, `claim`/URI,
-  `channel-id`), a locator lookup via the SDK proxy (`resolve` /
-  `claim_search`) to obtain the current outpoint; then delegation to the
-  immutable stores above for all bytes. Immutable namespaces delegate
-  directly. Path components lose the `//` of `lbry://` in normalization
-  (`lbry:/`); the facade restores the scheme before resolving.
-- For a claim-ID lookup the evidence must match the requested ID. For a
-  signed stream, `stream`, `stream-id` and stream-classified locator reads
-  use the envelope's signing-channel ID to fetch channel evidence and
-  verify the signature before attaching an attestation. A plain outpoint
-  read can return stream fields without that attestation.
-- The facade verifies and narrows evidence before writing to local scope.
-  A bare outpoint can also be linked locally. Transaction and blob readers
-  use `local-store` when configured. The blob reader rechecks cached bytes.
-- `claim-meta`, `source-claims` and channel listings return source metadata
-  or locators. The source can report stale results. The worker derives
-  media from checked blobs. See the [ClaimTrie gap](lbry-data-model.md#known-gaps).
+Claims are found through the claim table, built offline from the claim
+export: `~lbry@1.0/claims/<claim-id>` holds `ao:<TxID>` for the transaction
+of the claim's current output. The export can be stale; see the
+[ClaimTrie gap](lbry-data-model.md#known-gaps).
 
 Preloading the source and verifier on a stock node is covered in
 [node-operators.md](node-operators.md).
