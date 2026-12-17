@@ -1,124 +1,17 @@
-%%% @doc Boot helpers for Odysee-serving HyperBEAM nodes.
-%%%
-%%% A seed loads `odysee-store@1.0' and `lbry@1.0' as Forge devices.
-%%% Stock stores handle native messages and Arweave IDs.
--module(hb_odysee_node).
--export([start_seed/0, start_seed/1, seed_opts/1, upload_opts/1, serving_store/1]).
--export([cookie_auth_hooks/1]).
-
-%% The keys the auth hook must leave out of the signature. The hook's own
-%% defaults (secret, cookie, path, ...) plus the transport keys `hb_http'
-%% attaches to a request. Transport keys are rewritten when the stored
-%% message is later served, so signing them makes the served copy fail
-%% verification against its own commitment.
--define(UNSIGNED_REQUEST_KEYS, [
-    <<"secret">>, <<"cookie">>, <<"set-cookie">>, <<"path">>,
-    <<"method">>, <<"authorization">>, <<"!">>,
-    <<"accept">>, <<"accept-bundle">>, <<"ao-peer">>, <<"ao-peer-port">>,
-    <<"committers">>, <<"host">>, <<"user-agent">>, <<"origin">>,
-    <<"referer">>, <<"connection">>, <<"accept-language">>,
-    <<"accept-encoding">>, <<"sec-fetch-dest">>, <<"sec-fetch-mode">>,
-    <<"sec-fetch-site">>, <<"sec-ch-ua">>, <<"sec-ch-ua-mobile">>,
-    <<"sec-ch-ua-platform">>, <<"odysee-auth-token">>,
-    <<"x-odysee-auth-token">>, <<"x-lbry-auth-token">>
-]).
-
-%% @doc Start a seed node on an OS-assigned port with default options.
-start_seed() ->
-    start_seed(#{}).
-
-%% @doc Start a seed node, merging the given options over the seed
-%% defaults. Returns the node's base URL.
-start_seed(Overrides) ->
-    hb_http_server:start_node(seed_opts(Overrides)).
-
-%% @doc Inherit the kernel's stores unless the operator supplies a stack.
-seed_opts(Overrides) ->
-    maps:merge(
-        #{ <<"port">> => 0, <<"store">> => hb_opts:get(store, [], #{}) },
-        Overrides
-    ).
-
-%% @doc Seed-node options that also accept committed native writes: uploads,
-%% channel profiles, comments, reactions, playlists, and subscriptions. The
-%% browser uses message@1.0 with the cookie wallet as its commitment
-%% device. The request asks to store the signed result in the primary
-%% store, which must support the match index.
-upload_opts(Overrides) ->
-    Opts = #{ <<"store">> := Stores } = seed_opts(Overrides),
-    Opts#{
-        <<"on">> => cookie_auth_hooks(Opts),
-        <<"match-index">> => [hd(Stores)],
-        <<"hook-auth-ignored-keys">> => ?UNSIGNED_REQUEST_KEYS
-    }.
-
-%% @doc The node's default `on' hooks, with the `~auth-hook@1.0' request
-%% handler's secret provider swapped to `~cookie@1.0'.
-cookie_auth_hooks(Opts) ->
-    Hooks = hb_opts:get(on, #{}, Opts),
-    Pipeline = hb_maps:get(<<"request">>, Hooks, [], Opts),
-    Index = fun(Device) -> #{ <<"device">> => Device, <<"path">> => <<"index">> } end,
-    Search = case maps:is_key(<<"search-index-store">>, Opts) of
-        true -> [Index(<<"search-index@1.0">>)];
-        false -> []
-    end,
-    Hooks#{
-        <<"cache-write">> => [Index(<<"match@1.0">>) | Search],
-        <<"request">> =>
-            lists:map(
-                fun
-                    (Handler = #{ <<"device">> := <<"auth-hook@1.0">> }) ->
-                        Handler#{
-                            <<"secret-provider">> =>
-                                #{ <<"device">> => <<"cookie@1.0">> }
-                        };
-                    (Handler) -> Handler
-                end,
-                Pipeline
-            )
-    }.
-
-%% @doc The store stack for a stock serving node: local caches first,
-%% then remote reads from the given seed peers. Results read from peers
-%% carry their `lbry@1.0' commitments; consumers verify them with
-%% `hb_message:verify(Msg, #{ <<"ids">> => <<"all">> })'.
-serving_store(Peers) ->
-    [
-        #{
-            <<"store-module">> => hb_store_fs,
-            <<"name">> => <<"cache-mainnet">>
-        }
-    ] ++
-    [
-        #{
-            <<"store-module">> => hb_store_remote_node,
-            <<"node">> => Peer,
-            <<"access">> => [<<"read">>]
-        }
-    ||
-        Peer <- Peers
-    ].
-
-%%% Tests
+%%% @doc Tests of the checked-in node options (`config.json'): the store list,
+%%% the hooks, the host policy, and the committed writes that the page makes
+%%% through a node started from them.
+-module(hb_odysee_node_test).
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 
-configured_indexes_test() ->
-    Devices = fun(Opts) ->
-        Hooks = cookie_auth_hooks(Opts),
-        [D || #{ <<"device">> := D } <- maps:get(<<"cache-write">>, Hooks)]
-    end,
-    ?assertEqual([<<"match@1.0">>], Devices(#{})),
-    ?assertEqual(
-        [<<"match@1.0">>, <<"search-index@1.0">>],
-        Devices(#{ <<"search-index-store">> => hb_test_utils:test_store() })
-    ).
-
 %% The node reads from its LMDB cache, the claim table, the legacy Odysee
-%% store, which keeps its records in the cache, and then Arweave as the kernel
-%% reads it by default. The legacy store answers a miss in about a tenth of
-%% the time that Arweave does (see `docs/lbry-units.md').
+%% store, which keeps its records in the cache and takes the SDK's timeout and
+%% retries from its own entry, other nodes through `peer-store@1.0' once the
+%% operator lists peers, and then Arweave as the kernel reads it by default.
+%% The legacy store answers a miss in about a tenth of the time that Arweave
+%% does (see `docs/lbry-units.md').
 configured_stores_test() ->
     {ok, Config} = hb_opts:load("config.json", #{}),
     [Primary, _FS, Arweave] = hb_opts:get(store),
@@ -130,12 +23,21 @@ configured_stores_test() ->
                 <<"store-module">> := hb_store_device,
                 <<"device">> := <<"odysee-store@1.0">>,
                 <<"access">> := [<<"read">>],
-                <<"index-store">> := [Primary]
+                <<"index-store">> := [Primary],
+                <<"lbry-proxy-timeout">> := 5000,
+                <<"lbry-proxy-retries">> := 0
+            },
+            #{
+                <<"store-module">> := hb_store_device,
+                <<"device">> := <<"peer-store@1.0">>,
+                <<"access">> := [<<"read">>],
+                <<"peers">> := []
             },
             Arweave
         ],
         hb_opts:get(store, [], Config)
     ),
+    ?assertEqual([], [K || <<"lbry-", _/binary>> = K <- maps:keys(Config)]),
     ?assertEqual(hb_opts:get(match_index), hb_opts:get(match_index, [], Config)).
 
 %% `ids => all' selects every commitment, including those without a
@@ -153,17 +55,22 @@ assert_verifies(Msg, Opts) ->
     ),
     Loaded.
 
-%%% The write loop: a node built by `upload_opts/1', driven over HTTP the way
-%%% a browser drives it. Generate a client-held wallet, then commit an
-%%% explicit subject and store the result under its signed ID.
+%%% The write loop: a node started from the checked-in options on fresh
+%%% stores, driven over HTTP the way a browser drives it. Generate a
+%%% client-held wallet, then commit an explicit subject and store the result
+%%% under its signed ID.
 
 upload_node() ->
+    {ok, Config} = hb_opts:load("config.json", #{}),
     Store = hb_test_utils:test_store(),
     Node =
-        hb_http_server:start_node(upload_opts(#{
+        hb_http_server:start_node(Config#{
+            <<"port">> => 0,
             <<"store">> => [Store],
+            <<"match-index">> => [Store],
+            <<"search-index-store">> => hb_test_utils:test_store(),
             <<"priv-wallet">> => ar_wallet:new()
-        })),
+        }),
     {Node, #{ <<"store">> => [Store] }}.
 
 %% @doc Reuse the generation reply's private cookie on subsequent writes.
