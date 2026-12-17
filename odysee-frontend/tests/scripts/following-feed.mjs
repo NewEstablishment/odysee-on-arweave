@@ -14,6 +14,8 @@ const native = 'N'.repeat(43);
 const legacy = 'a'.repeat(40);
 const corpus = Array.from({ length: 9 }, (_, i) => ({
   id: `exact-${i}`,
+  // A resolved hit has a claim ID; search shows each claim once.
+  claim_id: `exact-${i}`,
   channel: i % 2 ? legacy : native,
   release_time: 100 - i,
 }));
