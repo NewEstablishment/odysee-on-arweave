@@ -1,22 +1,21 @@
-import { bytesToHex, hexToBytes, verifiedStreamSource } from './lbryClaim';
-import { readBlob, readDescriptor, readStreamRecord } from './lbryReads';
+import { hexToBytes, txIdFromTxid } from './lbryClaim';
+import { readHashed, readTransaction } from './lbryUnits';
+import { decodeClaim } from './lbryV1';
 
 const BLOB_SIZE = 2 ** 21;
 const STRIDE = BLOB_SIZE - 1; // one byte of PKCS#7 padding except on the final blob
 
 type BlobEntry = { blob_hash: string; blob_num: number; length: number; iv: string };
 
-async function checkHash(bytes: ArrayBuffer, hash: string) {
-  const digest = await crypto.subtle.digest('SHA-384', bytes);
-  if (bytesToHex(new Uint8Array(digest)) !== hash) throw new Error('LBRY hash mismatch');
-}
-
+// The transaction names the descriptor's hash and the descriptor names each
+// blob's. Every read is checked against the hash that named it.
 export async function openStream(node: string, outpoint: string) {
-  const response = await readStreamRecord(node, outpoint);
-  if (response.status !== 200) throw new Error(`Stream read failed (HTTP ${response.status})`);
-  const { sdHash, mediaType } = await verifiedStreamSource(outpoint, await response.json());
-  const raw = await readDescriptor(node, sdHash);
-  await checkHash(raw, sdHash);
+  const [txid, nout] = outpoint.split(':');
+  const tx = await readTransaction(node, txIdFromTxid(txid));
+  if (!tx) throw new Error('Missing LBRY transaction');
+  const claim = await decodeClaim(tx, Number(nout));
+  if (!claim['sd-hash']) throw new Error('Not an LBRY stream');
+  const raw = await readHashed(node, claim['sd-hash'], 'raw');
   const descriptor = JSON.parse(new TextDecoder().decode(raw));
   const blobs: BlobEntry[] = descriptor.blobs;
   const keyBytes = hexToBytes(descriptor.key);
@@ -41,9 +40,8 @@ export async function openStream(node: string, outpoint: string) {
   const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-CBC', false, ['decrypt']);
   async function decrypt(index: number, signal?: AbortSignal) {
     const blob = blobs[index];
-    const bytes = await readBlob(node, blob.blob_hash, signal);
+    const bytes = await readHashed(node, blob.blob_hash, 'data', signal);
     if (bytes.byteLength !== blob.length) throw new Error('Wrong blob length');
-    await checkHash(bytes, blob.blob_hash);
     const params = { name: 'AES-CBC', iv: hexToBytes(blob.iv) };
     const plain = new Uint8Array(await crypto.subtle.decrypt(params, key, bytes));
     if (index !== lastIndex && plain.length !== STRIDE) throw new Error('Wrong plaintext length');
@@ -54,7 +52,7 @@ export async function openStream(node: string, outpoint: string) {
   const last = await decrypt(lastIndex);
   return {
     size: lastIndex * STRIDE + last.length,
-    mediaType,
+    mediaType: claim.value.source.media_type,
     async slice(position: number, end: number, signal: AbortSignal) {
       const index = Math.floor(position / STRIDE);
       const bytes = index === lastIndex ? last : await decrypt(index, signal);

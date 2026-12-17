@@ -2,8 +2,8 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { legacyPlaybackUrl, requirePlaybackWorker } from 'util/hyperbeam-playback';
-import { streamRecordUrl } from 'util/lbryReads';
 import { hyperbeamStoreReadPath } from 'util/hyperbeam';
+import { txIdFromTxid } from 'util/lbryClaim';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import './style.lazy.scss';
 
@@ -85,7 +85,9 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
   const source = claim?.value?.source || {};
   const baseUrl = hyperbeamNodeBase();
   const outpoint = `${claim?.txid}:${claim?.nout}`;
-  const playbackRequestUrl = legacyPlaybackUrl(baseUrl, outpoint) ? streamRecordUrl(baseUrl, outpoint) : '';
+  const playbackRequestUrl = legacyPlaybackUrl(baseUrl, outpoint)
+    ? `${baseUrl}/${hyperbeamStoreReadPath(txIdFromTxid(claim.txid))}`
+    : '';
   const [state, setState] = React.useState<FetchState>({ loading: false, requests: {} });
   const [open, setOpen] = React.useState(true);
   const [dismissed, setDismissed] = React.useState(false);
@@ -105,9 +107,9 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
 
       setState({ loading: true, baseUrl, requests: {} });
 
-      const claimUrl = baseUrl && claimId ? `${baseUrl}/${hyperbeamStoreReadPath(`odysee/claim-id/${claimId}`)}` : '';
+      const claimUrl = baseUrl && claimId ? `${baseUrl}/${hyperbeamStoreReadPath(`~lbry@1.0/claims/${claimId}`)}` : '';
       const channelClaimUrl =
-        baseUrl && channelId ? `${baseUrl}/${hyperbeamStoreReadPath(`odysee/channel/${channelId}`)}` : '';
+        baseUrl && channelId ? `${baseUrl}/${hyperbeamStoreReadPath(`~lbry@1.0/claims/${channelId}`)}` : '';
 
       const [claimRequest, playbackRequest, channelClaim] = await Promise.all([
         claimUrl ? fetchDebugRequest('LOCATOR', claimUrl) : Promise.resolve(undefined),

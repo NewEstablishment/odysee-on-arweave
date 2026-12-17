@@ -5,7 +5,7 @@ import { generateWallet } from '../../build/arweave-manifest.mjs';
 describe('channel-scoped upload links', () => {
   const id = 'a'.repeat(43);
   const upload = 'b'.repeat(43);
-  const outpoint = 'out_' + 'c'.repeat(64) + '_0';
+  const claimId = 'c'.repeat(40);
 
   beforeEach(() => {
     vi.stubGlobal('window', { location: new URL('http://127.0.0.1:19524') });
@@ -18,8 +18,8 @@ describe('channel-scoped upload links', () => {
 
   it.each([
     [`lbry://@creator#${id}/movie#${upload}`, upload],
-    [`lbry://@creator#${outpoint}/movie`, `odysee/claim/lbry://@creator#${outpoint}/movie`],
-    [`lbry://@creator#${outpoint}`, `odysee/channel/lbry://@creator#${outpoint}`],
+    [`lbry://@creator#${claimId}/movie`, `~lbry@1.0/claims/${claimId}`],
+    [`lbry://@creator#${claimId}`, `~lbry@1.0/claims/${claimId}`],
   ])('shows the restriction from the selected store for %s', async (uri, read) => {
     vi.stubGlobal('fetch', async (url: string) => {
       if (new URL(url).searchParams.get('read') === read)

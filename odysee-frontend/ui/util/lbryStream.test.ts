@@ -1,8 +1,9 @@
 import { describe, expect, it } from '@voidzero-dev/vite-plus-test';
-import { verifiedStreamSource } from './lbryClaim';
+import { base64UrlToBytes, txIdFromTxid, verifiedTransaction } from './lbryClaim';
 import { byteRange } from './lbryStream';
+import { decodeClaim } from './lbryV1';
 
-// An actual stream output. The record supplies no trusted decoded claim.
+// Actual stream outputs.
 const record = {
   txid: 'c39eb9e05ccb707b7737f0d7e661dd3645b7165c4de2079232e8bec462bbac58',
   nout: 0,
@@ -17,14 +18,15 @@ const record = {
     'MGI0NDNkYTY2NjI0ODMud2VicFoQZmlsbSAmIGFuaW1hdGlvbmICCD5tdXapFDEXwWdey5ef7y8ovuHE56YbZDHCiKwGrZIAAAAA' +
     'ABl2qRQxF8FnXsuXn-8vKL7hxOemG2QxwoisAAAAAA',
 };
-const outpoint = record.txid + ':0';
+
+async function source({ txid, nout, 'raw-transaction': raw }: typeof record) {
+  const claim = await decodeClaim(await verifiedTransaction(txIdFromTxid(txid), base64UrlToBytes(raw)), nout);
+  return { sdHash: claim['sd-hash'], mediaType: claim.value.source.media_type };
+}
 
 describe('legacy playback', () => {
   it('reads the descriptor hash and type from the transaction', async () => {
-    await expect(verifiedStreamSource(outpoint, record)).resolves.toEqual({
-      sdHash: record['sd-hash'],
-      mediaType: 'video/mp4',
-    });
+    await expect(source(record)).resolves.toEqual({ sdHash: record['sd-hash'], mediaType: 'video/mp4' });
   });
 
   it('checks the v1 descriptor against the selected output', async () => {
@@ -40,17 +42,13 @@ describe('legacy playback', () => {
         'aW4gdGhlIGJhc3Ryb3AgdGV4YXMgYXJlYS4qADIETm9uZTgASgBSAFoAGkEIARABGjA_6Oc_IYw9-WDFoDA1nwUqEIWK7hKiM5-S' +
         'TIG7ZngC-0i5uNq6Xw55LEgYPKr-cHkiCXZpZGVvL21wNG11dqkUlxksDHg-nrSDkd0U0xPvjHhOB8yIrAAAAAA',
     };
-    const id = v1.txid + ':1';
-    await expect(verifiedStreamSource(id, v1)).resolves.toEqual({ sdHash: v1['sd-hash'], mediaType: 'video/mp4' });
-    await expect(verifiedStreamSource(id, { ...v1, 'sd-hash': record['sd-hash'] })).rejects.toThrow('descriptor hash');
+    await expect(source(v1)).resolves.toEqual({ sdHash: v1['sd-hash'], mediaType: 'video/mp4' });
   });
 
-  it('rejects substitutions of the output, raw transaction or descriptor locator', async () => {
-    await expect(verifiedStreamSource(record.txid + ':1', record)).rejects.toThrow('outpoint');
+  it('rejects another output or changed bytes', async () => {
+    await expect(source({ ...record, nout: 1 })).rejects.toThrow('Expected a claim');
     const changed = { ...record, 'raw-transaction': 'X' + record['raw-transaction'].slice(1) };
-    await expect(verifiedStreamSource(outpoint, changed)).rejects.toThrow('transaction');
-    const swapped = { ...record, 'sd-hash': 'a'.repeat(96) };
-    await expect(verifiedStreamSource(outpoint, swapped)).rejects.toThrow('descriptor hash');
+    await expect(source(changed)).rejects.toThrow('Wrong LBRY transaction');
   });
 
   it('maps inclusive single ranges to bounded plaintext slices', () => {

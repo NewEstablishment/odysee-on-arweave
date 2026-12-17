@@ -1,14 +1,15 @@
-import { base64UrlToBytes, claimEnvelope, hexToBytes, protoLengthField, repostTargetId } from 'util/lbryClaim';
+import { txIdFromTxid } from 'util/lbryClaim';
 import { SORT_BY } from 'constants/comment';
-import { allowHyperbeamCompatibilityReads } from 'util/hyperbeamMode';
 import { hyperbeamNodeOrigin } from 'util/hyperbeamNode';
 import { resolveHyperbeamPayloadOutpoint } from 'util/hyperbeamOutpoint';
 import { legacyPlaybackUrl } from 'util/hyperbeam-playback';
-import { readStreamRecord } from 'util/lbryReads';
+import { hyperbeamStoreReadPath } from 'util/hyperbeamRead';
+export { hyperbeamStoreReadPath } from 'util/hyperbeamRead';
+import { LbryReadError, readClaim, readSigningChannel, readTransaction, transactionClaims } from 'util/lbryUnits';
+import { decodeClaim, type LbryClaim } from 'util/lbryV1';
 import { isServedFromManifest } from 'util/manifest-prefix';
 import {
   encodeSearchWhere,
-  excludedTags,
   SEARCH_HEADERS,
   SEARCH_PATH,
   fetchSearchPage,
@@ -40,13 +41,6 @@ import {
   type NativeUploadRevision,
 } from 'util/nativeUploadRevisions';
 import { buildURI, parseURI, regexInvalidURI } from 'util/lbryURI';
-import {
-  committedOutput,
-  hasLbryOutpointCommitment,
-  lbryEvidenceCommitmentId,
-  lbryOutpointCommitmentId,
-  verifyLbryOutpoint,
-} from 'util/lbryCommitment';
 import {
   collapseNativeCommentRevisions,
   isNextNativeCommentRevision,
@@ -162,15 +156,12 @@ const NATIVE_COMMENT_QUERY_CACHE_MS = HYPERBEAM_READ_CACHE_MS;
 const NATIVE_COMMENT_TARGET_OWNER_CACHE_MS = 30 * 1000;
 const NATIVE_COMMENT_READ_CONCURRENCY = 4;
 const QUERY_DEVICE = '~query@1.0';
-const CACHE_DEVICE = '~cache@1.0';
-const LEGACY_READ = '~odysee-store@1.0/read';
 const PREFERENCE_DEVICE = '~odysee-preference@1.0';
 const SECRET_DEVICE = '~secret@1.0';
 const LEGACY_UNSET_RELEASE_TIME = 2_147_483_647;
 const HYPERBEAM_AUTH_DEVICE_PROXY_BASE = '/$/api/hyperbeam-auth-device/v1';
 const HYPERBEAM_PUBLIC_DEVICE_PROXY_BASE = '/$/api/hyperbeam-public-device/v1';
 const NATIVE_UPLOAD_SCHEMA = 'odysee-upload@1.0';
-const storeReadCache = new Map<string, { expiresAt: number; promise: Promise<any | null> }>();
 const nativeCommentQueryCache = new Map<string, { expiresAt: number; promise: Promise<Array<any>> }>();
 const nativeCommentControlQueryCache = new Map<
   string,
@@ -199,7 +190,7 @@ type HomepageContinuationState = {
   pages: Array<Array<Claim>>;
   queued: Array<Claim>;
   discovered: Set<string>;
-  sourcePage: number;
+  sourceCursor?: string;
   sourceExhausted: boolean;
   pending: Promise<void>;
 };
@@ -286,20 +277,16 @@ export function resetHyperbeamNotifications() {
 export async function fetchHyperbeamResolve(params: any): Promise<any | null> {
   const urls = urlsFromResolveParams(params);
   if (!urls.length) return null;
-  const immutableSigningChannelIds = isObject(params?.immutable_signing_channel_ids)
-    ? params.immutable_signing_channel_ids
-    : {};
   const immutableMediaMetadata = isObject(params?.immutable_media_metadata) ? params.immutable_media_metadata : {};
 
-  // Every uri resolves through read-only store GETs against the node:
-  // immutable-id routes (out_<txid>_<nout> / 43-char ids) read the message
-  // store directly, channel uris read the channel evidence route, and the
-  // rest read the claim evidence route with a claim-id fallback.
+  // Every uri resolves through reads by ID: immutable-id routes
+  // (out_<txid>_<nout> / 43-char ids) read that unit, claim IDs read the
+  // claim table, and names are found through the search index.
   const entries = await Promise.all(
     urls.map(
       async (uri): Promise<[string, any]> => [
         uri,
-        await resolveStoreClaimForUri(uri, immutableSigningChannelIds[uri], params.searchOutpoints?.get(uri))
+        await resolveStoreClaimForUri(uri)
           .then((claim) => withClaimMediaMetadata(claim, immutableMediaMetadata[uri]))
           .catch(() => null),
       ]
@@ -318,15 +305,14 @@ export async function fetchHyperbeamResolve(params: any): Promise<any | null> {
   );
 }
 
-async function resolveStoreClaimForUri(uri: string, immutableSigningChannelId?: string, outpoint?: string) {
+async function resolveStoreClaimForUri(uri: string) {
   let parsed;
   try {
     parsed = parseURI(uri);
   } catch {}
   const nativeChannelLink = parsed?.streamName && isAoId(parsed.channelClaimId);
   const immutableId = immutableRouteIdFromUri(uri);
-  if (outpoint && !storePayload(await fetchCachedImmutableJsonOrNull(outpoint))) return null;
-  const immutableClaim = await fetchHyperbeamImmutableResolve(uri, immutableSigningChannelId).catch(() => null);
+  const immutableClaim = await fetchHyperbeamImmutableResolve(uri).catch(() => null);
   if (immutableClaim?.hyperbeam?.content_restriction) return immutableClaim;
   if (immutableClaim && (nativeChannelLink || immutableClaim.hyperbeam?.commitment_verification === 'verified'))
     return matchesUploadChannel(immutableClaim, parsed) ? immutableClaim : null;
@@ -345,22 +331,13 @@ async function resolveStoreClaimForUri(uri: string, immutableSigningChannelId?: 
       : null;
   }
 
-  if (isChannelUri(uri)) return fetchStoreChannelClaimForUri(uri);
-
-  // Native uploads own the local product namespace. Resolve them before a
-  // historical claim with the same bare name so a newly published native
-  // upload remains reachable by its name as well as its immutable route.
-  const nativeUpload = await fetchUploadClaimByName(parsed).catch(() => null);
-  if (nativeUpload || nativeChannelLink) return nativeUpload;
-
-  const storeClaim = await fetchStoreClaimForUri(uri);
-  if (storeClaim) return storeClaim;
-
-  const claimId = claimIdFromUri(uri);
-  const byId = claimId && isClaimId(claimId) ? await fetchStoreClaimById(claimId) : null;
-  if (byId) return byId;
-
-  return null;
+  // A claim ID in the uri decides. Native uploads own a bare name, so a newly
+  // published upload stays reachable by its name as well as its immutable route.
+  if (nativeChannelLink || !(parsed?.streamClaimId || parsed?.channelClaimId)) {
+    const nativeUpload = await fetchUploadClaimByName(parsed).catch(() => null);
+    if (nativeUpload || nativeChannelLink) return nativeUpload;
+  }
+  return parsed ? legacyClaimForUri(uri, parsed) : null;
 }
 
 function matchesUploadChannel(claim: any, parsed?: LbryUrlObj) {
@@ -394,62 +371,129 @@ async function fetchUploadClaimByName(parsed?: LbryUrlObj): Promise<any | null> 
   return claims[0] || null;
 }
 
-async function fetchStoreClaimForUri(uri: string): Promise<any | null> {
-  const result = await fetchLegacyOutput('claim', uri).catch(() => null);
-  if (isContentRestriction(result)) return contentRestrictionClaim(uri, result);
-  return storeClaimEntry(result);
-}
-
-async function fetchStoreClaimById(claimId: string): Promise<any | null> {
-  const result = await fetchLegacyOutput('claim-id', claimId).catch(() => null);
-  if (isContentRestriction(result)) return contentRestrictionClaim(`lbry://restricted#${claimId}`, result, claimId);
-  return storeClaimEntry(result);
-}
-
-async function fetchStoreChannelClaimForUri(uri: string): Promise<any | null> {
-  const claimId = claimIdFromChannelUri(uri);
-  const result = await fetchLegacyOutput('channel', claimId || uri).catch(() => null);
-  if (isContentRestriction(result)) return contentRestrictionClaim(uri, result, claimId || undefined, true);
-  return storeClaimFromHyperbeam(storePayload(result));
-}
-
-async function resolveLegacyRepost(payload: any, targetId: string, name?: string) {
-  const repost = await storeClaimWithChannel(payload);
-  if (!repost || (name && name !== repost.name)) return null;
-  const target = await fetchLegacyOutput('claim-id', targetId);
-  if (isContentRestriction(target)) return contentRestrictionClaim(`lbry://restricted#${targetId}`, target, targetId);
-  if (!target?.['sd-hash'] || storePayload(target) !== target || repostTargetId(target)) return null;
-  const stream = await storeClaimWithChannel(target);
-  if (stream?.value_type !== 'stream') return null;
-  const uri = immutableUri(stream.immutable_id);
-  if (!uri) return null;
-  return {
-    ...repost,
-    value_type: 'repost',
-    reposted_claim: { ...stream, canonical_url: uri, permanent_url: uri },
-  };
-}
-
-async function storeClaimEntry(result: any): Promise<any | null> {
-  const payload = storePayload(result);
-  if (!payload) return null;
-
-  const targetId = repostTargetId(payload);
-  return targetId ? resolveLegacyRepost(payload, targetId) : storeClaimWithChannel(payload);
-}
-
-async function storeClaimWithChannel(payload: any) {
-  const verified = await withVerifiedPublisher(payload);
-  return verified && storeClaimFromHyperbeam(verified, verified['channel-evidence']);
-}
-
-function isChannelUri(uri: string): boolean {
+// A uri's names resolve one part at a time: the channel first, then the
+// stream inside it. A full claim ID reads the claim table; a name, with or
+// without a prefix of its claim ID, is found through the search index's
+// exact filters. Each candidate is checked from its own transaction.
+async function legacyClaimForUri(uri: string, parsed: LbryUrlObj): Promise<any | null> {
   try {
-    const parsed = parseURI(uri);
-    return Boolean(parsed.channelName && !parsed.streamName);
-  } catch {
-    return false;
+    const channel = parsed.channelName ? await legacyNamedClaim('@' + parsed.channelName, parsed.channelClaimId) : null;
+    if (parsed.channelName && channel?.value_type !== 'channel') return null;
+    if (!parsed.streamName) return channel;
+    const claim = await legacyNamedClaim(parsed.streamName, parsed.streamClaimId, channel?.claim_id);
+    return !channel || claim?.signing_channel?.claim_id === channel.claim_id ? claim : null;
+  } catch (error) {
+    const restriction = readRestriction(error);
+    if (!restriction) throw error;
+    return contentRestrictionClaim(uri, restriction, parsed.streamName ? undefined : parsed.channelClaimId);
   }
+}
+
+async function legacyNamedClaim(name: string, prefix?: string, channelId?: string): Promise<any | null> {
+  if (prefix && !/^[0-9a-f]{1,40}$/i.test(prefix)) return null;
+  const id = prefix?.toLowerCase() || '';
+  if (isClaimId(id)) {
+    const claim = await readClaim(hyperbeamBaseUrl(), id);
+    return claim?.['claim-name'] === name ? lbryClaimWithChannel(claim) : null;
+  }
+  // Search finds transactions that held the name; the claim table gives the
+  // claim's current output.
+  const where = { 'claim-name': name, ...(channelId && { 'signing-channel-id': channelId }) };
+  const { ids } = await fetchSearchLocators({ where: JSON.stringify(where), limit: 20 });
+  for (const txId of ids) {
+    const tx = await readTransaction(hyperbeamBaseUrl(), txId).catch(() => null);
+    const claims = tx ? await transactionClaims(tx) : [];
+    const found = claims.find((item) => item['claim-name'] === name && item['claim-id'].startsWith(id));
+    if (found) return legacyNamedClaim(name, found['claim-id']);
+  }
+  return null;
+}
+
+async function legacyClaimById(claimId: string): Promise<any | null> {
+  try {
+    const claim = await readClaim(hyperbeamBaseUrl(), claimId.toLowerCase());
+    return claim && lbryClaimWithChannel(claim);
+  } catch (error) {
+    const restriction = readRestriction(error);
+    if (!restriction) throw error;
+    return contentRestrictionClaim(`lbry://restricted#${claimId}`, restriction, claimId);
+  }
+}
+
+// An outpoint names one output. A 43-character ID is an LBRY unit only if
+// its bytes are a transaction with that TxID; undefined means it is not one.
+async function resolveLbryUnit(id: string, name?: string): Promise<any | null | undefined> {
+  const point = outpointParts(id);
+  const txId = point ? txIdFromTxid(point.txid.toLowerCase()) : isAoId(id) ? id : null;
+  if (!txId) return undefined;
+  let tx;
+  try {
+    tx = await readTransaction(hyperbeamBaseUrl(), txId);
+  } catch (error) {
+    const restriction = readRestriction(error);
+    if (restriction) return contentRestrictionClaim(immutableUri(id) || `lbry://immutable_${id}`, restriction, id);
+    if (point) throw error;
+  }
+  if (!tx) return point ? null : undefined;
+  const claims = point ? [await decodeClaim(tx, point.nout)] : await transactionClaims(tx);
+  const claim = claims.find((item) => !name || item['claim-name'] === name);
+  return claim ? lbryClaimWithChannel(claim) : null;
+}
+
+// A node's content policy answers a read with 451 (or 503 by location).
+function readRestriction(error: any) {
+  if (!(error instanceof LbryReadError)) return null;
+  return normalizeContentRestrictionResponse(parseDeviceJson(new TextDecoder().decode(error.body)), error.status);
+}
+
+// Attach the channel whose own key verified the signature and, for a
+// repost, the stream it names with that stream's channel.
+async function lbryClaimWithChannel(claim: LbryClaim): Promise<any | null> {
+  const node = hyperbeamBaseUrl();
+  const channel = await readSigningChannel(node, claim);
+  const signer = channel ? lbryClaimToSdk(channel) : undefined;
+  if (claim.kind !== 'repost') return lbryClaimToSdk(claim, signer);
+  const target = await readClaim(node, claim['repost-target']);
+  if (target?.kind !== 'stream') return null;
+  const targetChannel = await readSigningChannel(node, target);
+  const stream = lbryClaimToSdk(target, targetChannel ? lbryClaimToSdk(targetChannel) : undefined);
+  const uri = immutableUri(stream.immutable_id);
+  return lbryClaimToSdk(claim, signer, { ...stream, canonical_url: uri, permanent_url: uri });
+}
+
+function lbcAmount(dewies: bigint): string {
+  const fraction = String(dewies % 100_000_000n)
+    .padStart(8, '0')
+    .replace(/0+$/, '');
+  return `${dewies / 100_000_000n}${fraction ? '.' + fraction : ''}`;
+}
+
+// The SDK claim the UI reads, from a claim checked against its transaction.
+function lbryClaimToSdk(claim: LbryClaim, channel?: any, repost?: any) {
+  const name = claim['claim-name'];
+  const id = claim['claim-id'];
+  const permanent = `lbry://${name}#${id}`;
+  return legacyClaim(
+    {
+      amount: lbcAmount(claim.amount),
+      claim_id: id,
+      claim_op: claim['claim-op'],
+      name,
+      txid: claim.txid,
+      nout: claim.nout,
+      value_type: claim.kind,
+      canonical_url: channel ? `lbry://${channel.name}#${channel.claim_id}/${name}#${id}` : permanent,
+      permanent_url: permanent,
+      short_url: permanent,
+      confirmations: 1,
+      meta: normalizeHyperbeamClaimMeta({}),
+      is_channel_signature_valid: claim.signed ? Boolean(channel) : undefined,
+      value: claim.value,
+    },
+    `${claim.txid}:${claim.nout}`,
+    channel,
+    repost
+  );
 }
 
 export async function fetchHyperbeamGet(params: any): Promise<any | null> {
@@ -478,11 +522,6 @@ type HyperbeamChannel = {
     cover?: { url?: string };
   };
   [key: string]: any;
-};
-
-type DecodedClaimMetadata = {
-  signedChannelId?: string;
-  value?: Record<string, any>;
 };
 
 export async function fetchHyperbeamCommentList(params: CommentListParams): Promise<CommentListResponse | null> {
@@ -3106,7 +3145,6 @@ function homepageContinuationState(params: ClaimSearchOptions, pageSize: number)
     pages: [],
     queued: [],
     discovered: new Set(paramValues(params, 'homepage_exclude_ids')),
-    sourcePage: 1,
     sourceExhausted: false,
     pending: Promise.resolve(),
   };
@@ -3165,26 +3203,21 @@ async function appendHomepageContinuationBatch(
   state: HomepageContinuationState,
   params: ClaimSearchOptions
 ): Promise<void> {
-  const query = sourceClaimQuery({
+  // A snapshot's rows end at its creation time.
+  const createdAt = toNumber((params as any).homepage_snapshot_created_at, 0);
+  const request = hyperbeamClaimSearchRequest({
     ...params,
-    page: state.sourcePage,
+    ...(createdAt > 0 && { timestamp: undefined, release_time: `<${Math.floor(createdAt)}` }),
     page_size: HOMEPAGE_CONTINUATION_BATCH_SIZE,
   });
-  const response = await fetchStoreJsonOrNull(storePath('odysee/source-claims', JSON.stringify(query)));
-  if (response === null) throw new Error(`Homepage continuation source page ${state.sourcePage} was unavailable`);
-
-  const entries = sourceClaimEntries(response);
-  state.sourcePage += 1;
-  if (entries.length < HOMEPAGE_CONTINUATION_BATCH_SIZE) state.sourceExhausted = true;
-  if (!entries.length) return;
-
-  const claims = await Promise.all(
-    entries.map(({ locator, channelLocator, sourceClaim }) =>
-      resolveImmutableClaimById(locator, undefined, channelLocator)
-        .then((claim) => withSourceClaimMediaMetadata(claim, sourceClaim))
-        .catch(() => null)
-    )
+  const { ids, cursor } = await fetchSearchLocators(
+    state.sourceCursor ? { ...request, cursor: state.sourceCursor } : request
   );
+  state.sourceCursor = cursor;
+  if (!cursor) state.sourceExhausted = true;
+  if (!ids.length) return;
+
+  const claims = await Promise.all(ids.map((id) => resolveImmutableClaimById(id).catch(() => null)));
   claims.forEach((claim) => {
     if (!claim || !isHomepageEligibleClaim(claim, (params as any).homepage_include_future === true)) return;
     if (!homepageClaimMatchesChannelConstraints(claim, params)) return;
@@ -3339,80 +3372,10 @@ async function fetchSearchLocators(request: HyperbeamSearchRequest) {
   return readSearchPage(response);
 }
 
-export async function fetchSearchIds(request: HyperbeamSearchRequest, searchOutpoints?: Map<string, string>) {
-  const { ids, cursor } = await fetchSearchLocators(request);
-  const canonicalIds = await Promise.all(
-    ids.map(async (id) => {
-      const locator = String(id || '');
-      const outpoint = outpointParts(locator);
-      if (!outpoint) return locator;
-      const commitment = await lbryOutpointCommitmentId(outpoint.txid, outpoint.nout);
-      // Search cards can load their own output before reading its commitment ID.
-      if (searchOutpoints && commitment) {
-        searchOutpoints.set(immutableUri(commitment), locator);
-        return commitment;
-      }
-      const result = await fetchCachedImmutableJsonOrNull(locator).catch(() => null);
-      return storePayload(result) ? commitment : null;
-    })
-  );
-  return { ids: canonicalIds.filter((id): id is string => Boolean(id)), cursor };
-}
-
-async function fetchHyperbeamSourceClaimSearch(params: ClaimSearchOptions): Promise<ClaimSearchResponse> {
-  const page = Math.max(1, toNumber(params.page, 1));
-  const pageSize = Math.max(1, toNumber(params.page_size, 20));
-  const query = sourceClaimQuery({ ...params, page, page_size: pageSize });
-  const response = await fetchStoreJsonOrNull(storePath('odysee/source-claims', JSON.stringify(query)));
-  const entries = sourceClaimEntries(response);
-  const claims = (
-    await Promise.all(
-      entries.map(({ locator, channelLocator, sourceClaim }) =>
-        resolveImmutableClaimById(locator, undefined, channelLocator)
-          .then((claim) => withSourceClaimMediaMetadata(claim, sourceClaim))
-          .catch(() => null)
-      )
-    )
-  ).filter(Boolean) as Array<Claim>;
-
-  const hasNextPage = entries.length === pageSize;
-  const discoveredItems = (page - 1) * pageSize + claims.length;
-  return {
-    items: claims,
-    page,
-    page_size: pageSize,
-    total_items: discoveredItems + (hasNextPage ? 1 : 0),
-    total_pages: hasNextPage ? page + 1 : page,
-  };
-}
-
-function sourceClaimEntries(
-  response: any
-): Array<{ locator: string; channelLocator?: string; sourceClaim?: Record<string, any> }> {
-  const payload = responsePayload(response);
-  const explicit = paramValues(payload, 'locators');
-  if (explicit.length) return explicit.map((locator) => ({ locator }));
-
-  const items = value(payload, 'items');
-  if (!Array.isArray(items)) return [];
-  return items.flatMap((item) => {
-    const locator =
-      value(item, 'immutable_id', 'immutable-id') || claimOutpoint(value(item, 'txid'), value(item, 'nout'));
-    if (!locator) return [];
-    const signingChannel = value(item, 'signing_channel', 'signing-channel');
-    const channelLocator = isObject(signingChannel)
-      ? claimOutpoint(value(signingChannel, 'txid'), value(signingChannel, 'nout')) ||
-        value(signingChannel, 'claim_id', 'claim-id') ||
-        undefined
-      : undefined;
-    return [{ locator: String(locator), channelLocator, sourceClaim: item }];
-  });
-}
-
-function withSourceClaimMediaMetadata(claim: any, sourceClaim?: Record<string, any>): any {
-  if (!claim || !sourceClaim) return claim;
-  const sourceValue = isObject(value(sourceClaim, 'value')) ? value(sourceClaim, 'value') : {};
-  return withClaimMediaMetadata(claim, sourceValue);
+// Hits are IDs of any kind of unit: an LBRY transaction, an Odysee message
+// or any other permaweb item. Each is read and checked when it resolves.
+export function fetchSearchIds(request: HyperbeamSearchRequest) {
+  return fetchSearchLocators(request);
 }
 
 function withClaimMediaMetadata(claim: any, mediaMetadata?: Record<string, any>): any {
@@ -3440,45 +3403,6 @@ function withClaimMediaMetadata(claim: any, mediaMetadata?: Record<string, any>)
   };
 }
 
-function sourceClaimQuery(params: ClaimSearchOptions): Record<string, any> {
-  const supportedKeys = [
-    'channel_ids',
-    'claim_ids',
-    'not_channel_ids',
-    'claim_type',
-    'stream_types',
-    'any_tags',
-    'all_tags',
-    'not_tags',
-    'order_by',
-    'any_languages',
-    'page',
-    'page_size',
-    'limit_claims_per_channel',
-    'duration',
-    'fee_amount',
-    'has_source',
-    'has_no_source',
-    'has_channel_signature',
-    'valid_channel_signature',
-    'reposted_claim_id',
-    'timestamp',
-    'release_time',
-    'exclude_shorts',
-  ];
-  const query = Object.fromEntries(
-    supportedKeys
-      .map((key) => [key, value(params, key, key.replaceAll('_', '-'))])
-      .filter(([, item]) => item !== undefined && item !== null && item !== '')
-  );
-  query.not_tags = excludedTags(query);
-  const snapshotCreatedAt = toNumber((params as any).homepage_snapshot_created_at, 0);
-  if (snapshotCreatedAt > 0) {
-    delete query.timestamp;
-    query.release_time = `<${Math.floor(snapshotCreatedAt)}`;
-  }
-  return query;
-}
 // List the active cookie identity's native uploads as claims. The match-index
 // discovers every `odysee-upload@1.0' record on the node, so ownership is
 // verified from each exact commitment before pagination.
@@ -3647,7 +3571,7 @@ async function fetchStoreClaimByAnyId(id: string): Promise<Array<Claim>> {
     if (playlist) return [playlist];
   }
   if (isClaimId(id)) {
-    const claim = await fetchStoreClaimById(id).catch(() => null);
+    const claim = await legacyClaimById(id).catch(() => null);
     return claim ? [claim] : [];
   }
   if (!isOutpointId(id) && !isStandaloneImmutableId(id)) return [];
@@ -3680,12 +3604,10 @@ export async function fetchHyperbeamChannel(claim: Claim | null | undefined): Pr
 
   const channelClaim = claim.signing_channel || (claim.value_type === 'channel' ? claim : null);
   const channelId = value(channelClaim || {}, 'claim_id', 'claim-id');
-  const target = isClaimId(channelId) ? String(channelId) : value(channelClaim || {}, 'permanent_url', 'canonical_url');
-  if (!target) return null;
+  if (!isClaimId(channelId)) return null;
 
-  const result = await fetchLegacyOutput('channel', String(target)).catch(() => null);
-  const payload = storePayload(result);
-  return payload ? channelFromHyperbeam(payload) : null;
+  const channel = await readClaim(hyperbeamBaseUrl(), String(channelId).toLowerCase()).catch(() => null);
+  return channel?.kind === 'channel' ? lbryClaimToSdk(channel) : null;
 }
 
 function isFetchTimeoutOrNetworkError(error: any) {
@@ -3952,11 +3874,6 @@ function claimOutpoint(txid: any, nout: any): string | null {
   return `${txid}:${nout}`;
 }
 
-// A generic outpoint read includes the channel name but can omit the public key.
-function isChannelEvidence(payload: any, name: any): boolean {
-  return Boolean(value(payload, 'public-key', 'public_key')) || String(name || '').startsWith('@');
-}
-
 // Only copy display fields from legacy SDK objects. The player, playlists
 // and Redux all use the returned locators, including those on nested claims.
 function legacyClaim(claim: any, checkedId?: string | null, signingChannel?: any, repost?: any) {
@@ -4020,70 +3937,6 @@ function legacyClaim(claim: any, checkedId?: string | null, signingChannel?: any
   });
 }
 
-// Maps a store claim/channel evidence message (hyphenated wire keys:
-// claim-id, claim-name, txid, nout, sd-hash, value, public-key...) onto the
-// SDK claim shape the UI expects.
-function storeClaimFromHyperbeam(payload: any, channelPayload?: any, fallbackName?: string): any | null {
-  if (!payload) return null;
-  const claimId = value(payload, 'claim-id', 'claim_id');
-  if (!isClaimId(claimId)) return null;
-
-  const name = value(payload, 'claim-name', 'claim_name', 'name') || fallbackName;
-  const txid = value(payload, 'txid');
-  const nout = value(payload, 'nout');
-  const outpoint = claimOutpoint(txid, nout);
-  // Channels carry their metadata in the verified protobuf claim.
-  const claimValue = isObject(payload.value) ? payload.value : decodeClaimMetadata(payload)?.value || {};
-  const source = isObject(value(claimValue, 'source')) ? value(claimValue, 'source') : {};
-  const sdHash = value(payload, 'sd-hash', 'sd_hash') || value(source, 'sd_hash', 'sd-hash');
-  const mediaType = value(source, 'media_type', 'media-type');
-  const isChannel = isChannelEvidence(payload, name);
-  const signingChannel = !isChannel && channelPayload ? storeClaimFromHyperbeam(channelPayload) : undefined;
-  const thumbnail = value(claimValue, 'thumbnail');
-
-  const claim = compactParams({
-    address: value(payload, 'address'),
-    amount: value(payload, 'amount'),
-    claim_id: String(claimId),
-    claim_op: value(payload, 'claim-op', 'claim_op'),
-    name,
-    txid,
-    nout,
-    value_type: value(payload, 'value-type', 'value_type') || (isChannel ? 'channel' : 'stream'),
-    canonical_url: value(payload, 'canonical-url', 'canonical_url'),
-    permanent_url: value(payload, 'permanent-url', 'permanent_url'),
-    short_url: value(payload, 'short-url', 'short_url'),
-    height: value(payload, 'height'),
-    timestamp: value(payload, 'timestamp'),
-    confirmations: toNumber(value(payload, 'confirmations'), 1),
-    meta: normalizeHyperbeamClaimMeta(isObject(value(payload, 'meta')) ? value(payload, 'meta') : {}),
-    is_channel_signature_valid: signingChannel && payload['channel-evidence'] ? true : undefined,
-    value: compactParams({
-      ...claimValue,
-      title: value(claimValue, 'title'),
-      description: value(claimValue, 'description'),
-      thumbnail: typeof thumbnail === 'string' ? { url: thumbnail } : thumbnail,
-      tags: value(claimValue, 'tags'),
-      release_time: value(claimValue, 'release_time', 'release-time'),
-      stream_type:
-        value(claimValue, 'stream_type', 'stream-type') ||
-        streamTypeFromMediaType(mediaType) ||
-        (value(claimValue, 'video') ? 'video' : value(claimValue, 'audio') ? 'audio' : undefined),
-      ...(sdHash || Object.keys(source).length
-        ? {
-            source: compactParams({
-              ...source,
-              sd_hash: sdHash,
-              media_type: mediaType,
-              size: value(source, 'size', 'byte-size', 'byte_size'),
-            }),
-          }
-        : {}),
-    }),
-  });
-  return legacyClaim(claim, isOutpointId(outpoint) ? outpoint : null, signingChannel);
-}
-
 function playbackPayloadFromStoreStream(payload: any): any | null {
   if (!payload) return null;
   const claimValue = isObject(value(payload, 'value')) ? value(payload, 'value') : {};
@@ -4107,31 +3960,6 @@ function playbackPayloadFromStoreStream(payload: any): any | null {
     txid,
     nout,
   });
-}
-
-function channelFromHyperbeam(channel: any): HyperbeamChannel | null {
-  const channelValue = channel.value || {};
-  const thumbnail = value(channel, 'thumbnail') || channelValue.thumbnail;
-  const cover = value(channel, 'cover') || channelValue.cover;
-  const claimId = value(channel, 'claim-id', 'claim_id');
-  const name = value(channel, 'claim-name', 'claim_name', 'name');
-
-  const claim = compactParams({
-    claim_id: claimId,
-    name,
-    permanent_url: value(channel, 'permanent-url', 'permanent_url'),
-    canonical_url: value(channel, 'canonical-url', 'canonical_url'),
-    short_url: value(channel, 'short-url', 'short_url'),
-    value: compactParams({
-      ...channelValue,
-      title: value(channel, 'title') || channelValue.title,
-      description: value(channel, 'description') || channelValue.description,
-      thumbnail: typeof thumbnail === 'string' ? { url: thumbnail } : thumbnail,
-      cover: typeof cover === 'string' ? { url: cover } : cover,
-    }),
-    hyperbeam_signature_valid: value(channel, 'signature-valid'),
-  });
-  return legacyClaim(claim);
 }
 
 function value(source: any, ...keys: string[]): any {
@@ -4169,7 +3997,7 @@ function toBoolean(value: any): boolean | undefined {
 
 // --- Generic-path upload/read-by-id support (ported from bhavyagor/auth-upload) ---
 
-async function fetchHyperbeamImmutableResolve(uri: string, immutableSigningChannelId?: string): Promise<any | null> {
+async function fetchHyperbeamImmutableResolve(uri: string): Promise<any | null> {
   const immutableId = immutableRouteIdFromUri(uri);
   if (!immutableId) return null;
 
@@ -4195,11 +4023,32 @@ async function fetchHyperbeamImmutableResolve(uri: string, immutableSigningChann
       return resolveNativeUploadTip(latestNativeUploadRevision(root, items));
     }
   }
-  return resolveImmutableClaimById(immutableId, name, immutableSigningChannelId);
+  return resolveImmutableClaimById(immutableId, name);
 }
 
 function nativeChannelFields({ type, name, schema }: Record<string, any>) {
   return type === 'channel' && schema === undefined && typeof name === 'string' && name.trim() ? { type, name } : null;
+}
+
+// Any other signed item shows what its own ANS-110 tags say (Title,
+// Description, Type, Content-Type), and its data plays or shows by content
+// type. Odysee records with a schema are only shown in their own forms.
+function permawebItemFields(payload: Record<string, any>, id: string) {
+  const { schema, title, description } = payload;
+  const contentType = String(payload['content-type'] || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (schema !== undefined || !(typeof title === 'string' || contentType)) return null;
+  const streamType = streamTypeFromMediaType(contentType) || (contentType.startsWith('text/') ? 'document' : 'binary');
+  return compactParams({
+    name: slugFromText(title),
+    title: typeof title === 'string' ? title : undefined,
+    description: typeof description === 'string' ? description : undefined,
+    'media-type': contentType || 'application/octet-stream',
+    'streaming-url': `/${hyperbeamStoreReadPath(id, 'data')}`,
+    value: { stream_type: streamType },
+  });
 }
 
 // Only pass upload fields to the claim mapper. Its legacy input can carry
@@ -4234,36 +4083,22 @@ function nativeUploadFields(payload: Record<string, any>) {
   return Object.fromEntries(keys.filter((key) => key in payload).map((key) => [key, payload[key]]));
 }
 
-// Read a record by its immutable/store id and build a claim. Shared by the
-// immutable-id route and the upload name bridge.
-async function resolveImmutableClaimById(
-  immutableId: string,
-  name?: string,
-  immutableSigningChannelId?: string
-): Promise<any | null> {
+// Read a unit by its ID and build a claim: an LBRY transaction or one of
+// its outputs, an Odysee message, or any other signed permaweb item. Shared
+// by the immutable-id route, search hits and the upload name bridge.
+async function resolveImmutableClaimById(immutableId: string, name?: string): Promise<any | null> {
+  const legacy = await resolveLbryUnit(immutableId, name);
+  if (legacy !== undefined) return legacy;
   const nativeRecord = isAoId(immutableId) ? await fetchVerifiedNativeMessage(immutableId) : null;
-  let result = nativeRecord?.payload || (await fetchCachedImmutableJsonOrNull(immutableId));
-  if (!nativeRecord && isContentRestriction(result)) {
-    return contentRestrictionClaim(immutableUri(immutableId) || `lbry://immutable_${immutableId}`, result, immutableId);
-  }
-  const separateChannel = immutableSigningChannelId || !result?.['channel-evidence'];
-  if (!nativeRecord) result = await withVerifiedPublisher(result, immutableSigningChannelId);
-  const payload = nativeRecord?.payload || storePayload(result);
-  if (!payload) return null;
-  const outpoint = claimOutpoint(payload?.txid, payload?.nout);
-  if (isOutpointId(immutableId) && outpoint !== immutableId) return null;
-  if (!nativeRecord && isNativeMessageId(immutableId)) {
-    if (!hasLbryOutpointCommitment(result, immutableId)) return null;
-    if ((await lbryOutpointCommitmentId(payload.txid, payload.nout)) !== immutableId) return null;
-  }
-  const canonicalImmutableId = isOutpointId(immutableId) ? lbryClaimCommitmentId(result) || immutableId : immutableId;
-  const targetId = !nativeRecord && repostTargetId(payload);
-  if (targetId) return resolveLegacyRepost(payload, targetId, name);
-  if (nativeRecord && payload.schema === NATIVE_PROFILE_SCHEMA) return exactProfileRevision(canonicalImmutableId);
+  if (!nativeRecord) return null;
+  const { payload } = nativeRecord;
+  const canonicalImmutableId = immutableId;
+  let result;
+  if (payload.schema === NATIVE_PROFILE_SCHEMA) return exactProfileRevision(canonicalImmutableId);
   let version: NativeUploadRevision | null = null;
   // A revision is an exact snapshot. Verify its ancestry, but never query a
   // later head to replace an exact ID (including an old playlist item).
-  if (nativeRecord && payload.schema === NATIVE_UPLOAD_SCHEMA) {
+  if (payload.schema === NATIVE_UPLOAD_SCHEMA) {
     version = normalizeNativeUploadRevision(payload, canonicalImmutableId, nativeRecord.owner);
     if (!version || typeof payload.name !== 'string' || !payload.name.trim() || !isAoId(payload['data-id']))
       return null;
@@ -4313,40 +4148,21 @@ async function resolveImmutableClaimById(
     }
     if (version.operation || version.previous_version || version.revision || version.state !== 'active') return null;
     result = nativeUploadFields(payload);
-  } else if (nativeRecord) {
-    result = nativeChannelFields(payload);
+  } else {
+    result = nativeChannelFields(payload) || permawebItemFields(payload, immutableId);
     if (!result) return null;
   }
-  const decodedClaim = nativeRecord ? null : decodeClaimMetadata(payload);
-  let signingChannel = nativeRecord ? null : payload['channel-evidence'];
-  const checkedChannelId = signingChannel && (await lbryOutpointCommitmentId(signingChannel.txid, signingChannel.nout));
-  const signingChannelId = nativeRecord ? result['channel-id'] : separateChannel ? checkedChannelId : undefined;
-  if (nativeRecord && signingChannelId) {
+  let signingChannel = null;
+  const signingChannelId = result['channel-id'];
+  if (signingChannelId) {
     const profile = await fetchVerifiedNativeMessage(String(signingChannelId));
     if (profile?.owner === nativeRecord.owner) signingChannel = nativeChannelFields(profile.payload);
   }
-  const claim = immutableClaimFromHyperbeam(
-    result,
-    canonicalImmutableId,
-    signingChannel,
-    decodedClaim,
-    signingChannelId
-  );
+  const claim = immutableClaimFromHyperbeam(result, canonicalImmutableId, signingChannel, signingChannelId);
   if (!claim) return null;
 
   if (name && claim.name !== name) return null;
-  if (!nativeRecord) {
-    // Redux also stores the attached channels by claim ID.
-    const repost = claim.reposted_claim;
-    const channel = legacyClaim(claim.signing_channel, checkedChannelId);
-    if (claim.signing_channel && !channel) return null;
-    const repostChannel = legacyClaim(repost?.signing_channel);
-    if (repost?.signing_channel && !repostChannel) return null;
-    const repostedClaim = legacyClaim(repost, undefined, repostChannel);
-    if (repost && !repostedClaim) return null;
-    return legacyClaim(claim, canonicalImmutableId, channel, repostedClaim);
-  }
-  const revisedClaim = version ? await withCompatibilityDate(overlayNativeUploadTip(claim, version)) : claim;
+  const revisedClaim = version ? withCompatibilityDate(overlayNativeUploadTip(claim, version)) : claim;
   const activeOwner = await activeHyperbeamAccountOwner();
   return {
     ...revisedClaim,
@@ -4360,40 +4176,8 @@ async function resolveImmutableClaimById(
   };
 }
 
-function lbryClaimCommitmentId(payload: any): string | null {
-  return lbryEvidenceCommitmentId(payload, 'claim');
-}
-
-async function replayLbryOutpoint(request: Record<string, any>): Promise<boolean> {
-  const answer = await fetchPublicDeviceJson('~lbry@1.0/verify-outpoint', request);
-  return answer?.body === true || answer?.body === 'true';
-}
-
-// Check a separately located certificate just like an embedded one.
-async function withVerifiedPublisher(claim: any, locator?: string) {
-  if (!claim?.[committedOutput]) return null;
-  const signer = claim['signing-channel-id'];
-  const embedded = claim['channel-evidence'];
-  if (!signer || (embedded && (!locator || locator === signer))) return claim;
-  if (
-    embedded &&
-    (locator === claimOutpoint(embedded.txid, embedded.nout) ||
-      locator === (await lbryOutpointCommitmentId(embedded.txid, embedded.nout)))
-  )
-    return claim;
-  const channel = await fetchCachedImmutableChannelJsonOrNull(locator || signer).catch(() => null);
-  const id = lbryClaimCommitmentId(claim);
-  if (!id || !channel?.[committedOutput] || !lbryEvidenceCommitmentId(channel, 'channel')) return null;
-
-  const output = { ...claim[committedOutput], 'channel-evidence': channel[committedOutput] };
-  const proof = { ...claim.commitments[id], committed: Object.keys(output) };
-  return verifyLbryOutpoint({ ...output, commitments: { [id]: proof } }, id, replayLbryOutpoint);
-}
-
-// Pre-2019 claims may have no release time in their verified claim bytes. The
-// compatibility timestamp is display metadata only and stays outside the
-// immutable evidence object served by the claim path.
-async function withCompatibilityDate(claim: any): Promise<any> {
+// An upload without a release time is dated by its signed timestamp.
+function withCompatibilityDate(claim: any): any {
   if (!claim) return claim;
   const releaseTime = toNumber(claim.value?.release_time, 0);
   if (releaseTime && releaseTime !== LEGACY_UNSET_RELEASE_TIME) return claim;
@@ -4407,30 +4191,7 @@ async function withCompatibilityDate(claim: any): Promise<any> {
       meta: { ...claim.meta, creation_timestamp: existingTimestamp },
     };
   }
-  const claimId = claim.claim_id;
-  if (!isClaimId(claimId)) return { ...claim, value: claimValue };
-
-  const meta = storePayload(
-    await fetchCachedStoreJsonOrNull(storePath('odysee/claim-meta', String(claimId))).catch(() => null)
-  );
-  const timestamp = toNumber(value(meta || {}, 'timestamp'), 0);
-  if (!timestamp) return { ...claim, value: claimValue };
-
-  return {
-    ...claim,
-    value: claimValue,
-    timestamp,
-    meta: { ...claim.meta, creation_timestamp: timestamp },
-  };
-}
-
-function fetchCachedImmutableJsonOrNull(id: string): Promise<any | null> {
-  return cachedNativeRead(
-    storeReadCache,
-    `immutable:${id}`,
-    () => fetchImmutableJsonOrNull(id),
-    HYPERBEAM_READ_CACHE_MS
-  );
+  return { ...claim, value: claimValue };
 }
 
 export async function fetchVerifiedNativeMessage(
@@ -4485,32 +4246,21 @@ function immutableClaimFromHyperbeam(
   result: any,
   immutableId: string,
   channelResult?: any,
-  decodedClaim?: DecodedClaimMetadata | null,
   immutableSigningChannelId?: string
 ): any | null {
   const payload = storePayload(result);
   if (!payload) return null;
 
   const immutableOutpoint = outpointParts(immutableId);
-  const claimMetadata = decodedClaim || decodeClaimMetadata(payload);
-  const decodedValue: Record<string, any> = claimMetadata?.value || {};
-  const decodedSource: Record<string, any> = isObject(decodedValue.source) ? decodedValue.source : {};
   const channelPayload = storePayload(channelResult);
-  const channelSourceClaim = channelPayload
-    ? storeClaimFromHyperbeam(channelPayload) || sdkClaimFromHyperbeam(channelPayload) || channelPayload
-    : null;
-  const decodedChannelValue = channelPayload ? decodeClaimMetadata(channelPayload)?.value : null;
+  const channelSourceClaim = channelPayload ? sdkClaimFromHyperbeam(channelPayload) || channelPayload : null;
   const channelClaim0 = channelPayload
     ? normalizeHyperbeamChannelClaim({
         ...channelSourceClaim,
-        value: {
-          ...(isObject(decodedChannelValue) ? decodedChannelValue : {}),
-          ...(isObject(channelSourceClaim?.value) ? channelSourceClaim.value : {}),
-        },
+        value: isObject(channelSourceClaim?.value) ? channelSourceClaim.value : {},
       })
     : null;
   const channelImmutableId =
-    lbryEvidenceCommitmentId(channelPayload, 'channel') ||
     (isStandaloneImmutableId(immutableSigningChannelId) ? immutableSigningChannelId : null) ||
     value(channelClaim0, 'immutable_id', 'immutable-id', 'outpoint');
   const channelName = channelClaim0 && channelClaimName(value(channelClaim0, 'name', 'claim-name', 'claim_name'));
@@ -4577,35 +4327,27 @@ function immutableClaimFromHyperbeam(
   const frontendClaimId = sourceClaimId || String(storeId);
   const routeClaimId = webSafeImmutableId(storeId);
 
-  const decodedTitle = value(decodedValue, 'title');
-  const rawName =
-    value(payload, 'claim-name', 'claim_name', 'name') || value(claim, 'name') || slugFromText(decodedTitle);
-  const isLegacyChannel = isClaimId(sourceClaimId) && isChannelEvidence(payload, rawName);
-  const name =
-    isNativeChannelProfile || isLegacyChannel
-      ? channelClaimName(rawName || `store-${String(storeId).slice(0, 8)}`)
-      : safeClaimName(rawName || `store-${String(storeId).slice(0, 8)}`);
-  const title = value(existingValue, 'title') || value(payload, 'title') || decodedTitle || rawName || name;
-  const description =
-    value(existingValue, 'description') || value(payload, 'description') || value(decodedValue, 'description') || '';
+  const rawName = value(payload, 'claim-name', 'claim_name', 'name') || value(claim, 'name');
+  const name = isNativeChannelProfile
+    ? channelClaimName(rawName || `store-${String(storeId).slice(0, 8)}`)
+    : safeClaimName(rawName || `store-${String(storeId).slice(0, 8)}`);
+  const title = value(existingValue, 'title') || value(payload, 'title') || rawName || name;
+  const description = value(existingValue, 'description') || value(payload, 'description') || '';
   const sdHash =
     value(payload, 'sd_hash', 'sd-hash') ||
     value(payloadSource, 'sd_hash', 'sd-hash') ||
-    value(valueSource, 'sd_hash', 'sd-hash') ||
-    value(decodedSource, 'sd_hash', 'sd-hash');
+    value(valueSource, 'sd_hash', 'sd-hash');
   const payloadContentType = value(payload, 'content-type');
   const mediaType =
     value(payload, 'media_type', 'media-type') ||
     value(payloadSource, 'media_type', 'media-type') ||
     value(valueSource, 'media_type', 'media-type') ||
-    value(decodedSource, 'media_type', 'media-type') ||
     (isMediaContentType(payloadContentType) ? payloadContentType : undefined) ||
     // A native upload message carries a field named `content-type`, which the
     // node shadows with the multipart/form-data response header whenever the
     // message has a list field; recover the real media type from the stored
     // file name in that case.
-    mediaTypeFromFileName(value(payload, 'filename', 'file-name', 'file_name')) ||
-    (device === 'lbry-stream@1.0' && sdHash ? 'video/mp4' : undefined);
+    mediaTypeFromFileName(value(payload, 'filename', 'file-name', 'file_name'));
   const dataId = value(payload, 'data-id');
   const streamingUrl = value(payload, 'streaming_url', 'streaming-url', 'download_url', 'download-url');
   let explicitMediaUrl;
@@ -4622,10 +4364,8 @@ function immutableClaimFromHyperbeam(
   }
   const directMediaUrl =
     isAoId(storeId) && isMediaContentType(mediaType) ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(storeId)}` : '';
-  // A legacy claim cannot override its outpoint with a supplied URL.
-  const legacy = isOutpointId(outpoint) || isClaimId(sourceClaimId);
-  const mediaUrl = legacy ? hyperbeamMediaUrl(outpoint) : explicitMediaUrl || directMediaUrl;
-  const immutableCanonicalUrl = isLegacyChannel ? claimUrl(name, sourceClaimId) : immutableUri(storeId);
+  const mediaUrl = explicitMediaUrl || directMediaUrl;
+  const immutableCanonicalUrl = immutableUri(storeId);
   const nativeChannelCanonicalUrl = isNativeChannelProfile ? nativeChannelUri(name, storeId) : undefined;
   const canonicalUrl =
     nativeChannelCanonicalUrl ||
@@ -4642,20 +4382,13 @@ function immutableClaimFromHyperbeam(
   const valueType =
     value(claim, 'value_type', 'value-type') ||
     value(payload, 'value_type', 'value-type') ||
-    (isNativeChannelProfile || isLegacyChannel || device === 'lbry-channel@1.0' || device === 'odysee-channel@1.0'
-      ? 'channel'
-      : 'stream');
+    (isNativeChannelProfile ? 'channel' : 'stream');
   const sourceName =
     value(payloadSource, 'name') ||
     value(valueSource, 'name') ||
-    value(decodedSource, 'name') ||
     value(payload, 'filename') ||
     (mediaType === 'video/mp4' ? `${name}.mp4` : undefined);
-  const signingChannel =
-    channelClaim &&
-    (!claimMetadata?.signedChannelId || value(channelClaim, 'claim_id', 'claim-id') === claimMetadata.signedChannelId)
-      ? channelClaim
-      : undefined;
+  const signingChannel = channelClaim || undefined;
 
   return compactParams({
     ...(isNativeChannelProfile ? {} : claim),
@@ -4679,10 +4412,9 @@ function immutableClaimFromHyperbeam(
     confirmations: toNumber(value(claim, 'confirmations'), 1),
     meta: normalizeHyperbeamClaimMeta(value(claim, 'meta')),
     is_my_output: value(claim, 'is_my_output', 'is-my-output'),
-    is_channel_signature_valid:
-      signingChannel && (!payload['raw-transaction'] || payload['channel-evidence'])
-        ? true
-        : value(claim, 'is_channel_signature_valid', 'is-channel-signature-valid'),
+    is_channel_signature_valid: signingChannel
+      ? true
+      : value(claim, 'is_channel_signature_valid', 'is-channel-signature-valid'),
     signing_channel: signingChannel || value(claim, 'signing_channel', 'signing-channel'),
     streaming_url: mediaUrl,
     download_url: mediaUrl,
@@ -4691,41 +4423,26 @@ function immutableClaimFromHyperbeam(
       title,
       description,
       thumbnail: thumbnailObject(
-        value(existingValue, 'thumbnail') ||
-          value(payload, 'thumbnail', 'thumbnail-url', 'thumbnail_url') ||
-          value(decodedValue, 'thumbnail'),
+        value(existingValue, 'thumbnail') || value(payload, 'thumbnail', 'thumbnail-url', 'thumbnail_url'),
         mediaUrl,
         mediaType
       ),
-      cover: thumbnailObject(
-        value(existingValue, 'cover') || value(payload, 'cover') || value(decodedValue, 'cover'),
-        '',
-        undefined
-      ),
-      stream_type:
-        value(existingValue, 'stream_type', 'stream-type') ||
-        value(decodedValue, 'stream_type', 'stream-type') ||
-        streamTypeFromMediaType(mediaType),
-      tags: value(existingValue, 'tags') || value(decodedValue, 'tags'),
-      license: value(existingValue, 'license') || value(payload, 'license') || value(decodedValue, 'license'),
+      cover: thumbnailObject(value(existingValue, 'cover') || value(payload, 'cover'), '', undefined),
+      stream_type: value(existingValue, 'stream_type', 'stream-type') || streamTypeFromMediaType(mediaType),
+      tags: value(existingValue, 'tags'),
+      license: value(existingValue, 'license') || value(payload, 'license'),
       release_time:
-        value(existingValue, 'release_time', 'release-time') ||
-        value(payload, 'release-time', 'release_time') ||
-        value(decodedValue, 'release_time', 'release-time'),
-      video: value(existingValue, 'video') || value(decodedValue, 'video') || nativeMediaValue(payload, 'video'),
-      audio: value(existingValue, 'audio') || value(decodedValue, 'audio') || nativeMediaValue(payload, 'audio'),
+        value(existingValue, 'release_time', 'release-time') || value(payload, 'release-time', 'release_time'),
+      video: value(existingValue, 'video') || nativeMediaValue(payload, 'video'),
+      audio: value(existingValue, 'audio') || nativeMediaValue(payload, 'audio'),
       source: compactParams({
         ...payloadSource,
         ...valueSource,
         sd_hash: sdHash,
         media_type: mediaType,
         name: sourceName,
-        size:
-          value(payloadSource, 'size') ||
-          value(valueSource, 'size') ||
-          value(decodedSource, 'size') ||
-          value(payload, 'byte-size', 'source-size'),
-        hash: value(payloadSource, 'hash') || value(valueSource, 'hash') || value(decodedSource, 'hash'),
+        size: value(payloadSource, 'size') || value(valueSource, 'size') || value(payload, 'byte-size', 'source-size'),
+        hash: value(payloadSource, 'hash') || value(valueSource, 'hash'),
         url: mediaUrl,
       }),
     }),
@@ -4753,75 +4470,9 @@ function paramValues(source: any, ...keys: string[]): Array<string> {
     .filter(Boolean);
 }
 
-async function fetchStoreJsonOrNull(path: string, preferJson: boolean = true): Promise<any | null> {
-  const baseUrl = hyperbeamBaseUrl();
-  if (!baseUrl) return null;
-  if (!allowHyperbeamCompatibilityReads() && isCompatibilityStorePath(path)) return null;
-
-  // JSON is preferred for browser hydration because cross-origin credentialed
-  // requests cannot rely on wildcard-exposed custom response headers. The
-  // node response still includes the evidence bytes and commitments. Native
-  // multipart remains available to callers that explicitly request it.
-  const longRead = longLegacyReadTarget(path);
-  const url = longRead
-    ? `${buildDeviceUrl(baseUrl, LEGACY_READ)}?accept-bundle=true`
-    : `${buildDeviceUrl(baseUrl, path)}${path.includes('?') ? '&' : '?'}accept-bundle=true`;
-  try {
-    const response = await fetch(url, {
-      method: longRead ? 'POST' : 'GET',
-      headers: {
-        ...(preferJson ? { accept: 'application/json' } : {}),
-        ...(longRead ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(longRead ? { body: JSON.stringify({ read: longRead }) } : {}),
-      signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-    });
-    const parsed = await parseStoreResponse(response);
-    if (!response.ok) return normalizeContentRestrictionResponse(parsed, response.status);
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function longLegacyReadTarget(path: string): string | null {
-  const prefix = `${LEGACY_READ}?`;
-  if (path.length < 4_096 || !path.startsWith(prefix)) return null;
-  return new URLSearchParams(path.slice(prefix.length)).get('read');
-}
-
-function fetchCachedStoreJsonOrNull(path: string, preferJson: boolean = true): Promise<any | null> {
-  const key = `store:${preferJson ? 'json' : 'native'}:${path}`;
-  return cachedNativeRead(storeReadCache, key, () => fetchStoreJsonOrNull(path, preferJson), HYPERBEAM_READ_CACHE_MS);
-}
-
 // The broader immutable-ID pattern also accepts 64- and 96-digit LBRY hashes.
 function isAoId(id: string): boolean {
   return /^[A-Za-z0-9_-]{43}$/.test(id);
-}
-
-// Legacy keys go to the source device. Exact AO IDs belong to the node's cache.
-export function hyperbeamStoreReadPath(path: string, field?: 'body' | 'data'): string {
-  const device = isAoId(path) ? `${CACHE_DEVICE}/read${field ? '/' + field : ''}` : LEGACY_READ;
-  return `${device}?read=${encodeURIComponent(path)}`;
-}
-
-function storePath(prefix: string, value: string): string {
-  return hyperbeamStoreReadPath(`${prefix}/${value}`);
-}
-
-function isCompatibilityStorePath(path: string): boolean {
-  const readPrefix = `${LEGACY_READ}?read=`;
-  const targetPath = path.startsWith(readPrefix) ? decodeURIComponent(path.slice(readPrefix.length)) : path;
-  return [
-    'odysee/claim/',
-    'odysee/claim-id/',
-    'odysee/channel/',
-    'odysee/outpoint/',
-    'odysee/transaction/',
-    'odysee/descriptor/',
-    'odysee/blob/',
-  ].some((prefix) => targetPath.startsWith(prefix));
 }
 
 function absoluteHyperbeamUrl(url: any): string {
@@ -4842,221 +4493,6 @@ function parseDeviceJson(text: string): any {
   }
 }
 
-async function parseStoreResponse(response: Response): Promise<any> {
-  const contentType = response.headers.get('content-type') || '';
-  if (contentType.includes('application/json')) {
-    const headers = responseHeadersObject(response);
-    const parsed = parseDeviceJson(await response.text());
-    return isObject(parsed) ? { ...headers, ...parsed } : { ...headers, body: parsed };
-  }
-
-  const body = new Uint8Array(await response.arrayBuffer());
-  const headers = responseHeadersObject(response);
-  if (contentType.includes('multipart/form-data')) {
-    return {
-      ...headers,
-      ...parseMultipartBytes(body, contentType),
-    };
-  }
-
-  return {
-    ...headers,
-    body: new TextDecoder().decode(body),
-  };
-}
-
-// Browsers decode response headers as latin-1, but flat store messages
-// carry UTF-8 field values in headers; reinterpret when the bytes are
-// valid UTF-8.
-function decodeHeaderUtf8(value: string): string {
-  if (!/[\x80-\xff]/.test(value)) return value;
-  try {
-    const bytes = Uint8Array.from(value, (char) => char.charCodeAt(0) & 0xff);
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    return value;
-  }
-}
-
-function responseHeadersObject(response: Response): Record<string, any> {
-  const headers: Record<string, any> = {};
-  response.headers.forEach((value, key) => {
-    headers[key] = decodeHeaderUtf8(value);
-  });
-  const types = parseAoTypesValue(headers['ao-types']);
-  for (const [key, type] of Object.entries(types)) {
-    if (key !== '.' && headers[key] !== undefined) headers[key] = decodeAoTypedValue(type, headers[key]);
-  }
-  return headers;
-}
-
-const BINARY_PART_NAMES = new Set(['claim', 'claim-envelope', 'raw-transaction']);
-
-function parseMultipartBytes(body: Uint8Array, contentType: string): Record<string, any> {
-  const boundary = contentType.match(/boundary="?([^";]+)"?/i)?.[1];
-  if (!boundary) return { body: new TextDecoder().decode(body) };
-
-  const text = bytesToBinaryString(body);
-  const result: Record<string, any> = {};
-  for (const segment of text.split(`--${boundary}`)) {
-    // Sub-message parts (e.g. `value`, `value/source`) are header-only and have
-    // no `\r\n\r\n` body separator; blob parts (`claim`, `raw-transaction`) do.
-    const separator = segment.indexOf('\r\n\r\n');
-    const rawHeaders = separator === -1 ? segment : segment.slice(0, separator);
-    const name = rawHeaders.match(/name="([^"]+)"/i)?.[1];
-    if (!name) {
-      // Flat messages with a scalar root body (comments are the important
-      // example) encode it as an unnamed `content-disposition: inline` part.
-      // Dropping this part makes the message verify but strips its content on
-      // a cold read, so a newly-created comment disappears after refresh.
-      if (separator !== -1 && /content-disposition:\s*inline/i.test(rawHeaders)) {
-        const partBody = segment.slice(separator + 4).replace(/\r\n$/, '');
-        result.body = latin1ToUtf8(partBody);
-      }
-      continue;
-    }
-    if (isBundleHousekeepingPart(name)) continue;
-
-    const path = name.split('/').filter(Boolean);
-    const fields = parsePartHeaderFields(rawHeaders);
-    if (Object.keys(fields).length > 0) {
-      // Scalar fields live in the part headers; reconstruct the nested object.
-      Object.assign(ensureNestedObject(result, path), fields);
-    } else if (separator === -1 && parseAoTypes(rawHeaders)['.'] === 'list') {
-      // A header-only empty list clears the previous revision's tags.
-      setNestedValue(result, path, []);
-    } else if (separator !== -1) {
-      // Known evidence parts stay hex. Other named bodies may simply be text
-      // that could not fit in a header, such as a multiline description.
-      const partBody = segment.slice(separator + 4).replace(/\r\n$/, '');
-      const text = BINARY_PART_NAMES.has(path[path.length - 1]) ? null : utf8FromLatin1(partBody);
-      setNestedValue(result, path, text === null ? latin1ToHex(partBody) : text);
-    }
-  }
-
-  return arrayifyNumericMaps(result);
-}
-
-function isBundleHousekeepingPart(name: string): boolean {
-  const segments = name.split('/');
-  return segments.includes('commitments') || segments[segments.length - 1] === 'committed';
-}
-
-function parsePartHeaderFields(rawHeaders: string): Record<string, any> {
-  const types = parseAoTypes(rawHeaders);
-  const fields: Record<string, any> = {};
-  for (const line of rawHeaders.split(/\r\n/)) {
-    const separator = line.indexOf(':');
-    if (separator === -1) continue;
-
-    const key = line.slice(0, separator).trim().toLowerCase();
-    const raw = line.slice(separator + 1).trim();
-    if (!key || BUNDLE_META_HEADERS.has(key)) continue;
-
-    // Header values are latin1 slices of the raw bytes; text fields must be
-    // re-decoded as UTF-8 (e.g. accented titles) rather than left as mojibake.
-    fields[key] = decodeAoTypedValue(types[key], latin1ToUtf8(raw));
-  }
-  return fields;
-}
-
-function latin1ToUtf8(value: string): string {
-  const bytes = new Uint8Array(value.length);
-  for (let index = 0; index < value.length; index += 1) bytes[index] = value.charCodeAt(index) & 0xff;
-  return new TextDecoder().decode(bytes);
-}
-
-function parseAoTypes(rawHeaders: string): Record<string, string> {
-  const line = rawHeaders.match(/ao-types:\s*([^\r\n]+)/i)?.[1];
-  return parseAoTypesValue(line);
-}
-
-// `ao-types` is a structured-field dictionary with one member per type, whose
-// inner list holds the keys of that type:
-// `atom=("complete"), integer=("category-count" "epoch-hour")`.
-function parseAoTypesValue(value: any): Record<string, string> {
-  if (typeof value !== 'string' || !value) return {};
-
-  const types: Record<string, string> = {};
-  for (const [, type, keys] of value.matchAll(/([a-z0-9_.-]+)\s*=\s*\(([^)]*)\)/gi)) {
-    for (const [, key] of keys.matchAll(/"([^"]+)"/g)) types[key.toLowerCase()] = type.toLowerCase();
-  }
-  return types;
-}
-
-// A float is a decimal rounded to three places, with its exact IEEE 754
-// bytes as a parameter: `1797101068.432;binary64="QdrHZYMboA4"`.
-function decodeAoFloat(value: any): number {
-  const [decimal, exact] = String(value).split(';binary64=');
-  const bytes = exact ? base64UrlToBytes(exact.replace(/"/g, '')) : null;
-  return bytes?.length === 8 ? new DataView(bytes.buffer, bytes.byteOffset, 8).getFloat64(0) : Number(decimal);
-}
-
-function decodeAoTypedValue(type: string | undefined, value: any): any {
-  if (type === 'integer') return Number(value);
-  if (type === 'float') return decodeAoFloat(value);
-  if (type !== 'atom') return value;
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  if (value === 'undefined') return null;
-  return value;
-}
-
-function ensureNestedObject(root: Record<string, any>, path: Array<string>): Record<string, any> {
-  let current = root;
-  for (const key of path) {
-    if (typeof current[key] !== 'object' || current[key] === null) current[key] = {};
-    current = current[key];
-  }
-  return current;
-}
-
-function setNestedValue(root: Record<string, any>, path: Array<string>, value: any): void {
-  if (!path.length) return;
-  const leaf = path[path.length - 1];
-  ensureNestedObject(root, path.slice(0, -1))[leaf] = value;
-}
-
-function arrayifyNumericMaps(value: any): any {
-  if (!isObject(value)) return value;
-
-  const keys = Object.keys(value);
-  const isSequential = keys.length > 0 && keys.every((key, index) => key === String(index + 1));
-  if (isSequential) return keys.map((key) => arrayifyNumericMaps(value[key]));
-
-  const result: Record<string, any> = {};
-  for (const key of keys) result[key] = arrayifyNumericMaps(value[key]);
-  return result;
-}
-
-function bytesToBinaryString(bytes: Uint8Array): string {
-  let result = '';
-  const chunkSize = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    result += String.fromCharCode(...bytes.slice(index, index + chunkSize));
-  }
-  return result;
-}
-
-function utf8FromLatin1(value: string): string | null {
-  const bytes = new Uint8Array(value.length);
-  for (let index = 0; index < value.length; index += 1) bytes[index] = value.charCodeAt(index) & 0xff;
-
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    return null;
-  }
-}
-
-function latin1ToHex(value: string): string {
-  let hex = '';
-  for (let index = 0; index < value.length; index += 1) {
-    hex += (value.charCodeAt(index) & 0xff).toString(16).padStart(2, '0');
-  }
-  return hex;
-}
-
 function storePayload(result: any): any {
   const payload = responsePayload(result);
   if (!payload) return null;
@@ -5071,11 +4507,6 @@ function storePayload(result: any): any {
   }
 
   return payload;
-}
-
-function isContentRestriction(result: any): boolean {
-  const payload = storePayload(result);
-  return Boolean(payload && value(payload, 'content-restriction', 'content_restriction'));
 }
 
 function contentRestrictionClaim(uri: string, result: any, fallbackId?: string, forceChannel: boolean = false): any {
@@ -5121,56 +4552,6 @@ function contentRestrictionClaim(uri: string, result: any, fallbackId?: string, 
       },
     },
   };
-}
-
-function decodeClaimMetadata(payload: any): DecodedClaimMetadata | null {
-  // Signing info can arrive as a decoded claim-envelope sub-map or as the
-  // raw claim bytes (hex) whose envelope names the signing channel.
-  const envelope = value(payload, 'claim-envelope', 'claim_envelope');
-  const envelopeChannelId = isObject(envelope)
-    ? value(envelope, 'channel-id', 'channel_id', 'signing-channel-id', 'signing_channel_id')
-    : undefined;
-
-  const claimHex = value(payload, 'claim', 'claim-envelope', 'claim_envelope', 'claim-value-hex', 'claim_value_hex');
-  const bytes = hexToBytes(claimHex) || base64UrlToBytes(claimHex);
-  if (!bytes) return isClaimId(envelopeChannelId) ? { signedChannelId: String(envelopeChannelId) } : null;
-
-  try {
-    const decodedEnvelope = claimEnvelope(bytes);
-    return {
-      signedChannelId:
-        decodedEnvelope.signedChannelId || (isClaimId(envelopeChannelId) ? String(envelopeChannelId) : undefined),
-      value: decodeLegacyChannelMetadata(decodedEnvelope.message),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function decodeLegacyChannelMetadata(claim: Uint8Array): Record<string, any> | undefined {
-  const channel = protoLengthField(claim, 2);
-  if (!channel) return undefined;
-
-  const title = protoStringField(claim, 8);
-  const description = protoStringField(claim, 9);
-  const thumbnail = protoImageField(claim, 10);
-  const cover = protoImageField(channel, 4);
-  return compactParams({
-    title,
-    description,
-    thumbnail: thumbnail ? { url: thumbnail } : undefined,
-    cover: cover ? { url: cover } : undefined,
-  });
-}
-
-function protoImageField(message: Uint8Array, fieldNumber: number): string | undefined {
-  const image = protoLengthField(message, fieldNumber);
-  return image ? protoStringField(image, 5) || protoStringField(image, 1) : undefined;
-}
-
-function protoStringField(message: Uint8Array, fieldNumber: number): string | undefined {
-  const bytes = protoLengthField(message, fieldNumber);
-  return bytes ? new TextDecoder().decode(bytes) : undefined;
 }
 
 function safeClaimName(name: any): string {
@@ -5325,85 +4706,8 @@ function thumbnailObject(thumbnail: any, mediaUrl: string, mediaType: any): any 
   return isObject(value) ? value : undefined;
 }
 
-function claimIdFromChannelUri(uri: string): string | null {
-  const match = String(uri).match(/^lbry:\/\/@[^/]+#([0-9a-f]{40})$/i);
-  return match ? match[1] : null;
-}
-
 function hyperbeamMediaUrl(outpoint: string | null): string {
-  return allowHyperbeamCompatibilityReads() ? legacyPlaybackUrl(hyperbeamBaseUrl(), outpoint) : '';
-}
-
-const BUNDLE_META_HEADERS = new Set([
-  'content-disposition',
-  'content-type',
-  'ao-types',
-  'content-digest',
-  'signature',
-  'signature-input',
-]);
-
-// A name host serves the page at /<ID>. Read the proof as data and
-// reconstruct only the selected commitment for the same verification.
-function fetchCachedOutpoint(id: string): Promise<any | null> {
-  const path = `~odysee-store@1.0/outpoint?outpoint-id=${id}`;
-  return cachedNativeRead(
-    storeReadCache,
-    path,
-    async () => {
-      const record = await fetchStoreJsonOrNull(path);
-      if (!record || isContentRestriction(record)) return record;
-      const payload = { ...record.output, commitments: { [id]: record.proof } };
-      return verifyLbryOutpoint(payload, id, replayLbryOutpoint).catch(() => null);
-    },
-    HYPERBEAM_READ_CACHE_MS
-  );
-}
-
-// The source locates and stores the output. Use its exact proof for the page,
-// including when the discovery locator was a mutable claim ID or name.
-async function fetchLegacyOutput(kind: string, key: string): Promise<any | null> {
-  const target = kind === 'claim-output' ? key.replace(':', '/') : key;
-  let located;
-  if (kind === 'stream-id') {
-    const node = hyperbeamBaseUrl();
-    if (!node || !allowHyperbeamCompatibilityReads()) return null;
-    const response = await readStreamRecord(node, key);
-    located = await parseStoreResponse(response);
-    if (!response.ok) return normalizeContentRestrictionResponse(located, response.status);
-  } else {
-    located = await fetchCachedStoreJsonOrNull(storePath(`odysee/${kind}`, target));
-  }
-  if (!located || isContentRestriction(located)) return located;
-  const { txid, nout } = located;
-  const point = outpointParts(key);
-  if (point && (point.txid.toLowerCase() !== txid || point.nout !== nout)) return null;
-  const id = await lbryOutpointCommitmentId(txid, nout);
-  if (!id) return null;
-  const result = await fetchCachedOutpoint(id);
-  if (!hasLbryOutpointCommitment(result, id)) return null;
-  if (isClaimId(key) && result['claim-id'] !== key.toLowerCase()) return null;
-  if ((kind === 'channel' || kind === 'claim-output') && result.commitments[id].evidence !== 'channel') return null;
-  if (located['channel-evidence'] && !result['channel-evidence']) return null;
-  return result;
-}
-
-async function fetchImmutableJsonOrNull(id: string): Promise<any | null> {
-  if (isOutpointId(id)) return fetchLegacyOutput('stream-id', id);
-  if (!isStandaloneImmutableId(id)) return null;
-  const record = await fetchStoreJsonOrNull(hyperbeamStoreReadPath(id));
-  // Discovery can return an AO ID for either a wallet message or an
-  // outpoint. The cache device strips the latter's unsigned proof.
-  if (isAoId(id) && (record?.['raw-transaction'] || hasLbryOutpointCommitment(record, id))) {
-    return fetchCachedOutpoint(id);
-  }
-  return record;
-}
-
-function fetchCachedImmutableChannelJsonOrNull(id: string): Promise<any | null> {
-  if (isOutpointId(id)) return fetchLegacyOutput('claim-output', id);
-  if (isStandaloneImmutableId(id)) return fetchCachedImmutableJsonOrNull(id);
-  return fetchLegacyOutput('channel', id);
+  return legacyPlaybackUrl(hyperbeamBaseUrl(), outpoint);
 }
 
 function timeoutSignal(ms: number): AbortSignal | undefined {

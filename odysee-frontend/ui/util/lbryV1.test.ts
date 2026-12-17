@@ -1,187 +1,177 @@
 import { Buffer as NodeBuffer } from 'node:buffer';
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from '@voidzero-dev/vite-plus-test';
-import { transactionId } from './lbryClaim';
-import { lbryOutpointCommitmentId, verifyLbryOutpoint } from './lbryCommitment';
+import {
+  base64UrlToBytes,
+  hexToBytes,
+  parseTransaction,
+  txIdFromTxid,
+  txidFromTxId,
+  verifiedTransaction,
+} from './lbryClaim';
+import { decodeClaim, signedBy } from './lbryV1';
 
+// Real transactions: page fixtures exported from the chain, and the ones
+// in the node's own tests (`lib_lbry_tx`, `lib_lbry_ancestry`).
 function fixture(name: string) {
   return JSON.parse(readFileSync(new URL(`../../tests/fixtures/lbry/${name}.json`, import.meta.url), 'utf8'));
 }
 
-// The stand-in accepts every replay, including changes to the committed field list.
-async function verify(output: Record<string, any>, evidence = 'claim') {
-  const { txid, nout } = output;
-  const id = await lbryOutpointCommitmentId(txid, nout);
-  const proof = {
-    'commitment-device': 'lbry@1.0',
-    'native-id-type': 'outpoint',
-    'native-id': txid + nout.toString(16).padStart(8, '0'),
-    evidence,
-    committed: Object.keys(output),
-  };
-  return verifyLbryOutpoint({ ...output, commitments: { [id]: proof } }, id, async () => true);
+const node = fixture('node-transactions');
+const signed = ['audio', 'collection', 'current', 'embedded', 'emoji', 'mixed', 'output1', 'repost', 'type1'];
+const streams = [...signed.filter((name) => !['collection', 'repost'].includes(name)), 'current-unsigned', 'unsigned'];
+
+function raw(output: Record<string, any>) {
+  return base64UrlToBytes(output['raw-transaction']);
 }
 
-describe('v1 LBRY outputs', () => {
-  it.each(['output1', 'type1', 'unsigned'])('reads %s metadata only from the transaction', async (name) => {
+async function claim(output: Record<string, any>, bytes = raw(output)) {
+  return decodeClaim(await parseTransaction(bytes), output.nout);
+}
+
+describe('LBRY transactions', () => {
+  it.each([...streams, 'collection', 'repost'])('names %s by its display-order transaction ID', async (name) => {
     const output = fixture(name);
-    const value = { title: 'Changed', tags: ['changed'] };
-    const verified = await verify({ ...output, value, timestamp: 123, data: { title: 'Changed' } });
-    expect(verified?.value).toEqual(output.value);
-    expect(verified?.timestamp).toBeUndefined();
-    expect(verified?.data).toBeUndefined();
+    const tx = await verifiedTransaction(txIdFromTxid(output.txid), raw(output));
+    expect(tx.txid).toBe(output.txid);
+    expect(txidFromTxId(tx.id)).toBe(output.txid);
+    expect(tx.outputs[output.nout].claimId).toBe(output['claim-id']);
   });
 
-  it('derives a certificate from its own output without a projected title', async () => {
-    const channel = fixture('output1')['channel-evidence'];
-    const result = await verify({ ...channel, value: { title: 'Changed' } }, 'channel');
-    expect(result?.['claim-name']).toBe(channel['claim-name']);
-    expect(result?.value).toBeUndefined();
-    expect(await verify({ ...channel, 'claim-name': '@changed' }, 'channel')).toBeNull();
-  });
-
-  it('requires the original channel evidence and publisher ID for a signed stream', async () => {
-    const output = fixture('output1');
-    const other = fixture('type1')['channel-evidence'];
-    expect(await verify({ ...output, 'channel-evidence': other })).toBeNull();
-    delete output['channel-evidence'];
-    expect(await verify(output)).toBeNull();
-    delete output['signing-channel-id'];
-    expect(await verify(output)).toBeNull();
-  });
-
-  it('does not attribute an unsigned stream or accept a substituted name, ID or descriptor', async () => {
-    const output = fixture('unsigned');
-    const other = fixture('output1');
-    for (const key of ['channel-evidence', 'claim-id', 'claim-name', 'sd-hash', 'claim']) {
-      expect(await verify({ ...output, [key]: other[key] })).toBeNull();
-    }
-  });
-
-  it('rejects a different payment address even with matching transaction and claim IDs', async () => {
-    const output = fixture('output1');
-    const raw = NodeBuffer.from(output['raw-transaction'], 'base64url');
-    const claim = NodeBuffer.from(output.claim, 'base64url');
-    const payment = raw.indexOf(claim) + claim.length + 2;
-    expect(raw.subarray(payment, payment + 3).toString('hex')).toBe('76a914');
-    raw[payment + 3] ^= 1;
-    output['raw-transaction'] = raw.toString('base64url');
-    output.txid = await transactionId(new Uint8Array(raw));
-    const point = NodeBuffer.concat([NodeBuffer.from(output.txid, 'hex').reverse(), NodeBuffer.from([0, 0, 0, 1])]);
-    const digest = createHash('sha256').update(point).digest();
-    output['claim-id'] = createHash('ripemd160').update(digest).digest().reverse().toString('hex');
-    expect(await verify(output)).toBeNull();
-  });
-});
-
-describe('current streams signed by a v1 channel', () => {
-  it('checks the original stream and certificate even if the projection changes', async () => {
-    const output = fixture('mixed');
-    const checked = await verify({ ...output, value: { title: 'Changed' } });
-    expect(checked?.value).toEqual(output.value);
-    const channel = output['channel-evidence'];
-    expect(checked?.['channel-evidence']['claim-name']).toBe(channel['claim-name']);
-    channel['claim-name'] = '@changed';
-    expect(await verify(output)).toBeNull();
-  });
-
-  it('keeps a detached stream unattributed and refuses a stripped publisher', async () => {
-    const output = fixture('mixed');
-    delete output['channel-evidence'];
-    const checked = await verify({ ...output, value: { title: 'Changed' } });
-    expect(checked?.value).toEqual(output.value);
-    expect(checked?.['channel-evidence']).toBeUndefined();
-    delete output['signing-channel-id'];
-    expect(await verify(output)).toBeNull();
-  });
-
-  it('refuses a different first input', async () => {
-    const output = fixture('mixed');
-    const raw = NodeBuffer.from(output['raw-transaction'], 'base64url');
-    raw[5] ^= 1;
-    output['raw-transaction'] = raw.toString('base64url');
-    output.txid = await transactionId(new Uint8Array(raw));
-    const point = NodeBuffer.concat([NodeBuffer.from(output.txid, 'hex').reverse(), NodeBuffer.alloc(4)]);
-    const digest = createHash('sha256').update(point).digest();
-    output['claim-id'] = createHash('ripemd160').update(digest).digest().reverse().toString('hex');
-    expect(await verify(output)).toBeNull();
-  });
-});
-
-describe('current LBRY streams', () => {
-  it('reads the signed audio duration without a homepage hint', async () => {
-    expect((await verify(fixture('audio')))?.value.audio.duration).toBe(20870);
-  });
-
-  it.each(['current', 'current-unsigned'])('derives %s fields from the selected output', async (name) => {
-    const output = fixture(name);
-    const value = { title: 'Changed', description: 'Changed', thumbnail: { url: 'changed' } };
-    const checked = await verify({ ...output, value, timestamp: 123, meta: { claims_in_channel: 20 } });
-    expect(checked?.value).toEqual(output.value);
-    expect(checked?.timestamp).toBeUndefined();
-    expect(checked?.meta).toBeUndefined();
-    expect(await verify({ ...output, 'claim-name': 'another' })).toBeNull();
-    expect(await verify({ ...output, 'sd-hash': '0'.repeat(96) })).toBeNull();
-  });
-
-  it('rejects a bad signature under a matching current certificate and new transaction ID', async () => {
+  it('refuses bytes returned for another ID or changed in transit', async () => {
     const output = fixture('current');
-    const raw = NodeBuffer.from(output['raw-transaction'], 'base64url');
-    raw[5] ^= 1;
-    output['raw-transaction'] = raw.toString('base64url');
-    output.txid = await transactionId(new Uint8Array(raw));
-    const point = NodeBuffer.concat([NodeBuffer.from(output.txid, 'hex').reverse(), NodeBuffer.alloc(4)]);
-    const digest = createHash('sha256').update(point).digest();
-    output['claim-id'] = createHash('ripemd160').update(digest).digest().reverse().toString('hex');
-    expect(await verify(output)).toBeNull();
+    const other = txIdFromTxid(fixture('mixed').txid);
+    await expect(verifiedTransaction(other, raw(output))).rejects.toThrow('Wrong LBRY transaction');
+    const changed = raw(output);
+    changed[changed.length - 5] ^= 1;
+    await expect(verifiedTransaction(txIdFromTxid(output.txid), changed)).rejects.toThrow('Wrong LBRY transaction');
+    await expect(verifiedTransaction(txIdFromTxid(output.txid), null)).rejects.toThrow('Missing');
   });
 
-  it('never attributes an unsigned current stream', async () => {
-    const output = fixture('current-unsigned');
-    const channel = fixture('current')['channel-evidence'];
-    expect(await verify({ ...output, 'channel-evidence': channel })).toBeNull();
-    expect((await verify({ ...output, signing_channel: channel }))?.signing_channel).toBeUndefined();
+  it('refuses trailing and truncated bytes', async () => {
+    const bytes = hexToBytes(node.stream);
+    await expect(parseTransaction(new Uint8Array([...bytes, 0]))).rejects.toThrow('Trailing');
+    await expect(parseTransaction(bytes.subarray(0, bytes.length - 1))).rejects.toThrow('Truncated');
+  });
+
+  it('derives a created claim ID and reads an updated one from its script', async () => {
+    const stream = await parseTransaction(hexToBytes(node.stream));
+    expect(stream.txid).toBe('51d3cd6a27420addb648347410233931b862ab52660c1dba58806b5b0f38a460');
+    expect(stream.outputs.map(({ op, claimId, amount }) => [op, claimId, amount])).toEqual([
+      ['create', '9cc7f0e3de8db3b2ffd6dc0b4f1a0f0ca48a6b49', 100000n],
+      [undefined, undefined, 344174550n],
+    ]);
+    const channel = await parseTransaction(hexToBytes(node['previous-channel']));
+    expect(channel.txid).toBe('fd8f4b898288c6e42f0652dd05d0829200cda1d9526d950104ddc8ba187a8fad');
+    expect(channel.outputs[0]).toMatchObject({ op: 'update', claimId: '585d54c7b82fd92043ed583c5aea18a9547028aa' });
+    const update = fixture('unsigned');
+    expect(await claim(update)).toMatchObject({ 'claim-op': 'update', 'claim-id': update['claim-id'] });
+  });
+
+  it('refuses a payment output as a claim', async () => {
+    const tx = await parseTransaction(hexToBytes(node.stream));
+    await expect(decodeClaim(tx, 1)).rejects.toThrow('Expected a claim');
+    await expect(decodeClaim(tx, 2)).rejects.toThrow('Expected a claim');
   });
 });
 
-describe('current LBRY channels and references', () => {
-  it('rejects a certificate for a different curve even with the same point and a matching transaction ID', async () => {
-    const channel = fixture('current')['channel-evidence'];
-    const raw = NodeBuffer.from(channel['raw-transaction'], 'base64url');
-    const claim = NodeBuffer.from(channel.claim, 'base64url');
-    const offset = raw.indexOf(claim);
-    const curve = claim.indexOf(NodeBuffer.from('06052b8104000a', 'hex'));
-    expect(curve).toBeGreaterThan(0);
-    claim[curve + 6] ^= 1;
-    raw.set(claim, offset);
-    channel.claim = claim.toString('base64url');
-    channel['raw-transaction'] = raw.toString('base64url');
-    channel.txid = await transactionId(new Uint8Array(raw));
-    expect(await verify(channel, 'channel')).toBeNull();
-  });
-
-  it('keeps only the transaction-backed channel fields', async () => {
-    const channel = fixture('current')['channel-evidence'];
-    const value = { title: 'Changed', description: 'Changed', thumbnail: { url: 'changed' } };
-    const checked = await verify({ ...channel, value, meta: { claims_in_channel: 42 } }, 'channel');
-    expect(checked?.claim).toBe(channel.claim);
-    expect(checked?.value).toBeUndefined();
-    expect(checked?.meta).toBeUndefined();
-    expect(await verify({ ...channel, 'claim-name': '@changed' }, 'channel')).toBeNull();
-    expect(await verify({ ...channel, 'public-key': '00' }, 'channel')).toBeNull();
-    expect(await verify(channel, 'claim')).toBeNull();
-  });
-
-  it.each(['repost', 'collection'])('checks the %s publisher and discards injected fields', async (name) => {
+describe('LBRY claims', () => {
+  it.each(streams)('reads %s only from the transaction bytes', async (name) => {
     const output = fixture(name);
-    const value = { title: 'Changed', description: 'Changed', thumbnail: { url: 'changed' } };
-    const checked = await verify({ ...output, value, reposted_claim: value });
-    expect(checked?.['signing-channel-id']).toBe(output['channel-evidence']['claim-id']);
-    expect(checked?.value?.title).toBe(name === 'collection' ? 'RACBR (backing track)' : undefined);
-    expect(checked?.value?.description).not.toBe('Changed');
-    expect(checked?.value?.thumbnail?.url).not.toBe('changed');
-    expect(checked?.reposted_claim).toBeUndefined();
-    expect(await verify({ ...output, 'channel-evidence': fixture('current')['channel-evidence'] })).toBeNull();
+    const checked = await claim(output);
+    expect(checked).toMatchObject({
+      kind: 'stream',
+      'claim-name': output['claim-name'],
+      'claim-op': output['claim-op'],
+      'sd-hash': output['sd-hash'],
+    });
+    // The audio fixture's projection dropped the signed duration.
+    const audio = name === 'audio' && { audio: { duration: 20870 } };
+    expect(checked.value).toEqual({ ...output.value, ...audio });
+  });
+
+  it('reads a repost target and a collection list', async () => {
+    expect(await claim(fixture('repost'))).toMatchObject({
+      kind: 'repost',
+      'repost-target': '78800e9e84b359438cf5117f5d6998ea2f18d333',
+    });
+    expect((await claim(fixture('collection'))).value).toMatchObject({
+      title: 'RACBR (backing track)',
+      claims: ['47270c497c281c02289831d6fb7836d39ca433ca', '25af78f9a73ebb57fcd71aa89b1e2476149015bd'],
+    });
+  });
+
+  it.each(['output1', 'current'])('reads the %s channel and its own key', async (name) => {
+    const channel = fixture(name)['channel-evidence'];
+    expect(await claim(channel)).toMatchObject({
+      kind: 'channel',
+      'claim-id': channel['claim-id'],
+      'claim-name': channel['claim-name'],
+      'public-key': channel['public-key'],
+    });
+  });
+
+  it('reads current channel metadata', async () => {
+    const { value } = await claim(fixture('current')['channel-evidence']);
+    expect(value.title).toBe('Veritasium');
+    expect(value.cover.url).toBe('https://thumbnails.lbry.com/banner-UCHnyfMqiRRG1u-2MsSQLbXA');
+  });
+
+  it('refuses a certificate for a different curve', async () => {
+    const channel = fixture('current')['channel-evidence'];
+    const bytes = NodeBuffer.from(raw(channel));
+    const curve = bytes.indexOf(NodeBuffer.from('06052b8104000a', 'hex'));
+    expect(curve).toBeGreaterThan(0);
+    bytes[curve + 6] ^= 1;
+    await expect(claim(channel, new Uint8Array(bytes))).rejects.toThrow('secp256k1');
+  });
+});
+
+describe('LBRY channel signatures', () => {
+  it.each(signed)('verifies %s under its channel key', async (name) => {
+    const output = fixture(name);
+    const stream = await claim(output);
+    expect(stream.signed.channelId).toBe(output['channel-evidence']['claim-id']);
+    expect(signedBy(stream, await claim(output['channel-evidence']))).toBe(true);
+  });
+
+  it("verifies the node's stream under its channel's current transaction", async () => {
+    const stream = await decodeClaim(await parseTransaction(hexToBytes(node.stream)), 0);
+    const channel = await decodeClaim(await parseTransaction(hexToBytes(node.channel)), 0);
+    expect(channel['claim-name']).toBe('@SEMINERIOSalvatore');
+    expect(signedBy(stream, channel)).toBe(true);
+  });
+
+  it('refuses another channel, even under the signed channel ID', async () => {
+    const stream = await claim(fixture('current'));
+    const other = await claim(fixture('mixed')['channel-evidence']);
+    expect(signedBy(stream, other)).toBe(false);
+    expect(signedBy(stream, { ...other, 'claim-id': stream.signed.channelId })).toBe(false);
+    expect(signedBy(stream, { ...stream, 'claim-id': stream.signed.channelId })).toBe(false);
+  });
+
+  it.each(['current', 'mixed'])('refuses a %s stream with another first input', async (name) => {
+    const output = fixture(name);
+    const bytes = raw(output);
+    bytes[5] ^= 1;
+    const stream = await claim(output, bytes);
+    expect(signedBy(stream, await claim(output['channel-evidence']))).toBe(false);
+  });
+
+  it('refuses a v1 stream paid to another address', async () => {
+    const output = fixture('output1');
+    const bytes = NodeBuffer.from(raw(output));
+    const value = NodeBuffer.from(output.claim, 'base64url');
+    const payment = bytes.indexOf(value) + value.length + 2;
+    expect(bytes.subarray(payment, payment + 3).toString('hex')).toBe('76a914');
+    bytes[payment + 3] ^= 1;
+    const stream = await claim(output, new Uint8Array(bytes));
+    expect(signedBy(stream, await claim(output['channel-evidence']))).toBe(false);
+  });
+
+  it('never attributes an unsigned stream', async () => {
+    const stream = await claim(fixture('current-unsigned'));
+    expect(stream.signed).toBeUndefined();
+    expect(signedBy(stream, await claim(fixture('current')['channel-evidence']))).toBe(false);
   });
 });
