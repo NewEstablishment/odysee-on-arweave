@@ -64,7 +64,9 @@ admission() ->
     write((upload())#{<<"type">> := <<"comment">>, <<"title">> := <<"privateword">>}, Opts),
     write(maps:remove(<<"title">>, (upload())#{<<"name">> := <<"privateword">>}), Opts),
     {ok, _} = hb_cache:write((upload())#{<<"title">> => <<"unsignedword">>}, Opts),
-    CID = write(#{<<"type">> => <<"channel">>, <<"title">> => <<"privateword">>}, Opts),
+    Profile = write(#{<<"type">> => <<"channel">>, <<"title">> => <<"privateword">>}, Opts),
+    % A channel is a reference@1.0 init naming its profile item.
+    CID = write(#{<<"device">> => <<"reference@1.0">>, <<"reference-value">> => Profile}, Opts),
     ID = write((upload())#{<<"channel-id">> => CID}, Opts),
     ?assertEqual([ID], search(#{<<"q">> => <<"botanical gardens">>}, Opts)),
     ?assertEqual([ID], search(#{<<"channel">> => CID}, Opts)),

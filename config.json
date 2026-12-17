@@ -62,7 +62,7 @@
       "root-filter": "claim-id",
       "reference": {
         "field": "channel-id",
-        "fields": {"type": "channel"},
+        "fields": {"device": "reference@1.0"},
         "dependent": ["channel-name"]
       }
     }
