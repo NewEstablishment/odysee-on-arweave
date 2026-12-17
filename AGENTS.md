@@ -399,8 +399,8 @@ Meilisearch document must not mutate the underlying object.
 
 ### Authentication
 
-- The normal request hook is `auth-hook@1.0` with `odysee-auth@1.0` as the Odysee
-  secret provider.
+- The normal request hook is `auth-hook@1.0` with `cookie@1.0` as the secret
+  provider.
 - Same-origin SSR bridges exist where browser cookies cannot cross origins or a
   server-held signer is required. They are transport/security boundaries, not a
   second data mode.

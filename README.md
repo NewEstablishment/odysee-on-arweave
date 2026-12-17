@@ -51,7 +51,7 @@ code, this store-first architecture wins.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `odysee-store@1.0`, `odysee-auth@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
+| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `odysee-store@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
 | `src/hb_odysee_*.erl` | Seed-node and UI helpers. |
 | `odysee-frontend/` | The static React application and its HyperBEAM integration layer. It builds and deploys on its own. |
 | `docs/` | Architecture, data sourcing, evidence model, search, and node-operation documentation. |
@@ -77,7 +77,6 @@ The application minimizes custom device surface:
 | `search@1.0` | Generic local full-text indexing and lookup. It is not an Odysee SDK proxy. |
 | `odysee-file@1.0` | Counts [daily viewers](docs/views.md) and adds the read-only historical snapshot. |
 | `search-index@1.0` | [Store-backed search](docs/search-index.md) in the candidate launcher. [Node policy](scripts/search/odysee.json) binds native fields. See the [write contract](docs/search-index.md#what-the-page-writes) and [parity report](docs/search-parity.md). |
-| `odysee-auth@1.0` | Compatibility authentication helper where an existing session must be translated. It is not the native account model. |
 | `blacklist@1.0` (upstream) | Checks request IDs against the node's configured blacklist. |
 | `odysee-preference@1.0` | Authenticated seal/open boundary for private preference ciphertext. It stores no state and owns no reference semantics. |
 
