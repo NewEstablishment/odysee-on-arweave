@@ -3015,6 +3015,8 @@ async function verifiedMessageClaim(record: VerifiedNativeMessage): Promise<any 
       const claim = await nativeReferenceClaim(init);
       if (claim) return claim;
     }
+    // The reference that names it shows nothing: its head is a tombstone.
+    if (inits.length) return null;
   }
   return messageClaim(record.payload, record.messageId, record.messageId, record);
 }
