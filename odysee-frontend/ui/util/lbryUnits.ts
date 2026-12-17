@@ -5,13 +5,16 @@ import { decodeClaim, signedBy, type LbryClaim } from './lbryV1.ts';
 // Legacy units are read by ID like any other data, and checked here from
 // their bytes: a transaction by its TxID (its double SHA-256), a descriptor
 // or blob by the SHA-384 its reader already knows. The node's own decoding of
-// a unit is never used.
+// a unit is never used. The web server imports this module too, so it keeps
+// to the TypeScript that Node strips: no parameter properties.
 export class LbryReadError extends Error {
-  constructor(
-    readonly status: number,
-    readonly body: Uint8Array
-  ) {
+  readonly status: number;
+  readonly body: Uint8Array;
+
+  constructor(status: number, body: Uint8Array) {
     super(`LBRY read failed (HTTP ${status})`);
+    this.status = status;
+    this.body = body;
   }
 }
 
