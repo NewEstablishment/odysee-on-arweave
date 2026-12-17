@@ -2871,15 +2871,19 @@ export async function fetchHyperbeamSearch(params: ClaimSearchOptions): Promise<
   const request = hyperbeamClaimSearchRequest(options, now);
   const { ids: locators, cursor, continuation } = await fetchSearchPage(request, page, previous, fetchSearchLocators);
   // Search has no claim type, so drop the kinds the caller did not ask for.
-  // Every version of an upload is a hit. Each shows its reference's head once,
-  // if the head itself still matches the filters that an older version matched.
+  // Anyone can sign a channel's ID into an item, so a channel's listing keeps
+  // what that channel signed. Every version of an upload is a hit. Each shows
+  // its reference's head once, if the head itself still matches the filters
+  // that an older version matched.
   const types = paramValues(options, 'claim_type', 'claim-type');
+  const channels = paramValues(options, 'channel_ids', 'channelIds', 'channel_id', 'channel-id');
   const items = (
     await Promise.all(locators.map((locator) => resolveImmutableClaimById(locator).catch(() => null)))
   ).filter(
     (claim, index, claims) =>
       claim &&
       (!types.length || types.includes(claim.value_type)) &&
+      (!channels.length || channels.includes(claim.signing_channel?.claim_id)) &&
       claims.findIndex((other) => other?.claim_id === claim.claim_id) === index &&
       (!claim.hyperbeam?.reference_id ||
         ((options.nsfw === true || !isClaimNsfw(claim)) && nativeClaimMatchesSearchFilters(claim, options)))

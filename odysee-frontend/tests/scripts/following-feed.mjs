@@ -19,13 +19,13 @@ const native = 'N'.repeat(43);
 const legacy = 'a'.repeat(40);
 const other = 'c'.repeat(40);
 // Each item holds the channel key of its kind: LBRY claims name the signing
-// channel, the page's uploads their profile. A resolved hit has a claim ID;
-// search shows each claim once.
+// channel, the page's uploads their channel. A resolved hit has a claim ID and
+// the channel that signed it; search shows each claim once.
 const corpus = [
   ...Array.from({ length: 9 }, (_, i) => ({
     id: `exact-${i}`,
     claim_id: `exact-${i}`,
-    channel: i % 2 ? legacy : other,
+    signing_channel: { claim_id: i % 2 ? legacy : other },
     keys: { 'signing-channel-id': i % 2 ? legacy : other },
     release_time: 100 - i,
     value_type: i === 4 ? 'channel' : 'stream',
@@ -33,7 +33,7 @@ const corpus = [
   ...Array.from({ length: 3 }, (_, i) => ({
     id: `upload-${i}`,
     claim_id: `upload-${i}`,
-    channel: native,
+    signing_channel: { claim_id: native },
     keys: { 'channel-id': native },
     release_time: 50 - i,
     value_type: 'stream',
@@ -109,7 +109,7 @@ assert.deepEqual(
   ['exact-8', 'exact-7', 'exact-6', 'exact-5']
 );
 const unfollowed = await search({ ...options, channel_ids: [other], page: 1, continuation: second.continuation });
-assert.ok(unfollowed.items.length && unfollowed.items.every((item) => item.channel === other));
+assert.ok(unfollowed.items.length && unfollowed.items.every((item) => item.signing_channel.claim_id === other));
 assert.equal(requests.at(-1).cursor, undefined, 'changed following starts with page one');
 const refreshed = await search({ ...options, channel_ids: [other], page: 1 });
 assert.deepEqual(
@@ -118,7 +118,7 @@ assert.deepEqual(
 );
 assert.equal(searchPageHasMore(undefined, 4, 4), true, 'legacy callers retain count fallback');
 assert.equal(searchPageHasMore(false, 4, 4), false, 'explicit exhaustion wins');
-// A feed of page profiles selects the page's uploads by their own key.
+// A feed of page channels selects the page's uploads by their own key.
 const profiles = await search({ ...options, channel_ids: [native], page: 1 });
 assert.deepEqual(JSON.parse(requests.at(-1).where), { 'channel-id': native });
 assert.deepEqual(
@@ -150,7 +150,7 @@ assert.deepEqual(
     limit: 20,
   }
 );
-assert.ok(latest.items.length && latest.items.every((item) => item.channel === legacy));
+assert.ok(latest.items.length && latest.items.every((item) => item.signing_channel.claim_id === legacy));
 const before = requests.length;
 await assert.rejects(search({ channel: 'lbry://@missing' }), /Search channel unavailable/);
 assert.equal(requests.length, before, 'a failed channel resolution cannot broaden a search');

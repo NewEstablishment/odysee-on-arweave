@@ -466,6 +466,37 @@ describe('native record display', () => {
     expect(next.byId[channel.id].meta.claims_in_channel).toBe(0);
   });
 
+  it("lists a channel's uploads by the channel-id their items sign", async () => {
+    const { item: profile, reference: channel } = await channelOf('creator');
+    const elsewhere = await channelOf('elsewhere');
+    const own = await uploaded({ 'channel-id': channel.id });
+    const other = await uploaded({ 'channel-id': elsewhere.reference.id });
+    const foreign = await uploaded({ 'channel-id': channel.id }, 1, new ArweaveSigner(generateWallet()));
+    const bare = await signed({ Title: 'Names the channel', 'channel-id': channel.id });
+    const items = [profile, channel, elsewhere.item, elsewhere.reference, own, other, foreign]
+      .flatMap((entry) => ('reference' in entry ? [entry.item, entry.reference] : [entry]))
+      .concat(bare);
+    serve(items);
+    // The index answers with the signed items whose fields match `where`.
+    const node = globalThis.fetch;
+    const wheres: Array<Record<string, any>> = [];
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+      if (!url.endsWith('/~search-index@1.0/query')) return node(url, options);
+      const where = JSON.parse(JSON.parse(options.body as string).where || '{}');
+      wheres.push(where);
+      const matches = (item: Signed) =>
+        Object.entries(where).every(([key, value]) => [value].flat().includes(item.fields?.[key]));
+      return Response.json({ ids: items.filter(matches).map(({ id }) => id) });
+    });
+    const { fetchHyperbeamSearch } = await import('./hyperbeam');
+    const listed = await fetchHyperbeamSearch({ channel: `lbry://@creator#${channel.id}`, page_size: 20 });
+    expect(wheres).toEqual([{ 'channel-id': channel.id }]);
+    // Only the channel owner's upload: not another wallet's upload or item
+    // that names the channel.
+    expect(listed.items.map((claim) => claim.claim_id)).toEqual([own.reference.id]);
+    expect(listed.items[0].signing_channel).toMatchObject({ claim_id: channel.id, name: '@creator' });
+  });
+
   // A comment: an item and a reference init by the same signer.
   async function commented(comment: Record<string, any>, extra: Record<string, string> = {}, key = signer) {
     const { body, ...fields } = nativeCommentItem(comment as any);
