@@ -911,7 +911,13 @@ try {
     }
     await attempt('keyword', async () => {
       await search('bitcoin');
-      const result = tiles.filter({ has: page.locator('.claim-preview__title', { hasText: /bitcoin/i }) }).first();
+      // A video in a channel, which legacy-social follows, on the video page
+      // that it and playlist use rather than the shorts viewer.
+      const result = page
+        .locator(videoTile + '[data-hyperbeam-signing-channel-id]')
+        .filter({ has: page.locator('.claim-preview__title', { hasText: /bitcoin/i }) })
+        .filter({ hasNot: page.locator('a[href*="view=shorts"]') })
+        .first();
       await visible(result);
       const data = await result.evaluate((el) => ({
         ...el.dataset,
@@ -987,6 +993,139 @@ try {
       current.media.some((r) => r.url === src && r.worker && r.bytes > 0),
       'Expected worker media'
     );
+  });
+
+  await step('legacy-social', async (evidence) => {
+    // A comment, a like and a follow name a legacy video or channel by its
+    // claim ID, in the field where they name an upload or a page channel by
+    // its reference ID. A playlist names it by its path in its transaction,
+    // and an upload by its reference ID. Each stays across a reload.
+    assert(legacy && account, 'Needs a legacy claim from search and an account');
+    const [tx, , nout] = legacy.locator.split('/');
+    const url = origin + '/~cache@1.0/read?read=' + tx;
+    const response = await fetch(url, {
+      headers: { accept: 'application/json', 'accept-bundle': 'true' },
+      signal: AbortSignal.timeout(20000),
+    });
+    current.network.push({ method: 'GET', url, status: response.status, source: 'readback' });
+    assert(response.ok, url + ' returned ' + response.status);
+    const output = (await response.json()).outputs[nout];
+    const claimId = output['claim-id'];
+    const channelId = output['signing-channel-id'];
+    assert.match(claimId, /^[0-9a-f]{40}$/);
+    assert.match(channelId || '', /^[0-9a-f]{40}$/, 'The legacy video has no channel');
+    evidence.claim = { locator: legacy.locator, claimId, channelId };
+    const text = 'Legacy ' + stamp;
+    // Not a match for the playlist step's name.
+    const name = 'Legacy list ' + stamp;
+    const posted = page.locator('li.comment').getByText(text, { exact: true }).first();
+    const like = page.locator('.ratio-wrapper .button-like').first();
+    // The like count, read from its digits; a zero reads `translateY(0%)`.
+    const likes = async () => {
+      await visible(like.locator('.digit-stack'));
+      const digits = await like
+        .locator('.digit-stack')
+        .evaluateAll((stacks) => stacks.map((stack) => -/translateY\((-?\d+)%\)/.exec(stack.style.transform)[1] / 10));
+      return Number(digits.join(''));
+    };
+    const follows = (data) => JSON.parse(data.data ?? data.body).find((item) => item['channel-id'] === channelId);
+    await page.goto('about:blank');
+    await goto('$/id/' + legacy.locator);
+    await visible(page.locator('.card__title, h1').filter({ hasText: legacy.title }));
+    await attempt('comment', async () => {
+      await page.locator('textarea#create__comment').first().fill(text);
+      await page.locator('form.comment-create').getByRole('button', { name: 'Comment', exact: true }).click();
+      const saved = await stored('odysee-comment@1.0');
+      assert.equal(saved.data['claim-id'], claimId);
+      assert.equal(saved.data.author, account.id);
+      assert.equal(saved.data.body, text);
+      await visible(posted);
+      evidence.comment = { item: saved.id, reference: (await referenceTo(saved.id)).id, 'claim-id': claimId };
+    });
+    await attempt('like', async () => {
+      // Other accounts on this node may like the same video.
+      evidence.likesBefore = await likes();
+      await like.click();
+      const saved = await latest('odysee-reaction@1.0', (data) => data.reaction === 'like', 'like');
+      assert.equal(saved.data.target, claimId);
+      assert.equal(saved.data.subject, 'content');
+      const reference = await referenceTo(saved.id);
+      assert.equal(reference.data['reference-type'], 'odysee-reaction');
+      assert.equal(reference.data.target, claimId);
+      assert.equal(reference.data.subject, 'content');
+      await expect(like).toHaveClass(/button--fire/);
+      evidence.like = { item: saved.id, reference: reference.id, target: claimId };
+    });
+    await attempt('follow', async () => {
+      await page.getByTitle('Follow this channel', { exact: true }).first().click();
+      const list = await latest('odysee-subscription@1.0', (data) => follows(data), 'follow');
+      assert.equal(follows(list.data)['notifications-disabled'], true);
+      const set = await committed(
+        (write) => write.reference && json(write)['reference-value'] === list.id,
+        'follow reference'
+      );
+      // The account's follows were set by the follow step, else this inits them.
+      const init = { id: set.data['reference-id'] || set.id, type: 'application/json' };
+      await readBack(init, current);
+      assert.equal((await head({ ...init, data: json(init) })).id, set.id);
+      evidence.follow = { item: list.id, reference: init.id, set: set.id, 'channel-id': channelId };
+    });
+    await attempt('playlist', async () => {
+      await page.getByTitle('Add this video to a playlist', { exact: true }).first().click();
+      await button('New Playlist').click();
+      await page.locator('input[name="new_collection"]').fill(name);
+      await page.locator('label[for="new_collection_public"]').click();
+      await expect(page.locator('#new_collection_public')).toBeChecked();
+      await page.getByTitle('Confirm', { exact: true }).click();
+      const saved = await stored('odysee-playlist@1.0');
+      assert.deepEqual(JSON.parse(saved.data['items-json']), [legacy.locator]);
+      evidence.playlist = { item: saved.id, reference: (await referenceTo(saved.id)).id, items: [legacy.locator] };
+      await button('Done').click();
+    });
+    await reload();
+    await attempt('comment after reload', async () => {
+      await visible(posted);
+      await posted.scrollIntoViewIfNeeded();
+      evidence.commentAfterReload = await posted.innerText();
+    });
+    await attempt('like after reload', async () => {
+      await expect(like).toHaveClass(/button--fire/, { timeout: 20000 });
+      await expect.poll(likes).toBe(evidence.likesBefore + 1);
+      evidence.likesAfterReload = await likes();
+    });
+    await screenshot('13-legacy-video');
+    await attempt('follow after reload', async () => {
+      await goto('$/following/manage');
+      await reload();
+      const followed = page.locator('.claim-preview__wrapper[data-hyperbeam-claim-id="' + channelId + '"]').first();
+      await visible(followed);
+      evidence.followed = await followed.getAttribute('data-hyperbeam-claim-uri');
+      await page.goto('about:blank');
+      await goto(evidence.followed.replace(/^lbry:\/\//, '').replace('#', ':'));
+      await reload();
+      await visible(page.locator('.channel__quick-actions').getByTitle('Unfollow this channel', { exact: true }));
+    });
+    await attempt('following feed', async () => {
+      await goto('$/following');
+      await reload();
+      const video = page.locator(videoTile + '[data-hyperbeam-signing-channel-id="' + channelId + '"]').first();
+      await visible(video);
+      evidence.feed = await video.getAttribute('data-hyperbeam-immutable-id');
+      const query = current.network.findLast(
+        (r) => r.url === origin + '/~search-index@1.0/query' && r.body?.where?.includes(channelId)
+      );
+      assert(query, 'Missing Following query for ' + channelId);
+      evidence.feedWhere = JSON.parse(query.body.where);
+    });
+    await attempt('playlist after reload', async () => {
+      assert(evidence.playlist, 'No legacy playlist');
+      await goto('$/playlist/' + evidence.playlist.reference);
+      await reload();
+      await visible(
+        page.locator('.claim-preview__wrapper[data-hyperbeam-immutable-id="' + legacy.locator + '"]:visible').first()
+      );
+      evidence.playlistAfterReload = legacy.locator;
+    });
   });
 
   await step('playlist', async (evidence) => {
@@ -1204,7 +1343,7 @@ try {
     steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),
   };
   save('report.json', report);
-  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 17;
+  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 18;
   console.log(report.passed + '/' + expected + ' passed', report.hosts);
   if (report.passed !== expected) process.exitCode = 1;
 }
