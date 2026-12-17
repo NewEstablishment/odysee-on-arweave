@@ -180,7 +180,6 @@ Upload revision ownership is clarified by
 shared projection. Search indexes each upload message, root, edit or delete,
 as written and selects no version. Public channel/Following search uses the
 shared indexed corpus and server-side filters/pagination.
-Older upload-device/SSR instructions below do not override that decision.
 
 For wallet selection and write transport, follow `decisions/wallet-signers.md`
 and `docs/wallet-validation.md` over older cookie-only route examples below.
@@ -216,8 +215,7 @@ Comments:
   each item's comment through a `reference-value` query.
 - Hydrate and verify each exact immutable ID and derive ownership from the
   reference's authority.
-- A claimed profile is displayable only when its profile message verifies
-  under the same committer.
+- Show the author's channel only when the same committer owns it.
 - Do not silently fall back to Commentron or legacy APIs.
 
 Reactions:
@@ -397,9 +395,7 @@ and hydration happens afterward. Indexing a message must not mutate it.
   The page resolves the head with stock reads and `~query@1.0` lookups.
 - Metadata changes and deletes set the reference while retaining immutable
   items, media and history.
-- Thumbnail bytes use signed generic `cache@1.0/write`. The SSR server holds
-  `HYPERBEAM_CACHE_WRITER_JWK`; the browser never receives it. Its address must
-  be trusted in the node's `cache_writers` option.
+- Thumbnail bytes are written through the selected wallet signer.
 
 ### Authentication
 
@@ -413,57 +409,31 @@ and hydration happens afterward. Indexing a message must not mutate it.
 
 ## Local Services
 
-The normal local stack is:
-
-| Service | Address | Purpose |
-| --- | --- | --- |
-| Meilisearch | `http://127.0.0.1:7700` | Odysee claim-search index |
-| HyperBEAM | `http://127.0.0.1:18785` | Runtime, devices, and stores |
-| Frontend SSR | `http://localhost:9090` | Browser application and same-origin bridges |
-
-Start Meilisearch from its sibling checkout when needed:
+The candidate runs as `scripts/candidate.sh` with the pinned kernel; the
+frozen search image, claim table and held bundler it needs are in
+`RUN_DEMO.md`:
 
 ```sh
-../meilisearch/target/release/meilisearch --http-addr 127.0.0.1:7700
+scripts/candidate-bundler.sh start . 19541
+CANDIDATE_BUNDLER_URL=http://127.0.0.1:19541 scripts/candidate.sh start . 19540
+scripts/candidate.sh status . 19540
+scripts/candidate.sh stop . 19540
+scripts/candidate-bundler.sh stop . 19541
 ```
 
-Build and start HyperBEAM:
-
-```sh
-cd hyperbeam
-HOME=/tmp/odysee-hb-home rebar3 as hyperbeam compile
-HOME=/tmp/odysee-hb-home HB_PORT=18785 rebar3 device local
-```
-
-Install and start the frontend:
+Install the frontend:
 
 ```sh
 cd odysee-frontend
 corepack enable
 corepack prepare pnpm@10.33.0 --activate
 pnpm install
-ODYSEE_HYPERBEAM_NODE_API=http://127.0.0.1:18785 pnpm run dev:web-server
 ```
 
 Keep required services running while the user tests. If a required service
-dies, restart it promptly and verify its listener. Run only one frontend
-`dev:web-server` supervisor; duplicate asset watchers can terminate or race the
-SSR child process.
+dies, restart it promptly and verify its listener.
 
-Useful health checks:
-
-```sh
-curl http://127.0.0.1:7700/health
-curl http://127.0.0.1:18785/~meta@1.0/info
-curl -I http://127.0.0.1:9090/
-ss -ltnp | rg ':(7700|9090|18785)\b'
-pgrep -af 'meilisearch|rebar3.*device|dev-web-server|web/index.js'
-```
-
-Never commit credentials. Chainquery access is read-only for the importer, and
-Meilisearch credentials belong in environment variables. Use the documented
-checkpoint/staging-index rebuild flow rather than bulk-rebuilding a live index
-in place.
+Never commit credentials. Chainquery access is read-only for the importer.
 
 ## Validation Requirements
 

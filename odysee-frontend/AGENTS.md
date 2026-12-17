@@ -130,9 +130,9 @@ and verifies its channel signature against the channel's own transaction.
 Other permaweb items show their own ANS-110 tags.
 
 - Preserve immutable IDs through Redux and navigation.
-- Normalize exact native profile messages into SDK-compatible channel claims at
-  this boundary. Bind friendly channel URIs to the full 43-character profile
-  ID and do not spread raw HTTP or codec fields into Redux claim state.
+- Normalize native channels into SDK-compatible channel claims at this
+  boundary. Bind friendly channel URIs to the full 43-character channel ID
+  and do not spread raw HTTP or codec fields into Redux claim state.
 - A bare native `lbry://<name>` resolves by querying upload items by name
   and showing the head of the `reference@1.0` that names them.
 - Legacy playback and downloads require control by `web/src/legacy-playback.ts`.
@@ -196,22 +196,21 @@ Other permaweb items show their own ANS-110 tags.
 
 `ui/comments.ts` is native-only. It must not call Commentron or the LBRY API.
 
-- Roots and replies are ordinary committed messages discovered through stock
-  `query@1.0/only`.
+- A root or reply is a signed item and a stock `reference@1.0` init naming
+  it; the init's ID is the comment's ID. Discover items through stock
+  `query@1.0/only` and each item's reference by `reference-value`.
 - Hydrate each returned immutable ID and verify its exact commitment.
-- Derive authority from the verified committer, never claimed channel/profile
-  fields.
-- Display a native profile name only if that profile message verifies under
-  the same committer.
-- Edits and author deletes are append-only revisions linked to the logical root
-  and previous version.
-- Store new comment text in `body`; readers may accept historical `comment` or
-  `text` fields.
-- Accept only a contiguous same-owner chain; a deleted comment cannot be
-  edited again.
+- Derive authority from the reference's authority, never claimed
+  channel/profile fields.
+- Display the author's channel only if the same committer owns it.
+- An edit is a new item in the same place and a set; an author delete sets
+  the reference to a tombstone. See `ui/util/nativeComments.ts`.
+- Store comment text in `body`.
+- Select the head with `ui/util/nativeReferences.ts`; a deleted comment cannot
+  be edited again.
 - Build hierarchy, counts, sorting, pagination, and projection in the
   integration layer, not in generic query.
-- Never pass a native profile ID to the LBRY URI parser.
+- Never pass a native channel ID to the LBRY URI parser.
 
 ## Reactions
 
@@ -408,8 +407,7 @@ normal-flow request reaches a legacy host.
 - Historical views require the operator to mount the snapshot.
 - Native subscriber counts, moderation delegates, and blocked-word settings
   are not implemented.
-- Upload conflicts stop at the last unambiguous version; automatic merging of
-  genuinely conflicting edits is not supported.
+- Concurrent edits are not merged; the newest set wins.
 - The legacy playback worker supports a single byte range per request.
 - HLS downloads contain the original encoded streams in a new fMP4 container.
 - The cookie identity is node/browser-local and is not yet portable or
