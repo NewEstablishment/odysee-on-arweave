@@ -26,37 +26,23 @@ remain addressable. Deletion is not access revocation or byte erasure.
 
 ## Search ownership
 
-`scripts/reindex-node-uploads-to-search.mjs --watch` is an operator process,
-alongside Meilisearch. It exact-reads uploads, verifies the selected commitment
-and its committer, loads linked metadata, and applies the same TypeScript
-revision projector as browser hydration. Claimed channel attribution is indexed
-only after the profile verifies under the same owner.
+The node's [policy](../config.json) binds the generic
+[`search-index@1.0` cache hook](../docs/search-index.md#operator-policy)
+to signed uploads. Channel attribution requires a local profile verified
+under the same owner. The searchable version has its own immutable ID.
+Search keeps a stable root filter and uses the published revision chain
+to select a tip before admitting hits to a ranked page. Replay verified
+writes in ancestry order after interrupted or out-of-order delivery.
 
-Each logical root has one hashed search key. Its `id` points to the selected
-stored immutable revision, never to a synthetic merged object. Full document
-replacement preserves explicit clears. Reconciliation removes obsolete native
-upload search documents, not stored messages or historical LBRY documents.
-Transport/discovery errors abort before changing the index. Run one worker per
-index; periodic retry repairs interrupted indexing. Search is eventually
-consistent and writes remain successful if the worker/search service is down.
-
-The generic cache-write search marker excludes `odysee-upload@1.0`, preventing
-raw revisions from taking ranked page slots. Other generic indexing continues.
-Public channel/Following queries use the shared search corpus and server-side
-filter/sort/offset. Owner-library enumeration remains exact query plus verified
-projection. Generic search/query devices contain no Odysee revision rules.
-
-The worker's index credentials are environment-only and never reach the browser.
-Use `--dry-run` to inspect selected locators. This is native-partition
-reconciliation, not replacement of the full historical search index; retain the
-existing staging/checkpoint importer for whole-corpus rebuilds.
+Channel and Following requests use the same frozen and writable stores
+with server-side filters, sort and cursors. Owner-library enumeration
+uses exact query plus verified projection.
 
 ## Validation
 
-`test:native-upload-revisions` covers metadata, clears, index-lag serialization,
-equivalent commitments, foreign revisions and forks, plus search projection.
-`test:native-cookie-upload-revisions` runs create/edit/foreign-delete/owner-delete,
-reconciliation, and exact-history checks against isolated node/search services.
+Use the [search checks](../scripts/search/README.md) for device behavior.
+The browser revision tests cover metadata, clears, serialization,
+equivalent commitments, foreign versions and forks.
 
 The Playwright `tests/specs/native/hyperbeam-upload-revisions.spec.ts` checks
 the actual manifest editor, metadata clearing, reload and exact root/revision
@@ -72,10 +58,8 @@ initializing the volatile store and must not be counted as passing.
 
 ## Acceptance limits
 
-This closes the immediate upload/search implementation defects, not the entire
-broad-release audit. The index worker scans the native partition each cycle;
-incremental checkpoints and production-scale load/failover remain follow-up work.
-Reconciliation is replayable, not an atomic whole-corpus index swap.
+Recovery requires replay from verified messages. Switching images and
+tails requires a coordinated cut. See [maintenance](../docs/search-index.md#replacements-withdrawals-and-maintenance).
 Cross-device simultaneous writers and ambiguous/lost write responses still need
 a recovery UX; conflicting chains fail closed, with no automatic merge.
 Delayed-index serialization has a deterministic regression, not a full network

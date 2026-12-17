@@ -39,13 +39,16 @@ on the node through `/~ans104@1.0/deserialize&cache-control=no-cache,store`.
 Only the local store can retry. A 402 stops the save. Video bytes and
 disposable-key thumbnails stay on the serving node.
 
-The bundler pays for L1 and sets its own allowance policy. For a local
-run start a separate held bundler, then the app. The test bundler starts
-with an empty ledger. The browser tests credit each signer before its
-first submission. A manual signup needs credit too. Stop both nodes
-with their matching commands.
+The bundler pays for L1 and sets its own allowance policy. Build the
+legacy image with the [offline loader](scripts/search/README.md). Close
+the builder before opening the image. For a local run start a separate
+held bundler, then the app. The test bundler starts with an empty ledger.
+The browser tests credit each signer before its first submission. A
+manual signup needs credit too. Stop both nodes with their matching
+commands.
 
 ```sh
+export CANDIDATE_SEARCH_IMAGE=/absolute/path/to/legacy
 scripts/candidate-bundler.sh start . 19541
 CANDIDATE_BUNDLER_URL=http://127.0.0.1:19541 scripts/candidate.sh start . 19540
 scripts/candidate.sh stop . 19540
@@ -68,6 +71,11 @@ Do this before the audience arrives. The checked-in demo configuration allows
 10,000 requests/minute per IP so the roughly 1,000-asset cold manifest load does
 not exhaust the stock bucket. Avoid unnecessary refresh loops all the same.
 
+For a direct node start, set `CANDIDATE_SEARCH_IMAGE` as above. The
+checked-in configuration alone indexes new writes. Adding the image
+makes historical results available. Use either this procedure or the
+launcher above and stop the held bundler on exit.
+
 Package the runtime after a pull or device change. The preload includes the
 legacy source device and LBRY verifier. Use stock v0.11.1. A Gateway
 session survives a node restart with the same stores and browser cookies.
@@ -81,22 +89,20 @@ HB_PORT=18734 rebar3 device preload \
 ```
 
 ```sh
-# Terminal 1: Meilisearch. Use the already-populated demo database.
-../meilisearch/target/release/meilisearch \
-  --http-addr 127.0.0.1:7700 \
-  --db-path /tmp/odysee-meili-data
-
-# Terminal 2: HyperBEAM. Keep the persistent store so the demo
-# uploads, comments, preferences and local manifest survive restarts.
-HB_CONFIG=config.json \
+# Terminal 1. Point the node at the held local bundler and closed image.
+# Keep the node stores and search-tail across restarts.
+scripts/candidate-bundler.sh start . 19541
+jq --arg image "$CANDIDATE_SEARCH_IMAGE" '
+  .["bundler-ans104"] = "http://127.0.0.1:19541"
+  | .["search-index-segments"] = [
+      (.["search-index-store"] + {name:$image,"read-only":true})
+    ]' config.json > _build/demo-config.json
+HB_CONFIG=_build/demo-config.json \
 HB_PRELOADED_STORE=_build/device-local-store \
 rebar3 shell
 
-# Terminal 3: keep native upload search projection current.
-node --experimental-strip-types scripts/reindex-node-uploads-to-search.mjs --watch
-
-# In the live node's Erlang shell, run file:script("scripts/publish-homepage.script").
-# In Terminal 4, export the two printed assignments before publishing.
+# Run file:script("scripts/publish-homepage.script") in the live node.
+# In Terminal 2 export the two printed assignments before publishing.
 cd odysee-frontend
 export HOMEPAGE_SCRIPT_ID='<script-id>'
 export HOMEPAGE_PLAN_ID='<plan-id>'
@@ -114,7 +120,8 @@ http://127.0.0.1:18801/<MANIFEST-ID>/#/
 Confirm the stack and published entry page:
 
 ```sh
-curl http://127.0.0.1:7700/health
+curl -fsS -H 'accept: application/json' -H 'accept-bundle: true' \
+  'http://127.0.0.1:18801/~search-index@1.0/query?type=stream&limit=1' | jq -e '.ids | length == 1'
 curl -I http://127.0.0.1:18801/~meta@1.0/info
 curl -I "http://127.0.0.1:18801/$(tr -d '\n' < .demo-manifest)/"
 ```

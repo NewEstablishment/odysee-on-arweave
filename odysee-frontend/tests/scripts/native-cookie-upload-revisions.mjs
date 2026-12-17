@@ -1,33 +1,31 @@
-import { writeMessage } from './stock-writes.mjs';
+import { verifiedRecord, writeMessage } from './stock-writes.mjs';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { normalizeNativeUploadRevision, nativeUploadRevisionMessage } from '../../ui/util/nativeUploadRevisions.ts';
-import { readVerifiedUpload } from '../../scripts/native-upload-search.mjs';
+import { hyperbeamSearchRequest, SEARCH_HEADERS, SEARCH_PATH } from '../../ui/util/hyperbeamSearch.ts';
+import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 
 const node = process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18811';
-const meili = process.env.MEILI_URL || 'http://127.0.0.1:7711';
-const index = process.env.MEILI_INDEX || 'upload_validation';
-const run = promisify(execFile);
 const write = writeMessage.bind(null, node);
-async function replay() {
-  await run(
-    process.execPath,
-    ['--experimental-strip-types', '../scripts/reindex-node-uploads-to-search.mjs', '--node-url', node],
-    {
-      env: { ...process.env, MEILI_URL: meili, MEILI_INDEX: index },
-      timeout: 90000,
-    }
-  );
+async function readUpload(id) {
+  const payload = await verifiedRecord(node, id);
+  assert.ok(payload);
+  const owner = committerAddress(payload.commitments[id].committer);
+  assert.ok(owner);
+  const upload = normalizeNativeUploadRevision(payload, id, owner);
+  assert.ok(upload);
+  return upload;
 }
+
 async function search(q) {
-  const response = await fetch(`${node}/~search@1.0/query`, {
+  const response = await fetch(node + SEARCH_PATH, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ q, limit: 20 }),
+    headers: SEARCH_HEADERS,
+    body: JSON.stringify(hyperbeamSearchRequest(q, { video: true, nsfw: false })),
   });
   assert.equal(response.ok, true);
-  return JSON.stringify(await response.json());
+  const { ids } = await response.json();
+  assert.ok(Array.isArray(ids));
+  return ids;
 }
 const slug = `uploadtest${Date.now()}`;
 const raw = await write({ body: 'immutable media bytes', 'content-type': 'text/plain' });
@@ -38,14 +36,14 @@ const rootPayload = {
   title: `${slug}original`,
   description: 'clear me',
   'content-type': 'video/mp4',
+  media: 'video',
+  nsfw: 0,
   'data-id': raw.id,
   timestamp: 100,
 };
 const rootWrite = await write(rootPayload, raw.cookie);
-const rootRead = await readVerifiedUpload(node, rootWrite.id);
-assert.ok(rootRead);
-const root = normalizeNativeUploadRevision(rootRead.payload, rootWrite.id, rootRead.owner);
-assert.ok(root);
+const root = await readUpload(rootWrite.id);
+assert.deepEqual(await search(rootPayload.title), [rootWrite.id]);
 const editPayload = nativeUploadRevisionMessage(
   root,
   root,
@@ -53,35 +51,19 @@ const editPayload = nativeUploadRevisionMessage(
   'edit'
 );
 const editWrite = await write(editPayload, raw.cookie);
-const editRead = await readVerifiedUpload(node, editWrite.id);
-assert.ok(editRead);
-const edit = normalizeNativeUploadRevision(editRead.payload, editWrite.id, editRead.owner);
+const edit = await readUpload(editWrite.id);
 assert.equal(edit.description, '');
 assert.deepEqual(edit.tags, ['test-tag']);
 assert.deepEqual(edit.languages, ['fr']);
+assert.deepEqual(await search(`${slug}renamed`), [editWrite.id]);
+assert.deepEqual(await search(rootPayload.title), []);
 const foreign = await write(nativeUploadRevisionMessage(root, edit, {}, 'delete'));
-assert.notEqual((await readVerifiedUpload(node, foreign.id)).owner, root.hyperbeam_owner);
-// Allow the match listener to observe the writes, then exercise the real operator replay.
-await new Promise((resolve) => setTimeout(resolve, 1500));
-await replay();
-assert.ok((await search(`${slug}renamed`)).includes(editWrite.id));
-assert.ok(!(await search(`${slug}original`)).includes(rootWrite.id));
-assert.equal(
-  (await readVerifiedUpload(node, rootWrite.id)).payload.title,
-  `${slug}original`,
-  'exact root remains unchanged'
-);
-await replay();
-assert.ok((await search(`${slug}renamed`)).includes(editWrite.id), 'replay is idempotent');
+assert.notEqual((await readUpload(foreign.id)).hyperbeam_owner, root.hyperbeam_owner);
+assert.deepEqual(await search(`${slug}renamed`), [editWrite.id], 'foreign deletion cannot hide a result');
+assert.equal((await readUpload(rootWrite.id)).title, `${slug}original`, 'exact root remains unchanged');
 await write(nativeUploadRevisionMessage(root, edit, {}, 'delete'), raw.cookie);
-await new Promise((resolve) => setTimeout(resolve, 1500));
-await replay();
-assert.ok(!(await search(`${slug}renamed`)).includes(editWrite.id));
-assert.equal(
-  (await readVerifiedUpload(node, editWrite.id)).payload.title,
-  `${slug}renamed`,
-  'deletion does not remove exact history'
-);
+assert.deepEqual(await search(`${slug}renamed`), []);
+assert.equal((await readUpload(editWrite.id)).title, `${slug}renamed`, 'deletion does not remove exact history');
 console.log(
-  'live upload rename/clear, foreign delete rejection, search reconciliation, tombstone and immutable history passed'
+  'live upload rename/clear, foreign delete rejection, store indexing, tombstone and immutable history passed'
 );

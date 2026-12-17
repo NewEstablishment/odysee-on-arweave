@@ -3,37 +3,23 @@ import { URL as SITE_URL, URL_LOCAL, URL_DEV } from 'config';
 import * as CS from 'constants/claim_search';
 import { SEARCH_OPTIONS } from 'constants/search';
 import * as SETTINGS from 'constants/settings';
-import { getSearchQueryString } from 'util/query-params';
 import { getRecommendationSearchQuery } from 'util/relatedSearch';
+import { SearchLimitError } from 'util/hyperbeamSearch';
 
 const addLbryIfNot = (term: string) => {
   return term.startsWith('lbry://') ? term : `lbry://${term}`;
 };
 
-function removeParam(query: string, param: string): string {
-  // TODO: find a standard way to do this.
-  if (query.includes(param)) {
-    const a = query.indexOf(param);
-    const b = query.indexOf('&', a + param.length);
-
-    if (b > a) {
-      query = query.substring(0, a) + query.substring(b);
-    } else {
-      query = query.substring(0, a);
-    }
-  }
-
-  return query;
+// Exclude recommendation telemetry from the key. Every search option
+// participates so a cursor cannot carry over to another selection.
+export function createNormalizedSearchKey(query: string, options: SearchOptions) {
+  const { gid, uuid, ...selection } = options;
+  return JSON.stringify([query, selection]);
 }
 
-export function createNormalizedSearchKey(query: string) {
-  let normalizedQuery = query;
-  // Ignore the "page" (`from`) because we don't care what the last page searched was, we want everything:
-  normalizedQuery = removeParam(normalizedQuery, '&from=');
-  // Remove FYP additional info:
-  normalizedQuery = removeParam(normalizedQuery, '&gid=');
-  normalizedQuery = removeParam(normalizedQuery, '&uuid=');
-  return normalizedQuery;
+export function searchErrorMessage(error: { status?: number }) {
+  if (error instanceof SearchLimitError) return error.message;
+  return error?.status ? __('Search failed (%status%)', { status: error.status }) : __('Search failed');
 }
 
 /**
@@ -103,26 +89,17 @@ export function getUriForSearchTerm(term: string) {
   }
 }
 
-/**
- * The 'Recommended' search query is used as the key to store the results. This
- * function ensures all clients derive the same key by making this the only
- * place to make tweaks.
- *
- * @param matureEnabled
- * @param claimIsMature
- * @param claimId
- * @param language
- * @returns {{size: number, nsfw: boolean, isBackgroundSearch: boolean}}
- */
 export function getRecommendationSearchOptions(
   matureEnabled: boolean,
-  claimIsMature: boolean,
+  notChannelIds: Array<string>,
   claimId: string,
   language: string | null | undefined
 ) {
   const options = {
     size: 20,
     nsfw: matureEnabled,
+    mode: 'any',
+    not_channel_ids: notChannelIds,
     isBackgroundSearch: true,
   };
 
@@ -130,9 +107,7 @@ export function getRecommendationSearchOptions(
   options[SEARCH_OPTIONS.MEDIA_VIDEO] = true;
   options[SEARCH_OPTIONS.PRICE_FILTER_FREE] = true;
 
-  if (matureEnabled || !claimIsMature) {
-    options[SEARCH_OPTIONS.RELATED_TO] = claimId;
-  }
+  options[SEARCH_OPTIONS.RELATED_TO] = claimId;
 
   if (language) {
     options[SEARCH_OPTIONS.LANGUAGE] = language;
@@ -143,7 +118,7 @@ export function getRecommendationSearchOptions(
 
 export function getShortsRecommendationSearchOptions(
   matureEnabled: boolean,
-  claimIsMature: boolean,
+  notChannelIds: Array<string>,
   claimId: string,
   language: string | null | undefined,
   forChannel: boolean | null | undefined
@@ -151,6 +126,8 @@ export function getShortsRecommendationSearchOptions(
   const options = {
     size: 50,
     nsfw: matureEnabled,
+    mode: 'any',
+    not_channel_ids: notChannelIds,
     isBackgroundSearch: false,
   };
   options[SEARCH_OPTIONS.CLAIM_TYPE] = 'stream';
@@ -162,7 +139,7 @@ export function getShortsRecommendationSearchOptions(
 
   if (forChannel) {
     options[SEARCH_OPTIONS.CHANNEL_IDS] = [claimId];
-  } else if (matureEnabled || !claimIsMature) {
+  } else {
     options[SEARCH_OPTIONS.RELATED_TO] = claimId;
   }
 
@@ -174,8 +151,7 @@ export function getShortsRecommendationSearchOptions(
 }
 export function getRecommendationSearchKey(title: string, options: {}, tags?: Array<string> | null) {
   const query = getRecommendationSearchQuery(title, tags);
-  const searchQuery = getSearchQueryString(query.replace(/\//, ' '), options);
-  return createNormalizedSearchKey(searchQuery);
+  return createNormalizedSearchKey(query, options);
 }
 export function tagSearchCsOptionsHook(options: Record<string, any>): Record<string, any> {
   if (options.any_tags && options.any_tags.length > 0) {

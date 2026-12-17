@@ -52,14 +52,18 @@ async function exact(node, id) {
   return record;
 }
 
-export async function verified(node, id) {
+export async function verifiedRecord(node, id) {
   const record = await exact(node, id);
   const response = await fetch(node + '/~message@1.0/verify', {
     method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/json' },
     body: JSON.stringify({ 'message-subject': 'record', record, ids: id }),
   });
-  return response.ok && String((await response.json()).body) === 'true';
+  return response.ok && String((await response.json()).body) === 'true' ? record : null;
+}
+
+export async function verified(node, id) {
+  return Boolean(await verifiedRecord(node, id));
 }
 
 export async function committer(node, id) {

@@ -34,6 +34,7 @@ type Props = {
 
 function DiscoverPage(props: Props) {
   const routeLocation = useLocation();
+  const listTime = React.useMemo(() => dayjs(), [routeLocation.key]);
   const { location, dynamicRouteProps } = props;
   const dispatch = useAppDispatch();
 
@@ -81,7 +82,7 @@ function DiscoverPage(props: Props) {
   );
   const filteredCategoryReleaseTime = urlParams.has(CS.FRESH_KEY)
     ? undefined
-    : `<${Math.floor(dayjs().startOf('minute').unix())}`;
+    : `<${Math.floor(listTime.startOf('minute').unix())}`;
   const repostedClaimIsResolved = repostedUri && repostedClaim;
   const hideRepostRibbon = isCategory && !isWildWest;
   const hideMembersOnlyContent = isCategory && !isWildWest;
@@ -210,7 +211,7 @@ function DiscoverPage(props: Props) {
     if (isWildWest) {
       // The homepage definition currently does not support 'start-of-week', so
       // continue to hardcode here for now.
-      return `>${Math.floor(dayjs().subtract(0, 'hour').startOf('week').unix())}`;
+      return `>${Math.floor(listTime.startOf('week').unix())}`;
     }
 
     if (categoryReleaseTime && !isOrderTop) {

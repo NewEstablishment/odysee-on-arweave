@@ -131,7 +131,10 @@ type CollectionClaim = Claim & {
 
 type GenericClaim = Claim;
 
+type ClaimSearchContinuation = import('util/hyperbeamSearch').SearchContinuation & { now: number };
+
 type ClaimSearchOptions = {
+  continuation?: ClaimSearchContinuation;
   page_size?: number;
   page?: number;
   no_totals?: boolean;
@@ -140,6 +143,7 @@ type ClaimSearchOptions = {
   channel_ids?: Array<string>;
   claim_ids?: Array<string>;
   not_channel_ids?: Array<string>;
+  hidden_channel_ids?: Array<string>;
   order_by?: Array<string>;
   release_time?: string;
   claim_type?: string | Array<string>;
@@ -154,6 +158,7 @@ type ClaimSearchOptions = {
 };
 
 type ClaimSearchResponse = {
+  continuation?: ClaimSearchContinuation;
   items: Array<Claim>;
   page: number;
   page_size: number;

@@ -1,12 +1,7 @@
 const RECOMMENDATION_TAG_LIMIT = 5;
 const RECOMMENDATION_QUERY_LIMIT = 512;
+const RECOMMENDATION_WORD_LIMIT = 16;
 
-/**
- * Builds the full-text query used as the local replacement for the legacy
- * `related_to` recommendation service. Lead with a small bounded set of tags
- * so Meilisearch's last-term matching keeps the topical anchors, then retain
- * the title as additional ranking context and as the tag-less fallback.
- */
 export function getRecommendationSearchQuery(title: string, tags: Array<string> | null | undefined = []): string {
   const normalizedTitle = normalizeRecommendationTerm(title);
   const queryParts: Array<string> = [];
@@ -26,7 +21,14 @@ export function getRecommendationSearchQuery(title: string, tags: Array<string> 
 
   if (normalizedTitle) queryParts.push(normalizedTitle);
 
-  return queryParts.join(' ').slice(0, RECOMMENDATION_QUERY_LIMIT).trim();
+  // Keep generated recommendations within the node's word budget. User
+  // searches go directly to the index with their entire query.
+  const query = queryParts.join(' ').normalize('NFKC').slice(0, RECOMMENDATION_QUERY_LIMIT);
+  let words = 0;
+  for (const match of query.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
+    if (++words > RECOMMENDATION_WORD_LIMIT) return query.slice(0, match.index).trim();
+  }
+  return query.trim();
 }
 
 function normalizeRecommendationTerm(value: unknown): string {

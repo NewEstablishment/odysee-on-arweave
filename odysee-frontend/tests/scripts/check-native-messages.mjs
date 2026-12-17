@@ -1,7 +1,6 @@
 // Read-only comparison. Run with HYPERBEAM_BASE_URL and node --experimental-strip-types.
 import { isDeepStrictEqual } from 'node:util';
 import { DataItem } from 'warp-arbundles';
-import { queryPaths } from '../../scripts/native-upload-search.mjs';
 import { committerAddress, verifyNativeMessage } from '../../ui/util/nativeMessageVerification.ts';
 import { isMessageLink } from '../../ui/util/nativeWrite.mjs';
 
@@ -28,6 +27,15 @@ const queries = {
   'hls-playlist': { 'content-type': 'application/vnd.apple.mpegurl' },
   'hls-piece': { 'content-type': 'video/mp4' },
 };
+
+function queryPaths(value) {
+  if (Array.isArray(value)) return value.map(String);
+  if (value?.paths) return queryPaths(value.paths);
+  return Object.keys(value || {})
+    .filter((key) => /^[1-9]\d*$/.test(key))
+    .sort((a, b) => Number(a) - Number(b))
+    .map((key) => String(value[key]));
+}
 
 async function list(selectors) {
   const response = await fetch(node + '/~query@1.0/only', {

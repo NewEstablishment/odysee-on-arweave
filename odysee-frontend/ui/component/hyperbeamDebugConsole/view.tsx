@@ -16,7 +16,7 @@ const MAX_EVENTS_PER_FRAME = 80;
 const ODYSEE_COLOR = '#e91e63';
 const MEDIA_COLOR = '#14b8a6';
 const SEARCH_COLOR = '#f97316';
-const SEARCH_INDEX_NODE = 'search-index:hyperbeam_messages';
+const SEARCH_INDEX_NODE = 'search-index';
 const FILTERS = [
   { key: 'all', label: 'all', color: 'rgba(255,255,255,0.84)' },
   { key: 'get', label: 'get', color: 'rgba(255,255,255,0.76)' },
@@ -33,7 +33,7 @@ const CATEGORY_FILTER_KEYS = FILTERS.map((filter) => filter.key).filter(
   (key) => key !== 'all' && key !== 'other'
 ) as Array<FilterKey>;
 const MODELED_GRAPH_DEVICES = new Set(['~cache@1.0']);
-const GRAPH_NATIVE_DEVICES = new Set<string>(['~search@1.0', '~query@1.0']);
+const GRAPH_NATIVE_DEVICES = new Set<string>(['~search-index@1.0', '~query@1.0']);
 const GRAPH_PRODUCT_DEVICE_ROWS = [
   '~odysee-comment@1.0',
   '~odysee-claim@1.0',
@@ -41,7 +41,7 @@ const GRAPH_PRODUCT_DEVICE_ROWS = [
   '~odysee-stream@1.0',
   '~odysee-upload@1.0',
 ] as const;
-const GRAPH_NATIVE_DEVICE_ROWS = ['~query@1.0', '~search@1.0'] as const;
+const GRAPH_NATIVE_DEVICE_ROWS = ['~query@1.0', '~search-index@1.0'] as const;
 const GRAPH_DEVICE_ROWS = [...GRAPH_PRODUCT_DEVICE_ROWS, ...GRAPH_NATIVE_DEVICE_ROWS] as const;
 const GRAPH_STORE_ROWS = ['cache@1.0', 'hb_store_odysee'] as const;
 const GRAPH_LEGACY_ROWS = ['Odysee API', 'Chainquery', 'Blobcache'] as const;
@@ -1122,7 +1122,7 @@ function ArchitecturePanel({
             <ArchitectureNode
               {...architectureRects[SEARCH_INDEX_NODE]}
               title="Search index"
-              detail="hyperbeam_messages"
+              detail={`${displayGraph.searchIndexEvents} events`}
               color={SEARCH_COLOR}
               active={nodeActive(SEARCH_INDEX_NODE, showSearchIndexPath)}
               faded={nodeFaded(SEARCH_INDEX_NODE, !showSearchIndexPath)}
@@ -2489,17 +2489,17 @@ function isSearchDeviceEventData(data: Record<string, any>) {
 }
 
 function isSearchGraphDevice(device: string) {
-  return device === '~search@1.0';
+  return device === '~search-index@1.0';
 }
 
 function isSearchGraphPath(path: string) {
-  return path.includes('/~search@1.0/');
+  return path.includes('/~search-index@1.0/');
 }
 
 function genericSearchBackendDevice(data: Record<string, any>) {
   const directDevice = normalizeGraphDevice(data.device || data.responseDevice);
   const path = String(data.devicePath || data.nativePath || data.urlParts?.path || data.url || '');
-  if (directDevice === '~search@1.0' || path.includes('/~search@1.0/')) return '~search@1.0';
+  if (directDevice === '~search-index@1.0' || path.includes('/~search-index@1.0/')) return '~search-index@1.0';
   return '';
 }
 

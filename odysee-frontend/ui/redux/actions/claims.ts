@@ -5,6 +5,7 @@ import * as TAGS from 'constants/tags';
 import { Lbryio, doFetchViewCount } from 'lbryinc';
 import Lbry from 'lbry';
 import { buildURI, normalizeURI } from 'util/lbryURI';
+import { searchErrorMessage } from 'util/search';
 import { doToast } from 'redux/actions/notifications';
 import {
   selectMyClaimsRaw,
@@ -20,6 +21,7 @@ import {
   selectFetchingMyChannels,
   selectResolvingIds,
   selectIsFetchingClaimSearchForQuery,
+  selectClaimSearchPageInfo,
 } from 'redux/selectors/claims';
 import { doCheckIfPurchasedClaimIds } from 'redux/actions/payments';
 import { doFetchTxoPage } from 'redux/actions/wallet';
@@ -1063,10 +1065,12 @@ export function doClaimSearch(
   },
   settings?: DoClaimSearchSettings
 ) {
-  const options = csOptions;
-  const query = createNormalizedClaimSearchKey(options);
+  const query = createNormalizedClaimSearchKey(csOptions);
   return async (dispatch: Dispatch, getState: GetState) => {
     const state = getState();
+    const previous = selectClaimSearchPageInfo(state)[query];
+    const options = { ...csOptions };
+    if (options.page > 1 && previous?.continuation) options.continuation = previous.continuation;
     const alreadyFetching = selectIsFetchingClaimSearchForQuery(state, query);
     if (alreadyFetching) {
       return Promise.resolve();
@@ -1135,6 +1139,7 @@ export function doClaimSearch(
             pageSize: options.page_size,
             totalItems: data.total_items,
             totalPages: data.total_pages,
+            continuation: data.continuation,
             hasMore: data.has_more,
           },
         },
@@ -1189,51 +1194,27 @@ export function doClaimSearch(
       return resolveInfo;
     };
 
-    const failure = (err) => {
+    try {
+      let data: ClaimSearchResponse = await Lbry.claim_search(options);
+      if (settings?.useAutoPagination) {
+        const items = [...data.items];
+        while (data.has_more && data.page < 3) {
+          data = await Lbry.claim_search({ ...options, page: data.page + 1, continuation: data.continuation });
+          items.push(...data.items);
+        }
+        data = { ...data, items };
+      }
+      return await success(data);
+    } catch (err) {
+      const message = searchErrorMessage(err);
       dispatch({
         type: ACTIONS.CLAIM_SEARCH_FAILED,
-        data: {
-          query,
-        },
+        data: { query, message },
         error: err,
       });
+      dispatch(doToast({ isError: true, message }));
       return false;
-    };
-
-    const autoPaginate = () => {
-      let allClaims = [];
-
-      const next = async (data: ClaimSearchResponse) => {
-        allClaims = allClaims.concat(data.items);
-        const moreData = data.items.length === options.page_size;
-        options.page++;
-
-        if (options.page > 3 || !moreData) {
-          // Flow doesn't understand that page_size is an optional property with a guaranteed default value.
-          return success({
-            items: allClaims,
-            page: options.page,
-            page_size: options.page_size,
-          });
-        }
-
-        try {
-          const data = await Lbry.claim_search(options);
-          return next(data);
-        } catch (err) {
-          failure(err);
-        }
-      };
-
-      return next;
-    };
-
-    const successCallback = settings?.useAutoPagination ? autoPaginate() : success;
-    return await Lbry.claim_search(options)
-      .then(successCallback, failure)
-      .catch((err) => {
-        failure(err);
-      });
+    }
   };
 }
 export function doRepost(options: StreamRepostOptions) {
@@ -1300,7 +1281,7 @@ export function doCheckPublishNameAvailability(name: string) {
       dispatch({
         type: ACTIONS.CHECK_PUBLISH_NAME_COMPLETED,
       });
-      return Object.keys(result).length === 0;
+      return Boolean(result) && Object.keys(result).length === 0;
     });
   };
 }
@@ -1420,21 +1401,12 @@ export const doFetchLatestClaimForChannel =
       has_source: true,
       stream_types: isEmbed ? ['audio', 'video'] : undefined,
     };
-    return dispatch(doClaimSearch(searchOptions))
-      .then((results) =>
-        dispatch({
-          type: ACTIONS.FETCH_LATEST_FOR_CHANNEL_DONE,
-          data: {
-            uri,
-            results,
-          },
-        })
-      )
-      .catch(() =>
-        dispatch({
-          type: ACTIONS.FETCH_LATEST_FOR_CHANNEL_FAIL,
-        })
-      );
+    return dispatch(doClaimSearch(searchOptions)).then((results) => {
+      if (results) return dispatch({ type: ACTIONS.FETCH_LATEST_FOR_CHANNEL_DONE, data: { uri, results } });
+      const query = createNormalizedClaimSearchKey(searchOptions);
+      const error = selectClaimSearchPageInfo(getState())[query]?.error;
+      return dispatch({ type: ACTIONS.FETCH_LATEST_FOR_CHANNEL_FAIL, data: { uri, error } });
+    });
   };
 export const doFetchNoSourceClaimsForChannelId =
   (channelId: ClaimId) => async (dispatch: Dispatch, getState: GetState) =>

@@ -4,24 +4,23 @@ import * as SETTINGS from 'constants/settings';
 import { doOpenModal } from 'redux/actions/app';
 import { doToast } from 'redux/actions/notifications';
 import { selectClientSetting, selectLanguage, selectShowMatureContent } from 'redux/selectors/settings';
-import { selectClaimForUri, selectClaimIdForUri, selectClaimIsNsfwForUri } from 'redux/selectors/claims';
+import { selectClaimForUri, selectClaimIdForUri } from 'redux/selectors/claims';
 import { doClaimSearch, doResolveUri } from 'redux/actions/claims';
 import { buildURI, isURIValid } from 'util/lbryURI';
-import {
-  makeSelectSearchUrisForQuery,
-  selectPersonalRecommendations,
-  selectSearchOptions,
-  selectSearchValue,
-} from 'redux/selectors/search';
+import { selectPersonalRecommendations, selectSearchOptions } from 'redux/selectors/search';
+import { selectMutedAndBlockedChannelIds } from 'redux/selectors/blocked';
 import { selectUser } from 'redux/selectors/user';
-import { getSearchQueryString } from 'util/query-params';
-import { getRecommendationSearchOptions, getShortsRecommendationSearchOptions } from 'util/search';
+import {
+  createNormalizedSearchKey,
+  getRecommendationSearchOptions,
+  getShortsRecommendationSearchOptions,
+  searchErrorMessage,
+} from 'util/search';
 import { getRecommendationSearchQuery } from 'util/relatedSearch';
 import { fetchSearchIds } from 'util/hyperbeam';
 import { hyperbeamImmutableUri } from 'util/hyperbeam-route';
 import { hyperbeamSearchRequest } from 'util/hyperbeamSearch';
 import { RECSYS_FYP_ENDPOINT } from 'config';
-import { SEARCH_OPTIONS } from 'constants/search';
 import { X_LBRY_AUTH_TOKEN } from 'constants/token';
 import { getAuthToken } from 'util/saved-passwords';
 import { LocalStorage, LS } from 'util/storage';
@@ -97,7 +96,6 @@ const recsysFyp = {
 type SearchOptions = {
   [key: string]: any;
   size?: number;
-  from?: number;
   related_to?: string;
   nsfw?: boolean;
   isBackgroundSearch?: boolean;
@@ -138,100 +136,70 @@ const processSearchResults = (results: Array<any>) => {
 const uniqueUris = (uris: Array<string>) => Array.from(new Set(uris.filter(Boolean)));
 
 export const doSearch =
-  (rawQuery: string, searchOptions: SearchOptions) => (dispatch: Dispatch, getState: GetState) => {
-    const query = rawQuery.replace(/^lbry:\/\//i, '').replace(/\//, ' ');
+  (rawQuery: string, searchOptions: SearchOptions, cursor?: string) => (dispatch: Dispatch, getState: GetState) => {
+    const query = createNormalizedSearchKey(rawQuery, searchOptions);
+    const { loadingByQuery, resultsByQuery } = getState().search;
+    const previous = cursor ? resultsByQuery[query] : undefined;
+    if (loadingByQuery[query] || (cursor && cursor !== previous?.cursor)) return;
 
-    if (!query) {
-      dispatch({
-        type: ACTIONS.SEARCH_FAIL,
-      });
-      return;
-    }
+    const text = rawQuery
+      .replace(/^lbry:\/\//i, '')
+      .replace(/\//, ' ')
+      .trim();
+    if (!text) return;
 
-    const state = getState();
-    const queryWithOptions = getSearchQueryString(query, searchOptions);
-    const size = searchOptions.size;
-    const from = searchOptions.from;
-    // If we have already searched for something, we don't need to do anything
-    const urisForQuery = makeSelectSearchUrisForQuery(queryWithOptions)(state);
-
-    if (urisForQuery && !!urisForQuery.length) {
-      if (!size || !from || from + size < urisForQuery.length) {
-        return;
-      }
-    }
-
-    dispatch({
-      type: ACTIONS.SEARCH_START,
-      // The reducer keys the in-flight request by query: without it the
-      // request registers under '' and no completion can ever clear it,
-      // leaving the results spinner running forever.
-      data: { query: queryWithOptions },
-    });
-
-    const start = Number(from) || 0;
-    const count = Number(size) || 20;
-
-    const searchQuery = searchOptions[SEARCH_OPTIONS.EXACT]
-      ? `"${query.replace(/["\\]/g, (character) => `\\${character}`)}"`
-      : query;
+    const now = previous?.now ?? Math.floor(Date.now() / 1000);
+    dispatch({ type: ACTIONS.SEARCH_START, data: { query, previous } });
 
     const searchOutpoints = new Map<string, string>();
-    fetchSearchIds(searchQuery, hyperbeamSearchRequest(searchOptions, start, count), searchOutpoints)
-      .then(async (ids) => {
-        const candidates = uniqueUris(ids.map((id) => hyperbeamImmutableUri(id)).filter(Boolean));
-        const publish = (uris: Array<string>, offset = from) =>
+    Promise.resolve()
+      .then(() => {
+        const request = hyperbeamSearchRequest(text, searchOptions, now);
+        return fetchSearchIds(cursor ? { ...request, cursor } : request, searchOutpoints);
+      })
+      .then(async ({ ids, cursor: nextCursor }) => {
+        const candidates = uniqueUris(ids.map((id) => hyperbeamImmutableUri(id)));
+        const publish = (uris: Array<string>, loading: boolean) =>
           dispatch({
             type: ACTIONS.SEARCH_SUCCESS,
             data: {
-              query: queryWithOptions,
-              from: offset,
-              size: size,
-              uris,
+              query,
+              uris: previous ? uniqueUris(previous.uris.concat(uris)) : uris,
+              page: (previous?.page || 0) + 1,
+              cursor: nextCursor,
+              now,
+              loading,
               poweredBy: 'HyperBEAM',
               uuid: '',
-              sourceResultCount: ids.length,
             },
           });
 
-        // Keep the ranked slots while each claim resolves independently.
-        publish(candidates);
+        // Keep the ranked slots while each claim resolves independently. Finish
+        // this page before using its cursor, even if some claims cannot be resolved.
+        let remaining = candidates;
+        publish(remaining, true);
         await Promise.all(
           candidates.map(async (uri) => {
             const resolved = await dispatch(doResolveUri(uri, false, true, { searchOutpoints }));
             if (!resolved?.[uri]?.error) return;
-            const current = makeSelectSearchUrisForQuery(queryWithOptions)(getState());
-            const remaining = current?.filter((hit) => hit !== uri);
-            if (remaining && remaining.length !== current.length) publish(remaining, 0);
+            remaining = remaining.filter((hit) => hit !== uri);
+            publish(remaining, true);
           })
         );
+        publish(remaining, false);
       })
-      .catch(() => {
-        dispatch({
-          type: ACTIONS.SEARCH_FAIL,
-          data: { query: queryWithOptions },
-        });
+      .catch((error) => {
+        const message = searchErrorMessage(error);
+        dispatch({ type: ACTIONS.SEARCH_FAIL, data: { query, previous, message } });
+        if (searchOptions.mode === 'any') dispatch(doToast({ isError: true, message }));
       });
   };
 
-export const doUpdateSearchOptions =
-  (newOptions: SearchOptions, additionalOptions: SearchOptions) => (dispatch: Dispatch, getState: GetState) => {
-    const state = getState();
-    const searchValue = selectSearchValue(state);
-    const existingOptions = selectSearchOptions(state);
-    const updatedOptions = { ...existingOptions, ...newOptions };
-
-    LocalStorage.setItem(LS.SEARCH_OPTIONS, JSON.stringify(updatedOptions));
-    dispatch({
-      type: ACTIONS.UPDATE_SEARCH_OPTIONS,
-      data: newOptions,
-    });
-
-    if (searchValue) {
-      // After updating, perform a search with the new options
-      dispatch(doSearch(searchValue, { ...updatedOptions, ...additionalOptions }));
-    }
-  };
+export const doUpdateSearchOptions = (newOptions: SearchOptions) => (dispatch: Dispatch, getState: GetState) => {
+  const updatedOptions = { ...selectSearchOptions(getState()), ...newOptions };
+  LocalStorage.setItem(LS.SEARCH_OPTIONS, JSON.stringify(updatedOptions));
+  dispatch({ type: ACTIONS.UPDATE_SEARCH_OPTIONS, data: newOptions });
+};
 export const doSetMentionSearchResults = (query: string, uris: Array<string>) => (dispatch: Dispatch) => {
   dispatch({
     type: ACTIONS.SET_MENTION_SEARCH_RESULTS,
@@ -247,7 +215,6 @@ export const doFetchShortsRecommendedContent =
     const state = getState();
     const claim = selectClaimForUri(state, uri);
     const matureEnabled = selectShowMatureContent(state);
-    const claimIsMature = selectClaimIsNsfwForUri(state, uri);
     const languageSetting = selectLanguage(state);
     const searchInLanguage = selectClientSetting(state, SETTINGS.SEARCH_IN_LANGUAGE);
     const language = searchInLanguage ? languageSetting : null;
@@ -269,7 +236,7 @@ export const doFetchShortsRecommendedContent =
 
       const options: SearchOptions = getShortsRecommendationSearchOptions(
         matureEnabled,
-        claimIsMature,
+        selectMutedAndBlockedChannelIds(state),
         idToUse,
         language,
         forChannel
@@ -283,7 +250,7 @@ export const doFetchShortsRecommendedContent =
       const { title } = claim.value;
 
       if (title && options) {
-        dispatch(doSearch(title, options));
+        dispatch(doSearch(getRecommendationSearchQuery(title), options));
       }
     }
   };
@@ -293,7 +260,6 @@ export const doFetchRecommendedContent =
     const state = getState();
     const claim = selectClaimForUri(state, uri);
     const matureEnabled = selectShowMatureContent(state);
-    const claimIsMature = selectClaimIsNsfwForUri(state, uri);
     const languageSetting = selectLanguage(state);
     const searchInLanguage = selectClientSetting(state, SETTINGS.SEARCH_IN_LANGUAGE);
     const language = searchInLanguage ? languageSetting : null;
@@ -301,7 +267,7 @@ export const doFetchRecommendedContent =
     if (claim && claim.value && claim.claim_id) {
       const options: SearchOptions = getRecommendationSearchOptions(
         matureEnabled,
-        claimIsMature,
+        selectMutedAndBlockedChannelIds(state),
         claim.claim_id,
         language
       );

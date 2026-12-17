@@ -7,12 +7,12 @@ for (const route of ['latest/@veritasium:f', 'embed/@veritasium:f?feature=latest
   test(`${route} searches for the resolved channel's newest upload`, async ({ page }) => {
     test.skip(!manifest, 'Set HYPERBEAM_MANIFEST_URL to a node manifest.');
     const query = page.waitForRequest(
-      (request) => request.method() === 'POST' && request.url() === new URL('/~search@1.0/query', manifest).href
+      (request) => request.method() === 'POST' && request.url() === new URL('/~search-index@1.0/query', manifest).href
     );
     await page.goto(`${manifest}/#/$/${route}`);
     const body = (await query).postDataJSON();
-    expect(body.filter).toContain(`channel_claim_id IN ["${channelId}"]`);
-    expect(body.sort).toEqual(['release_time:desc']);
+    expect(JSON.parse(body.where).channel).toBe(channelId);
+    expect(body.sort).toBe('newest');
     expect(body.limit).toBe(1);
   });
 }

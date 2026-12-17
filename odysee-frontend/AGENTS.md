@@ -41,14 +41,13 @@ is the store-first HyperBEAM node; the manifest build is the production shape.
 Legacy services may still source historical bytes behind backend stores. That
 does not authorize a direct browser fallback.
 
-Full-text search calls generic `search@1.0` through `ui/util/hyperbeam.ts`.
-`ui/util/hyperbeamSearch.ts` maps product options to bounded generic filters,
-sort, limit, and offset. Hydrate the ordered immutable locators afterward;
-never implement ranking-affecting filters or pagination in a page component.
-The homepage uses the pinned computation described below. Native channel
-uploads in public discovery use the verified operator projection's
-`channel_claim_id` search selector. Exact query enumeration remains for owner
-library/account summaries; do not merge separately ranked native/legacy pages.
+Text and list discovery use `search-index@1.0` through `ui/util/hyperbeam.ts`.
+`ui/util/hyperbeamSearch.ts` maps product options to text, mode, stringified
+`where`, sort and limit. Keep the cursor and time bounds with that selection.
+Surface failed loads and hydrate ordered immutable locators separately.
+The homepage uses the pinned computation described below. Native and legacy
+uploads share the `channel` predicate. Exact query enumeration remains for
+owner library and account summaries. See [page search](docs/search-page.md).
 Discovery pagination must survive missing hydrated records: preserve explicit
 `has_more` and the completed discovery page through Redux and scroll handling.
 Following resets list state when followed channel IDs change. See
@@ -170,8 +169,8 @@ through `lbry@1.0/verify-outpoint`. See
 - Friendly name/root routes discover current uploads; exact version routes and
   playlist IDs do not advance implicitly. Tombstones hide current discovery,
   not immutable history or media bytes.
-- Keep upload search projection in the operator worker and shared revision
-  helpers. Do not put product state rules in generic search or React pages.
+- The candidate node indexes uploads. Sign `media` on roots and `nsfw` on
+  roots and edits as specified in [the upload contract](../docs/search-index.md#what-the-page-writes).
 - Do not run legacy TUS token, transcode, transmux, optimizer, bitrate, or file
   size gates for a raw node upload.
 - Do not persist `File`, pipeline-item, or remote-upload transient state.

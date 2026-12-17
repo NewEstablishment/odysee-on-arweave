@@ -208,7 +208,7 @@ describe('native record display', () => {
   function serve(items: Array<typeof record>, ids: string[] | null = items.map((item) => item.id), owner?: string) {
     vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
       const { pathname, searchParams } = new URL(url, window.location.origin);
-      if (pathname.endsWith('/~search@1.0/query')) return Response.json(ids);
+      if (pathname.endsWith('/~search-index@1.0/query')) return Response.json({ ids });
       if (pathname === '/~query@1.0/only') {
         const { schema } = JSON.parse(options.body as string);
         if (schema === 'odysee-upload@1.0' && !ids) return new Response(null, { status: 503 });

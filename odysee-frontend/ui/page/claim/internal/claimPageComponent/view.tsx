@@ -100,7 +100,8 @@ const ClaimPageComponent = (props: Props) => {
   const threadCommentId = urlParams.get(THREAD_COMMENT_QUERY_PARAM);
   const isNewestPath = latestContentPath || liveContentPath;
   const isCollection = claim && claim.value_type === 'collection';
-  const isEmbed = pathname && pathname.startsWith('/$/embed');
+  const isEmbed = pathname.startsWith('/$/embed');
+  const [latestSearchError, setLatestSearchError] = React.useState<string>();
   // In embed mode with live/latest path, use the resolved URL instead of the channel URL
   const effectiveUri = isEmbed && isNewestPath && latestClaimUrl ? latestClaimUrl : uri;
   const { isChannel: uriIsChannel } = parseURI(effectiveUri);
@@ -171,8 +172,15 @@ const ClaimPageComponent = (props: Props) => {
     }
   }, [claimId, dispatch, latestClaimUrl, liveContentPath]);
   useEffect(() => {
+    setLatestSearchError(undefined);
     if (!latestClaimUrl && latestContentPath && canonicalUrl) {
-      dispatch(doFetchLatestClaimForChannel(canonicalUrl, isEmbed));
+      let active = true;
+      dispatch(doFetchLatestClaimForChannel(canonicalUrl, isEmbed))?.then(({ data }) => {
+        if (active) setLatestSearchError(data?.error);
+      });
+      return () => {
+        active = false;
+      };
     }
   }, [canonicalUrl, dispatch, isEmbed, latestClaimUrl, latestContentPath]);
   useEffect(() => {
@@ -232,6 +240,8 @@ const ClaimPageComponent = (props: Props) => {
       );
     }
   }, [claim, collectionFirstItemUri, collectionId, dispatch, isCollection]);
+
+  if (latestContentPath && latestSearchError) return <div role="alert">{latestSearchError}</div>;
 
   // Wait for latest claim fetch
   if (isNewestPath && latestClaimUrl === undefined) {

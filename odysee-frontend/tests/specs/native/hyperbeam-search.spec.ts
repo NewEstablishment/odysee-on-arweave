@@ -8,8 +8,8 @@ for (const device of ['~cache@1.0', '~odysee-store@1.0']) {
   test(`search shows resolved cards and drops failed hits while a ${device} read is pending`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const pending = Promise.withResolvers<void>();
-    const targets = page.waitForResponse('**/~search@1.0/query').then(async (response) => {
-      const hits = await response.json();
+    const targets = page.waitForResponse('**/~search-index@1.0/query').then(async (response) => {
+      const { ids: hits } = await response.json();
       return Promise.all(
         [hits[7], hits[11]].map((outpoint: string) => {
           if (device === '~odysee-store@1.0') return `odysee/stream-id/${outpoint}`;

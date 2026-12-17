@@ -142,7 +142,7 @@ export default function ChannelFinder(props: Props) {
 
   function getSearchableTerm(term) {
     // This should be moved into `useSearch`
-    return searchTerm && searchTerm.length >= SEARCH_MIN_CHARACTERS ? searchTerm : '';
+    return term && term.length >= SEARCH_MIN_CHARACTERS ? term : '';
   }
 
   function handleSuggestionClicked(uri: string) {
@@ -255,6 +255,7 @@ export default function ChannelFinder(props: Props) {
           ) : (
             <>
               {uriSearchTerm && <UriSearchResult />}
+              {searchResponse.error && <div role="alert">{searchResponse.error}</div>}
               {!isUrl && <SearchSuggestions />}
               <MiscSuggestions />
             </>

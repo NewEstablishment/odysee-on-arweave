@@ -89,7 +89,7 @@ const Lbry: LbryTypes = {
   // Claim fetching and manipulation
   resolve: (params) => daemonCallWithResult('resolve', params, handleAuthentication),
   get: (params) => daemonCallWithResult('get', params),
-  claim_search: (params = {}) => daemonCallWithResult('claim_search', params, claimSearchParamHook),
+  claim_search: (params = {}) => daemonCallWithResult('claim_search', params, handleAuthentication),
   claim_list: (params) => daemonCallWithResult('claim_list', params),
   channel_create: (params) => daemonCallWithResult('channel_create', params),
   channel_update: (params) => daemonCallWithResult('channel_update', params),
@@ -373,7 +373,7 @@ function hyperbeamNodeSdkCall(method: string, params: any): Promise<any> | null 
     case 'resolve':
       return fetchHyperbeamResolve(stripHyperbeamNodeOnlyParams(params || {})).then(requireHyperbeamResult(method));
     case 'claim_search': {
-      const searchParams = stripHyperbeamNodeOnlyParams(claimSearchParamHook(params || {}));
+      const searchParams = stripHyperbeamNodeOnlyParams(params || {});
       const search = shouldResolveClaimIds(searchParams) ? fetchHyperbeamResolveClaimIds : fetchHyperbeamSearch;
       return search(searchParams).then(requireHyperbeamResult(method));
     }
@@ -488,31 +488,6 @@ const SEARCH_OPTIONS_THAT_REQUIRE_AUTH = ['include_purchase_receipt', 'include_i
 function handleAuthentication(options: any) {
   const authRequired = SEARCH_OPTIONS_THAT_REQUIRE_AUTH.some((k) => options.hasOwnProperty(k));
   return authRequired ? options : { ...options, [NO_AUTH]: true };
-}
-
-/**
- * daemonCallWithResult param-override hook for claim_search.
- * @param options
- * @returns
- */
-function claimSearchParamHook(options: any) {
-  // 1. Handle auth vs no_auth
-  const finalOptions = handleAuthentication(options);
-  // 2. Limit [not_channel_ids]
-  const LIMIT = 2048 - 1;
-  const ids = finalOptions.not_channel_ids;
-
-  if (ids && ids.length > LIMIT) {
-    finalOptions.not_channel_ids = ids.slice(0, LIMIT);
-  }
-
-  const ids2 = finalOptions.claim_ids;
-
-  if (ids2 && ids2.length > LIMIT) {
-    finalOptions.claim_ids = ids2.slice(0, LIMIT);
-  }
-
-  return finalOptions;
 }
 
 export default lbryProxy;

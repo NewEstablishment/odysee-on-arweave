@@ -15,6 +15,7 @@ import TextareaSuggestionsInput from './render-input';
 import TextareaSuggestionsGroup from './render-group';
 import { useAppSelector, useAppDispatch } from 'redux/hooks';
 import { doResolveUris as doResolveUrisAction } from 'redux/actions/claims';
+import { doToast } from 'redux/actions/notifications';
 import { doSetMentionSearchResults as doSetMentionSearchResultsAction } from 'redux/actions/search';
 import { makeSelectWinningUriForQuery } from 'redux/selectors/search';
 import { MAX_LIVESTREAM_COMMENTS } from 'constants/livestream';
@@ -127,10 +128,10 @@ export default function TextareaWithSuggestions(props: Props) {
     isBackgroundSearch: false,
     [SEARCH_OPTIONS.CLAIM_TYPE]: SEARCH_OPTIONS.INCLUDE_CHANNELS,
   };
-  const { results, loading } = useSearch(debouncedTerm, false, SEARCH_SIZE, additionalOptions, 0) as {
-    results: string[] | undefined;
-    loading: boolean;
-  };
+  const { results, loading, error } = useSearch(debouncedTerm, false, SEARCH_SIZE, additionalOptions, 0);
+  React.useEffect(() => {
+    if (error) dispatch(doToast({ isError: true, message: error }));
+  }, [dispatch, error]);
   const stringifiedResults = JSON.stringify(results);
   const hasMinLength = suggestionTerm && isMention && suggestionTerm.length >= SEARCH_MIN_CHARACTERS;
   const isTyping = isMention && debouncedTerm !== suggestionTerm;
@@ -409,7 +410,9 @@ export default function TextareaWithSuggestions(props: Props) {
       id={id}
       inputValue={messageValue}
       loading={allMatches.length === 0 || showPlaceholder}
-      loadingText={showPlaceholder ? <BusyIndicator message={__('Searching...')} /> : __('Nothing found')}
+      loadingText={
+        showPlaceholder ? <BusyIndicator message={__('Searching...')} /> : (isMention && error) || __('Nothing found')
+      }
       onBlur={() => onBlur && onBlur(undefined)}
       /* Different from onInputChange, onChange is only used for the selected value,
     so here it is acting simply as a selection handler (see it as onSelect) */

@@ -37,11 +37,7 @@ const DEV_HYPERBEAM_PUBLIC_DEVICE_PREFIX = '/$/api/hyperbeam-public-device/v1';
 const DEV_HYPERBEAM_PUBLIC_STORE_BATCH_PATH = '/$/api/hyperbeam-public-store/v1/read-batch';
 const DEV_HYPERBEAM_PUBLIC_STORE_BATCH_LIMIT = 100;
 const DEV_HYPERBEAM_PUBLIC_STORE_BATCH_CONCURRENCY = 12;
-const DEV_HYPERBEAM_PUBLIC_DEVICE_PATHS = new Set([
-  '/~search@1.0/query',
-  '/~cache@1.0/read',
-  '/~odysee-claim@1.0/search',
-]);
+const DEV_HYPERBEAM_PUBLIC_DEVICE_PATHS = new Set(['/~search-index@1.0/query', '/~cache@1.0/read']);
 const DEV_HYPERBEAM_AUTH_DEVICE_PATHS = new Set([
   '/~odysee-account@1.0/preference-get',
   '/~odysee-account@1.0/preference-set',
@@ -553,7 +549,9 @@ function devHyperbeamAuthRoutesPlugin() {
             const requestBody = rawBody ? JSON.parse(rawBody) : {};
             const response = await postDevHyperbeamJson(`${nodeUrl}${devicePath}`, requestBody, {
               accept: 'application/json',
-              'accept-bundle': 'false',
+              ...(devicePath === '/~search-index@1.0/query'
+                ? { 'accept-bundle': 'true', 'cache-control': 'no-cache, no-store' }
+                : { 'accept-bundle': 'false' }),
             });
             res.statusCode = response.statusCode;
             res.setHeader('Cache-Control', 'no-store');

@@ -323,16 +323,14 @@ For other inputs the data ID identifies the original file.
 
 Stock nodes may return the whole native item for a range request.
 
-Generic `search@1.0` provides ranked locator discovery for homepage, category,
-and text-search requests. The frontend maps filters and sort before the query,
-preserves locator order, and exact-hydrates every result; Meilisearch remains
-an index, never an object or authority source. Public native channel/Following
-listings use that same ranked index. An operator worker applies the shared
-verified upload revision projection before indexing one exact current locator
-per root. Owner libraries/account summaries retain exact query enumeration.
-See [native upload projection](../decisions/native-upload-projection.md) for
-metadata snapshots, explicit clears, serialized writes, current versus exact
-routes, and search-worker operation.
+Use `search-index@1.0/query` for ranked discovery, public channel content
+and Following. The caller sends filters, sort and a cursor. Preserve
+locator order through exact hydration. Owner libraries and account
+summaries use exact query enumeration. See [native upload
+projection](../decisions/native-upload-projection.md) for metadata,
+explicit clears, serialized writes and the distinction between current
+and exact reads.
+
 Watch-page related content is also a generic full-text search: a bounded
 tag-and-title query plus a server-side current-claim exclusion replaces the
 legacy recommendation endpoint, while exact hydration remains unchanged.
@@ -345,6 +343,19 @@ audio, video, image and Markdown streams with usable thumbnails and a
 release time no later than the requested hour. Pinned claims take precedence
 and media rows contain at most one stream from a signing channel. Local
 content uses live discovery and can include scheduled releases.
+
+The [candidate launcher](../scripts/candidate.sh) uses
+[`search-index@1.0`](search-index.md) over an offline image and a
+writable tail. Its cache hook admits committed upload versions and LBRY
+outpoints under [node policy](../config.json). The policy
+names native fields, reference checks and version markers. The writer
+[signs the derived fields](search-index.md#what-the-page-writes).
+After checking the selected outpoint commitment, the hook resolves
+`~odysee-store@1.0/search-document` to flatten the decoded claim. Hook
+reads stay local even with the stock source and match stores enabled.
+The [caller inventory](search-requests.md) documents the input to the
+migration. See [measured coverage](search-parity.md) and the
+[page contract](search-index.md#page-request-contract).
 
 The player sends one qualified playback to `odysee-file@1.0/view`.
 The device stores a distinct marker per file, UTC day and viewer.

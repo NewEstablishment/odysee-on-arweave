@@ -37,7 +37,7 @@ function buildUpcomingOptions(
     remove_duplicates: true,
     any_tags: isLivestream ? [SCHEDULED_TAGS.LIVE] : [SCHEDULED_TAGS.SHOW],
     channel_ids: channelIds || [],
-    not_channel_ids: mutedAndBlockedIds,
+    hidden_channel_ids: mutedAndBlockedIds,
     not_tags: CsOptHelper.not_tags(),
     order_by: ['^release_time'],
     release_time: getUpcomingReleaseTime(),

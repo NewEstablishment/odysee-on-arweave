@@ -24,7 +24,7 @@ Frontend build commit: <verified commit>
 Backend build commit/config identifier: <operator-provided>
 Chrome version / OS / viewport:
 Run label: qa-master-<date>-<unique suffix>
-Search index + native projection worker ready: yes/no
+Frozen image + live search tail ready: yes/no
 Legacy source reads ready: yes/no
 Analytics / policy enabled: yes/no + operator config reference
 ```
@@ -105,11 +105,11 @@ Analytics / policy enabled: yes/no + operator config reference
 - **UPLOAD-03:** Edit each supported metadata field, then explicitly clear optional
   fields; save twice and reload. Updated values appear on current product routes.
   Previous immutable versions retain exact old metadata and media identity.
-- **UPLOAD-04:** With worker/index configured, updated metadata reaches channel,
+- **UPLOAD-04:** With the search hook configured, updated metadata reaches channel,
   search and Following without duplicate roots. Old search text stops matching
-  after reconciliation. Record observed delay; absent worker means BLOCKED.
+  after the edit. Record observed delay and the selected locator.
 - **UPLOAD-05:** Cancel deletion first. Delete a disposable upload, reload library
-  and current discovery; it is suppressed after reconciliation. Previously saved
+  and current discovery; the deleted item is absent. Previously saved
   immutable record/media reads still work. Logical deletion is not byte erasure.
 - **UPLOAD-06:** Failed upload/save/delete must not show false success; retry must
   work or show a clear conflict. Record duplicates, orphaned uploads or stuck
@@ -278,7 +278,7 @@ Repeat on comment, reaction, follow, profile, playlist and preferences writes:
   generic query/search yields locators; reads hydrate exact IDs/store paths.
   Existing crypto/analytics boundaries are legitimate exceptions to plain ID reads.
 - **NET-02:** No direct browser Commentron, SDK proxy, Lbryio, Lighthouse,
-  Meilisearch, recommendations, wallet-sync, Watchman or geo/policy-list calls.
+  external search, recommendations, wallet-sync, Watchman or geo/policy-list calls.
   Distinguish permitted thumbnail/media assets from forbidden product APIs.
   If reporting targets `reports.odysee.tv`, record the gap but do NOT submit it.
 - **NET-03:** Generic storage may accept a signed foreign revision and return 200.
@@ -331,14 +331,9 @@ pnpm run test:native-cookie-subscriptions
 pnpm run test:native-cookie-preferences
 ```
 
-Upload/search lifecycle additionally runs index reconciliation. Only after the
-operator has configured a disposable index matching the test node's search
-configuration, run it with explicit destinations (never inherited defaults):
-
-```sh
-MEILI_URL='<TEST_MEILI_ORIGIN>' MEILI_INDEX='<DISPOSABLE_INDEX>' \
-  pnpm run test:native-cookie-upload-revisions
-```
+Use the [local search rehearsal](../scripts/search/README.md) with a
+disposable tail for upload, replacement and deletion. Test the same
+operations from the migrated browser before accepting the page.
 
 Following's automated search responses are controlled: it does not replace live
 mixed-source section 7. Social reliability needs its legacy-channel fixture and
@@ -357,7 +352,7 @@ See [README validation](../README.md#local-validation) and
 
 ```text
 Master Chrome run: <commit> / <manifest> / <node> / <Chrome + OS>
-Fixtures: native + legacy + index/worker/policy readiness
+Fixtures: native + legacy + image/tail/policy readiness
 PASS: <case IDs>
 FAIL: <case IDs>
 BLOCKED: <case IDs + missing prerequisite>

@@ -109,11 +109,6 @@ const fixture = `
     local result = { queries = {} }
     ao = { resolve = function(req)
         if req.device == "json@1.0" then return "ok", { items = { candidate } } end
-        if req.path == "/~search@1.0/query" then
-            result.filter = req.filter
-            return "ok", { "local" }
-        end
-        if req.read == "local" then return "ok", candidate end
         local query = string.match(req.read, "^odysee/source%-claims/(.+)")
         if query then
             table.insert(result.queries, query)
@@ -126,9 +121,8 @@ const fixture = `
         candidate.value.tags = { tag }
         local verified = { media = {}, channel = {} }
         local row = collect_category({ pageSize = 1, pinnedClaimIds = { "video" } }, 2, 1, verified)
-        local search = collect_category({ pageSize = 1, source = "search" }, 2, 1, verified)
         local featured = materialize_featured({ { url = "https://example.org/@channel" } }, 2, verified)
-        result[tag] = { category = row ~= nil, search = search ~= nil, featured = #featured > 0 }
+        result[tag] = { category = row ~= nil, featured = #featured > 0 }
     end
     return encode_json(result)
 `;
@@ -167,12 +161,8 @@ test('category, pinned and featured requests exclude mature, unlisted and privat
   }
 });
 
-test('local search excludes unlisted and private streams', () => {
-  assert.ok(getSelection().filter.includes('tags NOT IN ["c:unlisted", "c:private"]'));
-});
-
 for (const [tag, visible] of Object.entries(visibility)) {
-  test('category, local search and featured selection for ' + JSON.stringify(tag), () => {
-    assert.deepEqual(getSelection()[tag], { category: visible, search: visible, featured: visible });
+  test('category and featured selection for ' + JSON.stringify(tag), () => {
+    assert.deepEqual(getSelection()[tag], { category: visible, featured: visible });
   });
 }

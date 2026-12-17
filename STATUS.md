@@ -1,3 +1,42 @@
+# Reusable search device
+
+Round 3 on `feat/search-wiring` is complete. [Node policy](scripts/search/odysee.json)
+selects the native fields and revision rules. The existing store device
+projects verified legacy claims. See the [decision](decisions/search-wiring.md#make-the-device-reusable-round-3)
+and [evidence](docs/search-parity.md#configured-hook). The query contract
+is unchanged from `9748f08`. The separate page migration needs to
+[sign two fields](docs/search-index.md#what-the-page-writes). Start with
+a fresh tail or replay roots and edits under this rule.
+
+* Stock v0.11.1, 520 tests, 45 packaged search tests and seven verified
+  archives. All 44 ordered comparisons and 24 complete walks passed.
+  The 96 missing-reference writes produced 96 hits and no outbound calls.
+* The browser and kernel were unchanged. All test services have stopped.
+  Benchmark images, source exports, test keys and tails were removed.
+  The linked index remains at `9748f08`. The branch was advanced by
+  checked commits from a separate index.
+
+# Store search wiring
+
+Branch `feat/search-wiring` is based on `9eaf4fa`. Leave the browser and
+kernel unchanged. The [inventory](docs/search-requests.md) records all
+call sites. The [decision](decisions/search-wiring.md) covers the contract,
+admission, visibility, live ranking, launcher and real parity checks.
+
+- The [request contract](docs/search-index.md) and [comparison](docs/search-parity.md)
+  are complete. The browser remains on the old route for the next round.
+  The launcher needs a newly built image. No endpoint is left running.
+- Local snapshot of 651,306 records, 649,090 distinct legacy outpoints.
+  All 44 ordered comparisons and 24 complete cursor walks passed. The
+  new tail took 41 store calls at 75,000 rows. The original refused at
+  41,987. The benchmark directory is empty apart from its original
+  zero-byte marker.
+- Stock v0.11.1, 36 search tests, 500 in the full run, seven archives.
+  The published page was not exercised. Only the local manifest check
+  and the device's HTTP contract were in scope.
+- Git cannot create the linked index lock. The shared branch is advanced
+  with compare-and-swap from verified scratch commits and a separate index.
+
 # Homepage under a name
 
 The [hour request](decisions/homepage-compute.md#serving-a-manifest-under-a-name)

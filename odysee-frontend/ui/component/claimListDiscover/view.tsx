@@ -134,13 +134,6 @@ type Props = {
   channelIsMine?: boolean | Claim;
 };
 
-function getNonPaginationOptionsKey(options) {
-  const normalizedOptions = { ...options };
-  normalizedOptions.page = -1;
-  normalizedOptions.release_time = '';
-  return JSON.stringify(normalizedOptions);
-}
-
 function resolveHideReposts(hideRepostSetting, hideRepostOverride) {
   if (hideRepostOverride === undefined || hideRepostOverride === null) {
     return hideRepostSetting;
@@ -327,6 +320,7 @@ function ClaimListDiscover(props: Props) {
     return resolvedPinUris;
   }, [claimsById, hasPins, pins]);
   const didNavigateForward = navigationType === NavigationType.Push;
+  const listTime = React.useMemo(() => dayjs(), [pathname, search]);
   const prevUris = React.useRef();
   const [page, setPage] = React.useState(1);
   const [forceRefresh, setForceRefresh] = React.useState<number>();
@@ -444,7 +438,8 @@ function ClaimListDiscover(props: Props) {
     // no_totals makes it so the sdk doesn't have to calculate total number pages for pagination
     // it's faster, but we will need to remove it if we start using total_pages
     no_totals: true,
-    not_channel_ids: isChannel ? undefined : mutedAndBlockedChannelIds,
+    not_channel_ids: !isChannel && (homepageEligible || showHiddenByUser) ? mutedAndBlockedChannelIds : undefined,
+    hidden_channel_ids: !isChannel && !homepageEligible && !showHiddenByUser ? mutedAndBlockedChannelIds : undefined,
     not_tags: CsOptHelper.not_tags(notTagInput),
     order_by: resolveOrderByOption(orderParam, sortByParam),
     remove_duplicates: isChannel ? undefined : true,
@@ -521,7 +516,7 @@ function ClaimListDiscover(props: Props) {
   } else if (claimTypeParam !== CS.CLAIM_CHANNEL) {
     if (orderParam === CS.ORDER_BY_TOP && freshnessParam !== CS.FRESH_ALL) {
       options.release_time = `>${Math.floor(
-        dayjs()
+        listTime
           .subtract(1, freshnessParam as dayjs.ManipulateType)
           .startOf('hour')
           .unix()
@@ -536,15 +531,15 @@ function ClaimListDiscover(props: Props) {
         (options.channel_ids && options.channel_ids.length > 20) ||
         (options.any_tags && options.any_tags.length > 20)
       ) {
-        options.release_time = `>${Math.floor(dayjs().subtract(3, CS.FRESH_MONTH).startOf('week').unix())}`;
+        options.release_time = `>${Math.floor(listTime.subtract(3, CS.FRESH_MONTH).startOf('week').unix())}`;
       } else if (
         (options.channel_ids && options.channel_ids.length > 10) ||
         (options.any_tags && options.any_tags.length > 10)
       ) {
-        options.release_time = `>${Math.floor(dayjs().subtract(1, CS.FRESH_YEAR).startOf('week').unix())}`;
+        options.release_time = `>${Math.floor(listTime.subtract(1, CS.FRESH_YEAR).startOf('week').unix())}`;
       } else {
         // Hack for at least the New page until https://github.com/lbryio/lbry-sdk/issues/2591 is fixed
-        options.release_time = `<${Math.floor(dayjs().startOf('minute').unix())}`;
+        options.release_time = `<${Math.floor(listTime.startOf('minute').unix())}`;
       }
     }
   }
@@ -632,9 +627,7 @@ function ClaimListDiscover(props: Props) {
   //     claimSearchResult.splice(2, 0, fixUri);
   //   }
   const prevOptionsKeyRef = React.useRef<string | null>(null);
-  const nonPaginationOptionsKey = getNonPaginationOptionsKey(options);
-  const didSearchCriteriaChange =
-    prevOptionsKeyRef.current !== null && prevOptionsKeyRef.current !== nonPaginationOptionsKey;
+  const didSearchCriteriaChange = prevOptionsKeyRef.current !== null && prevOptionsKeyRef.current !== searchKey;
   let effectivePage = page;
 
   if (didSearchCriteriaChange) {
@@ -648,19 +641,11 @@ function ClaimListDiscover(props: Props) {
   options.page = effectivePage;
 
   const optionsStringForEffect = JSON.stringify(options);
-  const hyperbeamRefreshKeysRef = React.useRef<Set<string>>(new Set());
-  const shouldRefreshEmptyHyperbeamChannelSearch =
-    Boolean(channelIdsParam?.length) &&
-    effectivePage === 1 &&
-    Array.isArray(claimSearchResult) &&
-    claimSearchResult.length === 0 &&
-    !hyperbeamRefreshKeysRef.current.has(optionsStringForEffect);
   const shouldPerformSearch = // -- pins alone will be resolved by the doResolveUris/doResolveClaimIds call
     hasPins && !channelIdsParam && !uris
       ? false
       : (!uris || snapshotContinuationRequested) &&
         (claimSearchResult === undefined ||
-          shouldRefreshEmptyHyperbeamChannelSearch ||
           didNavigateForward ||
           (!loading &&
             !claimSearchResultLastPageReached &&
@@ -671,7 +656,6 @@ function ClaimListDiscover(props: Props) {
                 claimSearchResult.length < dynamicPageSize * options.page &&
                 claimSearchResult.length % dynamicPageSize === 0)));
 
-  // Don't use the query from createNormalizedClaimSearchKey for the effect since that doesn't include page & release_time
   const timedOutMessage = (
     <div>
       <p>
@@ -703,14 +687,14 @@ function ClaimListDiscover(props: Props) {
   // **************************************************************************
   // **************************************************************************
   React.useEffect(() => {
-    if (prevOptionsKeyRef.current !== nonPaginationOptionsKey) {
-      prevOptionsKeyRef.current = nonPaginationOptionsKey;
+    if (prevOptionsKeyRef.current !== searchKey) {
+      prevOptionsKeyRef.current = searchKey;
     }
 
     if (effectivePage !== page) {
       setPage(effectivePage);
     }
-  }, [effectivePage, nonPaginationOptionsKey, page]);
+  }, [effectivePage, searchKey, page]);
   React.useEffect(() => {
     if (!hasPins) return;
 
@@ -866,7 +850,7 @@ function ClaimListDiscover(props: Props) {
     paginationAdvancedPageRef.current = null;
     paginationIntentRef.current = false;
     setRevealedPrefetchedUriCount(0);
-  }, [nonPaginationOptionsKey, prefetchedUrisKey, snapshotUrisKey]);
+  }, [searchKey, prefetchedUrisKey, snapshotUrisKey]);
   React.useEffect(() => {
     if (!homepageEligible) return;
     const markIntent = () => {
@@ -974,9 +958,6 @@ function ClaimListDiscover(props: Props) {
   React.useEffect(() => {
     if (shouldPerformSearch) {
       const searchOptions = JSON.parse(optionsStringForEffect);
-      if (shouldRefreshEmptyHyperbeamChannelSearch) {
-        hyperbeamRefreshKeysRef.current.add(optionsStringForEffect);
-      }
       const searchSettings = fetchViewCount
         ? {
             fetch: {
@@ -1029,6 +1010,7 @@ function ClaimListDiscover(props: Props) {
   return (
     <React.Fragment>
       {headerLabel}
+      {searchPageInfo?.error && !loading && <div role="alert">{searchPageInfo.error}</div>}
       {tileLayout ? (
         <div>
           {!repostedClaimId && showHeader && (
@@ -1043,13 +1025,13 @@ function ClaimListDiscover(props: Props) {
           <ClaimList
             tileLayout
             loading={claimListLoading}
-            uris={finalUris}
+            uris={searchPageInfo?.error ? claimSearchResult : finalUris}
             prefixUris={prefixUris}
             onScrollBottom={handleScrollBottom}
             hasMore={hasMoreResults}
             page={page}
             pageSize={dynamicPageSize}
-            timedOutMessage={timedOutMessage}
+            timedOutMessage={searchPageInfo?.error ? null : timedOutMessage}
             renderProperties={renderProperties}
             includeSupportAction={includeSupportAction}
             injectedItem={injectedItem}
@@ -1079,13 +1061,13 @@ function ClaimListDiscover(props: Props) {
           <ClaimList
             type={type}
             loading={claimListLoading}
-            uris={finalUris}
+            uris={searchPageInfo?.error ? claimSearchResult : finalUris}
             prefixUris={prefixUris}
             onScrollBottom={handleScrollBottom}
             hasMore={hasMoreResults}
             page={page}
             pageSize={dynamicPageSize}
-            timedOutMessage={timedOutMessage}
+            timedOutMessage={searchPageInfo?.error ? null : timedOutMessage}
             renderProperties={renderProperties}
             includeSupportAction={includeSupportAction}
             injectedItem={injectedItem}

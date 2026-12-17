@@ -1087,6 +1087,7 @@ reducers[ACTIONS.CLAIM_SEARCH_COMPLETED] = (state: ClaimsState, action: any): Cl
   claimSearchByQueryLastPageReached[query] = !searchPageHasMore(hasMore, urls.length, pageSize);
   delete fetchingClaimSearchByQuery[query];
   claimSearchByQueryMiscInfo[query] = {
+    continuation: action.data.continuation,
     page,
     pageSize,
     totalItems,
@@ -1132,6 +1133,10 @@ reducers[ACTIONS.CLAIM_SEARCH_FAILED] = (state: ClaimsState, action: any): Claim
     claimIds?.length > 0 ? new Set(state.failedToResolveIds.concat(claimIds)) : state.failedToResolveIds;
   if (claimIds?.length > 0) claimIds.forEach((claimId) => newResolvingIds.delete(claimId));
   return Object.assign({}, state, {
+    claimSearchByQueryMiscInfo: {
+      ...state.claimSearchByQueryMiscInfo,
+      [query]: { ...state.claimSearchByQueryMiscInfo?.[query], error: action.data.message },
+    },
     fetchingClaimSearchByQuery,
     claimSearchByQuery,
     claimSearchByQueryLastPageReached,

@@ -2,19 +2,15 @@ const { ODYSEE_HYPERBEAM_NODE_API } = require('../../config.cjs');
 
 const HYPERBEAM_NODE_TIMEOUT_MS = 15000;
 const SEARCH_HYDRATION_CONCURRENCY = 8;
-const HYPERBEAM_DEVICE_CLAIM = '~odysee-claim@1.0';
 const HYPERBEAM_DEVICE_STREAM = '~odysee-stream@1.0';
 const HYPERBEAM_DEVICE_UPLOAD = '~odysee-upload@1.0';
 const HYPERBEAM_DEVICE_ACCOUNT = '~odysee-account@1.0';
-const HYPERBEAM_DEVICE_SEARCH = '~search@1.0';
 const HYPERBEAM_DEVICE_CACHE = '~cache@1.0';
 const HYPERBEAM_DEVICE_STORE = '~odysee-store@1.0';
 const HYPERBEAM_DEVICES = new Set([
   HYPERBEAM_DEVICE_ACCOUNT,
   HYPERBEAM_DEVICE_CACHE,
   HYPERBEAM_DEVICE_STORE,
-  HYPERBEAM_DEVICE_CLAIM,
-  HYPERBEAM_DEVICE_SEARCH,
   HYPERBEAM_DEVICE_STREAM,
   HYPERBEAM_DEVICE_UPLOAD,
   '~odysee-channel@1.0',
@@ -157,34 +153,30 @@ async function hyperbeamNodeClaimIdChannelEntries(urls, extraHeaders) {
   return resolvedEntries;
 }
 
-async function hyperbeamNodeClaimSearch(params, extraHeaders) {
+async function hyperbeamNodeClaimSearch(params = {}, extraHeaders) {
   if (!hyperbeamNodeConfigured()) return null;
 
-  const immutableIds = paramValues(params || {}, 'immutable_ids', 'immutable-ids', 'immutable_id', 'immutable-id');
-  if (immutableIds.length) return hyperbeamNodeImmutableList(immutableIds, params || {});
+  const immutableIds = paramValues(params, 'immutable_ids', 'immutable-ids', 'immutable_id', 'immutable-id');
+  if (immutableIds.length) return hyperbeamNodeImmutableList(immutableIds, params);
 
-  const localParams = localUploadSearchParams(params || {});
+  const localParams = localUploadSearchParams(params);
   const localUploadsPromise = localParams
     ? hyperbeamNodeUploadList(localParams, extraHeaders).catch(() => null)
     : Promise.resolve(null);
 
-  const storeResult = await hyperbeamNodeChannelClaimSearch(params || {}, extraHeaders);
-  if (storeResult) return mergeClaimSearchResults(storeResult, await localUploadsPromise, params || {});
+  const storeResult = await hyperbeamNodeChannelClaimSearch(params, extraHeaders);
+  if (storeResult) return mergeClaimSearchResults(storeResult, await localUploadsPromise, params);
 
-  const searchResult = await hyperbeamNodeSearch(params || {}, extraHeaders);
-  if (searchResult) return mergeClaimSearchResults(searchResult, await localUploadsPromise, params || {});
+  const claimIds = paramValues(params, 'claim_ids', 'claim-ids', 'claim_id', 'claim-id');
+  if (claimIds.length) {
+    const claims = await mapWithConcurrency(claimIds, SEARCH_HYDRATION_CONCURRENCY, async (id) => {
+      const result = await hyperbeamNodeFetchStoreJson(storePath('odysee/claim-id', id));
+      return sdkClaimFromHyperbeam(storeResponsePayload(result));
+    });
+    return mergeClaimSearchResults(claimSearchPage(claims.filter(Boolean), params), await localUploadsPromise, params);
+  }
 
-  const result = await hyperbeamNodeFetchJson(
-    hyperbeamNodeJsonPath(HYPERBEAM_DEVICE_CLAIM, 'search', params || {}),
-    extraHeaders
-  ).catch(() => null);
-  const publicResult = sdkSearchFromHyperbeam(result);
-
-  return mergeClaimSearchResults(
-    publicResult && Array.isArray(publicResult.items) ? publicResult : null,
-    await localUploadsPromise,
-    params || {}
-  );
+  return hyperbeamNodeSearch(params);
 }
 
 // Server-side homepage discovery. The source store only returns mutable
@@ -728,7 +720,6 @@ function sdkSearchFromHyperbeam(result) {
       : undefined;
   const pageSize =
     sdkResult.page_size ?? sdkResult['page-size'] ?? sdkResult.limit ?? result.page_size ?? result['page-size'];
-  const offset = Number(sdkResult.offset ?? result.offset ?? 0);
   const totalItems =
     sdkResult.total_items ??
     sdkResult['total-items'] ??
@@ -741,7 +732,7 @@ function sdkSearchFromHyperbeam(result) {
   return {
     ...sdkResult,
     items,
-    page: sdkResult.page ?? (pageSize ? Math.floor(offset / pageSize) + 1 : 1),
+    page: sdkResult.page ?? 1,
     page_size: pageSize,
     total_items: totalItems,
     total_pages:
@@ -1327,41 +1318,32 @@ function hyperbeamMediaUrlFromPayload(payload) {
 
 // --- master-side account/search/cache-path machinery ---
 
-async function hyperbeamNodeSearch(params, extraHeaders) {
-  try {
-    const response = await hyperbeamNodeFetchJson(
-      hyperbeamNodeJsonPath(HYPERBEAM_DEVICE_SEARCH, 'query', genericSearchRequest(params || {})),
-      extraHeaders
-    );
-    const result = await resolveLinkedSearchIds(response, extraHeaders);
-    const search = sdkSearchFromHyperbeam(result);
-    if (!Array.isArray(search && search.items)) return null;
-
-    const items = (
-      await mapWithConcurrency(search.items, SEARCH_HYDRATION_CONCURRENCY, async (item) => {
-        if (typeof item !== 'string') return item;
-        const stored = storeResponsePayload(await hyperbeamNodeFetchImmutableJson(item));
-        return immutableClaimFromHyperbeam(stored, item);
-      })
-    ).filter(Boolean);
-    return { ...search, items };
-  } catch (e) {
-    void e;
-    return null;
-  }
-}
-
-async function resolveLinkedSearchIds(result, extraHeaders) {
-  if (!result || Array.isArray(result.ids)) return result;
-  const link = value(result, 'ids+link', 'ids-link');
-  if (typeof link !== 'string' || !link) return result;
-
-  const linked = await hyperbeamNodeFetchJson(
-    hyperbeamNodeJsonPath(HYPERBEAM_DEVICE_CACHE, 'read', { read: link }),
-    extraHeaders
-  );
-  const ids = indexedValues(linked);
-  return ids.length ? { ...result, ids } : result;
+async function hyperbeamNodeSearch(params) {
+  const { hyperbeamClaimSearchRequest, fetchSearchPage, readSearchPage, SEARCH_PATH, SEARCH_HEADERS } =
+    await import('../../ui/util/hyperbeamSearch.ts');
+  const request = hyperbeamClaimSearchRequest(params);
+  const page = Math.max(1, numericValue(params.page, 1));
+  const { ids, cursor } = await fetchSearchPage(request, page, undefined, async (body) => {
+    const response = await fetch(hyperbeamNodeBase() + SEARCH_PATH, {
+      method: 'POST',
+      headers: SEARCH_HEADERS,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(HYPERBEAM_NODE_TIMEOUT_MS),
+    });
+    return readSearchPage(response);
+  });
+  const items = await mapWithConcurrency(ids, SEARCH_HYDRATION_CONCURRENCY, async (id) => {
+    const stored = storeResponsePayload(await hyperbeamNodeFetchImmutableJson(id));
+    return immutableClaimFromHyperbeam(stored, id);
+  });
+  return {
+    items: items.filter(Boolean),
+    page,
+    page_size: request.limit,
+    has_more: Boolean(cursor),
+    total_items: (page - 1) * request.limit + ids.length + (cursor ? 1 : 0),
+    total_pages: cursor ? page + 1 : page,
+  };
 }
 
 function indexedValues(source) {
@@ -1372,95 +1354,9 @@ function indexedValues(source) {
     .map((key) => source[key]);
 }
 
-function genericSearchRequest(params) {
-  const size = Math.max(1, Math.min(100, numericValue(value(params, 'limit', 'size', 'page_size', 'page-size'), 20)));
-  const page = Math.max(1, numericValue(value(params, 'page'), 1));
-  const offset = Math.max(0, numericValue(value(params, 'offset', 'from'), (page - 1) * size));
-  const filters = ['state = "active"', 'is_public = 1', 'bid_state != "Expired"', 'bid_state != "Spent"'];
-  const claimTypes = [
-    ...new Set(
-      paramValues(params, 'claim_type', 'claim-type', 'claimType').flatMap((type) => {
-        if (type === 'file') return ['stream'];
-        if (type === 'file,channel') return ['stream', 'channel'];
-        return [type];
-      })
-    ),
-  ].filter(Boolean);
-
-  if (claimTypes.length === 1) filters.push(`claim_type = ${JSON.stringify(claimTypes[0])}`);
-  if (claimTypes.length > 1) {
-    filters.push(`claim_type IN [${claimTypes.map((type) => JSON.stringify(type)).join(', ')}]`);
-  }
-
-  const mediaTypes = ['audio', 'video', 'image', 'text', 'application'].filter((type) =>
-    searchFlag(value(params, type))
-  );
-  if (claimTypes.length === 1 && claimTypes[0] === 'stream' && mediaTypes.length === 1) {
-    filters.push(`media_type = ${JSON.stringify(mediaTypes[0])}`);
-  } else if (claimTypes.length === 1 && claimTypes[0] === 'stream' && mediaTypes.length > 1) {
-    filters.push(`media_type IN [${mediaTypes.map((type) => JSON.stringify(type)).join(', ')}]`);
-  }
-
-  if (!searchFlag(value(params, 'nsfw'))) filters.push('nsfw = 0');
-  if (searchFlag(value(params, 'free_only', 'free-only'))) filters.push('fee = 0');
-
-  const languages = paramValues(params, 'language');
-  if (languages.length === 1) filters.push(`language = ${JSON.stringify(languages[0])}`);
-  if (languages.length > 1) {
-    filters.push(`language IN [${languages.map((language) => JSON.stringify(language)).join(', ')}]`);
-  }
-
-  const minDuration = finiteNumber(value(params, 'min_duration', 'min-duration'));
-  const maxDuration = finiteNumber(value(params, 'max_duration', 'max-duration'));
-  if (minDuration !== null) filters.push(`duration >= ${minDuration}`);
-  if (maxDuration !== null) filters.push(`duration <= ${maxDuration}`);
-
-  const timeFloor = searchTimeFloor(String(value(params, 'time_filter', 'time-filter') || ''));
-  if (timeFloor) filters.push(`release_time >= ${timeFloor}`);
-
-  return compactParams({
-    q: String(value(params, 'q', 's', 'query') || ''),
-    limit: size,
-    offset,
-    filter: filters.join(' AND '),
-    sort: genericSearchSort(value(params, 'sort', 'sort_by', 'sort-by', 'order_by', 'order-by')),
-  });
-}
-
-function genericSearchSort(raw) {
-  const first = Array.isArray(raw) ? raw[0] : raw;
-  if (!first) return undefined;
-  const field = String(first);
-  if (field.startsWith('^')) return [`${field.slice(1)}:asc`];
-  if (field.startsWith('-')) return [`${field.slice(1)}:desc`];
-  return [`${field}:desc`];
-}
-
-function searchFlag(raw) {
-  return raw === true || raw === 1 || raw === '1' || raw === 'true';
-}
-
-function finiteNumber(raw) {
-  if (raw === undefined || raw === null || raw === '') return null;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
 function numericValue(raw, fallback) {
   const parsed = Number(raw);
   return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function searchTimeFloor(filter) {
-  const ages = {
-    lasthour: 60 * 60,
-    today: 24 * 60 * 60,
-    thisweek: 7 * 24 * 60 * 60,
-    thismonth: 31 * 24 * 60 * 60,
-    thisyear: 366 * 24 * 60 * 60,
-  };
-  const age = ages[filter];
-  return age ? Math.floor(Date.now() / 1000) - age : null;
 }
 
 async function mapWithConcurrency(items, concurrency, mapper) {

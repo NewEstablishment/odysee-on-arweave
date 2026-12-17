@@ -10,14 +10,10 @@ import { SEARCH_OPTIONS, SEARCH_PAGE_SIZE } from 'constants/search';
 import * as SETTINGS from 'constants/settings';
 import { useAppSelector, useAppDispatch } from 'redux/hooks';
 import { doSearch } from 'redux/actions/search';
-import {
-  selectIsSearching,
-  makeSelectSearchUrisForQuery,
-  selectSearchOptions,
-  makeSelectHasReachedMaxResultsLength,
-} from 'redux/selectors/search';
+import { selectSearchOptions } from 'redux/selectors/search';
+import { selectMutedAndBlockedChannelIds } from 'redux/selectors/blocked';
 import { selectClientSetting, selectLanguage, selectShowMatureContent } from 'redux/selectors/settings';
-import { getSearchQueryString } from 'util/query-params';
+import { createNormalizedSearchKey } from 'util/search';
 
 export default function SearchPage() {
   const dispatch = useAppDispatch();
@@ -29,7 +25,7 @@ export default function SearchPage() {
   const searchInLanguage = useAppSelector((state) => selectClientSetting(state, SETTINGS.SEARCH_IN_LANGUAGE));
   const hideShorts = useAppSelector((state) => selectClientSetting(state, SETTINGS.HIDE_SHORTS));
   const baseSearchOptions = useAppSelector(selectSearchOptions);
-  const isSearching = useAppSelector(selectIsSearching);
+  const blockedChannels = useAppSelector(selectMutedAndBlockedChannelIds);
 
   const urlParams = new URLSearchParams(routerSearch);
   let urlQuery = urlParams.get('q') || null;
@@ -42,6 +38,7 @@ export default function SearchPage() {
     ...baseSearchOptions,
     isBackgroundSearch: false,
     nsfw: showMature,
+    hidden_channel_ids: blockedChannels,
     [SEARCH_OPTIONS.EXCLUDE_SHORTS]: hideShorts,
     [SEARCH_OPTIONS.EXCLUDE_SHORTS_ASPECT_RATIO_LTE]: SETTINGS.SHORTS_ASPECT_RATIO_LTE,
     [SEARCH_OPTIONS.EXCLUDE_SHORTS_DURATION_LTE]: SETTINGS.SHORTS_DURATION_LTE,
@@ -52,12 +49,9 @@ export default function SearchPage() {
       : {}),
   };
 
-  const query = getSearchQueryString(urlQuery, searchOptions);
-  const uris = useAppSelector((state) => makeSelectSearchUrisForQuery(query)(state));
-  const hasReachedMaxResultsLength = useAppSelector((state) => makeSelectHasReachedMaxResultsLength(query)(state));
-
-  const [from, setFrom] = React.useState(0);
-  const [currentUrlQuery, setCurrentUrlQuery] = React.useState(urlQuery);
+  const query = createNormalizedSearchKey(urlQuery, searchOptions);
+  const result = useAppSelector((state) => state.search.resultsByQuery[query]);
+  const isSearching = useAppSelector((state) => Boolean(state.search.loadingByQuery[query]));
   let claimId;
 
   // Navigate directly to a claim if a claim_id is pasted into the search bar
@@ -79,39 +73,34 @@ export default function SearchPage() {
 
   const stringifiedSearchOptions = JSON.stringify(searchOptions);
   useEffect(() => {
-    if (currentUrlQuery) {
-      const searchOptions = JSON.parse(stringifiedSearchOptions);
-      dispatch(doSearch(currentUrlQuery, { ...searchOptions, from: from }));
-    }
-  }, [dispatch, currentUrlQuery, stringifiedSearchOptions, from]);
-  useEffect(() => {
-    resetPage();
-    setCurrentUrlQuery(urlQuery);
-  }, [urlQuery]);
+    if (urlQuery && !claimId) dispatch(doSearch(urlQuery, JSON.parse(stringifiedSearchOptions)));
+  }, [dispatch, urlQuery, claimId, stringifiedSearchOptions]);
 
   function loadMore() {
-    if (!isSearching && !hasReachedMaxResultsLength) {
-      setFrom(from + SEARCH_PAGE_SIZE);
+    if (!isSearching && !result?.error && result?.cursor) {
+      dispatch(doSearch(urlQuery, searchOptions, result.cursor));
     }
-  }
-
-  function resetPage() {
-    setFrom(0);
   }
 
   return (
     <Page className="searchPage-wrapper">
       <section className="search">
         <ClaimList
-          uris={uris || []}
+          uris={result?.uris}
+          noEmpty={Boolean(result?.error)}
           loading={isSearching}
           useLoadingSpinner
-          onScrollBottom={loadMore} // 'page' is 1-indexed; It's not the same as 'from', but it just
-          // needs to be unique to indicate when a fetch is needed.
-          page={from + 1}
+          onScrollBottom={loadMore}
+          hasMore={Boolean(result?.cursor && !result.error)}
+          page={result?.page}
           pageSize={SEARCH_PAGE_SIZE}
-          header={<SearchOptions simple additionalOptions={searchOptions} onSearchOptionsChanged={resetPage} />}
+          header={<SearchOptions simple />}
         />
+        {result?.error && (
+          <div className="main--empty" role="alert">
+            {result.error}
+          </div>
+        )}
         <div className="main--empty help">{__('These search results are provided by Odysee.')}</div>
       </section>
     </Page>

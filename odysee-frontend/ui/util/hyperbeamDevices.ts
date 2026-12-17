@@ -12,7 +12,7 @@ export const HYPERBEAM_DEVICE = {
   preference: '~odysee-preference@1.0',
   reaction: '~odysee-reaction@1.0',
   query: '~query@1.0',
-  search: '~search@1.0',
+  search: '~search-index@1.0',
   stream: '~odysee-stream@1.0',
   streamDescriptor: '~odysee-stream-descriptor@1.0',
   upload: '~odysee-upload@1.0',

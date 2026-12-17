@@ -1,5 +1,8 @@
 # Odysee legacy parity and broad-release audit — 2026-09-09
 
+This is a dated audit. The [current search design](search-index.md)
+supersedes its discovery and rebuild paths.
+
 ## Decision for today's presentation
 
 The store-first architecture already supports a substantial native core. The next milestone is **completing and hardening the product workflows**, not rebuilding the former fleet of Odysee devices. Comment editing is implemented. Upload editing/deletion is also implemented now, but its metadata, revision, and search behavior needs repairs before calling the creator lifecycle complete.
@@ -59,9 +62,9 @@ case as closed; broader identity, migration and production-readiness work remain
 
 ### F1 — High: search rebuild bypasses revision authority and loses exact locator identity
 
-**Confirmed source defect.** [Rebuild script](../scripts/reindex-node-uploads-to-search.mjs) removes commitments, groups by the claimed `revision-of`, sorts numerically, and selects the largest revision. It does not verify the signer, predecessor, contiguous chain, or forks. A foreign-signed message can therefore influence an operator rebuild's metadata or suppress a root using a claimed tombstone. This corrupts discovery, not the underlying immutable object.
+**Confirmed source defect.** The former rebuild script removes commitments, groups by the claimed `revision-of`, sorts numerically, and selects the largest revision. It does not verify the signer, predecessor, contiguous chain, or forks. A foreign-signed message can therefore influence an operator rebuild's metadata or suppress a root using a claimed tombstone. This corrupts discovery, not the underlying immutable object.
 
-The script merges edited metadata into the root and submits `{body: document}` without the original ID. [Search `message_id`](../src/dev_search.erl) derives an uncommitted content ID when an explicit ID is absent. Modified content has a different ID, but the script does not store that constructed object. An edited rebuilt hit can consequently point at an object that cannot be hydrated. Skipping tombstones also does not remove already-existing documents when replayed into a nonempty index.
+The script merges edited metadata into the root and submits `{body: document}` without the original ID. The former search `message_id` derives an uncommitted content ID when an explicit ID is absent. Modified content has a different ID, but the script does not store that constructed object. An edited rebuilt hit can consequently point at an object that cannot be hydrated. Skipping tombstones also does not remove already-existing documents when replayed into a nonempty index.
 
 **Work:** rebuild from exact verified evidence; reuse the same owner/chain projection as normal reads; index the intended logical locator explicitly; stage and replace the index or explicitly remove obsolete documents. Do not add revision semantics to generic search.
 
@@ -69,7 +72,7 @@ The script merges edited metadata into the root and submits `{body: document}` w
 
 ### F2 — High: live search indexes revisions separately from their logical upload
 
-**Confirmed source mismatch; live extent unmeasured.** [Configuration](../config.json) indexes all `odysee-upload@1.0` messages. [Generic search write](../src/dev_search.erl) indexes each message under its own content ID. Meanwhile [upload hydration](../odysee-frontend/ui/util/hyperbeam.ts) rejects standalone revision claims and hides tombstoned roots. Ordinary full-text search takes one ranked locator page and drops failed/null hydration results.
+**Confirmed source mismatch; live extent unmeasured.** [Configuration](../config.json) indexes all `odysee-upload@1.0` messages. Generic search write indexes each message under its own content ID. Meanwhile [upload hydration](../odysee-frontend/ui/util/hyperbeam.ts) rejects standalone revision claims and hides tombstoned roots. Ordinary full-text search takes one ranked locator page and drops failed/null hydration results.
 
 Thus revision hits can consume page slots without rendering, old root text can remain searchable, and deleted roots can remain ranked. The rebuild script is not a continuous solution. Native channel searches separately hydrate all matching uploads and apply a small filter subset/client sort; mixed native/legacy totals are based on a fetched prefix, not the full result set.
 

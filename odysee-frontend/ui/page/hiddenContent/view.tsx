@@ -28,7 +28,7 @@ const csOptionsScheduled: ClaimSearchOptions = {
   any_tags: [SCHEDULED_TAGS.SHOW, SCHEDULED_TAGS.HIDE],
   claim_type: ['stream'],
   has_source: true,
-  order_by: ['height'],
+  order_by: ['^release_time'],
   remove_duplicates: true,
   release_time: `>${Math.floor(Date.now() / MS.HOUR) * 3600}`,
 };

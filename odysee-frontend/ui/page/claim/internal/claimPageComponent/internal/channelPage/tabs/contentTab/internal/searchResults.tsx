@@ -4,7 +4,8 @@ import { DEBOUNCE_WAIT_DURATION_MS, SEARCH_OPTIONS } from 'constants/search';
 import * as CS from 'constants/claim_search';
 import { fetchSearchIds } from 'util/hyperbeam';
 import { hyperbeamImmutableUri } from 'util/hyperbeam-route';
-import { earliestReleaseTime, hyperbeamChannelSearchRequest } from 'util/hyperbeamSearch';
+import { earliestReleaseTime, hyperbeamChannelSearchRequest, type HyperbeamSearchRequest } from 'util/hyperbeamSearch';
+import { searchErrorMessage } from 'util/search';
 import { normalizeURI } from 'util/lbryURI';
 type Props = {
   searchQuery: string;
@@ -46,11 +47,15 @@ export function SearchResults(props: Props) {
     customMaxMinutes,
   } = props;
   const SEARCH_PAGE_SIZE = 24;
-  const [page, setPage] = React.useState(1);
+  const [continuation, setContinuation] = React.useState<{
+    request: HyperbeamSearchRequest;
+    page: number;
+    cursor: string;
+  }>();
+  const [nextCursor, setNextCursor] = React.useState<string>();
+  const [error, setError] = React.useState<string>();
   const [searchResults, setSearchResults] = React.useState(undefined);
   const [isSearchingState, setIsSearchingState] = React.useState(false);
-  const isSearching = React.useRef(false);
-  const noMoreResults = React.useRef(false);
   const mediaType = React.useMemo(() => {
     if (!contentType || contentType === CS.CONTENT_ALL) return null;
     const typeMap = {
@@ -63,7 +68,7 @@ export function SearchResults(props: Props) {
     };
     return typeMap[contentType] || null;
   }, [contentType]);
-  const releaseTimeFloor = React.useMemo(() => {
+  const timeFilter = React.useMemo(() => {
     if (!freshness || freshness === CS.FRESH_ALL) return null;
     const freshnessMap = {
       [CS.FRESH_DAY]: SEARCH_OPTIONS.TIME_FILTER_TODAY,
@@ -71,7 +76,7 @@ export function SearchResults(props: Props) {
       [CS.FRESH_MONTH]: SEARCH_OPTIONS.TIME_FILTER_THIS_MONTH,
       [CS.FRESH_YEAR]: SEARCH_OPTIONS.TIME_FILTER_THIS_YEAR,
     };
-    return earliestReleaseTime(freshnessMap[freshness], Math.floor(Date.now() / 1000));
+    return freshnessMap[freshness];
   }, [freshness]);
   // Map duration filter to the search service min_duration/max_duration (in seconds)
   const SHORT_DURATION_SECONDS = 240; // 4 minutes
@@ -112,44 +117,54 @@ export function SearchResults(props: Props) {
         : maxDuration != null
           ? maxDuration
           : null;
+  const request = React.useMemo(() => {
+    if (searchQuery.trim().length < 3 || !claimId) return null;
+    const now = Math.floor(Date.now() / 1000);
+    return hyperbeamChannelSearchRequest(
+      searchQuery,
+      {
+        channelId: claimId,
+        showMature,
+        mediaType,
+        earliestReleaseTime: earliestReleaseTime(timeFilter, now),
+        minDuration: effectiveMinDuration,
+        maxDuration: effectiveMaxDuration,
+        sortField,
+        sortAscending: isOldestFirst,
+        limit: SEARCH_PAGE_SIZE,
+      },
+      now
+    );
+  }, [
+    searchQuery,
+    claimId,
+    showMature,
+    mediaType,
+    timeFilter,
+    effectiveMinDuration,
+    effectiveMaxDuration,
+    sortField,
+    isOldestFirst,
+    maxAspectRatio,
+    hideShorts,
+  ]);
+  const previous = continuation?.request === request ? continuation : null;
+  const page = previous?.page ?? 1;
+
   React.useEffect(() => {
-    noMoreResults.current = false;
-    setSearchResults(null);
-    setPage(1);
-  }, [searchQuery, sortField, isOldestFirst, mediaType, releaseTimeFloor, effectiveMinDuration, effectiveMaxDuration]);
-  React.useEffect(() => {
-    if (onResults) {
-      onResults(searchResults);
-    }
+    if (onResults) onResults(searchResults);
   }, [searchResults, onResults]);
   React.useEffect(() => {
-    if (noMoreResults.current) return;
-    isSearching.current = true;
+    setError(undefined);
+    setNextCursor(undefined);
+    if (!previous) setSearchResults(null);
+    setIsSearchingState(Boolean(request));
+    if (!request) return;
+
     let canceled = false;
     const timer = setTimeout(() => {
-      if (searchQuery.trim().length < 3 || !claimId) {
-        isSearching.current = false;
-        setIsSearchingState(false);
-        return setSearchResults(null);
-      }
-
-      setIsSearchingState(true);
-      fetchSearchIds(
-        searchQuery,
-        hyperbeamChannelSearchRequest({
-          channelId: claimId,
-          showMature,
-          mediaType,
-          earliestReleaseTime: releaseTimeFloor,
-          minDuration: effectiveMinDuration,
-          maxDuration: effectiveMaxDuration,
-          sortField,
-          sortAscending: isOldestFirst,
-          offset: SEARCH_PAGE_SIZE * (page - 1),
-          limit: SEARCH_PAGE_SIZE,
-        })
-      )
-        .then((ids) => {
+      fetchSearchIds(previous ? { ...request, cursor: previous.cursor } : request)
+        .then(({ ids, cursor }) => {
           if (canceled) return;
 
           const urls = ids.map((id) => hyperbeamImmutableUri(id)).filter(Boolean);
@@ -179,56 +194,44 @@ export function SearchResults(props: Props) {
             setSearchResults((prev) =>
               page === 1 ? resolvedUrls : Array.from(new Set((prev || []).concat(resolvedUrls)))
             );
-            noMoreResults.current = !ids || ids.length < SEARCH_PAGE_SIZE;
+            setNextCursor(cursor);
           });
         })
-        .catch(() => {
-          if (canceled) return;
-
-          setPage(1);
-          setSearchResults(null);
-          noMoreResults.current = false;
+        .catch((error) => {
+          if (!canceled) setError(searchErrorMessage(error));
         })
         .finally(() => {
-          if (canceled) return;
-
-          isSearching.current = false;
-          setIsSearchingState(false);
+          if (!canceled) setIsSearchingState(false);
         });
     }, DEBOUNCE_WAIT_DURATION_MS);
     return () => {
       canceled = true;
       clearTimeout(timer);
     };
-  }, [
-    searchQuery,
-    claimId,
-    page,
-    showMature,
-    doResolveUris,
-    sortField,
-    isOldestFirst,
-    effectiveMinDuration,
-    effectiveMaxDuration,
-    maxAspectRatio,
-    hideShorts,
-    mediaType,
-    releaseTimeFloor,
-  ]);
+  }, [request, previous, page, doResolveUris]);
 
-  if (!searchResults) {
-    return null;
-  }
+  if (!searchResults && !error) return null;
 
   return (
-    <ClaimList
-      uris={searchResults}
-      loading={isSearchingState}
-      onScrollBottom={() => setPage((prev) => (noMoreResults.current ? prev : isSearching.current ? prev : prev + 1))}
-      page={page}
-      pageSize={SEARCH_PAGE_SIZE}
-      tileLayout={tileLayout}
-      useLoadingSpinner={isSearchingState}
-    />
+    <>
+      <ClaimList
+        uris={searchResults}
+        loading={isSearchingState}
+        noEmpty={Boolean(error)}
+        hasMore={Boolean(nextCursor)}
+        onScrollBottom={() => {
+          if (nextCursor && !isSearchingState) setContinuation({ request, cursor: nextCursor, page: page + 1 });
+        }}
+        page={page}
+        pageSize={SEARCH_PAGE_SIZE}
+        tileLayout={tileLayout}
+        useLoadingSpinner={isSearchingState}
+      />
+      {error && (
+        <div className="main--empty" role="alert">
+          {error}
+        </div>
+      )}
+    </>
   );
 }

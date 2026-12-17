@@ -80,7 +80,10 @@ function ContentTab(props: Props) {
   const tileLayout = useAppSelector((state) => selectClientSetting(state, SETTINGS.TILE_LAYOUT));
   const hideShorts = useAppSelector((state) => selectClientSetting(state, SETTINGS.HIDE_SHORTS));
   const activeLivestreamForChannel = useAppSelector((state) => selectActiveLivestreamForChannel(state, channelClaimId));
-  const doResolveUris = (uris: Array<string>, doReplay?: boolean) => dispatch(doResolveUrisAction(uris, doReplay));
+  const doResolveUris = React.useCallback(
+    (uris: Array<string>, doReplay?: boolean) => dispatch(doResolveUrisAction(uris, doReplay)),
+    [dispatch]
+  );
   const urlParams = new URLSearchParams(search);
   const shortsOnly = shortsOnlyProp || urlParams.get('view') === 'shorts';
   const claimsInChannel = 9999;
