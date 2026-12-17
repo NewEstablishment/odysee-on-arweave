@@ -14,6 +14,7 @@ import {
   hyperbeamClaimSearchRequest,
   hyperbeamSearchRequest,
   readSearchPage,
+  VIEWABLE_TYPES,
 } from '../../ui/util/hyperbeamSearch.ts';
 import { MATURE_TAGS } from '../../ui/constants/tags.ts';
 
@@ -23,8 +24,9 @@ const profile = 'N'.repeat(43);
 const channels = [channel, profile];
 const files = ['stream', 'repost'];
 // Every listing asks for content: LBRY claims by `claim-type`, the page's
-// upload and channel items by their ANS-110 `type`. Other messages, such as
-// the page's own assets, have none of these.
+// upload and channel items by their ANS-110 `type`. Without a claim type
+// narrower than files and channels, or a channel, it also asks for any message
+// whose `content-type` the page shows, of the chosen media kinds.
 const KINDS = {
   stream: { 'claim-type': ['stream'], type: ['video', 'music', 'image', 'blog-post', 'social-post'] },
   repost: { 'claim-type': ['repost'] },
@@ -32,8 +34,9 @@ const KINDS = {
   collection: { 'claim-type': ['collection'] },
 };
 const ALL = Object.keys(KINDS);
-function content(kinds = ALL) {
-  const merged = {};
+const viewable = (...majors) => VIEWABLE_TYPES.filter((type) => majors.includes(type.split('/')[0]));
+function content(kinds = ALL, shows = false) {
+  const merged = shows ? { 'content-type': shows === true ? VIEWABLE_TYPES : shows } : {};
   for (const kind of kinds) {
     for (const [key, values] of Object.entries(KINDS[kind])) merged[key] = [...(merged[key] || []), ...values];
   }
@@ -74,6 +77,7 @@ const text = (query, options) => hyperbeamSearchRequest(query, options, now);
 const list = (options) => hyperbeamClaimSearchRequest(options, now);
 const BODY = ['q', 'mode', 'where', 'any', 'not', 'signer', 'sort', 'since', 'until', 'limit', 'cursor'];
 const KEYS = [
+  'content-type',
   'claim-type',
   'type',
   'schema',
@@ -90,8 +94,9 @@ const KEYS = [
 ];
 
 // Compare the entire POST body, allowing only the order of keys inside the JSON strings to vary.
-// The first `any` object is the content the request asks for.
-function check(request, { kinds = ALL, ...expected }) {
+// The first `any` object is the content the request asks for: every kind
+// asks for viewable messages too, unless a channel scopes the request.
+function check(request, { kinds = ALL, shows = kinds === ALL, ...expected }) {
   const { where, any, not, ...body } = request;
   assert.deepEqual(
     Object.keys(request).filter((key) => !BODY.includes(key)),
@@ -114,7 +119,7 @@ function check(request, { kinds = ALL, ...expected }) {
       ...(any && { any: JSON.parse(any) }),
       ...(not && { not: JSON.parse(not) }),
     },
-    { ...expected, any: [content(kinds), ...(expected.any || [])] }
+    { ...expected, any: [content(kinds, shows), ...(expected.any || [])] }
   );
 }
 
@@ -126,11 +131,27 @@ test('controls without a key stay hidden', () => {
   assert.deepEqual(SEARCH_FILTERS, { claimType: true, duration: false, lbcFee: false, amountOrder: false });
 });
 
+test('a listing asks for what the page can show, or narrows to Odysee kinds', () => {
+  const [unscoped] = JSON.parse(text('tea', {}).any);
+  assert.deepEqual(unscoped['content-type'], VIEWABLE_TYPES);
+  for (const type of ['video/mp4', 'audio/mpeg', 'image/png', 'text/markdown', 'application/pdf', 'application/json'])
+    assert.ok(VIEWABLE_TYPES.includes(type), type);
+  for (const type of ['application/javascript', 'text/css', 'font/woff2', 'application/xml', 'application/x-mpegurl'])
+    assert.ok(!VIEWABLE_TYPES.includes(type), type);
+  assert.equal(JSON.parse(text('tea', { claimType: 'file' }).any)[0]['content-type'], undefined);
+  assert.equal(JSON.parse(list({ channel_ids: [profile] }).any)[0]['content-type'], undefined);
+  assert.equal(
+    JSON.parse(hyperbeamChannelSearchRequest('tea', { channelId: profile, limit: 5 }).any)[0]['content-type'],
+    undefined
+  );
+});
+
 test('T1 results, options, phrases and date order', () => {
   check(text('  green tea  ', { claimType: 'file,channel' }), {
     q: 'green tea',
     limit: 20,
     kinds: [...files, 'channel'],
+    shows: true,
     not: listed,
   });
   check(text('green tea', { exact: true }), { q: 'green tea', mode: 'phrase', limit: 20, not: listed });
@@ -139,6 +160,7 @@ test('T1 results, options, phrases and date order', () => {
     q: 'tea',
     limit: 20,
     kinds: [...files, 'channel'],
+    shows: viewable('audio', 'video'),
     not: { ...only.av, ...hidden },
   });
   check(
@@ -280,12 +302,14 @@ test('T8 home section picker scopes before selection', () => {
   check(text('music', { channel_ids: [channel], size: 20 }), {
     q: 'music',
     limit: 20,
+    shows: false,
     where: { 'signing-channel-id': channel },
     not: listed,
   });
   check(text('music', { channel_ids: [profile], size: 20 }), {
     q: 'music',
     limit: 20,
+    shows: false,
     where: { 'channel-id': profile },
     not: listed,
   });
@@ -420,7 +444,7 @@ test('L9 Shorts detection', () => {
   listing(
     { page_size: 1, channel_ids: [channel], stream_types: ['video'], duration: '<=180', content_aspect_ratio: '<=1' },
     1,
-    { where: { 'signing-channel-id': channel }, not: { ...only.video, ...hidden } }
+    { shows: false, where: { 'signing-channel-id': channel }, not: { ...only.video, ...hidden } }
   );
 });
 
@@ -464,10 +488,12 @@ test('L13 recent publish filters', () => {
 
 test('L14 name check looks the name up in own channels', () => {
   listing({ name: 'candidate', channel_ids: channels, page_size: 50 }, 50, {
+    shows: false,
     any: [either, { 'claim-name': 'candidate', name: 'candidate' }],
     not: hidden,
   });
   listing({ name: 'candidate', channel_ids: [profile], page_size: 50 }, 50, {
+    shows: false,
     where: { 'channel-id': profile, name: 'candidate' },
     not: hidden,
   });
@@ -475,10 +501,12 @@ test('L14 name check looks the name up in own channels', () => {
 
 test('L15 latest link with resolved channel', () => {
   listing({ channel_ids: [channel], stream_types: ['audio', 'video'] }, 20, {
+    shows: false,
     where: { 'signing-channel-id': channel },
     not: { ...only.av, ...hidden },
   });
   listing({ channel_ids: [profile], stream_types: ['audio', 'video'] }, 20, {
+    shows: false,
     where: { 'channel-id': profile },
     not: { ...only.av, ...hidden },
   });
@@ -527,9 +555,11 @@ test('L18 homepage lists through the generic search and reads by ID only', () =>
 
 test('media kinds map to LBRY stream types and upload MIME types', () => {
   listing({ stream_types: ['document'] }, 20, {
+    shows: viewable('text', 'application'),
     not: { stream_type: ['audio', 'video', 'image'], media: ['audio', 'video', 'image'], ...hidden },
   });
   listing({ stream_types: ['binary'] }, 20, {
+    shows: viewable('application'),
     not: { stream_type: ['audio', 'video', 'image'], media: ['audio', 'video', 'text', 'image'], ...hidden },
   });
   listing({ stream_types: ['audio', 'video', 'image', 'document'] }, 20, { not: hidden });
@@ -557,10 +587,13 @@ const ids = Array.from({ length: 2048 }, (_, i) => String(i).padStart(40, '0'));
 const over = ids.concat(channel);
 const limitError = { message: 'Search filters are limited to 2048 values, 64 keys each and 128 KiB.' };
 // Values every listing spends: the content it asks for and the excluded
-// visibility tags, under `tags` and their topic keys.
-const spent = Object.values(content()).flat().length + 2 * visibility.length;
+// visibility tags, under `tags` and their topic keys. A channel's listing
+// asks for its kinds only.
+const spent = Object.values(content(ALL, true)).flat().length + 2 * visibility.length;
+const scoped = Object.values(content()).flat().length + 2 * visibility.length;
 // Values the default exclusions take from the budget: tags, topics and `nsfw`.
 const defaults = spent + MATURE_TAGS.length + 1;
+const scopedDefaults = scoped + MATURE_TAGS.length + 1;
 
 for (const [option, filter, key] of [
   ['channel_ids', 'where', 'signing-channel-id'],
@@ -568,9 +601,11 @@ for (const [option, filter, key] of [
   ['not_channel_ids', 'not', 'signing-channel-id'],
 ]) {
   test(`${filter} ${key} is kept in full at 2048 values and refused one over`, () => {
-    const kept = ids.slice(spent);
+    const shows = option !== 'channel_ids';
+    const kept = ids.slice(shows ? spent : scoped);
     const not = { ...listed, ...(filter === 'not' && { [key]: kept }) };
-    listing({ nsfw: true, [option]: kept }, 20, { ...(filter === 'where' && { where: { [key]: kept } }), not });
+    const where = filter === 'where' && { where: { [key]: kept } };
+    listing({ nsfw: true, [option]: kept }, 20, { shows, ...where, not });
     assert.throws(() => list({ nsfw: true, [option]: kept.concat(channel) }), limitError);
   });
 }
@@ -622,17 +657,22 @@ test('only render-hidden channels can be cut, after all required filters', () =>
       not: { 'signing-channel-id': ids.slice(0, room), ...listed },
     });
   }
-  const required = ids.slice(1 + defaults);
+  const required = ids.slice(1 + scopedDefaults);
   listing({ channel_ids: required, hidden_channel_ids: blocked }, 20, {
+    shows: false,
     where: { 'signing-channel-id': required },
     not: { 'signing-channel-id': blocked[0], ...hidden },
   });
-  const full = ids.slice(defaults);
+  const full = ids.slice(scopedDefaults);
   listing({ channel_ids: full, hidden_channel_ids: blocked }, 20, {
+    shows: false,
     where: { 'signing-channel-id': full },
     not: hidden,
   });
-  assert.throws(() => list({ channel_ids: ids.slice(defaults - 1), hidden_channel_ids: blocked }), SearchLimitError);
+  assert.throws(
+    () => list({ channel_ids: ids.slice(scopedDefaults - 1), hidden_channel_ids: blocked }),
+    SearchLimitError
+  );
   check(text('words', { hidden_channel_ids: ids, not_channel_ids: blocked, nsfw: false }), {
     q: 'words',
     limit: 20,

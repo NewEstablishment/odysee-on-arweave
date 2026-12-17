@@ -189,13 +189,14 @@ assert.equal(edit.title, 'Edited');
 assert.equal(edit.nsfw, 1);
 assert.equal(edit['channel-id'], id('c'));
 
-const bytes = { data_id: id('d'), streaming_url: `/~cache@1.0/read/data?read=${id('d')}` };
+const bytes = { data_id: id('d') };
 const file = nativeUploadItem({ ...source, media_type: 'image/png' }, bytes, { title: 'Picture' });
 assert.equal(file.type, 'image');
+assert.equal(file['streaming-url'], undefined, 'a file item names its bytes by ID, not by a node path');
 assert.deepEqual(normalizeNativeUpload(verified(file)).content, bytes);
-assert.equal(
-  normalizeNativeUpload(verified({ ...file, 'streaming-url': 'https://elsewhere.example/x' })),
-  null,
+assert.deepEqual(
+  normalizeNativeUpload(verified({ ...file, 'streaming-url': 'https://elsewhere.example/x' })).content,
+  bytes,
   'a file item reads only its own byte item'
 );
 assert.equal(normalizeNativeUpload(verified({ ...item, body: 'not a playlist' })), null);

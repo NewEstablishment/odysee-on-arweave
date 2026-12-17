@@ -130,7 +130,6 @@ async function nativeUpload(channelId, key = owner) {
       description: 'Short',
       'media-type': 'video/mp4',
       'data-id': dataId,
-      'streaming-url': `/~cache@1.0/read/data?read=${dataId}`,
       ...(channelId && { 'channel-id': channelId }),
     },
     key
@@ -216,7 +215,7 @@ describe('native references', () => {
     const claim = await resolveOne(`lbry://immutable_${own.id}`);
     assert.equal(claim.value.title, 'A clip');
     assert.equal(claim.signing_channel.value.title, 'Viewer, latest edit');
-    assert.equal(claim.streaming_url, `${site}/~cache@1.0/read/data?read=${own.dataId}`);
+    assert.equal(claim.streaming_url, `${site}/~cache@1.0/read?read=${own.dataId}`);
     assert.equal(contentUrl(claim), claim.streaming_url);
     assert.equal(webPath(claim.canonical_url), `/$/id/${own.id}`);
 

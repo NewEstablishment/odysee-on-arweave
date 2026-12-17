@@ -2,9 +2,9 @@ import { SORT_BY } from 'constants/comment';
 import { hyperbeamNodeOrigin } from 'util/hyperbeamNode';
 import { legacyPlaybackUrl } from 'util/hyperbeam-playback';
 import { claimPath, claimPathParts, hyperbeamImmutableIdFromToken, hyperbeamImmutableUri } from 'util/hyperbeam-route';
-import { hyperbeamStoreReadPath } from 'util/hyperbeamRead';
-export { hyperbeamStoreReadPath } from 'util/hyperbeamRead';
+import { hyperbeamReadUrl } from 'util/hyperbeamRead';
 import { LbryReadError, readClaim, readSigningChannel, readTransaction, transactionClaims } from 'util/lbryUnits';
+import { verifiedTransaction } from 'util/lbryClaim';
 import { decodeClaim, type LbryClaim } from 'util/lbryV1';
 import {
   encodeSearchFilters,
@@ -15,7 +15,7 @@ import {
   readSearchPage,
   type HyperbeamSearchRequest,
 } from 'util/hyperbeamSearch';
-import { isClaimNsfw, isHyperbeamUploadClaim } from 'util/claim';
+import { isClaimNsfw } from 'util/claim';
 import { rememberUploadVersion, serializeUploadWrite, uploadVersionHints } from 'util/nativeUploadWrites';
 import { cachedNativeRead } from 'util/nativeReadCache';
 import { readNativeWriteBack } from 'util/nativeReadback';
@@ -317,8 +317,8 @@ async function resolveStoreClaimForUri(uri: string) {
   // A claim ID in the uri decides. Native uploads own a bare name, so a newly
   // published upload stays reachable by its name as well as its immutable route.
   if (nativeChannelLink || !(parsed?.streamClaimId || parsed?.channelClaimId)) {
-    const nativeUpload = await fetchUploadClaimByName(parsed).catch(() => null);
-    if (nativeUpload || nativeChannelLink) return nativeUpload;
+    const named = await fetchClaimByName(parsed).catch(() => null);
+    if (named !== undefined || nativeChannelLink) return named ?? null;
   }
   return parsed ? legacyClaimForUri(uri, parsed) : null;
 }
@@ -333,22 +333,35 @@ function matchesUploadChannel(claim: any, parsed?: LbryUrlObj) {
   );
 }
 
-// Bridge a bare `lbry://<name>` to a native upload: every item of an upload
-// carries its name, and each item resolves to its reference's head.
-async function fetchUploadClaimByName(parsed?: LbryUrlObj): Promise<any | null> {
-  if (parsed?.channelName && parsed.streamClaimId) return null;
+// One search finds a name: LBRY claims hold it as `claim-name`, the page's
+// uploads as `name`. Every item of an upload carries its name and resolves
+// to its reference's head, the newest first. Without one, a bare name is the
+// LBRY claim that holds it, read at its current output. Undefined leaves a
+// name in a channel to `legacyClaimForUri`.
+async function fetchClaimByName(parsed?: LbryUrlObj): Promise<any | null | undefined> {
   const name = parsed?.streamName || parsed?.claimName;
-  if (!name) return null;
+  if (parsed?.channelName && !parsed.streamName) return undefined;
+  if (!name || (parsed?.channelName && parsed.streamClaimId)) return null;
 
-  const itemIds = await fetchNativeUploadItemIds({ name });
-  const claims = (await resolveNativeUploadItems(itemIds)).filter(
-    (claim) => claim.name === name && matchesUploadChannel(claim, parsed)
+  const { ids } = await fetchSearchLocators({
+    ...encodeSearchFilters({}, {}, [], [{ 'claim-name': name, name }]),
+    limit: 20,
+  });
+  const claims = await Promise.all(ids.map((id) => resolveImmutableClaimById(id, name).catch(() => null)));
+  const uploads = claims.filter(
+    (claim, index) =>
+      claim?.value_type === 'stream' &&
+      claim.hyperbeam?.reference_id &&
+      matchesUploadChannel(claim, parsed) &&
+      claims.findIndex((other) => other?.claim_id === claim.claim_id) === index
   );
-  claims.sort((left, right) => {
+  uploads.sort((left, right) => {
     const timestampDelta = toNumber(right?.timestamp, 0) - toNumber(left?.timestamp, 0);
     return timestampDelta || right.claim_id.localeCompare(left.claim_id);
   });
-  return claims[0] || null;
+  if (uploads[0] || parsed?.channelName) return uploads[0];
+  const lbry = claims.find((claim) => isClaimId(claim?.claim_id));
+  return lbry ? legacyNamedClaim(name, lbry.claim_id) : null;
 }
 
 // A uri's names resolve one part at a time: the channel first, then the
@@ -398,27 +411,6 @@ async function legacyClaimById(claimId: string): Promise<any | null> {
     if (!restriction) throw error;
     return contentRestrictionClaim(`lbry://restricted#${claimId}`, restriction, claimId);
   }
-}
-
-// A claim's path names one output of its transaction. A 43-character ID is
-// an LBRY unit only if its bytes are a transaction with that TxID; undefined
-// means it is not one.
-async function resolveLbryUnit(id: string, name?: string): Promise<any | null | undefined> {
-  const point = claimPathParts(id);
-  const txId = point ? point.id : isAoId(id) ? id : null;
-  if (!txId) return undefined;
-  let tx;
-  try {
-    tx = await readTransaction(hyperbeamBaseUrl(), txId);
-  } catch (error) {
-    const restriction = readRestriction(error);
-    if (restriction) return contentRestrictionClaim(hyperbeamImmutableUri(id), restriction, id);
-    if (point) throw error;
-  }
-  if (!tx) return point ? null : undefined;
-  const claims = point ? [await decodeClaim(tx, point.nout)] : await transactionClaims(tx);
-  const claim = claims.find((item) => !name || item['claim-name'] === name);
-  return claim ? lbryClaimWithChannel(claim) : null;
 }
 
 // A node's content policy answers a read with 451 (or 503 by location).
@@ -486,21 +478,6 @@ export async function fetchHyperbeamGet(params: any): Promise<any | null> {
   if (claimPathParts(claim.immutable_id)) return playbackPayloadFromStoreStream(claim);
   return isClaimId(claim.claim_id) ? null : playbackPayloadFromUploadClaim(claim);
 }
-
-type HyperbeamChannel = {
-  claim_id?: string;
-  name?: string;
-  permanent_url?: string;
-  canonical_url?: string;
-  short_url?: string;
-  value?: {
-    title?: string;
-    description?: string;
-    thumbnail?: { url?: string };
-    cover?: { url?: string };
-  };
-  [key: string]: any;
-};
 
 export async function fetchHyperbeamCommentList(params: CommentListParams): Promise<CommentListResponse | null> {
   return paginateNativeComments(params, await fetchNativeCommentSource(params));
@@ -798,7 +775,7 @@ function nativeChannelFromItem(init: ReferenceMessage, item: VerifiedNativeMessa
 // The fields `immutableClaimFromHyperbeam` reads for a channel, also as the
 // signing channel of an upload.
 function nativeChannelResult(channel: NativeChannel): Record<string, any> {
-  const image = (id: string) => (id ? { url: `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(id)}` } : undefined);
+  const image = (id: string) => (id ? { url: hyperbeamReadUrl(hyperbeamBaseUrl(), id) } : undefined);
   return {
     type: 'channel',
     name: channel.name,
@@ -956,23 +933,15 @@ export async function fetchHyperbeamPlaylistListMine(
   };
 }
 
-export async function fetchHyperbeamPlaylistById(messageId: string): Promise<Claim | null> {
-  if (!isNativeMessageId(messageId)) return null;
-  const reference = await fetchNativePlaylistReferenceById(messageId);
-  if (reference) {
-    const resolved = await fetchNativePlaylistForReference(reference);
-    if (!resolved) return null;
-    const viewerOwner = await activeHyperbeamAccountOwner();
-    return nativePlaylistClaim(
-      resolved.playlist,
-      viewerOwner === resolved.reference.owner,
-      resolved.reference.reference_id
-    );
-  }
-  const playlist = await fetchNativePlaylistSnapshotById(messageId);
-  if (!playlist) return null;
+async function nativePlaylistReferenceClaim(reference: NativePlaylistReference): Promise<Claim | null> {
+  const resolved = await fetchNativePlaylistForReference(reference);
+  if (!resolved) return null;
   const viewerOwner = await activeHyperbeamAccountOwner();
-  return nativePlaylistClaim(playlist, viewerOwner === playlist.owner);
+  return nativePlaylistClaim(
+    resolved.playlist,
+    viewerOwner === resolved.reference.owner,
+    resolved.reference.reference_id
+  );
 }
 
 function playlistWriteKey(referenceId: string): string {
@@ -1233,12 +1202,14 @@ async function resolveNativePlaylistPaths(paths: Array<string>): Promise<Array<N
 
 async function fetchNativePlaylistById(id: string): Promise<NativePlaylist | null> {
   if (!isNativeMessageId(id)) return null;
-  const normalizedId = id.replace(/^\/+/, '');
-  const verified = await fetchVerifiedNativeMessage(normalizedId);
-  if (!verified) return null;
+  const verified = await fetchVerifiedNativeMessage(id.replace(/^\/+/, ''));
+  return verified && nativePlaylistFromRecord(verified);
+}
+
+async function nativePlaylistFromRecord(verified: VerifiedNativeMessage): Promise<NativePlaylist | null> {
   const playlist = normalizeNativePlaylist({
     ...verified.payload,
-    message_id: normalizedId,
+    message_id: verified.messageId,
     'hyperbeam-owner': verified.owner,
   });
   if (!playlist) return null;
@@ -1247,19 +1218,21 @@ async function fetchNativePlaylistById(id: string): Promise<NativePlaylist | nul
 }
 
 async function fetchNativePlaylistSnapshotById(id: string): Promise<NativePlaylist | null> {
-  const publicPlaylist = await fetchNativePlaylistById(id);
-  if (publicPlaylist) return { ...publicPlaylist, visibility: 'public' };
-  return fetchNativePrivatePlaylistById(id);
+  if (!isNativeMessageId(id)) return null;
+  const verified = await fetchVerifiedNativeMessage(id.replace(/^\/+/, ''));
+  return verified && nativePlaylistSnapshotFromRecord(verified);
 }
 
-async function fetchNativePrivatePlaylistById(id: string): Promise<NativePlaylist | null> {
-  if (!isNativeMessageId(id)) return null;
-  const normalizedId = id.replace(/^\/+/, '');
-  const verified = await fetchVerifiedNativeMessage(normalizedId);
-  if (!verified) return null;
+async function nativePlaylistSnapshotFromRecord(verified: VerifiedNativeMessage): Promise<NativePlaylist | null> {
+  const publicPlaylist = await nativePlaylistFromRecord(verified);
+  if (publicPlaylist) return { ...publicPlaylist, visibility: 'public' };
+  return nativePrivatePlaylistFromRecord(verified);
+}
+
+async function nativePrivatePlaylistFromRecord(verified: VerifiedNativeMessage): Promise<NativePlaylist | null> {
   const snapshot = normalizeNativePrivatePlaylistSnapshot({
     ...verified.payload,
-    message_id: normalizedId,
+    message_id: verified.messageId,
     'hyperbeam-owner': verified.owner,
   });
   if (!snapshot || snapshot.owner !== verified.owner) return null;
@@ -2477,6 +2450,7 @@ export async function fetchHyperbeamSearch(params: ClaimSearchOptions): Promise<
   ).filter(
     (claim, index, claims) =>
       claim &&
+      !claim.hyperbeam?.untitled &&
       (!channels.length || channels.includes(claim.signing_channel?.claim_id)) &&
       claims.findIndex((other) => other?.claim_id === claim.claim_id) === index &&
       (!claim.hyperbeam?.reference_id ||
@@ -2975,7 +2949,7 @@ async function nativeUploadClaim(current: NativeUploadHead): Promise<any | null>
   const mediaUrl =
     'playlist' in content
       ? `${hyperbeamBaseUrl()}/${item.messageId}#sha256=${await sha256(new TextEncoder().encode(content.playlist).buffer)}`
-      : `${hyperbeamBaseUrl()}${content.streaming_url}`;
+      : hyperbeamReadUrl(hyperbeamBaseUrl(), content.data_id);
   const claim = immutableClaimFromHyperbeam(
     {
       type: upload.type,
@@ -3021,33 +2995,47 @@ async function nativeUploadClaim(current: NativeUploadHead): Promise<any | null>
   };
 }
 
-// An upload or a channel by any of its IDs: its reference's init or a set,
-// or an item a reference has named. Each shows the reference's head.
-// Undefined when the message is neither a reference nor such an item.
-async function resolveNativeReference(record: VerifiedNativeMessage): Promise<any | null | undefined> {
+// A verified message in its own form. A reference (its init or a set) shows
+// its head, and an upload or channel item the head of the reference that
+// names it. A playlist snapshot shows as a playlist. Any other message, or
+// an item no reference names, shows by its own fields.
+async function verifiedMessageClaim(record: VerifiedNativeMessage): Promise<any | null> {
   const reference = normalizeReferenceMessage(record.payload, record.messageId, record.owner);
   if (reference) {
     const init = await fetchReferenceInit(reference);
     return init ? nativeReferenceClaim(init) : null;
   }
-  if (!normalizeNativeUpload(record.payload) && !normalizeNativeChannel(record.payload)) return undefined;
-  const inits = (await fetchReferencesNaming(record.messageId)).filter(
-    (init) => referenceAuthority(init) === record.owner
-  );
-  for (const init of inits) {
-    const claim = await nativeReferenceClaim(init);
-    if (claim) return claim;
+  const playlist = await nativePlaylistSnapshotFromRecord(record);
+  if (playlist) return nativePlaylistClaim(playlist, (await activeHyperbeamAccountOwner()) === playlist.owner);
+  if (normalizeNativeUpload(record.payload) || normalizeNativeChannel(record.payload)) {
+    const inits = (await fetchReferencesNaming(record.messageId)).filter(
+      (init) => referenceAuthority(init) === record.owner
+    );
+    for (const init of inits) {
+      const claim = await nativeReferenceClaim(init);
+      if (claim) return claim;
+    }
   }
-  return null;
+  return messageClaim(record.payload, record.messageId, record.messageId, record);
 }
 
+// A deleted reference's head is a tombstone and shows nothing.
 async function nativeReferenceClaim(init: ReferenceMessage): Promise<any | null> {
+  const playlist = normalizeNativePlaylistReference({
+    ...init.payload,
+    message_id: init.id,
+    'hyperbeam-owner': init.owner,
+  });
+  if (playlist) return nativePlaylistReferenceClaim(playlist);
   const current = await fetchReferenceItem(init);
   if (!current) return null;
   const channel = nativeChannelFromItem(init, current.item);
   if (channel) return nativeChannelClaim(channel);
   const upload = await nativeUploadHead(init, current.head, current.item);
-  return upload ? nativeUploadClaim(upload) : null;
+  if (upload) return nativeUploadClaim(upload);
+  const { state, 'reference-id': target } = current.item.payload;
+  if (state === 'deleted' && target === init.id) return null;
+  return messageClaim(current.item.payload, current.item.messageId, init.id, current.item);
 }
 
 // Upload items match these selectors in any version. `type` keeps out the
@@ -3166,17 +3154,9 @@ export async function fetchHyperbeamClaimsByIds(ids: Array<string>): Promise<Arr
   return claims.flat().filter(Boolean);
 }
 
+// A 40-digit hex string is a claim ID; anything else is read by its ID.
 async function fetchStoreClaimByAnyId(id: string): Promise<Array<Claim>> {
-  if (isNativeMessageId(id)) {
-    const playlist = await fetchHyperbeamPlaylistById(id).catch(() => null);
-    if (playlist) return [playlist];
-  }
-  if (isClaimId(id)) {
-    const claim = await legacyClaimById(id).catch(() => null);
-    return claim ? [claim] : [];
-  }
-  if (!claimPathParts(id) && !isStandaloneImmutableId(id)) return [];
-  const claim = await resolveImmutableClaimById(id).catch(() => null);
+  const claim = await (isClaimId(id) ? legacyClaimById(id) : resolveImmutableClaimById(id)).catch(() => null);
   return claim ? [claim] : [];
 }
 
@@ -3198,17 +3178,6 @@ export async function fetchHyperbeamVerifyClaimSignature(
   _params: VerifyClaimSignatureParams
 ): Promise<VerifyClaimSignatureResponse | null> {
   return { is_valid: false };
-}
-
-export async function fetchHyperbeamChannel(claim: Claim | null | undefined): Promise<HyperbeamChannel | null> {
-  if (!claim || isHyperbeamUploadClaim(claim)) return null;
-
-  const channelClaim = claim.signing_channel || (claim.value_type === 'channel' ? claim : null);
-  const channelId = value(channelClaim || {}, 'claim_id', 'claim-id');
-  if (!isClaimId(channelId)) return null;
-
-  const channel = await readClaim(hyperbeamBaseUrl(), String(channelId).toLowerCase()).catch(() => null);
-  return channel?.kind === 'channel' ? lbryClaimToSdk(channel) : null;
 }
 
 function isFetchTimeoutOrNetworkError(error: any) {
@@ -3375,15 +3344,15 @@ function sdkClaimFromHyperbeam(result: any, requestedClaimId?: string): any {
             media_id: mediaId,
             read_path:
               value(hyperbeam, 'read_path', 'read-path') ||
-              (mediaId ? `/${hyperbeamStoreReadPath(mediaId)}` : undefined),
+              (mediaId ? hyperbeamReadUrl(hyperbeamBaseUrl(), mediaId) : undefined),
           },
         }
       : {}),
     name: value(claim, 'name', 'claim-name') || claim.name,
     ...(nativeUpload
       ? {
-          streaming_url: `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(String(mediaId || claimId))}`,
-          download_url: `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(String(mediaId || claimId))}`,
+          streaming_url: hyperbeamReadUrl(hyperbeamBaseUrl(), String(mediaId || claimId)),
+          download_url: hyperbeamReadUrl(hyperbeamBaseUrl(), String(mediaId || claimId)),
         }
       : {}),
     canonical_url: nativeUpload
@@ -3567,54 +3536,146 @@ async function fetchHyperbeamImmutableResolve(uri: string): Promise<any | null> 
   return resolveImmutableClaimById(immutableId, name);
 }
 
-// Any other signed item shows what its own ANS-110 tags say (Title,
-// Description, Type, Content-Type), and its data plays or shows by content
-// type. Odysee records with a schema are only shown in their own forms.
-function permawebItemFields(payload: Record<string, any>, id: string) {
-  const { schema, title, description } = payload;
-  const contentType = String(payload['content-type'] || '')
+// One read by ID, in the node's own reply form. Its `signature-input` names
+// each commitment's device: `alg="<device>/<type>"`, or a bare algorithm for
+// httpsig@1.0. A message committed by lbry@1.0 is an LBRY transaction, held
+// to that codec's rule: its `raw` hashes to the ID. A cache read replaces
+// that commitment with the node's own httpsig, so a multipart reply with no
+// commitment of another device is held to the same rule. Any other reply's
+// body is left unread: its data is read where it shows. Headers carry the
+// message's own fields.
+type LbryTransaction = Awaited<ReturnType<typeof verifiedTransaction>>;
+
+async function readMessage(id: string): Promise<{ fields: Record<string, string>; tx?: LbryTransaction } | null> {
+  const response = await fetch(hyperbeamReadUrl(hyperbeamBaseUrl(), id), {
+    credentials: 'omit',
+    redirect: 'error',
+    signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    const body = new Uint8Array(await response.arrayBuffer());
+    if (response.status === 404) return null;
+    throw new LbryReadError(response.status, body);
+  }
+  const fields = Object.fromEntries(response.headers.entries());
+  const devices = Array.from(String(fields['signature-input'] || '').matchAll(/;alg="([^"]+)"/g), ([, alg]) =>
+    alg.includes('/') ? alg.split('/')[0] : 'httpsig@1.0'
+  );
+  const boundary = fields['content-type']?.match(/^multipart\/form-data;.*boundary="?([^";]+)/i)?.[1];
+  if (!boundary || !(devices.includes('lbry@1.0') || devices.every((device) => device === 'httpsig@1.0'))) {
+    response.body?.cancel();
+    return { fields };
+  }
+  const raw = multipartField(new Uint8Array(await response.arrayBuffer()), boundary, 'raw');
+  return { fields, tx: raw ? await verifiedTransaction(id, raw).catch(() => undefined) : undefined };
+}
+
+// One part of a multipart body, as bytes.
+function multipartField(bytes: Uint8Array, boundary: string, name: string): Uint8Array | null {
+  // One character per byte, so offsets in the text are offsets in the bytes.
+  const text = new TextDecoder('latin1').decode(bytes);
+  const delimiter = `--${boundary}`;
+  for (let at = text.indexOf(delimiter); at >= 0; ) {
+    const next = text.indexOf(`\r\n${delimiter}`, at + delimiter.length);
+    const split = text.indexOf('\r\n\r\n', at);
+    if (next < 0 || split < 0) return null;
+    const head = text.slice(at + delimiter.length, split).split('\r\n');
+    if (
+      split < next &&
+      head.some((line) => /^content-disposition: *form-data; *name="([^"]*)"$/i.exec(line)?.[1] === name)
+    )
+      return bytes.subarray(split + 4, next);
+    at = next + 2;
+  }
+  return null;
+}
+
+const TITLE_KEYS = ['title', 'name'];
+
+// Any message shows by its own fields: a title-like field names it, else
+// its ID. Its data plays or shows by content type, read by its ID, or it is
+// an ID card with a download link. A reference shows its head's fields
+// under its own ID.
+async function messageClaim(
+  fields: Record<string, any>,
+  dataId: string,
+  id: string,
+  record?: VerifiedNativeMessage
+): Promise<any | null> {
+  const title = TITLE_KEYS.map((key) => fields[key]).find((field) => typeof field === 'string' && field.trim());
+  const contentType = String(fields['content-type'] || '')
     .split(';')[0]
     .trim()
     .toLowerCase();
-  if (schema !== undefined || !(typeof title === 'string' || contentType)) return null;
   const streamType = streamTypeFromMediaType(contentType) || (contentType.startsWith('text/') ? 'document' : 'binary');
-  return compactParams({
-    name: slugFromText(title),
-    title: typeof title === 'string' ? title : undefined,
-    description: typeof description === 'string' ? description : undefined,
-    'media-type': contentType || 'application/octet-stream',
-    'streaming-url': `/${hyperbeamStoreReadPath(id, 'data')}`,
-    value: { stream_type: streamType },
-  });
-}
-
-// Read a unit by its ID and build a claim: an LBRY transaction or one of
-// its outputs, an Odysee message, or any other signed permaweb item. Shared
-// by the immutable-id route, search hits and the upload name bridge.
-async function resolveImmutableClaimById(immutableId: string, name?: string): Promise<any | null> {
-  const legacy = await resolveLbryUnit(immutableId, name);
-  if (legacy !== undefined) return legacy;
-  const nativeRecord = isAoId(immutableId) ? await fetchVerifiedNativeMessage(immutableId) : null;
-  if (!nativeRecord) return null;
-  const reference = await resolveNativeReference(nativeRecord);
-  if (reference !== undefined) return reference && (!name || reference.name === name) ? reference : null;
-  const result = permawebItemFields(nativeRecord.payload, immutableId);
-  if (!result) return null;
-  const claim = immutableClaimFromHyperbeam(result, immutableId);
+  const claim = immutableClaimFromHyperbeam(
+    compactParams({
+      name: (title && slugFromText(title)) || id,
+      title: title || id,
+      description: typeof fields.description === 'string' ? fields.description : undefined,
+      'media-type': contentType || 'application/octet-stream',
+      'streaming-url': hyperbeamReadUrl(hyperbeamBaseUrl(), dataId),
+      value: { stream_type: streamType },
+    }),
+    id
+  );
   if (!claim) return null;
-
-  if (name && claim.name !== name) return null;
-  const activeOwner = await activeHyperbeamAccountOwner();
+  const activeOwner = record && (await activeHyperbeamAccountOwner());
   return {
     ...claim,
-    is_my_output: Boolean(activeOwner && activeOwner === nativeRecord.owner),
+    is_my_output: Boolean(activeOwner && activeOwner === record.owner),
     hyperbeam: {
       ...claim.hyperbeam,
-      owner: nativeRecord.owner,
-      committers: nativeRecord.committers,
-      commitment_verification: 'verified',
+      owner: record?.owner,
+      committers: record?.committers,
+      commitment_verification: record ? 'verified' : 'unverified',
+      // Search lists only messages with a title: untitled data, such as the
+      // page's own assets and video pieces, shows by its ID alone.
+      untitled: !title || undefined,
     },
   };
+}
+
+// A message the verifier cannot check shows as unverified, unless it
+// claims to be an Odysee record: those show only in their own forms.
+function claimsOdyseeRecord(fields: Record<string, any>): boolean {
+  return Boolean(
+    fields.schema !== undefined ||
+    fields.device === REFERENCE_DEVICE ||
+    normalizeNativeUpload(fields) ||
+    normalizeNativeChannel(fields)
+  );
+}
+
+// Read a unit by its ID and build a claim, by its commitment: an LBRY
+// transaction or one of its outputs, else whatever `verifyNativeMessage`
+// checks, else the unverified message. Shared by the immutable-id route,
+// search hits and names.
+async function resolveImmutableClaimById(immutableId: string, name?: string): Promise<any | null> {
+  const point = claimPathParts(immutableId);
+  const id = point ? point.id : immutableId;
+  if (!isAoId(id)) return null;
+  let message;
+  try {
+    message = await readMessage(id);
+  } catch (error) {
+    const restriction = readRestriction(error);
+    if (restriction) return contentRestrictionClaim(hyperbeamImmutableUri(immutableId), restriction, immutableId);
+    throw error;
+  }
+  if (message?.tx) {
+    const claims = point ? [await decodeClaim(message.tx, point.nout)] : await transactionClaims(message.tx);
+    const claim = claims.find((item) => !name || item['claim-name'] === name);
+    return claim ? lbryClaimWithChannel(claim) : null;
+  }
+  if (!message || point) return null;
+  const record = await fetchVerifiedNativeMessage(id);
+  const claim = record
+    ? await verifiedMessageClaim(record)
+    : claimsOdyseeRecord(message.fields)
+      ? null
+      : await messageClaim(message.fields, id, id);
+  return claim && (!name || claim.name === name) ? claim : null;
 }
 
 // An upload without a release time is dated by its signed timestamp.
@@ -3642,14 +3703,12 @@ export async function fetchVerifiedNativeMessage(
   const base = hyperbeamBaseUrl();
   if (!base) return null;
   return verifyNativeMessage(messageId, {
-    loadItem: async (id) => {
-      const response = await fetch(`${base}/${hyperbeamStoreReadPath(id)}`, {
-        headers: { accept: 'application/ans104' },
+    read: (id, accept) =>
+      fetch(hyperbeamReadUrl(base, id), {
+        headers: { accept },
         redirect: 'error',
         signal: signal || timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-      });
-      return response.ok ? response.arrayBuffer() : null;
-    },
+      }),
   });
 }
 
@@ -3667,8 +3726,7 @@ function playbackPayloadFromUploadClaim(claim: any): any | null {
   const recordId = value(hyperbeam, 'record-id', 'record_id') || value(claim, 'claim_id', 'claim-id');
   const explicitMediaUrl = absoluteHyperbeamUrl(claim.streaming_url || claim.download_url || source.url);
   const mediaId = dataId || recordId;
-  const mediaUrl =
-    explicitMediaUrl || (mediaId ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(String(mediaId))}` : '');
+  const mediaUrl = explicitMediaUrl || (mediaId ? hyperbeamReadUrl(hyperbeamBaseUrl(), String(mediaId)) : '');
   if (!mediaUrl) return null;
 
   return {
@@ -3785,7 +3843,7 @@ function immutableClaimFromHyperbeam(
     streamingUrl || value(payloadSource, 'url') || value(valueSource, 'url')
   );
   const directMediaUrl =
-    isAoId(storeId) && isMediaContentType(mediaType) ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(storeId)}` : '';
+    isAoId(storeId) && isMediaContentType(mediaType) ? hyperbeamReadUrl(hyperbeamBaseUrl(), storeId) : '';
   const mediaUrl = explicitMediaUrl || directMediaUrl;
   const immutableCanonicalUrl = hyperbeamImmutableUri(storeId);
   const nativeChannelCanonicalUrl = isNativeChannelProfile ? nativeChannelUri(name, storeId) : undefined;
@@ -3872,7 +3930,6 @@ function immutableClaimFromHyperbeam(
       ...(isObject(value(claim, 'hyperbeam')) ? value(claim, 'hyperbeam') : {}),
       immutable_id: String(storeId),
       'immutable-id': String(storeId),
-      'store-path': `/${hyperbeamStoreReadPath(String(storeId))}`,
       'source-claim-id': sourceClaimId,
       device,
       native_type: value(payload, 'type'),
@@ -3899,7 +3956,7 @@ function absoluteHyperbeamUrl(url: any): string {
   if (typeof url !== 'string' || !url) return '';
   if (/^https?:\/\//.test(url)) return url;
   const baseUrl = hyperbeamBaseUrl();
-  if (baseUrl && /^\/[\w-]{43}$/.test(url)) return `${baseUrl}/${hyperbeamStoreReadPath(url.slice(1))}`;
+  if (baseUrl && /^\/[\w-]{43}$/.test(url)) return hyperbeamReadUrl(baseUrl, url.slice(1));
   return baseUrl && url.startsWith('/') ? `${baseUrl}${url}` : url;
 }
 

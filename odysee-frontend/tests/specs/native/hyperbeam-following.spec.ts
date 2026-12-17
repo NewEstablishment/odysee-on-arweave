@@ -33,7 +33,7 @@ test('Following paginates past unavailable locators and persists unfollow after 
           channel_id: profile.id,
           channel_name: profile.name,
         },
-        { data_id: dataId, streaming_url: `/~cache@1.0/read/body?read=${dataId}` },
+        { data_id: dataId },
         { title, release_time: Math.floor(stamp / 1000) - i - 60 }
       )
     );

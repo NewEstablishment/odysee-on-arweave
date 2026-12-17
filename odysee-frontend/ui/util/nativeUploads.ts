@@ -6,8 +6,8 @@ import { HLS_TYPE } from './nativeHls.ts';
 // (Title, Type, Description, one Topic per tag, and the fields the page
 // shows). A video's item is its HLS playlist. Any other file's item names
 // the stored bytes by `data-id`, so that reading the metadata never reads the
-// file. A metadata edit is a new item with the same content and a `set` on
-// the reference. A delete is a `set` to a tombstone (`referenceTombstone`).
+// file; the page reads the bytes by that ID. A metadata edit is a new item
+// with the same content and a `set` on the reference. A delete is a `set` to a tombstone (`referenceTombstone`).
 
 export const NATIVE_UPLOAD_TYPES = ['video', 'music', 'image', 'blog-post', 'social-post'];
 // ANS-110 bounds. A longer description is its own text item, `description-id`.
@@ -40,7 +40,7 @@ export type NativeUploadSource = {
 };
 
 // An HLS playlist is the item's own body. Other files are separate items.
-export type NativeUploadContent = { playlist: string } | { data_id: string; streaming_url: string };
+export type NativeUploadContent = { playlist: string } | { data_id: string };
 
 export type NativeUpload = {
   type: string;
@@ -107,9 +107,7 @@ export function nativeUploadItem(
     if (!topics.has(key)) topics.set(key, topic);
   }
   return compact({
-    ...('playlist' in content
-      ? { body: content.playlist, 'content-type': HLS_TYPE }
-      : { 'data-id': content.data_id, 'streaming-url': content.streaming_url }),
+    ...('playlist' in content ? { body: content.playlist, 'content-type': HLS_TYPE } : { 'data-id': content.data_id }),
     title,
     type: nativeUploadType(source.media_type),
     description: Array.from(metadata.description || '')
@@ -164,12 +162,8 @@ export function normalizeNativeUpload(payload: Record<string, any>): NativeUploa
     content = { playlist: body };
   } else {
     const dataId = stringField(payload, 'data-id');
-    const streamingUrl = stringField(payload, 'streaming-url');
     if (!dataId || !isId(dataId) || body !== undefined) return null;
-    // Only the two byte fields of the named item can be read.
-    const read = '/~cache@1.0/read/';
-    if (streamingUrl !== `${read}data?read=${dataId}` && streamingUrl !== `${read}body?read=${dataId}`) return null;
-    content = { data_id: dataId, streaming_url: streamingUrl };
+    content = { data_id: dataId };
   }
   return {
     type,

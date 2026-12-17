@@ -43,7 +43,6 @@ type Props = {
   thumbnail?: string;
   position?: number;
   claim?: any;
-  hyperbeamChannel?: any;
   muted: boolean;
   volume: number;
   autoplayNext?: boolean;
@@ -97,7 +96,6 @@ function VideoViewer(props: Props) {
     thumbnail,
     position,
     claim,
-    hyperbeamChannel,
     muted,
     volume,
     autoplayNext,
@@ -149,13 +147,9 @@ function VideoViewer(props: Props) {
   const canPlayPrevious = Boolean(playPreviousUri);
 
   const claimId = claim && claim.claim_id;
-  const channelClaimId =
-    (hyperbeamChannel && hyperbeamChannel.claim_id) ||
-    (claim && claim.signing_channel && claim.signing_channel.claim_id);
+  const channelClaimId = claim && claim.signing_channel && claim.signing_channel.claim_id;
   const channelTitle =
-    (hyperbeamChannel && hyperbeamChannel.value && hyperbeamChannel.value.title) ||
-    (claim && claim.signing_channel && claim.signing_channel.value && claim.signing_channel.value.title) ||
-    '';
+    (claim && claim.signing_channel && claim.signing_channel.value && claim.signing_channel.value.title) || '';
   const isAudio = Boolean(contentType?.includes('audio'));
   const forcePlayer = Boolean(contentType && FORCE_CONTENT_TYPE_PLAYER.includes(contentType));
 

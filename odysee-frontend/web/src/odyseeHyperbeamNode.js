@@ -461,7 +461,7 @@ async function nativeUploadClaim(init, item, upload) {
   const mediaUrl =
     'playlist' in content
       ? `${siteBase()}/${hyperbeamStoreReadPath(item.messageId)}`
-      : siteBase() + content.streaming_url;
+      : `${siteBase()}/${hyperbeamStoreReadPath(content.data_id)}`;
   const name = safeClaimName(source.name);
   const uri = hyperbeamImmutableUri(init.id);
   const timestamp = Math.floor(Number(init.timestamp ?? 0n) / 1000);

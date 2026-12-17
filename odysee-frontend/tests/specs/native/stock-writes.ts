@@ -39,7 +39,7 @@ export async function writeUploadFixture(
   bytes: string,
   timestamp = Date.now()
 ) {
-  const content = { data_id: bytes, streaming_url: `/~cache@1.0/read/body?read=${bytes}` };
+  const content = { data_id: bytes };
   const item = await writeFixture(request, origin, nativeUploadItem(source, content, metadata));
   return { item, reference: await writeFixture(request, origin, referenceInitMessage(item, timestamp)) };
 }

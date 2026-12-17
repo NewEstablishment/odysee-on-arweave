@@ -85,7 +85,6 @@ function fixture() {
     'media-type': 'video/mp4',
     'channel-id': creator.id,
     'data-id': id('d'),
-    'streaming-url': `/~cache@1.0/read/body?read=${id('d')}`,
   };
   records.set(id('u'), readRecord(id('u'), upload, creator.owner));
   records.set(

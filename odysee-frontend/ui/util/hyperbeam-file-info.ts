@@ -1,4 +1,4 @@
-import { hyperbeamStoreReadPath } from 'util/hyperbeam';
+import { hyperbeamReadUrl } from 'util/hyperbeamRead';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 
 export function localHyperbeamUploadFileInfo(
@@ -49,8 +49,8 @@ export function localHyperbeamUploadFileInfo(
   } as any;
 }
 
-// Native uploads read from the node's cache by immutable id.
+// Native uploads are read by their immutable id.
 function uploadReadUrl(uploadId: string | null | undefined) {
   const node = hyperbeamNodeBase();
-  return node && uploadId ? `${node}/${hyperbeamStoreReadPath(uploadId)}` : '';
+  return node && uploadId ? hyperbeamReadUrl(node, uploadId) : '';
 }
