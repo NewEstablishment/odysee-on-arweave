@@ -1,9 +1,9 @@
 %%% @doc The writable tail. A posting is an ordered candidate. Its
 %%% document's vector, written last, is the publication record. Losing
 %%% the writer between the two writes leaves invisible candidates. Each
-%%% message the cache-write hook hands over is indexed once, at the time
-%%% it is first indexed: under its signed IDs, or under its other IDs if
-%%% no commitment names a committer.
+%%% committed message the cache-write hook hands over is indexed once, at
+%%% the time it is first indexed: under its signed IDs, or under its other
+%%% commitment IDs if no commitment names a committer.
 -module(dev_search_index_live).
 -export([write/3, search/2, stores/1, publish/6]).
 
@@ -17,28 +17,34 @@ stores(Opts) ->
 write([], Req, _) -> {ok, Req};
 write([Store], Req, NodeOpts) ->
     Opts = local(NodeOpts),
-    IDs = case hb_maps:get(<<"signed-ids">>, Req, [], Opts) of
-        [] -> hb_maps:get(<<"unsigned-ids">>, Req, [], Opts);
-        Signed -> Signed
-    end,
     Body = hb_private:reset(hb_maps:get(<<"body">>, Req, #{}, Opts)),
-    case is_map(Body) andalso IDs of
-        false -> ok;
+    Proofs = case is_map(Body) of
+        true -> hb_maps:get(<<"commitments">>, Body, #{}, Opts);
+        false -> #{}
+    end,
+    case [ID || ID <- ids(Req, Opts), is_map_key(ID, Proofs)] of
         [] -> ok;
-        _ ->
+        IDs ->
             Msg = hb_message:convert(Body, <<"structured@1.0">>, tabm, Opts),
-            Proofs = hb_maps:get(<<"commitments">>, Msg, #{}, Opts),
             {Terms, Text} = dev_search_index_text:project(Msg, Opts),
             lists:foreach(
                 fun(ID) ->
                     Proof = hb_maps:get(ID, Proofs, #{}, Opts),
-                    Owner = maps:get(<<"committer">>, Proof, undefined),
+                    Owner = hb_maps:get(<<"committer">>, Proof, undefined, Opts),
                     index(Store, ID, dev_search_index_text:signer(Owner, Terms), Text, Opts)
                 end,
                 IDs
             )
     end,
     {ok, Req}.
+
+%% @doc A message is named by its own commitments. A part of a message that
+%% the cache writes separately has none, and is not a document of its own.
+ids(Req, Opts) ->
+    case hb_maps:get(<<"signed-ids">>, Req, [], Opts) of
+        [] -> hb_maps:get(<<"unsigned-ids">>, Req, [], Opts);
+        Signed -> Signed
+    end.
 
 %% @doc Restrict both implicit and explicit store options before decoding
 %% the hook body. A missing local reference cannot fall through to a peer.
