@@ -44,12 +44,11 @@ inversion that makes the store unusable without the whole device fleet.
   same-owner set messages advance its head. Save performs this write
   automatically; LBRY `collection_*` calls and separate blockchain publish
   controls are not part of this feature.
-- **Native subscriptions**: free channel follows use deterministic
-  owner/channel relationship references. Follow, notification-preference,
-  unfollow, and re-follow events form a contiguous append-only chain. Local
-  Redux state is only an optimistic cache; the verified node projection is
-  authoritative. A later one-time legacy import may seed missing roots with
-  explicit provenance, but normal operation never calls the legacy
+- **Native subscriptions**: an account's free channel follows are one stock
+  `reference@1.0` whose value is its follow list. Follow,
+  notification-preference, unfollow, and re-follow each write the new list
+  and a set. Local Redux state is only an optimistic cache; the verified node
+  projection is authoritative. Normal operation never calls the legacy
   subscription API or wallet sync. Paid memberships remain a separate concern.
 - Dropped entirely: the legacy-API bridge devices, the tier-1
   (SDK-attested) verified-stream path, `dev_odysee_claim_proof` /

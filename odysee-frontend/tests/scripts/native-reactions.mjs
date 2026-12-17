@@ -1,163 +1,108 @@
 import assert from 'node:assert/strict';
 
 import {
-  NATIVE_REACTION_SCHEMA,
-  NATIVE_REACTION_SIGNATURE_SCOPE,
-  NATIVE_REACTION_TYPE,
-  collapseNativeReactionStates,
-  isNextNativeReactionRevision,
-  nativeReactionToggleRemoves,
+  NATIVE_REACTION_REFERENCE_TYPE,
+  nativeReactionItem,
+  nativeReactionReferenceKeys,
+  nextNativeReaction,
   normalizeNativeReaction,
   projectNativeReactions,
 } from '../../ui/util/nativeReactions.ts';
+import {
+  newerReference,
+  normalizeReferenceMessage,
+  referenceInitMessage,
+  referenceSetMessage,
+  selectReferenceSet,
+} from '../../ui/util/nativeReferences.ts';
 
-const target = 'content-target';
-const ownerA = 'owner-a';
-const ownerB = 'owner-b';
-const rootA = reaction({ id: id('a'), owner: ownerA, ref: 'reaction-owner-a', timestamp: 100 });
-const likeB = reaction({ id: id('b'), owner: ownerB, ref: 'reaction-owner-b', timestamp: 110 });
-const dislikeA = reaction({
-  id: id('c'),
-  owner: ownerA,
-  ref: rootA.reaction_ref,
-  reaction: 'dislike',
-  timestamp: 120,
-  revision: 1,
-  root: rootA.reaction_ref,
-  previous: rootA.version_ref,
-});
-const removeA = reaction({
-  id: id('d'),
-  owner: ownerA,
-  ref: rootA.reaction_ref,
-  reaction: 'dislike',
-  state: 'removed',
-  operation: 'remove',
-  timestamp: 130,
-  revision: 2,
-  root: rootA.reaction_ref,
-  previous: dislikeA.version_ref,
-});
-const forgedRevision = reaction({
-  id: id('e'),
-  owner: ownerB,
-  ref: rootA.reaction_ref,
-  timestamp: 140,
-  revision: 1,
-  root: rootA.reaction_ref,
-  previous: rootA.version_ref,
-});
-const skippedRevision = reaction({
-  id: id('f'),
-  owner: ownerA,
-  ref: rootA.reaction_ref,
-  timestamp: 150,
-  revision: 3,
-  root: rootA.reaction_ref,
-  previous: rootA.version_ref,
-});
-const duplicateRootA = { ...rootA, message_id: id('g') };
-const forkA = reaction({
-  id: id('h'),
-  owner: ownerA,
-  ref: rootA.reaction_ref,
-  reaction: 'dislike',
-  timestamp: 160,
-  revision: 1,
-  root: rootA.reaction_ref,
-  previous: rootA.version_ref,
-});
-const forkB = reaction({
-  id: id('i'),
-  owner: ownerA,
-  ref: rootA.reaction_ref,
-  timestamp: 170,
-  revision: 1,
-  root: rootA.reaction_ref,
-  previous: rootA.version_ref,
-});
-const conflictingSemanticVersion = {
-  ...dislikeA,
-  message_id: id('j'),
+const id = (letter) => letter.repeat(43);
+const target = id('t');
+const ownerA = id('a');
+const ownerB = id('b');
+const keys = nativeReactionReferenceKeys(target, 'content');
+
+// A reaction is a stock reference: the init names the first reaction item and
+// carries the keys `~query@1.0` finds it by; a switch or a clear is a set.
+assert.deepEqual(keys, { 'reference-type': NATIVE_REACTION_REFERENCE_TYPE, target, subject: 'content' });
+const init = normalizeReferenceMessage(referenceInitMessage(id('l'), 100, keys), id('r'), ownerA);
+assert.ok(init?.is_init);
+assert.equal(init.payload.target, target);
+assert.equal(init.payload.subject, 'content');
+assert.equal(init.payload['reference-type'], NATIVE_REACTION_REFERENCE_TYPE);
+assert.equal(init.reference_value, id('l'));
+
+const like = nativeReactionItem(target, 'content', 'like');
+assert.deepEqual(normalizeNativeReaction(like, ownerA, keys), {
+  target,
+  subject: 'content',
   reaction: 'like',
-};
+  owner: ownerA,
+});
+assert.equal(normalizeNativeReaction({ ...like, reaction: 'love' }, ownerA, keys), null);
+assert.equal(normalizeNativeReaction({ ...like, schema: 'other@1.0' }, ownerA, keys), null);
+assert.equal(
+  normalizeNativeReaction(nativeReactionItem(id('o'), 'content', 'like'), ownerA, keys),
+  null,
+  'an item on another target is not this reference’s state'
+);
+assert.equal(
+  normalizeNativeReaction(nativeReactionItem(target, 'comment', 'like'), ownerA, keys),
+  null,
+  'an item on the other subject is not this reference’s state'
+);
+assert.equal(normalizeNativeReaction(nativeReactionItem(target, 'content', 'none'), ownerA, keys).reaction, 'none');
 
-assert.equal(isNextNativeReactionRevision(rootA, rootA, dislikeA), true);
-assert.equal(isNextNativeReactionRevision(rootA, rootA, forgedRevision), false);
-assert.equal(isNextNativeReactionRevision(rootA, rootA, skippedRevision), false);
-assert.deepEqual(collapseNativeReactionStates([removeA, forgedRevision, duplicateRootA, rootA, dislikeA, likeB]), [
-  removeA,
-  likeB,
+// Like, then dislike, then clear: the head is the newest set by the reactor.
+const messages = new Map([
+  [id('1'), normalizeReferenceMessage(referenceSetMessage(init.id, id('d'), 200), id('1'), ownerA)],
+  [id('2'), normalizeReferenceMessage(referenceSetMessage(init.id, id('n'), 300), id('2'), ownerA)],
+  [id('3'), normalizeReferenceMessage(referenceSetMessage(init.id, id('x'), 400), id('3'), ownerB)],
 ]);
+const candidates = [
+  { id: id('1'), timestamp: 200n },
+  { id: id('2'), timestamp: 300n },
+  { id: id('3'), timestamp: 400n },
+];
+const head = await selectReferenceSet(init, candidates, async (key) => messages.get(key) || null);
+assert.equal(head.reference_value, id('n'), 'another signer’s set does not move the reaction');
+
+// Transitions as the reaction buttons drive them.
+assert.equal(nextNativeReaction('none', 'like', {}), 'like');
+assert.equal(nextNativeReaction('like', 'dislike', {}), 'dislike');
+assert.equal(nextNativeReaction('dislike', 'dislike', { remove: true }), 'none');
+assert.equal(nextNativeReaction('like', 'dislike', { remove: true }), 'like');
+assert.equal(nextNativeReaction('like', 'like', { toggle: true }), 'none');
+assert.equal(nextNativeReaction('dislike', 'like', { toggle: true }), 'like');
+
+// Counts take each committer's current state; a clear counts for nothing.
 assert.deepEqual(
-  collapseNativeReactionStates([rootA, forkA, forkB]),
-  [rootA],
-  'a revision fork must stop at the last unambiguous version'
+  projectNativeReactions(
+    [
+      { target, subject: 'content', reaction: 'dislike', owner: ownerA },
+      { target, subject: 'content', reaction: 'like', owner: ownerB },
+      { target, subject: 'content', reaction: 'none', owner: id('c') },
+    ],
+    ownerA
+  ),
+  {
+    my_reactions: { [target]: { like: 0, dislike: 1 } },
+    others_reactions: { [target]: { like: 1, dislike: 0 } },
+  }
 );
-assert.deepEqual(
-  collapseNativeReactionStates([rootA, dislikeA, conflictingSemanticVersion]),
-  [rootA],
-  'conflicting records for one semantic version must be rejected'
-);
+assert.deepEqual(projectNativeReactions([{ target, subject: 'content', reaction: 'none', owner: ownerA }], ownerA), {
+  my_reactions: {},
+  others_reactions: {},
+});
 
-const projectedForA = projectNativeReactions([removeA, forgedRevision, rootA, dislikeA, likeB], ownerA);
-assert.deepEqual(projectedForA.my_reactions, {});
-assert.deepEqual(projectedForA.others_reactions, { [target]: { like: 1, dislike: 0 } });
+// Two first reactions at once give one signer two references: the page
+// follows the one with the newest head, then the lower init ID.
+const state = (initId, timestamp) => ({
+  init: { id: initId },
+  head: { timestamp: BigInt(timestamp) },
+});
+assert.equal(newerReference(state(id('y'), 5), state(id('x'), 4)), true);
+assert.equal(newerReference(state(id('y'), 4), state(id('x'), 4)), false);
+assert.equal(newerReference(state(id('x'), 4), state(id('y'), 4)), true);
 
-const projectedForB = projectNativeReactions([rootA, likeB], ownerB);
-assert.deepEqual(projectedForB.my_reactions, { [target]: { like: 1, dislike: 0 } });
-assert.deepEqual(projectedForB.others_reactions, { [target]: { like: 1, dislike: 0 } });
-assert.equal(nativeReactionToggleRemoves(rootA, 'like'), true);
-assert.equal(nativeReactionToggleRemoves(rootA, 'dislike'), false);
-assert.equal(nativeReactionToggleRemoves(removeA, 'dislike'), false);
-
-assert.equal(
-  normalizeNativeReaction({ ...rootA, schema: 'forged-schema' }),
-  null,
-  'unknown schemas must not be counted'
-);
-assert.equal(
-  normalizeNativeReaction({ ...rootA, message_id: 'short' }),
-  null,
-  'invalid immutable IDs must not be counted'
-);
-
-console.log('native reaction projection tests passed');
-
-function reaction({
-  id: messageId,
-  owner,
-  ref,
-  reaction: kind = 'like',
-  state = 'active',
-  operation = 'set',
-  timestamp,
-  revision = 0,
-  root,
-  previous,
-}) {
-  const normalized = normalizeNativeReaction({
-    schema: NATIVE_REACTION_SCHEMA,
-    type: NATIVE_REACTION_TYPE,
-    'reaction-ref': ref,
-    target,
-    subject: 'content',
-    reaction: kind,
-    state,
-    operation,
-    revision,
-    'version-ref': `version-${messageId}`,
-    'revision-of': root,
-    'previous-version': previous,
-    'event-timestamp': timestamp,
-    'signature-scope': NATIVE_REACTION_SIGNATURE_SCOPE,
-    message_id: messageId,
-    'hyperbeam-owner': owner,
-  });
-  assert.ok(normalized);
-  return normalized;
-}
-
-function id(character) {
-  return character.repeat(43);
-}
+console.log('native reaction tests passed');

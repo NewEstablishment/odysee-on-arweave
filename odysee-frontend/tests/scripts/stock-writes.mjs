@@ -9,6 +9,7 @@ import {
 import { committerAddress, nativeWriteId } from '../../ui/util/nativeMessageVerification.ts';
 import { nativeChannelItem } from '../../ui/util/nativeChannels.ts';
 import {
+  newerReference,
   normalizeReferenceMessage,
   referenceAuthority,
   referenceInitMessage,
@@ -102,4 +103,44 @@ export async function referenceHead(node, init) {
   assert.equal(response.ok, true);
   const page = referenceQueryPage(await response.json());
   return (await selectReferenceSet(init, page.candidates, (id) => referenceMessage(node, id))) || init;
+}
+
+// The page's read of a keyed reference (`fetchReferenceStates`): the inits the
+// stock query finds by their keys, each signed by its own authority, then
+// each one's head and the item it names, signed by that authority. One state
+// per signer, the newest head of several.
+export async function referenceStates(node, keys) {
+  const states = new Map();
+  for (const id of await queryPaths(node, keys)) {
+    const init = await referenceMessage(node, id);
+    if (!init?.is_init || referenceAuthority(init) !== init.owner) continue;
+    if (Object.entries(keys).some(([name, value]) => init.payload[name] !== value)) continue;
+    const head = await referenceHead(node, init);
+    const item = head.reference_value && (await verifiedRecord(node, head.reference_value));
+    if (!item || committerAddress(item.commitments[head.reference_value].committer) !== init.owner) continue;
+    const state = { init, head, item };
+    const best = states.get(init.owner);
+    if (!best || newerReference(state, best)) states.set(init.owner, state);
+  }
+  return states;
+}
+
+// `~query@1.0/only` with exactly these keys, as message IDs. No match is a 404.
+export async function queryPaths(node, selectors) {
+  const response = await fetch(node + '/~query@1.0/only', {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify({ ...selectors, only: Object.keys(selectors), return: 'paths' }),
+  });
+  if (response.status === 404) return [];
+  const text = await response.text();
+  assert.equal(response.ok, true, `query failed: ${response.status} ${text.slice(0, 500)}`);
+  let answer = JSON.parse(text);
+  while (answer && typeof answer === 'object' && answer['ao-result'] === 'body') answer = answer.body;
+  if (typeof answer === 'string') answer = JSON.parse(answer);
+  if (Array.isArray(answer)) return answer.map((path) => String(path).replace(/^\/+/, ''));
+  return Object.keys(answer || {})
+    .filter((key) => /^\d+$/.test(key))
+    .sort((left, right) => Number(left) - Number(right))
+    .map((key) => String(answer[key]).replace(/^\/+/, ''));
 }

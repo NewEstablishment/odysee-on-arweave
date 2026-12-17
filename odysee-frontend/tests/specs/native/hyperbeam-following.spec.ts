@@ -61,10 +61,8 @@ test('Following paginates past unavailable locators and persists unfollow after 
   await expect(page).not.toHaveURL(/#\/\$\/signup/, { timeout: 20000 });
   for (const profile of profiles) {
     await page.goto(`${manifest}/#/@${profile.name}:${profile.id}`);
-    const followed = waitForWrite(
-      page,
-      (tags) => tags.schema === 'odysee-subscription@1.0' && tags.operation === 'follow'
-    );
+    // Each follow writes the account's new follow list.
+    const followed = waitForWrite(page, (tags) => tags.schema === 'odysee-subscription@1.0' && tags.type === 'follows');
     await page.getByTitle('Follow this channel', { exact: true }).first().click();
     await followed;
     await expect(page.getByTitle('Unfollow this channel', { exact: true }).first()).toBeVisible();
@@ -109,10 +107,7 @@ test('Following paginates past unavailable locators and persists unfollow after 
   await expect(feed.getByText(records[0].title, { exact: true }).first()).toBeVisible({ timeout: 30000 });
   await page.goto(`${manifest}/#/@${profiles[1].name}:${profiles[1].id}`);
   await page.getByTitle('Unfollow this channel', { exact: true }).first().click();
-  const unfollowed = waitForWrite(
-    page,
-    (tags) => tags.schema === 'odysee-subscription@1.0' && tags.operation === 'unfollow'
-  );
+  const unfollowed = waitForWrite(page, (tags) => tags.schema === 'odysee-subscription@1.0' && tags.type === 'follows');
   await page.getByRole('button', { name: 'Unfollow', exact: true }).click();
   await unfollowed;
   await expect(page.getByTitle('Follow this channel', { exact: true }).first()).toBeVisible();

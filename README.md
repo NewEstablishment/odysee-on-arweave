@@ -103,7 +103,7 @@ the default relative paths remain private to that run.
 | Legacy claim ID | Mutable locator for the current claim state. |
 | Name or URI | Mutable lookup input, never immutable identity. |
 | Native channel or comment | The canonical `reference@1.0` init ID; same-owner set messages advance its item. |
-| Native reaction revision | Its own immutable message ID, linked through stable logical reaction and version references. |
+| Native reaction, follow list or comment controls | The `reference@1.0` init ID its init's keys find; same-owner set messages advance its item. |
 | Native playlist snapshot | Any verified commitment ID for its immutable message. Later saved payloads receive new exact-read IDs. |
 | Native preference snapshot | Its verified immutable message ID. |
 | Native preference state | The canonical `reference@1.0` init commitment ID; same-owner set messages advance its snapshot value. |
@@ -252,10 +252,12 @@ match index, then the frontend hydrates and verifies exact immutable IDs.
   tombstone. Only the reference's authority moves its head.
 - Claimed channel fields never establish authority; the author's channel must
   be owned by the same verified committer.
-- Creator hide, pin, heart, and channel-block actions are append-only
-  `odysee-comment-control@1.0` messages authorized by the verified content
-  committer. Delegates, blocked-word settings, and additional emoji reaction
-  types remain unsupported until they have native message contracts.
+- Creator hide, pin and heart are lists in one stock `reference@1.0` per
+  content owner and content, channel blocks a list in one per owner; each
+  change is a new `odysee-comment-control@1.0` item and a set. Only the
+  verified content committer's reference counts. Delegates, blocked-word
+  settings, and additional emoji reaction types remain unsupported until they
+  have native message contracts.
 
 The normal UI does not call Commentron, the legacy LBRY API, or an Odysee SDK
 proxy for comments.
@@ -271,20 +273,16 @@ responses. It does not download policy lists or determine the viewer's locale.
 
 ### Reactions
 
-The selected wallet signs video and comment likes and dislikes as
-`odysee-reaction@1.0` messages. One target-wide
-`query@1.0/only` request discovers immutable paths, then the frontend hydrates
-and verifies every commitment and committer before counting it.
+Each reactor's like or dislike on a video or comment is a stock
+`reference@1.0` signed by the selected wallet: an `odysee-reaction@1.0` item
+and an init naming it that carries `reference-type: odysee-reaction`, the
+`target` and the `subject`. One `query@1.0/only` request on those keys finds
+the inits; the frontend verifies each init, selects its head and verifies the
+item before counting it.
 
-- Like, dislike, switch, and remove operations are append-only.
-- Revisions link through signed `reaction-ref`, `version-ref`,
-  `revision-of`, and `previous-version` fields.
-- Only contiguous revisions from the root reaction's verified committer are
-  accepted.
-- Multiple roots from one committer still project to at most one reaction per
-  target, preventing duplicate-message count inflation.
-- Profile IDs and names are display metadata and never grant reaction
-  authority.
+- A switch or a clear is a new item (`reaction: none` for a clear) and a set.
+- Only the init's signer moves its head or signs its items.
+- One signer's several inits still count once, by the newest head.
 
 There is no reaction application device and the browser does not call the
 legacy reaction API.
@@ -381,22 +379,20 @@ newer same-owner set message. Earlier snapshots remain exactly addressable.
 
 ### Subscriptions
 
-Free channel follows are wallet-signed `odysee-subscription@1.0` messages. A deterministic relationship reference binds the verified
-subscriber committer to either a native profile ID or a full legacy channel
-claim ID.
+An account's free channel follows are one wallet-signed stock
+`reference@1.0`: an `odysee-subscription@1.0` follow list naming each channel
+by a native profile ID or a full legacy channel claim ID, with its bell, and an
+init carrying `reference-type: odysee-follows` and the account's `profile-id`.
 
-- Follow, notification-preference update, unfollow, and re-follow are
-  append-only contiguous revisions.
+- Follow, notification-preference update, unfollow, and re-follow each write
+  the new list and a set.
 - New follows default notifications off across every UI entry point; an
-  explicit bell opt-in is preserved.
-- Exact query discovers candidate IDs; the frontend hydrates and verifies each
-  commitment, committer, and subscriber profile before projection.
+  explicit bell opt-in is preserved with the time it went on (`enabled-at`).
+- Exact query finds the init; the frontend verifies it, selects its head and
+  verifies the list, all signed by the account's owner.
 - Redux and local persistence provide optimistic UI/cache state only. Account
   load replaces them with the authoritative node projection.
 - The browser does not call the legacy subscription endpoint or wallet sync.
-- A future one-time legacy import may seed relationships that do not already
-  exist. Imported roots carry explicit provenance; all later changes stay on
-  HyperBEAM.
 
 Subscriber counts remain a separate derived aggregation and are not part of
 this slice.

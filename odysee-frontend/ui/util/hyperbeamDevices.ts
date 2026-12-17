@@ -4,9 +4,7 @@ import { hyperbeamNodeOrigin } from 'util/hyperbeamNode';
 export const HYPERBEAM_DEVICE = {
   cache: '~cache@1.0',
   views: '~views@1.0',
-  fileReaction: '~odysee-file-reaction@1.0',
   seal: '~seal@1.0',
-  reaction: '~odysee-reaction@1.0',
   query: '~query@1.0',
   search: '~search-index@1.0',
 };

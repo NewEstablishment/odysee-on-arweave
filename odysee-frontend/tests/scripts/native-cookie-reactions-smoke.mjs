@@ -1,117 +1,71 @@
 import * as stock from './stock-writes.mjs';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 
 import {
-  NATIVE_REACTION_SCHEMA,
-  NATIVE_REACTION_SIGNATURE_SCOPE,
-  collapseNativeReactionStates,
+  nativeReactionItem,
+  nativeReactionReferenceKeys,
   normalizeNativeReaction,
   projectNativeReactions,
 } from '../../ui/util/nativeReactions.ts';
+import { nextReferenceTimestamp, referenceInitMessage, referenceSetMessage } from '../../ui/util/nativeReferences.ts';
 
 const nodeBase = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18801').replace(/\/+$/, '');
 const write = stock.writeMessage.bind(null, nodeBase);
-const verified = stock.verified.bind(null, nodeBase);
 const committer = stock.committer.bind(null, nodeBase);
-const target = `reaction-smoke-${Date.now()}`;
+const head = (init) => stock.referenceHead(nodeBase, init);
 
+// The target is a channel, so that it is a real message ID.
 const profileA = await stock.writeChannel(nodeBase, `reaction-a-${Date.now()}`);
 const ownerA = await committer(profileA.id);
-const rootRef = randomUUID();
-const rootVersion = randomUUID();
-const rootA = await write(
-  reactionMessage({ ref: rootRef, version: rootVersion, target, reaction: 'like' }),
-  profileA.cookie
-);
-assert.equal(await verified(rootA.id), true);
-assert.equal(await committer(rootA.id), ownerA);
+const target = profileA.id;
+const keys = nativeReactionReferenceKeys(target, 'content');
 
+// A's like: the item, then an init that names it and carries the keys.
+const likeA = await write(nativeReactionItem(target, 'content', 'like'), profileA.cookie);
+const referenceA = await write(referenceInitMessage(likeA.id, Date.now(), keys), profileA.cookie);
+const initA = await stock.referenceMessage(nodeBase, referenceA.id);
+assert.ok(initA?.is_init);
+assert.equal(initA.owner, ownerA);
+assert.equal((await head(initA)).reference_value, likeA.id);
+
+// Then a dislike and a clear: each a new item and a set.
+const dislikeA = await write(nativeReactionItem(target, 'content', 'dislike'), profileA.cookie);
 const switchA = await write(
-  reactionMessage({
-    ref: rootRef,
-    version: randomUUID(),
-    target,
-    reaction: 'dislike',
-    revision: 1,
-    root: rootRef,
-    previous: rootVersion,
-  }),
+  referenceSetMessage(initA.id, dislikeA.id, nextReferenceTimestamp(await head(initA))),
   profileA.cookie
 );
-assert.equal(await committer(switchA.id), ownerA);
-const switchPayload = unwrap(await read(switchA.id));
-const switchVersion = switchPayload['version-ref'];
-
-const removeA = await write(
-  reactionMessage({
-    ref: rootRef,
-    version: randomUUID(),
-    target,
-    reaction: 'dislike',
-    state: 'removed',
-    operation: 'remove',
-    revision: 2,
-    root: rootRef,
-    previous: switchVersion,
-  }),
+assert.equal((await head(initA)).id, switchA.id);
+const clearItemA = await write(nativeReactionItem(target, 'content', 'none'), profileA.cookie);
+const clearA = await write(
+  referenceSetMessage(initA.id, clearItemA.id, nextReferenceTimestamp(await head(initA))),
   profileA.cookie
 );
-assert.equal(await committer(removeA.id), ownerA);
-const removePayload = unwrap(await read(removeA.id));
-const removeVersion = removePayload['version-ref'];
+assert.equal((await head(initA)).id, clearA.id);
 
+// B likes. B's set on A's reference and B's init naming A's old like are
+// both ignored.
 const profileB = await stock.writeChannel(nodeBase, `reaction-b-${Date.now()}`);
 const ownerB = await committer(profileB.id);
-const rootB = await write(
-  reactionMessage({ ref: randomUUID(), version: randomUUID(), target, reaction: 'like', timestamp: Date.now() + 1 }),
-  profileB.cookie
+const likeB = await write(nativeReactionItem(target, 'content', 'like'), profileB.cookie);
+const referenceB = await write(referenceInitMessage(likeB.id, Date.now(), keys), profileB.cookie);
+const forgedSet = await write(referenceSetMessage(initA.id, likeB.id, Date.now() + 60_000), profileB.cookie);
+assert.equal(await committer(forgedSet.id), ownerB);
+assert.equal((await head(initA)).id, clearA.id);
+const replay = await write(referenceInitMessage(likeA.id, Date.now() + 60_000, keys), profileB.cookie);
+
+// The page's read: each reactor's current state, counted.
+const states = await stock.referenceStates(nodeBase, keys);
+assert.deepEqual([...states.keys()].sort(), [ownerA, ownerB].sort());
+assert.equal(states.get(ownerA).init.id, referenceA.id);
+assert.equal(states.get(ownerB).init.id, referenceB.id, 'a replayed item signed by another is not B’s state');
+const reactions = [...states.values()].map(({ init, item }) => normalizeNativeReaction(item, init.owner, keys));
+assert.deepEqual(
+  reactions.map((reaction) => [reaction.owner, reaction.reaction]).sort(),
+  [
+    [ownerA, 'none'],
+    [ownerB, 'like'],
+  ].sort()
 );
-assert.equal(await committer(rootB.id), ownerB);
-
-const forgedA = await write(
-  reactionMessage({
-    ref: rootRef,
-    version: randomUUID(),
-    target,
-    reaction: 'like',
-    revision: 3,
-    root: rootRef,
-    previous: removeVersion,
-    timestamp: Date.now() + 2,
-  }),
-  profileB.cookie
-);
-assert.equal(await committer(forgedA.id), ownerB);
-
-const paths = await query({ schema: NATIVE_REACTION_SCHEMA, type: 'reaction', target, subject: 'content' });
-const hydrated = await Promise.all(
-  paths.map(async (id) => {
-    const payload = unwrap(await read(id));
-    return normalizeNativeReaction({
-      ...payload,
-      message_id: id,
-      'hyperbeam-owner': await committer(id),
-    });
-  })
-);
-const reactions = hydrated.filter(Boolean);
-for (const id of paths) assert.equal(await verified(id), true);
-const versionRefs = new Set(reactions.map((reaction) => reaction.version_ref));
-const expectedVersions = [
-  rootVersion,
-  switchVersion,
-  removeVersion,
-  unwrap(await read(rootB.id))['version-ref'],
-  unwrap(await read(forgedA.id))['version-ref'],
-];
-const discoveryDetails = JSON.stringify({ target, paths, version_refs: [...versionRefs], expectedVersions });
-expectedVersions.forEach((version) => assert.ok(versionRefs.has(version), discoveryDetails));
-
-const current = collapseNativeReactionStates(reactions);
-assert.equal(current.find((reaction) => reaction.owner === ownerA)?.state, 'removed');
-assert.equal(current.find((reaction) => reaction.owner === ownerB)?.version_ref, expectedVersions[3]);
-
 const projection = projectNativeReactions(reactions, ownerA);
 assert.deepEqual(projection.my_reactions, {});
 assert.deepEqual(projection.others_reactions, { [target]: { like: 1, dislike: 0 } });
@@ -121,84 +75,12 @@ console.log(
     target,
     owner_a: ownerA,
     owner_b: ownerB,
-    like_message_id: rootA.id,
-    switch_message_id: switchA.id,
-    remove_message_id: removeA.id,
-    other_like_message_id: rootB.id,
-    forged_revision_ignored: true,
+    reference_a: referenceA.id,
+    like_item: likeA.id,
+    dislike_set: switchA.id,
+    clear_set: clearA.id,
+    reference_b: referenceB.id,
+    forged_set_ignored: forgedSet.id,
+    replayed_init_ignored: replay.id,
   })
 );
-
-function reactionMessage({
-  ref,
-  version,
-  target: reactionTarget,
-  reaction,
-  state = 'active',
-  operation = 'set',
-  revision = 0,
-  root,
-  previous,
-  timestamp = Date.now(),
-}) {
-  return {
-    schema: NATIVE_REACTION_SCHEMA,
-    type: 'reaction',
-    'reaction-ref': ref,
-    target: reactionTarget,
-    subject: 'content',
-    reaction,
-    state,
-    operation,
-    revision,
-    'version-ref': version,
-    ...(root ? { 'revision-of': root } : {}),
-    ...(previous ? { 'previous-version': previous } : {}),
-    'event-timestamp': timestamp,
-    'signature-scope': NATIVE_REACTION_SIGNATURE_SCOPE,
-  };
-}
-
-async function read(id) {
-  const response = await fetch(`${nodeBase}/~cache@1.0/read?read=${encodeURIComponent(id)}&accept-bundle=true`, {
-    headers: { accept: 'application/json' },
-  });
-  const text = await response.text();
-  assert.equal(response.ok, true, `read failed: ${response.status} ${text.slice(0, 500)}`);
-  const parsed = parse(text);
-  return parsed && typeof parsed === 'object'
-    ? { ...Object.fromEntries(response.headers.entries()), ...parsed }
-    : { ...Object.fromEntries(response.headers.entries()), body: parsed };
-}
-
-async function query(selectors) {
-  const response = await fetch(`${nodeBase}/~query@1.0/only`, {
-    method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json' },
-    body: JSON.stringify({ ...selectors, only: Object.keys(selectors), return: 'paths' }),
-  });
-  const text = await response.text();
-  assert.equal(response.ok, true, `query failed: ${response.status} ${text.slice(0, 500)}`);
-  const payload = unwrap(parse(text));
-  if (Array.isArray(payload)) return payload.map(String);
-  return Object.keys(payload || {})
-    .filter((key) => /^\d+$/.test(key))
-    .sort((left, right) => Number(left) - Number(right))
-    .map((key) => String(payload[key]).replace(/^\/+/, ''));
-}
-
-function parse(text) {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-}
-
-function unwrap(value) {
-  if (value && typeof value === 'object' && value['ao-result'] === 'body') return unwrap(value.body);
-  if (value && typeof value === 'object' && value.body !== undefined && Object.keys(value).length === 1) {
-    return unwrap(value.body);
-  }
-  return typeof value === 'string' ? parse(value) : value;
-}

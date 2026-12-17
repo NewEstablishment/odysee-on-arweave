@@ -29,9 +29,14 @@ export type ReferenceMessage = {
 // integer, so that the candidate is loaded to read its own (`tag_timestamp/2`).
 export type ReferenceCandidate = { id: string; timestamp: bigint | typeof Infinity };
 
-// The pointer form: `GET /<reference>` answers with the named value.
-export function referenceInitMessage(value: string, timestamp: number): Record<string, any> {
-  return { device: REFERENCE_DEVICE, 'reference-value': value, timestamp };
+// The pointer form: `GET /<reference>` answers with the named value. `keys`
+// say what the reference is about, so that `~query@1.0` finds the init by them.
+export function referenceInitMessage(
+  value: string,
+  timestamp: number,
+  keys: Record<string, string> = {}
+): Record<string, any> {
+  return { ...keys, device: REFERENCE_DEVICE, 'reference-value': value, timestamp };
 }
 
 export function referenceSetMessage(referenceId: string, value: string, timestamp: number): Record<string, any> {
@@ -153,6 +158,17 @@ export async function selectReferenceSet(
       best = { rank: [set.timestamp, candidate.position], selected: set };
   }
   return best.selected;
+}
+
+// Of the references one authority holds for the same keys (two first writes
+// at once), the page follows the one whose head is newest; of equal heads,
+// the one with the lower init ID.
+export function newerReference(
+  left: { init: ReferenceMessage; head: ReferenceMessage },
+  right: { init: ReferenceMessage; head: ReferenceMessage }
+): boolean {
+  const [a, b] = [left.head.timestamp ?? 0n, right.head.timestamp ?? 0n];
+  return a !== b ? a > b : left.init.id < right.init.id;
 }
 
 // Erlang term order on `{Timestamp, Position}`: the atom `infinity` sorts

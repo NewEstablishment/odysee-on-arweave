@@ -95,8 +95,8 @@ for (const actor of ['owner', 'foreign', null]) {
     nativeCommentTargetOwner: async () => 'owner',
     activeHyperbeamAccountOwner: async () => actor,
     getHyperbeamAccount: () => ({ name: 'claimed owner' }),
-    nativeCommentControlMessage: (message) => message,
-    writeNativeCommentControl: async (message) => writes.push(message),
+    writeNativeCommentControl: async (target, owner, commentId, kind, enabled) =>
+      writes.push({ target, owner, commentId, kind, enabled }),
   };
   vm.runInNewContext(
     ts.transpile(source.slice(visibilityStart, visibilityEnd), { module: ts.ModuleKind.CommonJS }),
@@ -107,10 +107,15 @@ for (const actor of ['owner', 'foreign', null]) {
     await visibility('comment', true);
     await visibility('comment', false);
     assert.deepEqual(
-      writes.map((item) => item.action),
-      ['hidden', 'visible']
+      writes.map((item) => item.enabled),
+      [true, false]
     );
-    assert.ok(writes.every((item) => item.authority === 'owner' && item.target === 'video'));
+    assert.ok(
+      writes.every(
+        (item) =>
+          item.kind === 'hidden' && item.owner === 'owner' && item.target === 'video' && item.commentId === 'comment'
+      )
+    );
   } else {
     await assert.rejects(visibility('comment', true), /Only the content owner/);
     assert.equal(writes.length, 0);

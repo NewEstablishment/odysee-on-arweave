@@ -186,10 +186,9 @@ On the video:
 4. Use the creator menu to pin or hide a comment.
 5. Follow a channel, refresh, then unfollow it.
 
-What to say: every change is another signed message. Ayush's shared
-revisioned-message kernel validates contiguous same-owner chains and handles
-fork/equivocation policy consistently for comments, controls, reactions,
-playlists, and subscriptions.
+What to say: every change is another signed item and a stock `reference@1.0`
+set. Comments, comment controls, reactions, playlists and follows are each a
+reference whose head only the signer of its init moves.
 
 ### 6. Show an encrypted private playlist
 

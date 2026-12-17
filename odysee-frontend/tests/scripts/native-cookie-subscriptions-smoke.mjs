@@ -1,213 +1,86 @@
 import * as stock from './stock-writes.mjs';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 
 import {
-  NATIVE_SUBSCRIPTION_SCHEMA,
-  NATIVE_SUBSCRIPTION_SIGNATURE_SCOPE,
-  activeNativeSubscriptions,
-  collapseNativeSubscriptionStates,
-  nativeSubscriptionChannelRef,
-  nativeSubscriptionRef,
-  normalizeNativeSubscription,
+  nativeSubscriptionItem,
+  nativeSubscriptionReferenceKeys,
+  normalizeNativeSubscriptions,
+  withNativeFollow,
+  withoutNativeFollow,
 } from '../../ui/util/nativeSubscriptions.ts';
+import { nextReferenceTimestamp, referenceInitMessage, referenceSetMessage } from '../../ui/util/nativeReferences.ts';
 
 const nodeBase = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18801').replace(/\/+$/, '');
 const write = stock.writeMessage.bind(null, nodeBase);
-const verified = stock.verified.bind(null, nodeBase);
 const committer = stock.committer.bind(null, nodeBase);
-const channelId = randomUUID().replace(/-/g, '').padEnd(40, '0').slice(0, 40);
-const channelRef = nativeSubscriptionChannelRef(channelId);
-const channelUri = `lbry://@subscription-smoke#${channelId}`;
-const relationshipCreatedAt = Date.now();
+const head = (init) => stock.referenceHead(nodeBase, init);
 
-const profileAName = `subscriber-a-${Date.now()}`;
-const profileA = await stock.writeChannel(nodeBase, profileAName);
+const creator = await stock.writeChannel(nodeBase, `followed-${Date.now()}`);
+const channel = {
+  channel_id: creator.id,
+  uri: `lbry://@followed#${creator.id}`,
+  name: '@followed',
+  notifications_disabled: false,
+};
+
+const profileA = await stock.writeChannel(nodeBase, `subscriber-a-${Date.now()}`);
 const ownerA = await committer(profileA.id);
-const subscriptionRef = nativeSubscriptionRef(ownerA, channelRef);
-const rootVersion = randomUUID();
-const root = await write(
-  subscriptionMessage({
-    subscriptionRef,
-    profileId: profileA.id,
-    version: rootVersion,
-  }),
+const keys = nativeSubscriptionReferenceKeys(profileA.id);
+const read = async (id) => normalizeNativeSubscriptions(await stock.verifiedRecord(nodeBase, id), profileA.id);
+
+// Follow with the bell: the first list, then the account's follow reference.
+const followed = withNativeFollow([], channel, Date.now());
+const followItem = await write(nativeSubscriptionItem(profileA.id, followed), profileA.cookie);
+const reference = await write(referenceInitMessage(followItem.id, Date.now(), keys), profileA.cookie);
+const init = await stock.referenceMessage(nodeBase, reference.id);
+assert.equal(init.owner, ownerA);
+assert.deepEqual(await read(followItem.id), followed);
+
+// Unfollow, then re-follow with the bell off: each a new list and a set.
+const unfollowItem = await write(
+  nativeSubscriptionItem(profileA.id, withoutNativeFollow(followed, creator.id)),
   profileA.cookie
 );
-assert.equal(await verified(root.id), true);
-assert.equal(await committer(root.id), ownerA);
-
-const notificationUpdate = await write(
-  subscriptionMessage({
-    subscriptionRef,
-    profileId: profileA.id,
-    version: randomUUID(),
-    revision: 1,
-    previous: rootVersion,
-    notificationsDisabled: false,
-    operation: 'update',
-  }),
-  profileA.cookie
-);
-const notificationVersion = unwrap(await read(notificationUpdate.id))['version-ref'];
-
 const unfollow = await write(
-  subscriptionMessage({
-    subscriptionRef,
-    profileId: profileA.id,
-    version: randomUUID(),
-    revision: 2,
-    previous: notificationVersion,
-    notificationsDisabled: false,
-    operation: 'unfollow',
-    state: 'removed',
-  }),
+  referenceSetMessage(init.id, unfollowItem.id, nextReferenceTimestamp(await head(init))),
   profileA.cookie
 );
-const unfollowVersion = unwrap(await read(unfollow.id))['version-ref'];
-
+assert.equal((await head(init)).id, unfollow.id);
+assert.deepEqual(await read(unfollowItem.id), []);
+const refollowed = withNativeFollow([], { ...channel, notifications_disabled: true }, Date.now());
+const refollowItem = await write(nativeSubscriptionItem(profileA.id, refollowed), profileA.cookie);
 const refollow = await write(
-  subscriptionMessage({
-    subscriptionRef,
-    profileId: profileA.id,
-    version: randomUUID(),
-    revision: 3,
-    previous: unfollowVersion,
-    operation: 'follow',
-  }),
+  referenceSetMessage(init.id, refollowItem.id, nextReferenceTimestamp(await head(init))),
   profileA.cookie
 );
-const refollowVersion = unwrap(await read(refollow.id))['version-ref'];
 
+// Another wallet can neither move A's list nor stand in for it.
 const profileB = await stock.writeChannel(nodeBase, `subscriber-b-${Date.now()}`);
 const ownerB = await committer(profileB.id);
-assert.notEqual(ownerA, ownerB);
-const forged = await write(
-  subscriptionMessage({
-    subscriptionRef,
-    profileId: profileA.id,
-    version: randomUUID(),
-    revision: 4,
-    previous: refollowVersion,
-    operation: 'unfollow',
-    state: 'removed',
-  }),
-  profileB.cookie
-);
-assert.equal(await committer(forged.id), ownerB);
+const forgedItem = await write(nativeSubscriptionItem(profileA.id, []), profileB.cookie);
+const forgedSet = await write(referenceSetMessage(init.id, forgedItem.id, Date.now() + 60_000), profileB.cookie);
+const forgedInit = await write(referenceInitMessage(forgedItem.id, Date.now() + 60_000, keys), profileB.cookie);
+assert.equal(await committer(forgedSet.id), ownerB);
+assert.equal((await head(init)).id, refollow.id);
 
-const paths = await query({
-  schema: NATIVE_SUBSCRIPTION_SCHEMA,
-  type: 'subscription',
-  'subscription-ref': subscriptionRef,
-});
-const hydrated = await Promise.all(
-  paths.map(async (id) => {
-    const payload = unwrap(await read(id));
-    return normalizeNativeSubscription({
-      ...payload,
-      message_id: id,
-      'hyperbeam-owner': await committer(id),
-    });
-  })
-);
-for (const id of paths) assert.equal(await verified(id), true);
-const subscriptions = hydrated.filter(Boolean);
-assert.equal(subscriptions.length, 4, 'the foreign revision must fail owner-bound normalization');
-const current = collapseNativeSubscriptionStates(subscriptions);
-assert.equal(current.length, 1);
-assert.equal(current[0].version_ref, refollowVersion);
-assert.equal(current[0].state, 'active');
-assert.equal(current[0].notifications_disabled, true);
-assert.deepEqual(activeNativeSubscriptions(subscriptions), current);
+const states = await stock.referenceStates(nodeBase, keys);
+const current = states.get(ownerA);
+assert.equal(current.init.id, reference.id);
+assert.equal(current.head.id, refollow.id);
+assert.deepEqual(normalizeNativeSubscriptions(current.item, profileA.id), refollowed);
+assert.equal(refollowed[0].notifications_disabled, true);
 
 console.log(
   JSON.stringify({
-    channel_ref: channelRef,
     owner_a: ownerA,
     owner_b: ownerB,
-    follow_message_id: root.id,
-    notification_message_id: notificationUpdate.id,
-    unfollow_message_id: unfollow.id,
-    refollow_message_id: refollow.id,
-    forged_revision_ignored: true,
+    profile_id: profileA.id,
+    channel_id: creator.id,
+    reference: reference.id,
+    follow_item: followItem.id,
+    unfollow_set: unfollow.id,
+    refollow_set: refollow.id,
+    forged_set_ignored: forgedSet.id,
+    forged_init_not_a_owner: forgedInit.id,
   })
 );
-
-function subscriptionMessage({
-  subscriptionRef,
-  profileId,
-  version,
-  revision = 0,
-  previous,
-  notificationsDisabled = true,
-  operation = revision ? 'update' : 'follow',
-  state = 'active',
-}) {
-  const timestamp = Date.now();
-  return {
-    schema: NATIVE_SUBSCRIPTION_SCHEMA,
-    type: 'subscription',
-    'subscription-ref': subscriptionRef,
-    'channel-ref': channelRef,
-    'channel-uri': channelUri,
-    'channel-name': '@subscription-smoke',
-    'profile-id': profileId,
-    'profile-name': profileAName,
-    'notifications-disabled': notificationsDisabled,
-    state,
-    operation,
-    'source-system': 'native',
-    revision,
-    'version-ref': version,
-    ...(revision ? { 'revision-of': subscriptionRef } : {}),
-    ...(previous ? { 'previous-version': previous } : {}),
-    'created-at': relationshipCreatedAt,
-    'updated-at': timestamp,
-    'signature-scope': NATIVE_SUBSCRIPTION_SIGNATURE_SCOPE,
-  };
-}
-
-async function read(id) {
-  const response = await fetch(`${nodeBase}/~cache@1.0/read?read=${encodeURIComponent(id)}&accept-bundle=true`, {
-    headers: { accept: 'application/json' },
-  });
-  const text = await response.text();
-  assert.equal(response.ok, true, `read failed: ${response.status} ${text.slice(0, 500)}`);
-  const parsed = parse(text);
-  return parsed && typeof parsed === 'object'
-    ? { ...Object.fromEntries(response.headers.entries()), ...parsed }
-    : { ...Object.fromEntries(response.headers.entries()), body: parsed };
-}
-
-async function query(selectors) {
-  const response = await fetch(`${nodeBase}/~query@1.0/only`, {
-    method: 'POST',
-    headers: { accept: 'application/json', 'content-type': 'application/json' },
-    body: JSON.stringify({ ...selectors, only: Object.keys(selectors), return: 'paths' }),
-  });
-  const text = await response.text();
-  assert.equal(response.ok, true, `query failed: ${response.status} ${text.slice(0, 500)}`);
-  const payload = unwrap(parse(text));
-  if (Array.isArray(payload)) return payload.map(String);
-  return Object.keys(payload || {})
-    .filter((key) => /^\d+$/.test(key))
-    .sort((left, right) => Number(left) - Number(right))
-    .map((key) => String(payload[key]).replace(/^\/+/, ''));
-}
-
-function parse(text) {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-}
-
-function unwrap(value) {
-  if (value && typeof value === 'object' && value['ao-result'] === 'body') return unwrap(value.body);
-  if (value && typeof value === 'object' && value.body !== undefined && Object.keys(value).length === 1) {
-    return unwrap(value.body);
-  }
-  return typeof value === 'string' ? parse(value) : value;
-}

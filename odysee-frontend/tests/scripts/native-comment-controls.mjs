@@ -1,281 +1,97 @@
 import assert from 'node:assert/strict';
+
 import {
-  hasNativeCommentControlAuthority,
-  isNativeCommentControlEnabled,
-  legacyBlockControlsToImport,
-  latestNativeCommentControls,
-  nativeCommentControlSignatureData,
-  normalizeNativeCommentControl,
+  NATIVE_COMMENT_BLOCKS_REFERENCE_TYPE,
+  NATIVE_COMMENT_CONTROLS_REFERENCE_TYPE,
+  emptyNativeCommentControls,
+  isNativeCommentBlockActive,
+  nativeCommentBlocksItem,
+  nativeCommentBlocksReferenceKeys,
+  nativeCommentControlsItem,
+  nativeCommentControlsReferenceKeys,
+  normalizeNativeCommentBlocks,
+  normalizeNativeCommentControls,
   projectNativeCommentControlState,
+  sameNativeCommentBlocks,
+  withNativeCommentBlock,
+  withNativeCommentControl,
 } from '../../ui/util/nativeCommentControls.ts';
+import { normalizeReferenceMessage, referenceInitMessage } from '../../ui/util/nativeReferences.ts';
 
-const raw = {
-  schema: 'odysee-comment-control@1.0',
-  type: 'comment-control',
-  control: 'pin',
-  action: 'pinned',
-  authority: 'owner',
-  target: 'claim-a',
-  'comment-id': 'comment-a',
-  owner: 'channel-owner',
-  actor: 'channel-owner',
-  'actor-name': '@owner',
-  'source-system': 'legacy-commentron',
-  'event-timestamp': 100,
-  'signature-scope': 'native-comment-control-v1',
-};
-const normalized = {
-  schema: 'odysee-comment-control@1.0',
-  type: 'comment-control',
-  control: 'pin',
-  action: 'pinned',
-  authority: 'owner',
-  target: 'claim-a',
-  comment_id: 'comment-a',
-  owner: 'channel-owner',
-  actor: 'channel-owner',
-  actor_name: '@owner',
-  source_system: 'legacy-commentron',
-  event_timestamp: 100,
-  signature_scope: 'native-comment-control-v1',
-};
-assert.equal(nativeCommentControlSignatureData(raw), nativeCommentControlSignatureData(normalized));
-assert.equal(
-  nativeCommentControlSignatureData(raw),
-  nativeCommentControlSignatureData({ ...raw, target: undefined, 'target-id': raw.target })
-);
-assert.equal(normalizeNativeCommentControl({ ...raw, target: undefined, 'target-id': raw.target }).target, raw.target);
-assert.notEqual(
-  nativeCommentControlSignatureData(raw),
-  nativeCommentControlSignatureData({ ...raw, action: 'unpinned' })
-);
-assert.notEqual(
-  nativeCommentControlSignatureData(raw),
-  nativeCommentControlSignatureData({ ...raw, 'source-system': 'native' })
-);
+const id = (letter) => letter.repeat(43);
+const target = id('t');
+const owner = id('o');
+const commentA = id('a');
+const commentB = id('b');
+const author = id('u');
+const verified = (item) => ({ ...item, data: item.body, body: undefined });
 
-const controls = latestNativeCommentControls([
-  { ...normalized, hyperbeam_message_id: 'a' },
-  { ...normalized, action: 'unpinned', event_timestamp: 101, hyperbeam_message_id: 'b' },
-  {
-    ...normalized,
-    control: 'visibility',
-    action: 'hidden',
-    authority: 'author',
-    event_timestamp: 102,
-    hyperbeam_message_id: 'c',
-  },
-  {
-    ...normalized,
-    control: 'visibility',
-    action: 'visible',
-    authority: 'owner',
-    event_timestamp: 103,
-    hyperbeam_message_id: 'd',
-  },
-  {
-    ...normalized,
-    control: 'block',
-    action: 'blocked',
-    target: 'channel-owner',
-    subject: 'channel-author',
-    expires_at: 200,
-    event_timestamp: 104,
-    hyperbeam_message_id: 'e',
-  },
-]);
-assert.equal(isNativeCommentControlEnabled(controls.get('pin:comment-a')), false);
-assert.equal(isNativeCommentControlEnabled(controls.get('visibility:author:comment-a')), true);
-assert.equal(isNativeCommentControlEnabled(controls.get('visibility:owner:comment-a')), false);
-assert.equal(isNativeCommentControlEnabled(controls.get('block:channel-owner:channel-author'), 199000), true);
-assert.equal(isNativeCommentControlEnabled(controls.get('block:channel-owner:channel-author'), 201000), false);
-
-const tied = latestNativeCommentControls([
-  { ...normalized, action: 'pinned', event_timestamp: 200, hyperbeam_message_id: 'a' },
-  { ...normalized, action: 'unpinned', event_timestamp: 200, hyperbeam_message_id: 'b' },
-]);
-assert.equal(isNativeCommentControlEnabled(tied.get('pin:comment-a')), false);
-
-const ownerContext = {
-  target: 'claim-a',
-  owner: 'channel-owner',
-  comment: {
-    comment_id: 'comment-a',
-    claim_id: 'claim-a',
-    channel_id: 'channel-author',
-  },
-};
-assert.equal(hasNativeCommentControlAuthority(raw, ownerContext), true);
-assert.equal(
-  hasNativeCommentControlAuthority({ ...raw, actor: 'channel-author', 'actor-name': '@author' }, ownerContext),
-  false
-);
-assert.equal(
-  hasNativeCommentControlAuthority(raw, {
-    ...ownerContext,
-    comment: { ...ownerContext.comment, parent_id: 'parent-comment' },
-  }),
-  false
-);
-assert.equal(
-  hasNativeCommentControlAuthority({ ...raw, control: 'creator-like', action: 'liked' }, ownerContext),
-  true
-);
-assert.equal(
-  hasNativeCommentControlAuthority(
-    {
-      ...raw,
-      control: 'visibility',
-      action: 'hidden',
-      authority: 'author',
-      actor: 'channel-author',
-      'actor-name': '@author',
-    },
-    ownerContext
-  ),
-  true
-);
-assert.equal(
-  hasNativeCommentControlAuthority(
-    {
-      ...raw,
-      control: 'visibility',
-      action: 'hidden',
-      authority: 'author',
-      actor: 'channel-author',
-      'actor-name': '@author',
-      owner: 'previous-owner',
-    },
-    ownerContext
-  ),
-  true
-);
-assert.equal(hasNativeCommentControlAuthority({ ...raw, owner: 'previous-owner' }, ownerContext), false);
-assert.equal(hasNativeCommentControlAuthority({ ...raw, control: 'visibility', action: 'hidden' }, ownerContext), true);
-assert.equal(
-  hasNativeCommentControlAuthority(
-    {
-      ...raw,
-      control: 'block',
-      action: 'blocked',
-      target: 'channel-owner',
-      subject: 'channel-author',
-    },
-    { target: 'claim-a', owner: 'channel-owner' }
-  ),
-  true
-);
-assert.equal(
-  hasNativeCommentControlAuthority(
-    {
-      ...raw,
-      control: 'block',
-      action: 'blocked',
-      target: 'channel-owner',
-      subject: 'channel-author',
-      actor: 'channel-author',
-    },
-    { target: 'claim-a', owner: 'channel-owner' }
-  ),
-  false
-);
-
-const projected = projectNativeCommentControlState(ownerContext.comment, 'channel-owner', controls);
-assert.deepEqual(projected, {
-  removed: true,
-  hidden: false,
-  blocked: false,
-  is_pinned: false,
-  creator_liked: false,
+// One reference per content for hide, pin and heart; one per owner for blocks.
+const keys = nativeCommentControlsReferenceKeys(target);
+assert.deepEqual(keys, { 'reference-type': NATIVE_COMMENT_CONTROLS_REFERENCE_TYPE, target });
+assert.deepEqual(nativeCommentBlocksReferenceKeys(owner), {
+  'reference-type': NATIVE_COMMENT_BLOCKS_REFERENCE_TYPE,
+  'content-owner': owner,
 });
-const activeProjection = projectNativeCommentControlState(
-  ownerContext.comment,
-  'channel-owner',
-  latestNativeCommentControls([
-    { ...normalized, hyperbeam_message_id: 'pin' },
-    {
-      ...normalized,
-      control: 'creator-like',
-      action: 'liked',
-      hyperbeam_message_id: 'heart',
-    },
-    {
-      ...normalized,
-      control: 'block',
-      action: 'unblocked',
-      target: 'channel-owner',
-      subject: 'channel-author',
-      hyperbeam_message_id: 'unblock',
-    },
-  ])
+const init = normalizeReferenceMessage(referenceInitMessage(id('i'), 100, keys), id('r'), owner);
+assert.equal(init.payload.target, target);
+
+// Hide, pin and heart, then undo, each a new list.
+let controls = emptyNativeCommentControls();
+controls = withNativeCommentControl(controls, 'pinned', commentA, true);
+controls = withNativeCommentControl(controls, 'hearted', commentA, true);
+controls = withNativeCommentControl(controls, 'hidden', commentB, true);
+controls = withNativeCommentControl(controls, 'pinned', commentA, true);
+assert.deepEqual(controls, { hidden: [commentB], pinned: [commentA], hearted: [commentA] });
+const item = nativeCommentControlsItem(target, controls);
+assert.deepEqual(normalizeNativeCommentControls(verified(item), target), controls);
+assert.equal(normalizeNativeCommentControls(verified(item), id('x')), null, 'another content’s list');
+assert.equal(
+  normalizeNativeCommentControls({ ...item, body: JSON.stringify({ pinned: ['short'] }) }, target),
+  null,
+  'every listed comment is a message ID'
 );
-assert.deepEqual(activeProjection, {
-  removed: false,
+assert.deepEqual(normalizeNativeCommentControls({ ...item, body: '{}' }, target), emptyNativeCommentControls());
+assert.deepEqual(withNativeCommentControl(controls, 'hidden', commentB, false).hidden, []);
+
+const top = { comment_id: commentA, channel_id: author };
+assert.deepEqual(projectNativeCommentControlState(top, controls, []), {
   hidden: false,
   blocked: false,
   is_pinned: true,
   creator_liked: true,
 });
-const blockedProjection = projectNativeCommentControlState(
-  ownerContext.comment,
-  'channel-owner',
-  latestNativeCommentControls([
-    { ...normalized, hyperbeam_message_id: 'pin' },
-    {
-      ...normalized,
-      control: 'block',
-      action: 'blocked',
-      target: 'channel-owner',
-      subject: 'channel-author',
-      hyperbeam_message_id: 'block',
-    },
-  ])
+assert.equal(
+  projectNativeCommentControlState({ ...top, parent_id: commentB }, controls, []).is_pinned,
+  false,
+  'only top-level comments pin'
 );
-assert.deepEqual(blockedProjection, {
-  removed: false,
-  hidden: false,
-  blocked: true,
+assert.deepEqual(projectNativeCommentControlState({ comment_id: commentB, channel_id: author }, controls, []), {
+  hidden: true,
+  blocked: false,
   is_pinned: false,
   creator_liked: false,
 });
 
-assert.deepEqual(
-  legacyBlockControlsToImport(
-    [
-      {
-        blocked_channel_id: 'legacy-only',
-        blocked_channel_name: '@legacy',
-        ban_remaining: 60,
-      },
-      {
-        blocked_channel_id: 'native-history',
-        blocked_channel_name: '@native',
-      },
-      {
-        blocked_channel_id: 'inactive',
-        blocked_channel_name: '@inactive',
-        blocked: false,
-      },
-    ],
-    [{ blocked_channel_id: 'native-history', blocked: false }],
-    100000
-  ),
-  [{ subject: 'legacy-only', subject_name: '@legacy', expires_at: 160 }]
+// Blocks: per channel, each until an optional time in seconds.
+const block = { channel: author, name: '@author', expires_at: 2000 };
+const blocks = withNativeCommentBlock([], author, block);
+const blocksItem = nativeCommentBlocksItem(owner, blocks);
+assert.deepEqual(normalizeNativeCommentBlocks(verified(blocksItem), owner), blocks);
+assert.equal(normalizeNativeCommentBlocks(verified(blocksItem), id('x')), null, 'another owner’s list');
+assert.equal(
+  normalizeNativeCommentBlocks({ ...blocksItem, body: JSON.stringify([{ channel: 'x', name: 'y' }]) }, owner),
+  null
 );
-assert.deepEqual(
-  legacyBlockControlsToImport(
-    [
-      {
-        blocked_channel_id: 'dated',
-        blocked_channel_name: '@dated',
-        blocked_at: '1970-01-01T00:01:40.000Z',
-        banned_for: 60,
-      },
-    ],
-    [],
-    100000
-  ),
-  [{ subject: 'dated', subject_name: '@dated', expires_at: 160 }]
-);
+assert.equal(isNativeCommentBlockActive(block, 1_999_000), true);
+assert.equal(isNativeCommentBlockActive(block, 2_000_000), false);
+assert.equal(isNativeCommentBlockActive({ channel: author, name: '@author' }, Date.now()), true);
+const blockedState = projectNativeCommentControlState(top, controls, blocks, 1_000_000);
+assert.equal(blockedState.blocked, true);
+assert.equal(blockedState.is_pinned, false, 'a blocked author’s comment does not pin');
+assert.deepEqual(withNativeCommentBlock(blocks, author, null), []);
+const other = { channel: id('v'), name: '@other' };
+assert.ok(sameNativeCommentBlocks([block, other], [other, block]));
+assert.ok(!sameNativeCommentBlocks([block], [{ ...block, expires_at: 3000 }]));
 
 console.log('native comment control tests passed');

@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 
 import {
   isNativeMessageId,
-  nativeMessageVersionRef,
   nativeWriteId,
   verifiedNativeOwnerMatches,
   verifyNativeMessage,
@@ -42,10 +41,5 @@ assert.equal(
   null
 );
 assert.equal(invalidCalled, false);
-
-const referenceA = nativeMessageVersionRef();
-const referenceB = nativeMessageVersionRef();
-assert.ok(referenceA.length >= 32);
-assert.notEqual(referenceA, referenceB);
 
 console.log('native message verification tests passed');

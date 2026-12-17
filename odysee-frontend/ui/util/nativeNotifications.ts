@@ -1,5 +1,5 @@
-import { field, isNativeMessageId } from './nativeMessageFields.ts';
-import { collapseNativeSubscriptionStates, type NativeSubscription } from './nativeSubscriptions.ts';
+import { field } from './nativeMessageFields.ts';
+import type { NativeFollow } from './nativeSubscriptions.ts';
 import {
   nativePreferenceSnapshotMessage,
   normalizeNativePreferenceSnapshot,
@@ -27,7 +27,8 @@ type NotificationPorts = {
   identity: () => Promise<NotificationIdentity | null>;
   query: (selectors: Record<string, any>) => Promise<Array<string>>;
   read: (id: string) => Promise<VerifiedNativeMessage | null>;
-  subscriptions: (profile: string) => Promise<Array<NativeSubscription>>;
+  // The identity's verified follow list.
+  follows: (identity: NotificationIdentity) => Promise<Array<NativeFollow>>;
   ownComments: (profile: string) => Promise<Array<any>>;
   comments: (target: string) => Promise<Array<any>>;
   channel: (id: string) => Promise<{ owner: string; name: string } | null>;
@@ -109,35 +110,17 @@ export function applyNotificationReceipts(notifications: Array<WebNotification>,
     }));
 }
 
-export function enabledNotificationSubscriptions(versions: Array<NativeSubscription>, identity: NotificationIdentity) {
-  const owned = versions.filter((item) => item.owner === identity.owner && item.profile_id === identity.id);
-  return collapseNativeSubscriptionStates(owned)
-    .filter(
-      (head) =>
-        head.state === 'active' &&
-        !head.notifications_disabled &&
-        head.channel_ref.startsWith('native:') &&
-        isNativeMessageId(head.channel_ref.slice(7))
-    )
-    .map((head) => {
-      let current = head;
-      while (current.previous_version) {
-        const previous = owned.find(
-          (item) =>
-            item.subscription_ref === head.subscription_ref &&
-            item.version_ref === current.previous_version &&
-            item.revision === current.revision - 1
-        );
-        if (!previous || previous.state !== 'active' || previous.notifications_disabled) break;
-        current = previous;
-      }
-      return { ...head, channel_id: head.channel_ref.slice(7), enabled_at: current.updated_at };
-    });
+// Native channels followed with the bell on, each since the bell went on.
+export function enabledNotificationSubscriptions(follows: Array<NativeFollow>) {
+  return follows.filter(
+    (follow): follow is NativeFollow & { enabled_at: number } =>
+      !follow.notifications_disabled && follow.enabled_at !== undefined && /^[A-Za-z0-9_-]{43}$/.test(follow.channel_id)
+  );
 }
 
 // A deleted comment is never listed: its reference's head is a tombstone.
 function visibleComment(comment: any) {
-  return comment && !comment.removed && !comment.hidden && !comment.blocked;
+  return comment && !comment.hidden && !comment.blocked;
 }
 
 // A comment's ID is its reference's, so a reply keeps its ID across edits.
@@ -277,8 +260,8 @@ export function createNativeNotificationInbox(ports: NotificationPorts) {
 
   async function load() {
     const { identity, check } = await context();
-    const [subscriptions, ownComments, receiptPaths] = await Promise.all([
-      ports.subscriptions(identity.id),
+    const [follows, ownComments, receiptPaths] = await Promise.all([
+      ports.follows(identity),
       ports.ownComments(identity.id),
       ports.query({ schema: NATIVE_NOTIFICATION_RECEIPT_SCHEMA, 'encrypted-for': identity.owner }),
     ]);
@@ -298,54 +281,51 @@ export function createNativeNotificationInbox(ports: NotificationPorts) {
       const [comments, target] = await Promise.all([ports.comments(id), ports.claim(id)]);
       return nativeReplyNotifications(comments, identity, target);
     });
-    const uploads = await mapBounded(
-      enabledNotificationSubscriptions(subscriptions, identity),
-      async (subscription) => {
+    const uploads = await mapBounded(enabledNotificationSubscriptions(follows), async (subscription) => {
+      check();
+      const channel = await ports.channel(subscription.channel_id);
+      if (!channel || channel.owner === identity.owner) return [];
+      // A new upload is a reference init by the channel's owner that points
+      // to one of the channel's upload items. Its sets are edits.
+      const items = await Promise.all(
+        NATIVE_UPLOAD_TYPES.map((type) => ports.query({ type, 'channel-id': subscription.channel_id }))
+      );
+      const inits = await mapBounded([...new Set(items.flat())], async (id) => {
         check();
-        const channel = await ports.channel(subscription.channel_id);
-        if (!channel || channel.owner === identity.owner) return [];
-        // A new upload is a reference init by the channel's owner that points
-        // to one of the channel's upload items. Its sets are edits.
-        const items = await Promise.all(
-          NATIVE_UPLOAD_TYPES.map((type) => ports.query({ type, 'channel-id': subscription.channel_id }))
-        );
-        const inits = await mapBounded([...new Set(items.flat())], async (id) => {
-          check();
-          const upload = await ports.read(id);
-          if (
-            !upload ||
-            upload.owner !== channel.owner ||
-            !normalizeNativeUpload(upload.payload) ||
-            field(upload.payload, 'channel-id') !== subscription.channel_id
-          )
-            return [];
-          return ports.query({ 'reference-value': id });
+        const upload = await ports.read(id);
+        if (
+          !upload ||
+          upload.owner !== channel.owner ||
+          !normalizeNativeUpload(upload.payload) ||
+          field(upload.payload, 'channel-id') !== subscription.channel_id
+        )
+          return [];
+        return ports.query({ 'reference-value': id });
+      });
+      return mapBounded([...new Set(inits.flat())], async (id) => {
+        check();
+        const reference = await ports.read(id);
+        const init = reference && normalizeReferenceMessage(reference.payload, reference.messageId, reference.owner);
+        if (!init?.is_init || referenceAuthority(init) !== channel.owner) return null;
+        const timestamp = Number(init.timestamp ?? NaN);
+        if (
+          !Number.isFinite(timestamp) ||
+          timestamp < Math.floor(subscription.enabled_at / 1000) * 1000 ||
+          timestamp > Date.now()
+        )
+          return null;
+        const claim = await ports.claim(id);
+        if (!claim?.permanent_url || claim.value_type !== 'stream' || !claim.value?.source) return null;
+        return notification(`upload:${id}`, 'new_content', timestamp, {
+          device: { target: claim.permanent_url, title: 'New upload', text: claim.value?.title || claim.name || '' },
+          dynamic: {
+            claim_id: id,
+            channel_url: ports.channelUri(subscription.channel_id, channel.name),
+            claim_thumbnail: claim.value?.thumbnail?.url,
+          },
         });
-        return mapBounded([...new Set(inits.flat())], async (id) => {
-          check();
-          const reference = await ports.read(id);
-          const init = reference && normalizeReferenceMessage(reference.payload, reference.messageId, reference.owner);
-          if (!init?.is_init || referenceAuthority(init) !== channel.owner) return null;
-          const timestamp = Number(init.timestamp ?? NaN);
-          if (
-            !Number.isFinite(timestamp) ||
-            timestamp < Math.floor(subscription.enabled_at / 1000) * 1000 ||
-            timestamp > Date.now()
-          )
-            return null;
-          const claim = await ports.claim(id);
-          if (!claim?.permanent_url || claim.value_type !== 'stream' || !claim.value?.source) return null;
-          return notification(`upload:${id}`, 'new_content', timestamp, {
-            device: { target: claim.permanent_url, title: 'New upload', text: claim.value?.title || claim.name || '' },
-            dynamic: {
-              claim_id: id,
-              channel_url: ports.channelUri(subscription.channel_id, channel.name),
-              claim_thumbnail: claim.value?.thumbnail?.url,
-            },
-          });
-        });
-      }
-    );
+      });
+    });
     check();
     const byId = new Map<string | number, WebNotification>();
     for (const item of [...replies.flat(), ...uploads.flat()]) if (item) byId.set(item.id, item);

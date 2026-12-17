@@ -281,6 +281,7 @@ async function run(mode) {
           comment: comment.comment_id,
           commentItem: comment.hyperbeam_item_id,
           reaction: reaction.message_id,
+          reactionReference: reaction.reference_id,
           likes: reaction.my_reactions[target].like,
           following: following.length,
           edit: profile.hyperbeam.item_id,
@@ -346,11 +347,16 @@ async function run(mode) {
       author: account.id,
     });
     assert.equal(comment.body, 'Wallet comment ✨');
+    // A reaction and the follow list are reference@1.0 inits naming their items.
     await check(result.reaction, owner, { schema: 'odysee-reaction@1.0', target: result.upload });
-    const followSelector = { schema: 'odysee-subscription@1.0', 'profile-id': account.id };
-    const follows = await read('~query@1.0/only', { ...followSelector, only: Object.keys(followSelector) });
-    const follow = Object.values(follows)[0];
-    await check(follow, owner, followSelector);
+    const reactionKeys = { 'reference-type': 'odysee-reaction', target: result.upload, subject: 'content' };
+    const reactionReference = await check(result.reactionReference, owner, reactionKeys);
+    assert.equal(reactionReference['reference-value'], result.reaction);
+    const followKeys = { 'reference-type': 'odysee-follows', 'profile-id': account.id };
+    const followReferences = await read('~query@1.0/only', { ...followKeys, only: Object.keys(followKeys) });
+    const followReference = Object.values(followReferences)[0];
+    const follow = (await check(followReference, owner, followKeys))['reference-value'];
+    await check(follow, owner, { schema: 'odysee-subscription@1.0', 'profile-id': account.id });
     // A profile edit is a new channel item and a set on the channel.
     const profile = await check(result.edit, owner, { type: 'channel', name });
     const sets = await read('~query@1.0/only', {
@@ -390,7 +396,9 @@ async function run(mode) {
       result.item,
       description,
       result.reaction,
+      result.reactionReference,
       follow,
+      followReference,
       result.edit,
       profileSet,
       playlist,

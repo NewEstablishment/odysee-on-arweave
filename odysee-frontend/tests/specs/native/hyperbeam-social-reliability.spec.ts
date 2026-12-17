@@ -127,7 +127,7 @@ test.describe('native manifest social reliability', () => {
     await expect(followButton).toBeVisible({ timeout: 30_000 });
     const followWritePromise = waitForWrite(
       page,
-      (tags) => tags.schema === 'odysee-subscription@1.0' && tags['channel-ref'] === `lbry:${legacyChannelId}`
+      (tags) => tags.schema === 'odysee-subscription@1.0' && tags.type === 'follows'
     );
     await followButton.click();
     await followWritePromise;

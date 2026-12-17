@@ -49,12 +49,10 @@ test('creator hides and restores foreign roots and replies without deleting immu
     await expect(rootRow).toBeVisible({ timeout: 30000 });
     await rootRow.locator('.comment__menu .menu__button').first().click();
     await expect(page.getByRole('menuitem', { name: 'Add as moderator', exact: true })).toHaveCount(0);
-    const visibilityWrite = (action: string) =>
-      waitForWrite(
-        page,
-        (tags) => tags.control === 'visibility' && tags.action === action && tags['comment-id'] === rootRef
-      );
-    const hidden = visibilityWrite('hidden');
+    // Hiding and restoring each write the video's new comment controls.
+    const visibilityWrite = () =>
+      waitForWrite(page, (tags) => tags.type === 'comment-controls' && tags.target === video);
+    const hidden = visibilityWrite();
     await page.getByRole('menuitem', { name: 'Hide comment', exact: true }).click();
     await hidden;
     await expect(page.getByText(rootText, { exact: true })).toHaveCount(0, { timeout: 20000 });
@@ -73,7 +71,7 @@ test('creator hides and restores foreign roots and replies without deleting immu
         await guest.request.get(`${origin}/${root}?accept-bundle=true`, { headers: { accept: 'application/json' } })
       ).ok()
     ).toBe(true);
-    const restored = visibilityWrite('visible');
+    const restored = visibilityWrite();
     await review.getByRole('button', { name: 'Unhide comment', exact: true }).click();
     await restored;
     await expect(review.getByText('No hidden comments.', { exact: true })).toBeVisible({ timeout: 30000 });
