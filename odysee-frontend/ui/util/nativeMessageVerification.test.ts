@@ -345,6 +345,25 @@ describe('native record display', () => {
     expect(result[urls[5]]).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 
+  it('shows a head found by an older version only if the head matches the filters', async () => {
+    const { item, reference } = await uploaded({ 'Topic:news': 'news' }, 1000);
+    // The edit replaces the news tag with a mature one.
+    const fields = Object.entries(item.fields).filter(([key]) => key !== 'topic:news');
+    const mature = await signed({ ...Object.fromEntries(fields), 'topic:mature': 'mature', nsfw: '1' });
+    const set = await signed(referenceSetMessage(reference.id, mature.id, 2000));
+    serve([item, reference, mature, set]);
+    // The index found only the first version.
+    const discover = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) =>
+      url.endsWith('/~search-index@1.0/query') ? Response.json({ ids: [item.id] }) : discover(url, options)
+    );
+    const { fetchHyperbeamSearch } = await import('./hyperbeam');
+    expect((await fetchHyperbeamSearch({})).items).toEqual([]);
+    expect((await fetchHyperbeamSearch({ nsfw: true, any_tags: ['news'] } as any)).items).toEqual([]);
+    const [claim] = (await fetchHyperbeamSearch({ nsfw: true })).items;
+    expect(claim).toMatchObject({ claim_id: reference.id, value: { tags: ['mature'] } });
+  });
+
   it('dates an upload without a release time from its signed reference alone', async () => {
     const { item, reference } = await uploaded({}, 123_000);
     serve([item, reference]);

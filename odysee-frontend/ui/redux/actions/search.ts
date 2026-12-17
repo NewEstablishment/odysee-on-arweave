@@ -17,6 +17,7 @@ import {
   searchErrorMessage,
 } from 'util/search';
 import { getRecommendationSearchQuery } from 'util/relatedSearch';
+import { isClaimNsfw } from 'util/claim';
 import { fetchSearchIds } from 'util/hyperbeam';
 import { hyperbeamImmutableUri } from 'util/hyperbeam-route';
 import { hyperbeamSearchRequest } from 'util/hyperbeamSearch';
@@ -177,7 +178,8 @@ export const doSearch =
         // Keep the ranked slots while each claim resolves independently. Finish
         // this page before using its cursor, even if some claims cannot be resolved.
         // Every version of an upload is a hit: show its reference once, at its best
-        // rank, and not among the results related to it.
+        // rank, not among the results related to it, and only if its head still
+        // matches the mature filter.
         const claimIds = new Map<string, string>();
         const shown = new Set([
           searchOptions.related_to,
@@ -192,7 +194,9 @@ export const doSearch =
         await Promise.all(
           candidates.map(async (uri) => {
             const resolved = await dispatch(doResolveUri(uri, false, true, { searchOutpoints }));
-            const error = Boolean(resolved?.[uri]?.error);
+            const claim = selectClaimForUri(getState(), uri);
+            const error =
+              Boolean(resolved?.[uri]?.error) || (searchOptions.nsfw === false && claim && isClaimNsfw(claim));
             const claimId = !error && selectClaimIdForUri(getState(), uri);
             if (!error && !claimId) return;
             if (claimId) claimIds.set(uri, claimId);

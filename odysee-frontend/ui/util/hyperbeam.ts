@@ -3052,11 +3052,16 @@ export async function fetchHyperbeamSearch(params: ClaimSearchOptions): Promise<
 
   const request = hyperbeamClaimSearchRequest(options, now);
   const { ids: locators, cursor, continuation } = await fetchSearchPage(request, page, previous, fetchSearchLocators);
-  // Every version of an upload is a hit. Each shows its reference's head once.
+  // Every version of an upload is a hit. Each shows its reference's head once,
+  // if the head itself still matches the filters that an older version matched.
   const items = (
     await Promise.all(locators.map((locator) => resolveImmutableClaimById(locator).catch(() => null)))
   ).filter(
-    (claim, index, claims) => claim && claims.findIndex((other) => other?.claim_id === claim.claim_id) === index
+    (claim, index, claims) =>
+      claim &&
+      claims.findIndex((other) => other?.claim_id === claim.claim_id) === index &&
+      (!claim.hyperbeam?.reference_id ||
+        ((options.nsfw === true || !isClaimNsfw(claim)) && nativeClaimMatchesSearchFilters(claim, options)))
   ) as Array<Claim>;
   const hasNextPage = Boolean(cursor);
   const discoveredItems = (page - 1) * request.limit + locators.length;
