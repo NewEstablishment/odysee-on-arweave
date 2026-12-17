@@ -4,8 +4,6 @@ import { hyperbeamNodeOrigin } from 'util/hyperbeamNode';
 export const HYPERBEAM_DEVICE = {
   account: '~odysee-account@1.0',
   cache: '~cache@1.0',
-  claim: '~odysee-claim@1.0',
-  channel: '~odysee-channel@1.0',
   comment: '~odysee-comment@1.0',
   file: '~odysee-file@1.0',
   fileReaction: '~odysee-file-reaction@1.0',
@@ -13,8 +11,6 @@ export const HYPERBEAM_DEVICE = {
   reaction: '~odysee-reaction@1.0',
   query: '~query@1.0',
   search: '~search-index@1.0',
-  stream: '~odysee-stream@1.0',
-  streamDescriptor: '~odysee-stream-descriptor@1.0',
   upload: '~odysee-upload@1.0',
 };
 

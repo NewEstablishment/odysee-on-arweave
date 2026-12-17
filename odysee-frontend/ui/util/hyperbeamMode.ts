@@ -1,5 +1,3 @@
-import { HYPERBEAM_ALLOW_COMPATIBILITY_READS } from 'config';
-
 export const HYPERBEAM_MODE_STORAGE_KEY = 'odysee-hyperbeam-mode';
 
 export const HYPERBEAM_MODES = {
@@ -8,22 +6,6 @@ export const HYPERBEAM_MODES = {
 } as const;
 
 export type HyperbeamMode = (typeof HYPERBEAM_MODES)[keyof typeof HYPERBEAM_MODES];
-
-const CANONICAL_NATIVE_DEVICES = new Set([
-  '~odysee-account@1.0',
-  '~odysee-claim@1.0',
-  '~odysee-channel@1.0',
-  '~odysee-comment@1.0',
-  '~odysee-file@1.0',
-  '~odysee-file-reaction@1.0',
-  '~odysee-preference@1.0',
-  '~odysee-reaction@1.0',
-  '~query@1.0',
-  '~search-index@1.0',
-  '~odysee-stream@1.0',
-  '~odysee-upload@1.0',
-]);
-const CANONICAL_WRITE_DEVICES = new Set(['~cache@1.0', '~odysee-upload@1.0']);
 
 export function getHyperbeamMode(): HyperbeamMode {
   if (typeof window === 'undefined') return HYPERBEAM_MODES.hyperbeam;
@@ -49,19 +31,6 @@ export function isHyperbeamEnabled() {
 
 export function isHyperbeamFullMode() {
   return getHyperbeamMode() === HYPERBEAM_MODES.hyperbeam;
-}
-
-export function allowHyperbeamCompatibilityReads() {
-  return HYPERBEAM_ALLOW_COMPATIBILITY_READS !== false;
-}
-
-export function isHyperbeamPublicReadDevice(device: string) {
-  return allowHyperbeamCompatibilityReads() && CANONICAL_NATIVE_DEVICES.has(device);
-}
-
-export function isHyperbeamDeviceEnabled(device: string) {
-  if (!isHyperbeamEnabled()) return false;
-  return isHyperbeamPublicReadDevice(device) || CANONICAL_WRITE_DEVICES.has(device);
 }
 
 export function shouldSendHyperbeamAuthHeaders() {
