@@ -308,7 +308,7 @@ logical comment links. Exact historical message reads remain unchanged.
   commitment committers, never local profile metadata or query order. Fail
   closed on foreign writers, foreign-owned snapshots, stale updates, and
   conflicting timestamp ties.
-- `odysee-preference@1.0` only derives the authenticated owner and seals/opens
+- `seal@1.0` only derives the authenticated owner and seals/opens
   AES-GCM envelopes. Its responses are private/no-store; plaintext, cookies,
   and wallet keys must never appear in public messages or browser storage.
 - The native shared blob includes settings, tags, welcome state, analytics

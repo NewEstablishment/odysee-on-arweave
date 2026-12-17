@@ -24,7 +24,7 @@ storage and revisions would also violate the generic-write architecture.
   foreign writers, foreign-owned snapshots, stale updates, and ambiguous
   equal-time updates. If one owner has duplicate init messages, the oldest
   timestamp and then lowest message ID chooses the canonical root.
-- The narrow `odysee-preference@1.0` device is an authenticated cryptographic
+- The narrow `seal@1.0` device is an authenticated cryptographic
   boundary only. It obtains the caller's Gateway Wallet through
   `secret@1.0/export`, derives an owner-bound encryption key, and seals or
   opens ciphertext for that same authenticated owner. It stores no preference

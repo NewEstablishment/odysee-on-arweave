@@ -267,7 +267,7 @@ only locators whose indexed preference owner is the authenticated cookie
 owner, hydrate and verify every exact reference/snapshot commitment, bind the
 indexed owner to the verified committer, and fail closed on foreign ownership,
 stale changes, or conflicting tied heads. The narrow
-`odysee-preference@1.0` device is not a write device: it
+`seal@1.0` device is not a write device: it
 authenticates the cookie wallet and seals or opens owner-bound
 ciphertext without storing preference state. Its private/no-store response is
 the only plaintext boundary; credentials and key material never enter public

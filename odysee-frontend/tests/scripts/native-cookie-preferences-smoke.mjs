@@ -234,8 +234,8 @@ async function hydrateReference(id) {
 
 async function preferenceRequest(method, body, cookie) {
   const url = preferenceBridgeBase
-    ? `${preferenceBridgeBase}/$/api/hyperbeam-auth-device/v1/~odysee-preference@1.0/${method}`
-    : `${nodeBase}/~odysee-preference@1.0/${method}`;
+    ? `${preferenceBridgeBase}/$/api/hyperbeam-auth-device/v1/~seal@1.0/${method}`
+    : `${nodeBase}/~seal@1.0/${method}`;
   const response = await fetch(url, {
     method: 'POST',
     headers: {

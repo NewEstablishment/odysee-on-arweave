@@ -153,7 +153,7 @@ Use this ownership table before implementing a fix:
 | Node store stack, cookie hook, match index, or manifest publishing | `src/hb_odysee_node.erl`, `src/hb_odysee_ui.erl`, and `config.json`. |
 | Generic local full-text behavior | `src/dev_search.erl` and `src/dev_search_engine.erl`. |
 | Store-backed search candidate | `src/dev_search_index*.erl`, [offline measurements](scripts/search/README.md) and [candidate contract](docs/search-index.md). Keep native field and revision bindings in [node policy](scripts/search/odysee.json). Keep the production route separate until the [page callers](docs/search-requests.md) migrate. |
-| Authenticated preference encryption/decryption | `src/dev_odysee_preference.erl`; persistence and reference projection remain generic writes plus frontend hydration. |
+| Authenticated preference encryption/decryption | `src/dev_seal.erl` (`seal@1.0`); persistence and reference projection remain generic writes plus frontend hydration. |
 | Private-playlist envelope encryption | Shared WeaveMail client primitives in `odysee-frontend/ui/util/weavemail.ts` (vendored from PermawebOS-Browser), keyed to the owner's Gateway Wallet via `~secret@1.0/export`; persistence and reference projection remain generic writes plus frontend hydration. Do not add a private-playlist or WeaveMail HTTP device, and do not reimplement the envelope. |
 | Browser routing, hydration, upload/comment messages, and SDK-shaped Redux adaptation | `odysee-frontend/ui/lbry.ts`, `ui/util/hyperbeam.ts`, and related services. |
 | Rendering only | React components. |
@@ -269,7 +269,7 @@ User preferences:
   verified committer, and verify every reference and snapshot. Reject foreign,
   stale, tied, or owner-mismatched state. Retain the newest exact-verified state
   per owner while the query index catches up so queued saves advance one chain.
-- `odysee-preference@1.0` is a seal/open/owner crypto boundary only. It must
+- `seal@1.0` is a seal/open/owner crypto boundary only. It must
   authenticate through the cookie wallet, return `no-store, private`,
   and never persist plaintext, credentials, or wallet material.
 - Do not let the preference blob shadow native follows, moderation/blocked

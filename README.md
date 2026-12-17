@@ -51,7 +51,7 @@ code, this store-first architecture wins.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `odysee-store@1.0`, `odysee-preference@1.0`, `views@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
+| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `odysee-store@1.0`, `seal@1.0`, `views@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
 | `src/hb_odysee_*.erl` | Seed-node and UI helpers. |
 | `odysee-frontend/` | The static React application and its HyperBEAM integration layer. It builds and deploys on its own. |
 | `docs/` | Architecture, data sourcing, evidence model, search, and node-operation documentation. |
@@ -78,7 +78,7 @@ The application minimizes custom device surface:
 | `views@1.0` | Counts [daily viewers](docs/views.md) of any subject ID and adds a read-only frozen baseline. |
 | `search-index@1.0` | [Store-backed search](docs/search-index.md) in the candidate launcher. [Node policy](scripts/search/odysee.json) binds native fields. See the [write contract](docs/search-index.md#what-the-page-writes) and [parity report](docs/search-parity.md). |
 | `blacklist@1.0` (upstream) | Checks request IDs against the node's configured blacklist. |
-| `odysee-preference@1.0` | Authenticated seal/open boundary for private preference ciphertext. It stores no state and owns no reference semantics. |
+| `seal@1.0` | Seals and opens private data for the request's authenticated wallet. It stores no state and owns no reference semantics. |
 
 There are no `odysee-claim@1.0`, `odysee-stream@1.0`,
 `odysee-upload@1.0`, or `odysee-comment@1.0` application devices in the active
@@ -360,7 +360,7 @@ AES-256-GCM envelope. The pinned generic `reference@1.0` init commitment is
 the stable preference ID; each update writes a new snapshot and a strictly
 newer same-owner set message. Earlier snapshots remain exactly addressable.
 
-- `odysee-preference@1.0` seals and opens preference plaintext with an
+- `seal@1.0` seals and opens preference plaintext with an
   owner-bound key derived inside the authenticated cookie wallet boundary. It
   does not persist snapshots, implement references, or return wallet material.
 - Seal/open responses are `no-store, private`. Cookies and plaintext never

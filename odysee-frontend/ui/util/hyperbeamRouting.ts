@@ -1,9 +1,9 @@
 const HYPERBEAM_DEVICES = new Set([
   '~odysee-file-reaction@1.0',
-  '~odysee-preference@1.0',
   '~odysee-reaction@1.0',
   '~query@1.0',
   '~search-index@1.0',
+  '~seal@1.0',
   '~views@1.0',
 ]);
 const HYPERBEAM_WRITE_DEVICES = new Set(['~cache@1.0']);

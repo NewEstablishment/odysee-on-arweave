@@ -1,20 +1,20 @@
-%%% @doc Authenticated encryption boundary for private Odysee preferences.
+%%% @doc Seal private data to the caller's authenticated wallet.
 %%%
-%%% Preference snapshots are ordinary signed messages and their mutable head is
-%%% a generic `reference@1.0' record. This device does not store either object.
-%%% It only seals plaintext with key material derived from the authenticated
-%%% cookie wallet and opens ciphertext for that same wallet. Every response
-%%% is marked no-store.
--module(dev_odysee_preference).
--implements(<<"odysee-preference@1.0">>).
+%%% The device stores nothing. It seals plaintext with key material derived
+%%% from the wallet that `~secret@1.0' exports for the request, normally the
+%%% cookie wallet, and opens ciphertext only for that same wallet. Callers
+%%% persist the envelope as an ordinary message. Every response is marked
+%%% no-store.
+-module(dev_seal).
+-implements(<<"seal@1.0">>).
 -export([info/1, owner/3, seal/3, open/3]).
 -include_lib("eunit/include/eunit.hrl").
 
 -define(ALGORITHM, <<"aes-256-gcm">>).
 -define(KEY_VERSION, 1).
 -define(MAX_PLAINTEXT_BYTES, 262144).
--define(KEY_DOMAIN, <<"odysee-preference-encryption-v1">>).
--define(AAD_DOMAIN, <<"odysee-preferences@1.0">>).
+-define(KEY_DOMAIN, <<"seal@1.0/key">>).
+-define(AAD_DOMAIN, <<"seal@1.0">>).
 
 info(_Opts) ->
     #{ exports => [<<"owner">>, <<"seal">>, <<"open">>] }.
@@ -37,9 +37,9 @@ seal(Base, Req, Opts) ->
                      byte_size(Plaintext) =< ?MAX_PLAINTEXT_BYTES ->
             {ok, private_response(encrypt(Plaintext, Wallet))};
         {{ok, _Wallet}, Plaintext} when is_binary(Plaintext) ->
-            error_response(413, <<"Preference plaintext exceeds the 256 KiB limit.">>);
+            error_response(413, <<"Plaintext exceeds the 256 KiB limit.">>);
         {{ok, _Wallet}, _Invalid} ->
-            error_response(400, <<"Preference plaintext must be a binary value.">>);
+            error_response(400, <<"Plaintext must be a binary value.">>);
         {{error, _} = Error, _} ->
             Error
     end.
@@ -56,10 +56,10 @@ open(Base, Req, Opts) ->
                                     #{ <<"plaintext">> => Plaintext, <<"body">> => Plaintext }
                                 )};
                         {error, _} ->
-                            error_response(400, <<"Preference ciphertext failed authentication.">>)
+                            error_response(400, <<"Ciphertext failed authentication.">>)
                     end;
                 _ ->
-                    error_response(403, <<"Preference ciphertext belongs to another owner.">>)
+                    error_response(403, <<"Ciphertext belongs to another owner.">>)
             end;
         {error, _} = Error ->
             Error
@@ -73,13 +73,13 @@ authenticated_wallet(Base, Req, Opts) ->
                 when is_binary(Key), is_binary(Address) ->
             {ok, Wallet};
         {ok, []} ->
-            error_response(401, <<"No authenticated preference wallet was found.">>);
+            error_response(401, <<"No authenticated wallet was found.">>);
         {ok, _Wallets} ->
-            error_response(409, <<"Exactly one authenticated preference wallet is required.">>);
+            error_response(409, <<"Exactly one authenticated wallet is required.">>);
         {error, Reason} when is_map(Reason) ->
             {error, Reason};
         {error, _Reason} ->
-            error_response(401, <<"Preference wallet authentication failed.">>)
+            error_response(401, <<"Wallet authentication failed.">>)
     end.
 
 %% The export reply is a numbered message of wallets, marked `no-store'.
