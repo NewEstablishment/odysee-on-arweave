@@ -23,10 +23,11 @@ locator order.
   page's uploads by their ANS-110 `type` (`video`, `music`, `image`,
   `blog-post`, `social-post`) and its channels' profile items by `type`
   `channel`. Chosen media kinds narrow the content types by MIME major
-  type, as they narrow uploads. A `claim_type` or search type control
-  narrower than files and channels (`file` is `stream` and `repost`), or
-  a channel scope, asks for the Odysee kinds only; channel content asks
-  for files. An untitled message has no related content. Scripts, styles and fonts, such as
+  type; text is a document, as for LBRY streams, so it takes JSON, PDF
+  and EPUB too. Text search takes such messages as files
+  (`file` is `stream` and `repost`), so its Channels control, a listing's
+  `claim_type` or a channel scope asks for the Odysee kinds only; channel
+  content asks for files. An untitled message has no related content. Scripts, styles and fonts, such as
   most of the page's own assets, match neither. Hydration drops
   untitled messages (no `title` or `name`), such as the page's images
   and text and video pieces: they show by their ID, but are not listed,
