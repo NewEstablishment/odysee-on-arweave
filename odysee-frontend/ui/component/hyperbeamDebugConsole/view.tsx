@@ -1696,9 +1696,8 @@ function architectureSelectedPath(
   const sourceLayer = String(selectedData.sourceLayer || '');
   const deviceLayer = String(selectedData.deviceLayer || '');
   const nativeSource = String(selectedData.nativeSource || '');
-  const isUploadRead = isHyperbeamUploadReadPath(path);
   const isStoreMetadata = nativeSource === 'store' || deviceLayer === 'store' || isDirectImmutableStorePath(path);
-  const isAuth = !isUploadRead && Boolean(selectedData.authRequired || sourceLayer.includes('auth'));
+  const isAuth = Boolean(selectedData.authRequired || sourceLayer.includes('auth'));
   const isSsr = path.includes('/$/api/');
   const frontend = isSsr || isAuth ? 'ssr' : 'sdk';
   const isMedia = isMediaEvent(selectedData, path, selectedDevice);
@@ -1714,14 +1713,14 @@ function architectureSelectedPath(
   const selectedFailed = selectedEvents.some(isFailedEvent);
   const legacyBackend = legacyBackendName(selectedData, selectedDevices, isMedia) || (isLegacy ? 'Odysee API' : '');
   const backendFlows: Array<{ color: string; label: string; node: string; source?: string; viaStore?: boolean }> = [];
-  const sourceNode = selectedDeviceNode || (isAuth ? 'auth' : !isUploadRead ? 'hyperbeam' : frontend);
+  const sourceNode = selectedDeviceNode || (isAuth ? 'auth' : 'hyperbeam');
   const addFlow = (from: string, to: string, color: string, label: string, via?: Array<ArchitecturePoint>) => {
     const points = architectureConnect(rects, from, to, via);
     if (points) flows.push({ color, label, points });
   };
 
   nodes.add(frontend);
-  if (!isUploadRead) nodes.add('hyperbeam');
+  nodes.add('hyperbeam');
   if (isAuth) nodes.add('auth');
   if (selectedDeviceNode) nodes.add(selectedDeviceNode);
 
@@ -1809,7 +1808,7 @@ function architectureSelectedPath(
     if (isAuth) {
       addFlow(frontend, 'auth', requestColor, requestLabel);
       if (selectedDeviceNode) addFlow('auth', selectedDeviceNode, requestColor, requestLabel);
-    } else if (!isUploadRead) {
+    } else {
       addFlow(frontend, 'hyperbeam', requestColor, requestLabel);
       if (selectedDeviceNode) addFlow('hyperbeam', selectedDeviceNode, requestColor, requestLabel);
     }
@@ -1838,12 +1837,12 @@ function architectureSelectedPath(
         addFlow(backend.node, backendSource, responseColor, responseLabel);
       }
     });
-    if (selectedDeviceNode && !isAuth && !isUploadRead) {
+    if (selectedDeviceNode && !isAuth) {
       addFlow(selectedDeviceNode, 'hyperbeam', responseColor, responseLabel);
     }
     if (isAuth && selectedDeviceNode) addFlow(selectedDeviceNode, 'auth', responseColor, responseLabel);
     if (isAuth) addFlow('auth', 'ssr', responseColor, responseLabel);
-    else if (!isUploadRead) addFlow('hyperbeam', frontend, responseColor, responseLabel);
+    else addFlow('hyperbeam', frontend, responseColor, responseLabel);
     addFlow(frontend, 'ui', responseColor, responseLabel);
   }
 
@@ -2030,7 +2029,6 @@ function architectureGraph(events: Array<HyperbeamDebugEvent>) {
     cacheEvents: 0,
     searchEvents: 0,
     searchIndexEvents: 0,
-    uploadEvents: 0,
     mediaEvents: 0,
   };
 
@@ -2071,9 +2069,6 @@ function architectureGraph(events: Array<HyperbeamDebugEvent>) {
     if (genericSearchDevice) {
       counters.searchIndexEvents += 1;
       searchIndexDevices[genericSearchDevice] = Number(searchIndexDevices[genericSearchDevice] || 0) + 1;
-    }
-    if (path.includes('/hyperbeam-upload/') && !isHyperbeamUploadReadPath(path)) {
-      counters.uploadEvents += 1;
     }
     if (isMedia) counters.mediaEvents += 1;
     if (storeBackend) storeBackends[storeBackend] = Number(storeBackends[storeBackend] || 0) + 1;
@@ -2200,7 +2195,6 @@ function isMediaEvent(data: Record<string, any>, path: string, device: string) {
     contentType.startsWith('video/') ||
     contentType.startsWith('audio/') ||
     contentType === 'application/octet-stream' ||
-    isHyperbeamUploadReadPath(path) ||
     data.nativeSource === 'media' ||
     device.includes('blob')
   );
@@ -2211,10 +2205,6 @@ function isMediaGraphEvent(event: HyperbeamDebugEvent) {
   const path = String(data.devicePath || data.nativePath || data.urlParts?.path || '');
   const device = devicesFromEventData(data)[0] || String(data.device || data.responseDevice || '');
   return isMediaEvent(data, path, device);
-}
-
-function isHyperbeamUploadReadPath(path: string) {
-  return path.includes('/$/api/hyperbeam-upload/v1/read/');
 }
 
 function isDirectImmutableStorePath(path: string) {
