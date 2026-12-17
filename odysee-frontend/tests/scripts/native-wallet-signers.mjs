@@ -6,7 +6,7 @@ import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { ArweaveVerifier } from 'arweave-wallet-connector';
 import { createData, ArweaveSigner, DataItem } from 'warp-arbundles';
 import { chromium } from '@playwright/test';
-import { normalizeNativeUploadRevision } from '../../ui/util/nativeUploadRevisions.ts';
+import { nativeUploadDescription, normalizeNativeUpload } from '../../ui/util/nativeUploads.ts';
 import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
 import { injectWallet } from './injected-wallet.mjs';
 import { checkBundler } from './stock-bundler.mjs';
@@ -267,8 +267,11 @@ async function run(mode) {
         });
         return {
           hls: hls.claim_id,
+          hlsItem: hls.hyperbeam.item_id,
+          hlsUrl: hls.streaming_url,
           thumbnail: new URL(image.message).searchParams.get('read'),
           upload: target,
+          item: claim.hyperbeam.item_id,
           channel: claim.signing_channel?.claim_id,
           comment: comment.hyperbeam_message_id,
           reaction: reaction.message_id,
@@ -303,19 +306,23 @@ async function run(mode) {
     const [preference] = Object.values(refs);
     const settings = (await check(preference, owner, selector))['reference-value'];
     assert.equal((await check(settings, owner)).schema, 'odysee-preferences@1.0');
-    const upload = await check(result.upload, owner, { schema: 'odysee-upload@1.0', name });
-    await check(result.upload, owner, { schema: 'odysee-upload@1.0', 'channel-id': account.id });
-    const root = normalizeNativeUploadRevision(upload, result.upload, owner);
+    // An upload is a reference@1.0 init naming its ANS-110 item.
+    const init = await check(result.upload, owner, { 'reference-value': result.item });
+    assert.equal(init.device, 'reference@1.0');
+    const upload = await check(result.item, owner, { type: 'video', name });
+    await check(result.item, owner, { type: 'video', 'channel-id': account.id });
+    const root = normalizeNativeUpload(upload);
     assert.ok(root);
-    assert.equal(root.channel_id, result.channel);
-    assert.equal(root.description, 'Signed upload'.repeat(220));
-    assert.deepEqual(root.tags, ['one', 'two']);
-    assert.deepEqual(root.languages, ['en']);
+    assert.equal(root.source.channel_id, result.channel);
+    const description = root.description_id;
+    assert.equal(nativeUploadDescription(await check(description, owner)), 'Signed upload'.repeat(220));
+    assert.deepEqual(root.metadata.tags, ['one', 'two']);
+    assert.deepEqual(root.metadata.languages, ['en']);
     assert.equal(upload.title, 'Wallet video');
     assert.equal(upload.media, 'video');
     assert.equal(String(upload.nsfw), '0');
     const media = upload['data-id'];
-    assert.equal(root.data_id, media);
+    assert.equal(root.content.data_id, media);
     const bytes = await fetch(node + '/~cache@1.0/read?read=' + media);
     assert.ok(bytes.ok);
     assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), video);
@@ -339,19 +346,20 @@ async function run(mode) {
     assert.equal(profile.title, 'New title');
     assert.equal(external ? profile.data : profile.description, 'bio✨'.repeat(1150));
     if (external) {
-      const tags = Object.values(upload.commitments[result.upload]['original-tags']);
+      const tags = Object.values(upload.commitments[result.item]['original-tags']);
       assert.ok(tags.some((t) => t.name === 'Type' && t.value === 'video'));
       assert.ok(tags.some((t) => t.name === 'Title' && t.value === 'Wallet video'));
     }
-    const hls = await check(result.hls, owner, { schema: 'odysee-upload@1.0', 'channel-id': account.id });
+    assert.equal((await check(result.hls, owner, { 'reference-value': result.hlsItem })).device, 'reference@1.0');
+    // The HLS upload item is the playlist itself.
+    const playlist = result.hlsItem;
+    const hls = await check(playlist, owner, { title: 'Wallet playlist', type: 'video', 'channel-id': account.id });
     assert.equal(hls.media, 'video');
     assert.equal(String(hls.nsfw), '0');
     assert.equal(new URL(hls['thumbnail-url'], node).searchParams.get('read'), result.thumbnail);
-    const playlist = hls['data-id'];
-    const list = await check(playlist, owner, { title: 'Wallet playlist', type: 'video' });
-    const text = list.data ?? list.body;
-    assert.equal(list['content-type'], 'application/vnd.apple.mpegurl');
-    assert.equal(hls['streaming-url'], '/' + playlist + '#sha256=' + digest(text));
+    const text = hls.data ?? hls.body;
+    assert.equal(hls['content-type'], 'application/vnd.apple.mpegurl');
+    assert.equal(result.hlsUrl, node + '/' + playlist + '#sha256=' + digest(text));
     const pieces = [...text.matchAll(/^(?:#EXT-X-MAP:URI=")?\/([\w-]{43})"?$/gm)].map((m) => m[1]);
     const hashes = [...text.matchAll(/^#SHA256:([\w-]{43})$/gm)].map((m) => m[1]);
     assert(pieces.length >= 3, 'Expected init and multiple media segments');
@@ -360,6 +368,8 @@ async function run(mode) {
       account.id,
       result.comment,
       result.upload,
+      result.item,
+      description,
       result.reaction,
       follow,
       result.edit,

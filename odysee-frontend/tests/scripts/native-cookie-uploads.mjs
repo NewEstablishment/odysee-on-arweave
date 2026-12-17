@@ -1,0 +1,123 @@
+import { verifiedRecord, writeMessage } from './stock-writes.mjs';
+import assert from 'node:assert/strict';
+import {
+  normalizeReferenceMessage,
+  referenceAuthority,
+  referenceInitMessage,
+  referenceQueryPage,
+  referenceSetMessage,
+  referenceSetsQuery,
+  selectReferenceSet,
+} from '../../ui/util/nativeReferences.ts';
+import {
+  isNativeUploadTombstone,
+  nativeUploadItem,
+  nativeUploadTombstone,
+  normalizeNativeUpload,
+} from '../../ui/util/nativeUploads.ts';
+import { hyperbeamSearchRequest, SEARCH_HEADERS, SEARCH_PATH } from '../../ui/util/hyperbeamSearch.ts';
+import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
+
+const node = process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18811';
+const write = writeMessage.bind(null, node);
+
+async function read(id) {
+  const payload = await verifiedRecord(node, id);
+  assert.ok(payload, 'unverified ' + id);
+  return { payload, owner: committerAddress(payload.commitments[id].committer) };
+}
+
+async function reference(id) {
+  const { payload, owner } = await read(id);
+  return normalizeReferenceMessage(payload, id, owner);
+}
+
+async function upload(id) {
+  const result = normalizeNativeUpload((await read(id)).payload);
+  assert.ok(result, 'not an upload item ' + id);
+  return result;
+}
+
+// The device's discovery query on the node's stock GraphQL, then its ranking.
+async function candidates(init) {
+  const response = await fetch(node + '/~query@1.0/graphql', {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify({ query: referenceSetsQuery(referenceAuthority(init), init.id), variables: {} }),
+  });
+  assert.equal(response.ok, true);
+  const page = referenceQueryPage(await response.json());
+  assert.equal(page.next, undefined);
+  return page.candidates;
+}
+
+async function head(init) {
+  return (await selectReferenceSet(init, await candidates(init), reference)) || init;
+}
+
+async function search(q) {
+  const response = await fetch(node + SEARCH_PATH, {
+    method: 'POST',
+    headers: SEARCH_HEADERS,
+    body: JSON.stringify(hyperbeamSearchRequest(q, { video: true, nsfw: false })),
+  });
+  assert.equal(response.ok, true);
+  const { ids } = await response.json();
+  assert.ok(Array.isArray(ids));
+  return ids;
+}
+
+const slug = `uploadtest${Date.now()}`;
+const raw = await write({ body: 'immutable media bytes', 'content-type': 'text/plain' });
+const source = { name: slug, media_type: 'video/mp4' };
+const content = { data_id: raw.id, streaming_url: `/~cache@1.0/read/body?read=${raw.id}` };
+const first = await write(
+  nativeUploadItem(source, content, { title: `${slug}original`, description: 'clear me' }),
+  raw.cookie
+);
+const created = await write(referenceInitMessage(first.id, 1000), raw.cookie);
+const init = await reference(created.id);
+assert.ok(init?.is_init);
+assert.equal(referenceAuthority(init), (await read(first.id)).owner);
+assert.equal((await head(init)).reference_value, first.id);
+assert.deepEqual(await search(`${slug}original`), [first.id]);
+
+const second = await write(
+  nativeUploadItem(source, content, {
+    title: `${slug}renamed`,
+    description: '',
+    tags: ['test-tag'],
+    languages: ['fr'],
+  }),
+  raw.cookie
+);
+const edit = await write(referenceSetMessage(init.id, second.id, 2000), raw.cookie);
+assert.equal((await head(init)).id, edit.id);
+const renamed = await upload(second.id);
+assert.equal(renamed.metadata.description, '');
+assert.deepEqual(renamed.metadata.tags, ['test-tag']);
+assert.deepEqual(renamed.metadata.languages, ['fr']);
+assert.deepEqual(renamed.content, content);
+// Every version is a search hit. The page shows each as the reference's head.
+assert.deepEqual(await search(`${slug}renamed`), [second.id]);
+assert.deepEqual(await search(`${slug}original`), [first.id]);
+
+const foreign = await write(referenceSetMessage(init.id, first.id, 3000));
+assert.notEqual((await reference(foreign.id)).owner, referenceAuthority(init));
+assert.equal((await head(init)).id, edit.id, 'a set by another signer cannot move the head');
+
+// Of equal timestamps the device takes the earliest in discovery order.
+const tie = await write(referenceSetMessage(init.id, first.id, 2000), raw.cookie);
+const order = (await candidates(init)).map((candidate) => candidate.id);
+assert.deepEqual([...order].sort(), [edit.id, tie.id].sort());
+assert.equal((await head(init)).id, order[0]);
+
+const tombstone = await write(nativeUploadTombstone(init.id), raw.cookie);
+const deleted = await write(referenceSetMessage(init.id, tombstone.id, 4000), raw.cookie);
+const last = await head(init);
+assert.equal(last.id, deleted.id);
+assert.ok(isNativeUploadTombstone((await read(last.reference_value)).payload, init.id));
+assert.equal((await upload(second.id)).metadata.title, `${slug}renamed`, 'deletion does not remove exact history');
+console.log(
+  'live upload item, reference init, edit set, foreign set, timestamp tie, tombstone and exact history passed'
+);
