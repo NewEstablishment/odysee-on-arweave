@@ -93,9 +93,9 @@ A static gateway alone cannot supply those computations.
 ## What a manifest build leaves out
 
 Built with `HYPERBEAM_STATIC_MANIFEST=true`, the bundle carries none of
-odysee.com's own integrations: no Sentry DSN, Stripe keys, Firebase project or
-push client, Google Analytics loader or OneTrust loader. It also has no source
-maps and no legacy-browser fallback bundle. Ordinary builds keep all of them.
+odysee.com's own integrations: no Stripe keys, Firebase project or push
+client, or OneTrust loader. It also has no source maps and no legacy-browser
+fallback bundle. Ordinary builds keep all of them.
 
 ## Publish to a HyperBEAM node
 

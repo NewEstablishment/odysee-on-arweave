@@ -108,7 +108,6 @@ function buildEnvDefines() {
 
   defines['process.env.NODE_ENV'] = JSON.stringify(process.env.NODE_ENV || 'development');
   defines['process.env.COMMIT_ID'] = JSON.stringify(process.env.COMMIT_ID || '');
-  defines['process.env.SENTRY_AUTH_TOKEN'] = JSON.stringify(process.env.SENTRY_AUTH_TOKEN || '');
   defines['process.env.MOONPAY_SECRET_KEY'] = JSON.stringify(process.env.MOONPAY_SECRET_KEY || '');
   defines['process.env.SDK_API_URL'] = JSON.stringify(process.env.SDK_API_URL || process.env.LBRY_WEB_API || '');
   defines['process.env.BUILD_REV'] = JSON.stringify(process.env.BUILD_REV || '');
@@ -815,15 +814,7 @@ function ssrTemplatePlugin() {
         const serverAssetTags = assetTags.map((tag) =>
           tag.replace(/(src|href)="\.?\/?(assets\/[^"]+)"/, '$1="/public/$2"')
         );
-        // The template's Google Analytics loader belongs to odysee.com.
-        const cleanTemplate = stripInjectedAssetTags(
-          isStaticManifestBuild
-            ? template.replace(
-                /\s*<script>(?:(?!<\/script>)[\s\S])*googletagmanager(?:(?!<\/script>)[\s\S])*<\/script>/,
-                ''
-              )
-            : template
-        );
+        const cleanTemplate = stripInjectedAssetTags(template);
         const injected = cleanTemplate.replace('</head>', `    ${serverAssetTags.join('\n    ')}\n  </head>`);
 
         fs.writeFileSync(templateHtml, injected, 'utf8');
@@ -887,7 +878,7 @@ const codeSplittingGroups = [
   },
   {
     name: 'vendor-video-plugins',
-    test: /node_modules[\\/](videojs-vtt-thumbnails|videojs-contrib-quality-levels|videojs-event-tracking|videojs-.+)[\\/]/,
+    test: /node_modules[\\/](videojs-vtt-thumbnails|videojs-contrib-quality-levels|videojs-.+)[\\/]/,
     priority: 55,
     entriesAware: true,
   },
@@ -940,7 +931,6 @@ export default defineConfig({
       config: path.resolve(__dirname, 'config.ts'),
       ...(useLocalUsagi ? { 'odysee-media-usagi': LOCAL_USAGI_ROOT } : {}),
       lbryinc: path.resolve(__dirname, 'extras/lbryinc'),
-      recsys: path.resolve(__dirname, 'extras/recsys'),
       '__router-dom-real__': path.resolve(__dirname, 'node_modules/react-router-dom/dist/index.js'),
       homepage: path.resolve(UI_ROOT, 'util/homepage'),
       homepages: useCustomHomepages ? CUSTOM_HOMEPAGES_ROOT : path.resolve(__dirname, 'homepages'),

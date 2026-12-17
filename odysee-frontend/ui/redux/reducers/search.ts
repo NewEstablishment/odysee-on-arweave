@@ -54,12 +54,12 @@ export default handleActions(
       };
     },
     [ACTIONS.SEARCH_SUCCESS]: (state: SearchState, action: SearchSuccess): SearchState => {
-      const { query, uris, page, now, cursor, loading, poweredBy: recsys, uuid } = action.data;
+      const { query, uris, page, now, cursor, loading } = action.data;
       const { [query]: _completed, ...remaining } = state.loadingByQuery;
       return {
         ...state,
         loadingByQuery: loading ? state.loadingByQuery : remaining,
-        resultsByQuery: { ...state.resultsByQuery, [query]: { uris, page, now, cursor, recsys, uuid } },
+        resultsByQuery: { ...state.resultsByQuery, [query]: { uris, page, now, cursor } },
       };
     },
     [ACTIONS.SEARCH_FAIL]: (state: SearchState, action: any): SearchState => {

@@ -58,10 +58,6 @@ const sharedStateFilters = {
     source: 'app',
     property: 'welcomeVersion',
   },
-  sharing_3P: {
-    source: 'app',
-    property: 'allowAnalytics',
-  },
   lastViewedAnnouncement: {
     source: 'content',
     property: 'lastViewedAnnouncement',

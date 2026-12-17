@@ -1,7 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { persistStore, persistReducer } from 'redux-persist';
 import createRootReducer from './reducers';
-import { createAnalyticsMiddleware } from 'redux/middleware/analytics';
 import { populateAuthTokenHeader } from 'redux/middleware/auth-token';
 import { createBulkThunkMiddleware, enableBatching } from 'redux/middleware/batch-actions';
 import { initTabStateSync } from 'redux/middleware/tab-sync';
@@ -53,7 +52,7 @@ const store = configureStore({
     })
       .prepend(sharedStateMiddleware, populateAuthTokenHeader, routerMiddleware())
       // RTK already includes thunk in getDefaultMiddleware()
-      .concat(createBulkThunkMiddleware(), createAnalyticsMiddleware(), tabStateSyncMiddleware),
+      .concat(createBulkThunkMiddleware(), tabStateSyncMiddleware),
   devTools: process.env.NODE_ENV !== 'production',
 });
 

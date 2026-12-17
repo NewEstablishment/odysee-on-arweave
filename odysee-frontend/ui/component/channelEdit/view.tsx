@@ -17,7 +17,7 @@ import { Tabs, TabList, Tab, TabPanels, TabPanel } from 'component/common/tabs';
 import Card from 'component/common/card';
 import * as PAGES from 'constants/pages';
 import * as PUBLISH from 'constants/publish';
-import analytics from 'analytics';
+import { linkPublish } from 'util/linkPublish';
 import LbcSymbol from 'component/common/lbc-symbol';
 import SUPPORTED_LANGUAGES from 'constants/supported_languages';
 import WalletSpendableBalanceHelp from 'component/walletSpendableBalanceHelp';
@@ -270,7 +270,7 @@ function ChannelForm(props: Props) {
     } else {
       createChannel(params).then((success) => {
         if (success) {
-          analytics.apiLog.publish(success);
+          linkPublish(success);
           onDone();
         }
       });

@@ -1,5 +1,4 @@
 import React from 'react';
-import analytics from 'analytics';
 import { formatLbryChannelName } from 'util/url';
 import { lazyImport } from 'util/lazyImport';
 import { useIsMobile, useIsMobileLandscape } from 'effects/use-screensize';
@@ -57,10 +56,6 @@ export default function LivestreamPage(props: Props) {
   const [hyperchatsHidden, setHyperchatsHidden] = React.useState(false);
   const livestreamChatEnabled = !chatDisabled && contentUnlocked;
   const showLivestreamChat = (!isMobile || isLandscapeRotated) && !theaterMode && livestreamChatEnabled;
-  React.useEffect(() => {
-    // TODO: This should not be needed once we unify the livestream player (?)
-    analytics.event.playerLoaded('livestream', false);
-  }, []);
   const { signing_channel: channelClaim } = claim || {};
   const { canonical_url: channelUrl } = channelClaim || {};
   // On livestream page, only connect, videoRenderFloating will handle disconnect.

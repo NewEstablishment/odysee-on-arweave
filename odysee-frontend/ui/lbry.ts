@@ -1,4 +1,3 @@
-import analytics from 'analytics';
 import { FETCH_TIMEOUT, SDK_FETCH_TIMEOUT } from 'constants/errors';
 import { NO_AUTH, X_LBRY_AUTH_TOKEN } from 'constants/token';
 import fetchWithTimeout from 'util/fetch';
@@ -18,7 +17,6 @@ import { hyperbeamSdkMethodBlocked, legacyOnlySdkMethod } from 'util/hyperbeamLe
 import 'proxy-polyfill';
 
 const CHECK_DAEMON_STARTED_TRY_NUMBER = 200;
-const ERR_LOG_METHOD_WHITELIST = ['support_create'];
 // Basic LBRY sdk connection config
 // Offers a proxy to call LBRY sdk methods
 const Lbry: LbryTypes = {
@@ -345,10 +343,6 @@ export function apiCall(
       ApiFailureMgr.logFailure(method, params, counter);
 
       if (err?.message === FETCH_TIMEOUT) {
-        if (ERR_LOG_METHOD_WHITELIST.includes(method)) {
-          analytics.error(`${method}: timed out after ${SDK_FETCH_TIMEOUT_MS / 1000}s`);
-        }
-
         reject(resolveFetchErrorMsg(method, FETCH_TIMEOUT));
       } else {
         reject(err);

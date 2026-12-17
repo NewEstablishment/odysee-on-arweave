@@ -1,7 +1,6 @@
 import React from 'react';
 import Yrbl from 'component/yrbl';
 import Button from 'component/button';
-import analytics from 'analytics';
 import I18nMessage from 'component/i18nMessage';
 // import Native from 'native';
 // import Lbry from 'lbry';
@@ -10,7 +9,6 @@ type Props = {
 };
 type State = {
   hasError: boolean;
-  sentryEventId: string | null | undefined;
 };
 
 class ErrorBoundary extends React.Component<Props, State> {
@@ -18,7 +16,6 @@ class ErrorBoundary extends React.Component<Props, State> {
     super(props);
     this.state = {
       hasError: false,
-      sentryEventId: undefined,
     };
   }
 
@@ -32,7 +29,7 @@ class ErrorBoundary extends React.Component<Props, State> {
     if (this.state.hasError && !prevState.hasError && this.retryCount < 5) {
       this.retryCount++;
       this.retryTimer = setTimeout(() => {
-        this.setState({ hasError: false, sentryEventId: undefined });
+        this.setState({ hasError: false });
       }, 200);
     }
   }
@@ -45,7 +42,7 @@ class ErrorBoundary extends React.Component<Props, State> {
   private retryCount = 0;
   private reloading = false;
 
-  componentDidCatch(error, errorInfo) {
+  componentDidCatch(error) {
     console.error('[ErrorBoundary] Caught:', error?.message, error?.stack); // eslint-disable-line no-console
     if (error?.name === 'NotFoundError' || error?.message?.includes('object can not be found')) {
       this.setState({ hasError: false });
@@ -80,11 +77,6 @@ class ErrorBoundary extends React.Component<Props, State> {
         JSON.stringify({ message: error?.message, stack: error?.stack?.substring(0, 500) })
       );
     } catch {} // eslint-disable-line no-console
-    analytics.sentryError(error, errorInfo).then((sentryEventId) => {
-      this.setState({
-        sentryEventId,
-      });
-    });
   }
 
   refresh = () => {
@@ -97,8 +89,6 @@ class ErrorBoundary extends React.Component<Props, State> {
 
   render() {
     const { hasError } = this.state;
-    const { sentryEventId } = this.state;
-    const errorWasReported = sentryEventId !== null;
 
     if (hasError && (this.retryCount < 5 || this.reloading)) {
       return null;
@@ -128,23 +118,6 @@ class ErrorBoundary extends React.Component<Props, State> {
               </I18nMessage>
             }
           />
-          {!errorWasReported && (
-            <div className="error__wrapper">
-              <span className="error__text">
-                {__('You are not currently sharing diagnostic data so this error was not reported.')}
-              </span>
-            </div>
-          )}
-
-          {errorWasReported && (
-            <div className="error__wrapper">
-              <span className="error__text">
-                {__('Error ID: %sentryEventId%', {
-                  sentryEventId,
-                })}
-              </span>
-            </div>
-          )}
         </div>
       );
     }

@@ -66,7 +66,6 @@ export const selectModal = createSelector(selectModalId, selectModalProps, (id, 
 export const selectSearchOptionsExpanded = (state) => selectState(state).searchOptionsExpanded;
 export const selectWelcomeVersion = (state) => selectState(state).welcomeVersion;
 export const selectHasNavigated = (state) => selectState(state).hasNavigated;
-export const selectAllowAnalytics = (state) => selectState(state).allowAnalytics;
 export const selectScrollStartingPosition = (state) => selectState(state).currentScroll;
 export const selectIsPasswordSaved = (state) => selectState(state).isPasswordSaved;
 export const selectInterestedInYoutubeSync = (state) => selectState(state).interestedInYoutubeSync;

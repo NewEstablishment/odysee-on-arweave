@@ -17,7 +17,6 @@ interface Config {
   DOMAIN: string | undefined;
   SHARE_DOMAIN_URL: string | undefined;
   URL: string | undefined;
-  RECSYS_ENDPOINT: string | undefined;
   RECSYS_FYP_ENDPOINT: string | undefined;
   IMAGE_PROXY_URL: string | undefined;
   THUMBNAIL_CDN_URL: string | undefined;
@@ -86,7 +85,6 @@ interface Config {
   FIREBASE_STORAGE_BUCKET: string | undefined;
   FIREBASE_MESSAGING_SENDER_ID: string | undefined;
   FIREBASE_APP_ID: string | undefined;
-  FIREBASE_MEASUREMENT_ID: string | undefined;
   FIREBASE_VAPID_KEY: string | undefined;
   AD_KEYWORD_BLOCKLIST: string | undefined;
   AD_KEYWORD_BLOCKLIST_CHECK_DESCRIPTION: string | undefined;

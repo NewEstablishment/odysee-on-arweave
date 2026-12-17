@@ -93,7 +93,6 @@
     "@noble/hashes": "2.5.0",
     "@permaweb/aoconnect": "^0.0.63",
     "@reduxjs/toolkit": "^2.11.2",
-    "@sentry/react": "^10.45.0",
     "@ungap/from-entries": "^0.2.1",
     "@videojs/react": "10.0.0-beta.15",
     "@wanderapp/connect": "^0.1.11",

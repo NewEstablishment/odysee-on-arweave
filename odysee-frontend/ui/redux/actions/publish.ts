@@ -29,7 +29,7 @@ import {
 } from 'redux/selectors/publish';
 import { doError, doToast } from 'redux/actions/notifications';
 import { navigateTo } from 'redux/router';
-import analytics from 'analytics';
+import { linkPublish } from 'util/linkPublish';
 import { doOpenModal, doSetActiveChannel, doSetIncognito } from 'redux/actions/app';
 import { CC_LICENSES, COPYRIGHT, OTHER, NONE, PUBLIC_DOMAIN } from 'constants/licenses';
 import * as THUMBNAIL_STATUSES from 'constants/thumbnail_upload_statuses';
@@ -76,29 +76,6 @@ function preserveBrowserFile(filePath: any, state: State) {
     : filePath;
 }
 
-function resolveClaimTypeForAnalytics(claim) {
-  if (!claim) {
-    return 'undefined_claim';
-  }
-
-  switch (claim.value_type) {
-    case 'stream':
-      if (claim.value) {
-        if (!claim.value.source) {
-          return 'livestream';
-        } else {
-          return claim.value.stream_type;
-        }
-      } else {
-        return 'stream';
-      }
-
-    default:
-      // collection, channel, repost, undefined
-      return claim.value_type;
-  }
-}
-
 export const doPublishDesktop = (filePath?: any, preview?: boolean) => {
   return (dispatch: Dispatch, getState: () => State) => {
     const publishPreviewFn = (publishPayload, previewResponse) => {
@@ -128,7 +105,7 @@ export const doPublishDesktop = (filePath?: any, preview?: boolean) => {
       const myClaims = selectMyClaims(state);
       const pendingClaim = successResponse.outputs[0];
 
-      const apiLogSuccessCb = (claimResult: ChannelClaim | StreamClaim) => {
+      const linkSuccessCb = (claimResult: ChannelClaim | StreamClaim) => {
         const channelClaimId = getChannelIdFromClaim(claimResult);
 
         // hit backend to save restricted memberships
@@ -143,15 +120,12 @@ export const doPublishDesktop = (filePath?: any, preview?: boolean) => {
       const hyperbeamUpload = isHyperbeamUploadClaim(pendingClaim);
 
       if (!hyperbeamUpload) {
-        analytics.apiLog.publish(pendingClaim, apiLogSuccessCb);
+        linkPublish(pendingClaim, linkSuccessCb);
       }
       const { permanent_url: url } = pendingClaim;
       const actions: Array<any> = [];
       actions.push({
         type: ACTIONS.PUBLISH_SUCCESS,
-        data: {
-          type: resolveClaimTypeForAnalytics(pendingClaim),
-        },
       });
 
       // We have to fake a temp claim until the new pending one is returned by claim_list_mine
@@ -243,7 +217,7 @@ export const doPublishResume = (publishPayload: FileUploadSdkParams) => (dispatc
     const { memberRestrictionTierIds, name } = state.publish;
     const memberRestrictionStatus = selectMemberRestrictionStatus(state);
 
-    const apiLogSuccessCb = (claimResult: ChannelClaim | StreamClaim) => {
+    const linkSuccessCb = (claimResult: ChannelClaim | StreamClaim) => {
       const channelClaimId = getChannelIdFromClaim(claimResult);
 
       // hit backend to save restricted memberships
@@ -255,7 +229,7 @@ export const doPublishResume = (publishPayload: FileUploadSdkParams) => (dispatc
       }
     };
 
-    analytics.apiLog.publish(pendingClaim, apiLogSuccessCb);
+    linkPublish(pendingClaim, linkSuccessCb);
     // We have to fake a temp claim until the new pending one is returned by claim_list_mine
     // We can't rely on claim_list_mine because there might be some delay before the new claims are returned
     // Doing this allows us to show the pending claim immediately, it will get overwritten by the real one
@@ -263,9 +237,6 @@ export const doPublishResume = (publishPayload: FileUploadSdkParams) => (dispatc
     const actions: Array<any> = [];
     actions.push({
       type: ACTIONS.PUBLISH_SUCCESS,
-      data: {
-        type: resolveClaimTypeForAnalytics(pendingClaim),
-      },
     });
     actions.push({
       type: ACTIONS.UPDATE_PENDING_CLAIMS,

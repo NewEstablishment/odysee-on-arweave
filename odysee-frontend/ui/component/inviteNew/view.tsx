@@ -4,7 +4,7 @@ import Button from 'component/button';
 import { Form, FormField } from 'component/common/form';
 import CopyableText from 'component/copyableText';
 import Card from 'component/common/card';
-import analytics from 'analytics';
+import { linkPublish } from 'util/linkPublish';
 import I18nMessage from 'component/i18nMessage';
 import LbcSymbol from 'component/common/lbc-symbol';
 import { useAppSelector, useAppDispatch } from 'redux/hooks';
@@ -48,7 +48,7 @@ function InviteNew() {
       const matchingChannel = channels && channels.find((ch: ChannelClaim) => ch.name === code);
 
       if (matchingChannel) {
-        analytics.apiLog.publish(matchingChannel);
+        linkPublish(matchingChannel);
       }
     }, // eslint-disable-next-line react-hooks/exhaustive-deps -- @see TODO_NEED_VERIFICATION
     [setReferralSource]

@@ -10,14 +10,12 @@ import { getHyperbeamAccount, isHyperbeamSignedIn } from 'util/hyperbeamAccount'
 import { hyperbeamNodeEnabled, hyperbeamUploadEnabled } from 'util/hyperbeamDevices';
 import LivestreamPublishProvider from 'component/livestreamPublishProvider';
 import { lazyImport } from 'util/lazyImport';
-import analytics from 'analytics';
 import { parseURI, buildURI } from 'util/lbryURI';
 import { generateGoogleCacheUrl } from 'util/url';
 import ReactModal from 'react-modal';
 import useKonamiListener from 'util/enhanced-layout';
 import SpaceInvaders from 'component/spaceInvaders/view';
 import Yrbl from 'component/yrbl';
-import usePrevious from 'effects/use-previous';
 import usePersistedState from 'effects/use-persisted-state';
 import useConnectionStatus from 'effects/use-connection-status';
 import useNativeNotifications from 'effects/use-native-notifications';
@@ -229,9 +227,6 @@ function App() {
   const [isEnhancedLayout, dismissEnhancedLayout] = useKonamiListener();
   const [hasSignedIn, setHasSignedIn] = useState(false);
   const hasVerifiedEmail = user && Boolean(user.has_verified_email);
-  const isRewardApproved = user && user.is_reward_approved;
-  const previousHasVerifiedEmail = usePrevious(hasVerifiedEmail);
-  const previousRewardApproved = usePrevious(isRewardApproved);
   const [lbryTvApiStatus, setLbryTvApiStatus] = useState(STATUS_OK);
   const location = useLocation();
   const navigate = useNavigate();
@@ -246,7 +241,6 @@ function App() {
   const hyperbeamAccountId = getHyperbeamAccount()?.id;
   useNativeNotifications(!embedPath && user?.is_native ? hyperbeamAccountId : undefined);
   const shouldHideNag = embedPath;
-  const userId = user && user.id;
   const hasMyChannels = myChannelClaimIds && myChannelClaimIds.length > 0;
   const hasNoChannels = myChannelClaimIds && myChannelClaimIds.length === 0;
   const shouldMigrateLanguage = LANGUAGE_MIGRATIONS[language];
@@ -390,11 +384,6 @@ function App() {
     dispatch(doFetchSubscriptions());
   }, [dispatch, embedPath, hyperbeamAccountId]);
   useEffect(() => {
-    if (userId) {
-      analytics.setUser(userId);
-    }
-  }, [userId]);
-  useEffect(() => {
     if (embedPath) return;
     if (syncIsLocked) {
       const msg = 'There are unsaved settings. Exit the Settings Page to finalize them.';
@@ -496,18 +485,6 @@ function App() {
       dispatch(doSetClientSetting(SETTINGS.LANGUAGE, shouldMigrateLanguage));
     }
   }, [dispatch, shouldMigrateLanguage]);
-  useEffect(() => {
-    if (embedPath) return;
-    if (previousHasVerifiedEmail === false && hasVerifiedEmail) {
-      analytics.event.emailVerified();
-    }
-  }, [previousHasVerifiedEmail, hasVerifiedEmail]);
-  useEffect(() => {
-    if (embedPath) return;
-    if (previousRewardApproved === false && isRewardApproved) {
-      analytics.event.rewardEligible();
-    }
-  }, [previousRewardApproved, isRewardApproved]);
   // Load IMA3 SDK for aniview
   // useEffect(() => {
   //   if (!isAuthenticated && SHOW_ADS) {
@@ -555,10 +532,7 @@ function App() {
       try {
         document.head.removeChild(script);
         document.head.removeChild(secondScript);
-      } catch (err) {
-        // eslint-disable-next-line no-console
-        // console.log(err); <-- disabling this ... it's clogging up Sentry logs.
-      }
+      } catch {}
     }; // eslint-disable-next-line react-hooks/exhaustive-deps -- one time after locale is fetched
   }, [locale]);
   // ready for sync syncs, however after signin when hasVerifiedEmail, that syncs too.

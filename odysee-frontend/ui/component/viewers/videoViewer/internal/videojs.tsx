@@ -5,7 +5,6 @@ import Player from './player';
 import OdyseeSkin from './OdyseeSkin';
 import { HLS_EVENT_LEVEL_LOADED, HLS_EVENT_MANIFEST_PARSED, loadHlsConstructor } from './hls';
 import useResolvedSource from './hooks/useResolvedSource';
-import useRecsys from './hooks/useRecsys';
 import {
   fullscreenElement as getFullscreenElement,
   requestFullscreen,
@@ -138,7 +137,6 @@ type Props = {
   isAudio?: boolean;
   poster?: string;
   thumbnail?: string;
-  shareTelemetry?: boolean;
   source?: string;
   sourceType?: string;
   startMuted?: boolean;
@@ -196,7 +194,6 @@ function VideoJsInner(props: Props) {
     isAudio,
     poster,
     thumbnail,
-    shareTelemetry,
     source,
     sourceType,
     startMuted,
@@ -393,12 +390,6 @@ function VideoJsInner(props: Props) {
   }, [syncP2PUiState]);
 
   // Hooks
-  useRecsys(
-    claimId,
-    userId !== undefined && userId !== null ? String(userId) : undefined,
-    embedded || embeddedInternal,
-    shareTelemetry
-  );
   usePlaybackView(claimId, isLivestreamClaim, claimRewards);
   useWatchdog(
     Boolean(isLivestream),

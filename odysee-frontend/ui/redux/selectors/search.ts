@@ -1,7 +1,6 @@
 import { selectClientSetting, selectLanguage, selectShowMatureContent } from 'redux/selectors/settings';
 import {
   selectClaimsByUri,
-  selectClaimForClaimId,
   selectClaimForUri,
   makeSelectClaimForUri,
   makeSelectClaimForClaimId,
@@ -140,32 +139,6 @@ export const selectNextRecommendedContentForUri = (state: State, uri: string) =>
   const recommendedContent = selectRecommendedContentForUri(state, uri);
   return recommendedContent && recommendedContent[0];
 };
-export const selectRecommendedMetaForClaimId = createCachedSelector(
-  selectClaimForClaimId,
-  selectShowMatureContent,
-  selectMutedAndBlockedChannelIds,
-  selectSearchResultByQuery,
-  selectLanguage,
-  (state) => selectClientSetting(state, SETTINGS.SEARCH_IN_LANGUAGE),
-  (claim, matureEnabled, blockedChannels, searchUrisByQuery, languageSetting, searchInLanguage) => {
-    if (claim && claim?.value?.title && claim.claim_id) {
-      const title = claim.value.title;
-      const language = searchInLanguage ? languageSetting : null;
-      const options = getRecommendationSearchOptions(matureEnabled, blockedChannels, claim.claim_id, language);
-      const normalizedSearchQuery = getRecommendationSearchKey(title, options, claim.value.tags);
-      const searchResult = searchUrisByQuery[normalizedSearchQuery];
-
-      if (searchResult) {
-        return {
-          poweredBy: searchResult.recsys,
-          uuid: searchResult.uuid,
-        };
-      } else {
-        return normalizedSearchQuery;
-      }
-    }
-  }
-)((state, claimId) => String(claimId));
 export const makeSelectWinningUriForQuery = (query: string) => {
   const uriFromQuery = `lbry://${query}`;
   let channelUriFromQuery = '';

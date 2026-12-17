@@ -40,7 +40,6 @@ type LegacyFetchEndpoints = {
   lbryApiUrl?: string;
   proxyUrl?: string;
   proxyUrlNoCf?: string;
-  recsysEndpoint?: string;
   recsysFypEndpoint?: string;
 };
 
@@ -49,7 +48,6 @@ export function hyperbeamLegacyFetchBases(endpoints: LegacyFetchEndpoints): Arra
     endpoints.lbryApiUrl,
     endpoints.proxyUrl,
     endpoints.proxyUrlNoCf,
-    endpoints.recsysEndpoint,
     endpoints.recsysFypEndpoint,
     'https://api.lbry.com',
   ].filter((base): base is string => typeof base === 'string' && base.length > 0);

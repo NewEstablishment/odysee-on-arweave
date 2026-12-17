@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import Player from '../player';
-import analytics from 'analytics';
 import { recordView } from 'util/views';
 
 const VIEW_MS = 30_000;
@@ -32,7 +31,7 @@ export default function usePlaybackView(claimId, isLivestreamClaim, claimRewards
       since = now;
       if (played >= VIEW_MS) {
         sent = true;
-        if (analytics.enabled) void recordView(claimId).catch(() => {});
+        void recordView(claimId).catch(() => {});
       }
     }
 

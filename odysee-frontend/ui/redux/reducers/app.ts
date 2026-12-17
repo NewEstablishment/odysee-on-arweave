@@ -34,7 +34,6 @@ export type AppState = {
   scrollHistory: number[];
   isPasswordSaved: boolean;
   welcomeVersion: number;
-  allowAnalytics: boolean;
   hasNavigated: boolean;
   interestedInYoutubeSync: boolean;
   activeChannel: string | null | undefined;
@@ -82,7 +81,6 @@ const defaultState: AppState = {
   scrollHistory: [0],
   isPasswordSaved: false,
   welcomeVersion: 0.0,
-  allowAnalytics: false,
   hasNavigated: false,
   interestedInYoutubeSync: false,
   activeChannel: undefined,
@@ -279,11 +277,6 @@ reducers[ACTIONS.SET_WELCOME_VERSION] = (state, action) =>
     welcomeVersion: action.data,
   });
 
-reducers[ACTIONS.SET_ALLOW_ANALYTICS] = (state, action) =>
-  Object.assign({}, state, {
-    allowAnalytics: action.data,
-  });
-
 reducers[ACTIONS.SET_HAS_NAVIGATED] = (state, action) =>
   Object.assign({}, state, {
     hasNavigated: action.data,
@@ -345,17 +338,12 @@ reducers[ACTIONS.DRAWER_CLOSED] = (state, action) => {
 };
 
 reducers[ACTIONS.USER_STATE_POPULATE] = (state, action) => {
-  const { welcomeVersion, allowAnalytics } = action.data;
+  const { welcomeVersion } = action.data;
   return {
     ...state,
     ...(welcomeVersion !== undefined
       ? {
           welcomeVersion,
-        }
-      : {}),
-    ...(allowAnalytics !== undefined
-      ? {
-          allowAnalytics,
         }
       : {}),
   };

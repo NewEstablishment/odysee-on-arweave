@@ -571,7 +571,6 @@ type SharedData = {
     coin_swap_codes?: Array<string>;
     settings?: any;
     app_welcome_version?: number;
-    sharing_3P?: boolean;
     lastViewedAnnouncement?: LastViewedAnnouncement;
   };
 };
@@ -588,7 +587,6 @@ function extractUserState(rawObj: SharedData) {
       coin_swap_codes,
       settings,
       app_welcome_version,
-      sharing_3P,
       lastViewedAnnouncement,
     } = rawObj.value;
     return {
@@ -627,11 +625,6 @@ function extractUserState(rawObj: SharedData) {
             app_welcome_version,
           }
         : {}),
-      ...(hasOwn('sharing_3P')
-        ? {
-            sharing_3P,
-          }
-        : {}),
       ...(hasOwn('lastViewedAnnouncement')
         ? {
             lastViewedAnnouncement,
@@ -653,7 +646,6 @@ export function doPopulateSharedUserState(sharedSettings: any) {
       coin_swap_codes,
       settings,
       app_welcome_version,
-      sharing_3P,
       lastViewedAnnouncement,
     } = extractUserState(sharedSettings);
     dispatch({
@@ -666,7 +658,6 @@ export function doPopulateSharedUserState(sharedSettings: any) {
         coinSwapCodes: coin_swap_codes,
         settings,
         welcomeVersion: app_welcome_version,
-        allowAnalytics: sharing_3P,
         lastViewedAnnouncement,
       },
     });

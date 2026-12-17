@@ -1,7 +1,6 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { isLegacyPlaybackUrl, requirePlaybackWorker } from 'util/hyperbeam-playback';
 import Lbry from 'lbry';
-import { Lbryio } from 'lbryinc';
 import { getStripeEnvironment } from 'util/stripe';
 import { HLS_FILETYPE, resolveNonLivestreamSource } from 'util/playback-url';
 
@@ -24,7 +23,6 @@ export default function useResolvedSource(
 ) {
   const [resolved, setResolved] = useState(null);
   const [error, setError] = useState('');
-  const playerServerRef = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,18 +110,8 @@ export default function useResolvedSource(
         isCancelled: () => cancelled,
       });
       if (resolvedSource.cancelled) return;
-      playerServerRef.current = resolvedSource.playerServer;
       if (resolvedSource.resolved) {
         setResolved(resolvedSource.resolved);
-      }
-      if (resolvedSource.errorEvent) {
-        Lbryio.call('event', 'desktop_error', {
-          error_message: `PlayerSourceLoadError: Url: ${
-            resolvedSource.errorEvent.url
-          } | Redirected: ${String(resolvedSource.errorEvent.redirected)} | Status: ${
-            resolvedSource.errorEvent.status
-          } | X-Powered-By: ${playerServerRef.current || 'header missing'}`,
-        });
       }
       doSetVideoSourceLoaded(uri);
     }

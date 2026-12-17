@@ -6,7 +6,7 @@ import { Form, FormField } from 'component/common/form';
 import { INVALID_NAME_ERROR } from 'constants/claim';
 import Card from 'component/common/card';
 import I18nMessage from 'component/i18nMessage';
-import analytics from 'analytics';
+import { linkPublish } from 'util/linkPublish';
 import { sortLanguageMap } from 'util/default-languages';
 import SUPPORTED_LANGUAGES from 'constants/supported_languages';
 import ThumbnailBrokenImage from 'component/selectThumbnail/thumbnail-broken.png';
@@ -109,7 +109,7 @@ function UserFirstChannel(props: Props) {
       )
     ).then((channelClaim) => {
       if (channelClaim) {
-        analytics.apiLog.publish(channelClaim);
+        linkPublish(channelClaim);
       }
     });
   }

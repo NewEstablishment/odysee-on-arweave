@@ -25,7 +25,6 @@ import { doHideModal } from 'redux/actions/app';
 import { doResolveUris } from 'redux/actions/claims';
 import { selectSubscriptionUris } from 'redux/selectors/subscriptions';
 import { selectClaimsByUri } from 'redux/selectors/claims';
-import analytics from 'analytics';
 const LBRY_PROTOCOL = 'lbry://';
 const WEB_DEV_PREFIX = `${URL_DEV}/`;
 const WEB_LOCAL_PREFIX = `${URL_LOCAL}/`;
@@ -60,7 +59,6 @@ export default function WunderBarSuggestions(props: Props) {
   const navigateToSearchPage = (query: string) => {
     const encodedQuery = encodeURIComponent(query);
     navigate({ pathname: `/$/search`, search: `?q=${encodedQuery}` });
-    analytics.apiLog.search();
   };
   const doShowSnackBar = (message: string) => dispatch(doToast({ isError: true, message }));
   const doCloseMobileSearch = () => dispatch(doHideModal());
