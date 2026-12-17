@@ -6,7 +6,7 @@ store(Name) ->
     #{
         <<"store-module">> => hb_store_lmdb,
         <<"name">> => hb_util:bin(search_corpus:path(Name)),
-        <<"capacity">> => 55000000000
+        <<"capacity">> => list_to_integer(os:getenv("CAPACITY", "55000000000"))
     }.
 
 run() ->
@@ -22,6 +22,7 @@ run() ->
     {N, Source} = case Mode of
         "real" -> search_sample:real(100000, Input);
         "all" -> search_sample:real(all, Input);
+        "full" -> search_full:source();
         _ -> search_generate:source(list_to_integer(Mode), Input)
     end,
     Ready = erlang:monotonic_time(millisecond),
