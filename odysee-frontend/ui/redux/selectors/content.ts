@@ -215,7 +215,7 @@ export const makeSelectFileRenderModeForUri = (uri: string) =>
         return RENDER_MODES.HTML;
       }
 
-      if (['text', 'document', 'script'].includes(mediaType)) {
+      if (['text', 'document', 'script'].includes(mediaType) || contentType === 'application/json') {
         return RENDER_MODES.DOCUMENT;
       }
 
@@ -282,7 +282,7 @@ export const selectFileRenderModeForUri = createSelector(
       return RENDER_MODES.HTML;
     }
 
-    if (['text', 'document', 'script'].includes(mediaType)) {
+    if (['text', 'document', 'script'].includes(mediaType) || contentType === 'application/json') {
       return RENDER_MODES.DOCUMENT;
     }
 
