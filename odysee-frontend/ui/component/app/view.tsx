@@ -61,6 +61,7 @@ import { doToast } from 'redux/actions/notifications';
 import { doSyncLoop } from 'redux/actions/sync';
 import { doFetchSubscriptions } from 'redux/actions/subscriptions';
 import HyperbeamDebugConsole from 'component/hyperbeamDebugConsole';
+import LegacyMigration from 'component/legacyMigration';
 import {
   doSignIn,
   doSetIncognito,
@@ -660,6 +661,7 @@ function App() {
               {getStatusNag()}
               {useDebugLog && <DebugLog />}
               <HyperbeamDebugConsole />
+              {!embedPath && <LegacyMigration />}
             </React.Suspense>
           </AppContext.Provider>
         )}

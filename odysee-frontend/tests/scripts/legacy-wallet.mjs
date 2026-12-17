@@ -44,7 +44,9 @@ for (const { file, password, expectKeys, expectError } of manifest.cases) {
     assert.deepEqual(scalars(await openLegacyWallet(blob, [password])), [...expectKeys].sort(), file);
   }
 }
-const sweep = Object.fromEntries(await Promise.all(manifest.cases.map(async ({ file }) => [file, await fixture(file)])));
+const sweep = Object.fromEntries(
+  await Promise.all(manifest.cases.map(async ({ file }) => [file, await fixture(file)]))
+);
 await assert.rejects(openLegacyWallet(sweep['password-single.b64'], ['wrong']), problem('password'));
 await assert.rejects(openLegacyWallet(sweep['tampered.b64'], ['']), problem('password'));
 await assert.rejects(openLegacyWallet(sweep['malformed.b64'], ['']), problem('blob'));
@@ -150,12 +152,21 @@ try {
   // An encrypted account holds its key encrypted with the wallet password.
   const locked = packWallet('pw', walletDict({ root, password: 'pw', encrypted: true }));
   const unlocked = await legacyChannelKeys(await openLegacyWallet(locked, ['', 'pw']), listed, read);
-  assert.deepEqual(unlocked.map((key) => key.privateKeyHex), [derivedKey.toString('hex')]);
+  assert.deepEqual(
+    unlocked.map((key) => key.privateKeyHex),
+    [derivedKey.toString('hex')]
+  );
 
   // A key the wallet does not hold is never taken on the claim's word.
-  assert.deepEqual(await legacyChannelKeys(await openLegacyWallet(packWallet('', walletDict()), ['']), listed, read), []);
+  assert.deepEqual(
+    await legacyChannelKeys(await openLegacyWallet(packWallet('', walletDict()), ['']), listed, read),
+    []
+  );
   // A failed read of a claim is an error, not a channel left out.
-  await assert.rejects(legacyChannelKeys(wallet, listed, () => Promise.reject(new Error('node down'))), /node down/);
+  await assert.rejects(
+    legacyChannelKeys(wallet, listed, () => Promise.reject(new Error('node down'))),
+    /node down/
+  );
 } finally {
   server.close();
 }
@@ -177,11 +188,17 @@ const kitJwk = JSON.parse(kitText.trim().split('\n').at(-1));
 assert.deepEqual(kitJwk, recoveryKitKeyfile(channelKit));
 assert.equal(Buffer.from(kitJwk.d, 'base64url').toString('hex'), derivedKey.toString('hex'));
 assert.equal(
-  Buffer.concat([Buffer.from([4]), Buffer.from(kitJwk.x, 'base64url'), Buffer.from(kitJwk.y, 'base64url')]).toString('hex'),
+  Buffer.concat([Buffer.from([4]), Buffer.from(kitJwk.x, 'base64url'), Buffer.from(kitJwk.y, 'base64url')]).toString(
+    'hex'
+  ),
   publicKey(derivedKey, false).toString('hex')
 );
 const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'jwk' });
-const rsaKit = recoveryKitText({ name: 'Gateway Wallet', address: 'x'.repeat(43), key: { type: 'rsa', jwk: { ...rsa, extra: 1 } } });
+const rsaKit = recoveryKitText({
+  name: 'Gateway Wallet',
+  address: 'x'.repeat(43),
+  key: { type: 'rsa', jwk: { ...rsa, extra: 1 } },
+});
 assert.doesNotMatch(rsaKit, /^0x/m);
 assert.deepEqual(JSON.parse(rsaKit.trim().split('\n').at(-1)), {
   kty: 'RSA',
@@ -194,7 +211,10 @@ assert.deepEqual(JSON.parse(rsaKit.trim().split('\n').at(-1)), {
   dq: rsa.dq,
   qi: rsa.qi,
 });
-assert.equal(recoveryKitFilename({ name: 'Gateway Wallet', address: 'abc', key: channelKit.key }), 'odysee-recovery-kit-Gateway-Wallet.txt');
+assert.equal(
+  recoveryKitFilename({ name: 'Gateway Wallet', address: 'abc', key: channelKit.key }),
+  'odysee-recovery-kit-Gateway-Wallet.txt'
+);
 assert.throws(() => secp256k1Jwk('00'.repeat(32)));
 
 console.log('legacy wallet tests passed');

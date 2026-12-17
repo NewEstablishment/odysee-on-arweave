@@ -3,23 +3,17 @@
     {
       "file": "empty-single-raw.b64",
       "password": "",
-      "expectKeys": [
-        "2d52cf24071c28c1269a3c238cd537cad949ae80a2787af7c86820f4adc8b2a5"
-      ]
+      "expectKeys": ["2d52cf24071c28c1269a3c238cd537cad949ae80a2787af7c86820f4adc8b2a5"]
     },
     {
       "file": "empty-single-zlib.b64",
       "password": "",
-      "expectKeys": [
-        "9725ffb12f40147dd161c81344cd3dfd5045c34fd408dbe6e676eb8410ef1343"
-      ]
+      "expectKeys": ["9725ffb12f40147dd161c81344cd3dfd5045c34fd408dbe6e676eb8410ef1343"]
     },
     {
       "file": "password-single.b64",
       "password": "hunter2",
-      "expectKeys": [
-        "ae52017e5142d4cc4b1d8059ce78d7e9d8e1754c67720d08ad48d489ecc4ca27"
-      ]
+      "expectKeys": ["ae52017e5142d4cc4b1d8059ce78d7e9d8e1754c67720d08ad48d489ecc4ca27"]
     },
     {
       "file": "password-single.b64",

@@ -86,7 +86,13 @@ export function extendedPrivateKey({ key, chainCode }) {
 export function channelPem(privateKey, type = 'pkcs8') {
   const point = publicKey(privateKey, false);
   const b64 = (bytes) => bytes.toString('base64url');
-  const jwk = { kty: 'EC', crv: 'secp256k1', d: b64(privateKey), x: b64(point.subarray(1, 33)), y: b64(point.subarray(33)) };
+  const jwk = {
+    kty: 'EC',
+    crv: 'secp256k1',
+    d: b64(privateKey),
+    x: b64(point.subarray(1, 33)),
+    y: b64(point.subarray(33)),
+  };
   return crypto.createPrivateKey({ key: jwk, format: 'jwk' }).export({ type, format: 'pem' });
 }
 
@@ -113,9 +119,7 @@ export function walletDict({ root, certificates = [], password, encrypted = fals
         public_key: '',
         address_generator: { name: 'deterministic-chain' },
         modified_on: 1700000000,
-        certificates: Object.fromEntries(
-          certificates.map((key) => [lbryAddress(publicKey(key)), channelPem(key)])
-        ),
+        certificates: Object.fromEntries(certificates.map((key) => [lbryAddress(publicKey(key)), channelPem(key)])),
       },
     ],
   };
@@ -142,7 +146,11 @@ function field(number, value) {
 // An unsigned v2 channel claim (`Claim.channel.public_key` as a secp256k1
 // SubjectPublicKeyInfo) in a one-input, one-output transaction, and the claim
 // ID the chain gives its output: HASH160 of the outpoint, in display order.
-export function channelClaimTransaction(name, compressedPublicKey, { title = name, previous = crypto.randomBytes(32) } = {}) {
+export function channelClaimTransaction(
+  name,
+  compressedPublicKey,
+  { title = name, previous = crypto.randomBytes(32) } = {}
+) {
   const point = crypto.createPublicKey({
     key: Buffer.concat([Buffer.from('3036301006072a8648ce3d020106052b8104000a032200', 'hex'), compressedPublicKey]),
     format: 'der',
@@ -150,8 +158,18 @@ export function channelClaimTransaction(name, compressedPublicKey, { title = nam
   });
   const spki = point.export({ format: 'der', type: 'spki' });
   const claim = Buffer.concat([Buffer.from([0]), field(2, field(1, spki)), field(8, Buffer.from(title))]);
-  const payment = Buffer.concat([Buffer.from('76a914', 'hex'), hash160(compressedPublicKey), Buffer.from('88ac', 'hex')]);
-  const script = Buffer.concat([Buffer.from([0xb5]), push(Buffer.from(name)), push(claim), Buffer.from([0x6d, 0x75]), payment]);
+  const payment = Buffer.concat([
+    Buffer.from('76a914', 'hex'),
+    hash160(compressedPublicKey),
+    Buffer.from('88ac', 'hex'),
+  ]);
+  const script = Buffer.concat([
+    Buffer.from([0xb5]),
+    push(Buffer.from(name)),
+    push(claim),
+    Buffer.from([0x6d, 0x75]),
+    payment,
+  ]);
   const amount = Buffer.alloc(8);
   amount.writeBigUInt64LE(1000000n);
   const raw = Buffer.concat([

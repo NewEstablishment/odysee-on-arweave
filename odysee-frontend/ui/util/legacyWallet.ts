@@ -237,7 +237,10 @@ export function channelKeyFromPem(pem: string): { privateKeyHex: string; publicK
       }
       if (field[0] === 0xa1) {
         const point = der(der(field, 0xa1), 0x03);
-        if (point[0] !== 0 || !secp256k1.Point.fromBytes(point.subarray(1)).equals(secp256k1.Point.fromBytes(publicKey)))
+        if (
+          point[0] !== 0 ||
+          !secp256k1.Point.fromBytes(point.subarray(1)).equals(secp256k1.Point.fromBytes(publicKey))
+        )
           throw new Error('the public key is not the private key’s');
       }
     }
@@ -253,7 +256,9 @@ export function channelKeyFromPem(pem: string): { privateKeyHex: string; publicK
 // wallet whose account key cannot be read has only its certificates.
 async function channelBranch(account: WalletAccount, password: string): Promise<ChannelBranch | null> {
   if (!account.privateKey) return null;
-  const text = account.encrypted ? await aesDecryptText(password, account.privateKey).catch(() => '') : account.privateKey;
+  const text = account.encrypted
+    ? await aesDecryptText(password, account.privateKey).catch(() => '')
+    : account.privateKey;
   const root = extendedPrivateKey(text);
   return root && childKey(root, 2);
 }
@@ -316,7 +321,7 @@ export async function legacyChannelKeys(
             claimId: channel.id,
             name: channel.name,
             address: channel.owner,
-            privateKeyHex: held.get(channel.public_key) as string,
+            privateKeyHex: held.get(channel.public_key),
             publicKeyCompressed: channel.public_key,
           },
         ]
@@ -411,7 +416,7 @@ export async function exportGatewayWallets(node: string): Promise<Array<GatewayW
   }
   const entries = Array.isArray(exported) ? exported : exported?.wallet ? [exported] : Object.values(exported || {});
   const keys: Array<GatewayWalletKey> = [];
-  for (const entry of entries as Array<any>) {
+  for (const entry of entries) {
     if (typeof entry?.wallet !== 'string') continue;
     const full = withRsaPrimes(JSON.parse(entry.wallet));
     const { kty, n, e, d, p, q, dp, dq, qi } = full;
