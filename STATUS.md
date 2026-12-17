@@ -1,3 +1,17 @@
+# Legacy account migration
+
+Branch `feat/legacy-migration` from `feat/self-custody`. Mission: a legacy
+Odysee user (`auth_token` cookie) or beta Gateway Wallet user moves into a
+wallet they hold without signing out, keeping the channel key; recovery kit
+and welcome-email template so the wallet server can be turned off. See the
+[decision](decisions/legacy-migration.md).
+
+- Done: wallet module (decrypt, certificates, `m/2/<n>` keys, claim match),
+  guard exception, recovery kit; unit tests on genuine lbry-sdk payloads.
+- Next: type-3 owner binding, migration prompt in the app shell, email
+  template and script, stand-in and local node, browser run, docs.
+- Unverified: the dummy `sync/get` hash against the production service.
+
 # Reusable search device
 
 Round 3 on `feat/search-wiring` is complete. [Node policy](scripts/search/odysee.json)

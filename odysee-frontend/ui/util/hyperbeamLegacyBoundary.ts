@@ -68,3 +68,23 @@ export function hyperbeamLegacyRealtimeBlocked(hyperbeamEnabled: boolean): boole
 export function hyperbeamLegacyUrlBlocked(url: string, legacyBases: Array<string>, hyperbeamEnabled: boolean): boolean {
   return hyperbeamEnabled && legacyBases.some((base) => Boolean(base) && url.startsWith(base));
 }
+
+// The legacy migration (`util/legacyWallet.ts`) makes two calls with the
+// session's token: the hosted wallet (`sync/get`) and the SDK's list of the
+// account's channels (`channel_list`). They are the only legacy requests
+// the guard lets through.
+export function legacyMigrationUrls(endpoints: Pick<LegacyFetchEndpoints, 'lbryApiUrl' | 'proxyUrl'>) {
+  return {
+    wallet: endpoints.lbryApiUrl ? `${endpoints.lbryApiUrl.replace(/\/+$/, '')}/sync/get` : '',
+    channels: endpoints.proxyUrl ? `${endpoints.proxyUrl}?m=channel_list` : '',
+  };
+}
+
+export function legacyMigrationRequest(
+  url: string,
+  method: string,
+  endpoints: Pick<LegacyFetchEndpoints, 'lbryApiUrl' | 'proxyUrl'>
+): boolean {
+  const { wallet, channels } = legacyMigrationUrls(endpoints);
+  return method.toUpperCase() === 'POST' && Boolean(url) && (url === wallet || url === channels);
+}

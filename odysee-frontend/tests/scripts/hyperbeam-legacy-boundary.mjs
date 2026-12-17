@@ -6,6 +6,7 @@ import {
   hyperbeamLegacyRealtimeBlocked,
   hyperbeamLegacyUrlBlocked,
   hyperbeamSdkMethodBlocked,
+  legacyMigrationRequest,
   legacyOnlySdkMethod,
 } from '../../ui/util/hyperbeamLegacyBoundary.ts';
 
@@ -31,6 +32,25 @@ assert.equal(hyperbeamLegacyUrlBlocked(`${mainProxy}?m=wallet_balance`, producti
 assert.equal(hyperbeamLegacyUrlBlocked(`${proxy}?m=channel_sign`, productionBases, false), false);
 assert.equal(hyperbeamLegacyUrlBlocked('http://127.0.0.1:18801/message', productionBases, true), false);
 
+// The migration's two legacy calls pass the guard; nothing else does.
+const migration = { lbryApiUrl: 'https://api.odysee.com', proxyUrl: mainProxy };
+assert.equal(legacyMigrationRequest('https://api.odysee.com/sync/get', 'POST', migration), true);
+assert.equal(legacyMigrationRequest(`${mainProxy}?m=channel_list`, 'post', migration), true);
+for (const [url, method] of [
+  ['https://api.odysee.com/sync/get', 'GET'],
+  ['https://api.odysee.com/sync/set', 'POST'],
+  ['https://api.odysee.com/sync/get?auth_token=x', 'POST'],
+  ['https://api.odysee.com/sync/get/', 'POST'],
+  ['https://api.odysee.com/user/me', 'POST'],
+  [`${mainProxy}?m=channel_sign`, 'POST'],
+  [`${mainProxy}?m=channel_list&x=1`, 'POST'],
+  [`${proxy}?m=channel_list`, 'POST'],
+]) {
+  assert.equal(legacyMigrationRequest(url, method, migration), false, `${method} ${url}`);
+}
+assert.equal(legacyMigrationRequest('/sync/get', 'POST', { lbryApiUrl: '', proxyUrl: '' }), false);
+assert.equal(legacyMigrationRequest('?m=channel_list', 'POST', { lbryApiUrl: '', proxyUrl: '' }), false);
+
 const fetchGuardSource = await readFile(new URL('../../ui/util/hyperbeamFetchGuard.ts', import.meta.url), 'utf8');
 assert.match(
   fetchGuardSource,
@@ -41,6 +61,11 @@ assert.match(
   fetchGuardSource,
   /^if \(typeof window !== 'undefined' && typeof window\.fetch === 'function'\) \{$/m,
   'the guard must install on every page: a page always has a node'
+);
+assert.match(
+  fetchGuardSource,
+  /!legacyMigrationRequest\(url, method, \{ lbryApiUrl: LBRY_API_URL, proxyUrl: PROXY_URL \}\)/,
+  'the guard lets through only the migration calls'
 );
 
 const routerSource = await readFile(new URL('../../ui/component/router/view.tsx', import.meta.url), 'utf8');
