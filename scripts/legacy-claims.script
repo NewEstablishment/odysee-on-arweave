@@ -1,0 +1,36 @@
+%%% Write the legacy stand-in's channel claim transactions into the node's
+%%% cache, as a node that read them from LBRY holds them: each converted from
+%%% its bytes by `lbry@1.0'. The claim table (`scripts/build-claim-table.escript')
+%%% links each claim ID to its transaction. Test fixtures only
+%%% (`odysee-frontend/tests/scripts/legacy-standin.mjs fixture').
+%%%
+%%% Evaluate in the shell of a running node (`rebar3 device local') with the
+%%% fixture's path bound:
+%%%
+%%%     file:script("scripts/legacy-claims.script", [{'Fixture', "<path>"}]).
+%%%
+%%% It returns `{ok, [TxID]}'.
+Env = hb_opts:default_message_with_env(),
+{ok, Config} =
+    hb_opts:load(hb_opts:get(hb_config_location, <<"config.flat">>, Env), Env),
+NodeWallet =
+    hb:wallet(hb_opts:get(priv_key_location, <<"hyperbeam-key.json">>, Config)),
+Opts =
+    hb_http_server:get_opts(
+        #{ <<"http-server">> => hb_util:human_id(ar_wallet:to_address(NodeWallet)) }
+    ),
+{ok, JSON} = file:read_file(Fixture),
+#{ <<"claims">> := Claims } = json:decode(JSON),
+Write =
+    fun(#{ <<"raw">> := Raw }) ->
+        Msg =
+            hb_message:convert(
+                binary:decode_hex(Raw),
+                <<"structured@1.0">>,
+                #{ <<"device">> => <<"lbry@1.0">>, <<"type">> => <<"transaction">> },
+                Opts
+            ),
+        {ok, ID} = hb_cache:write(Msg, Opts),
+        ID
+    end,
+{ok, lists:map(Write, Claims)}.

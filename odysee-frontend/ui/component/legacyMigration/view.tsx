@@ -155,6 +155,7 @@ export default function LegacyMigrationDialog({ source }: { source: LegacyMigrat
             autoFocus
             type="password"
             name="legacy-wallet-password"
+            id="legacy-wallet-password"
             label={__('Wallet password')}
             error={wrong ? __('This password does not open your Odysee wallet.') : undefined}
             value={password}
