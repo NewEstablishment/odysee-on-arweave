@@ -45,9 +45,8 @@ for (const foreign of [false, true]) {
   const context = {
     fetchNativePreferenceOwner: async () => 'owner',
     fetchNativePreferenceState: async () => null,
-    fetchPreferenceDeviceJson: async () => ({ owner: 'owner' }),
     nativePreferencePlaintext: (value) => value,
-    nativePreferenceEnvelope: (value) => value,
+    encryptNativePreference: async (value, owner) => ({ value, owner }),
     nativePreferenceSnapshotMessage: (_, timestamp) => ({ timestamp }),
     nativePreferenceReferenceInitMessage: (snapshot, timestamp) => ({ snapshot, timestamp }),
     writeNativePreferenceMessage: async (message) => {

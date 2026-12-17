@@ -108,8 +108,7 @@ import {
   type NativePrivatePlaylistSnapshot,
 } from 'util/nativePrivatePlaylists';
 import {
-  NATIVE_PREFERENCE_ALGORITHM,
-  NATIVE_PREFERENCE_KEY_VERSION,
+  NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES,
   NATIVE_PREFERENCE_REFERENCE_TYPE,
   canonicalNativePreferenceReference,
   latestNativePreferenceState,
@@ -160,7 +159,12 @@ import {
 } from 'util/nativeCommentControls';
 import { FF_MAX_CHARS_IN_COMMENT } from 'constants/form-field';
 import { withRsaPrimes } from 'util/rsaJwk';
-import { decryptWeavemailEnvelope, encryptWeavemailEnvelope, type WalletKeyfile } from 'util/weavemail';
+import {
+  decryptWeavemailEnvelope,
+  encryptWeavemailEnvelope,
+  type WalletKeyfile,
+  type WeavemailEnvelope,
+} from 'util/weavemail';
 import { createNativeNotificationInbox, type NotificationReceiptOperation } from 'util/nativeNotifications';
 
 const HYPERBEAM_TIMEOUT_MS = 15000;
@@ -169,7 +173,6 @@ const NATIVE_COMMENT_QUERY_CACHE_MS = HYPERBEAM_READ_CACHE_MS;
 const NATIVE_COMMENT_TARGET_OWNER_CACHE_MS = 30 * 1000;
 const NATIVE_COMMENT_READ_CONCURRENCY = 4;
 const QUERY_DEVICE = '~query@1.0';
-const SEAL_DEVICE = '~seal@1.0';
 const SECRET_DEVICE = '~secret@1.0';
 const LEGACY_UNSET_RELEASE_TIME = 2_147_483_647;
 const nativeCommentQueryCache = new Map<string, { expiresAt: number; promise: Promise<Array<any>> }>();
@@ -233,15 +236,8 @@ const nativeNotificationInbox = createNativeNotificationInbox({
   channel: fetchNativeChannel,
   claim: resolveImmutableClaimById,
   channelUri: (id, name) => buildURI({ channelName: name.replace(/^@/, ''), channelClaimId: id }, true),
-  seal: async (plaintext) => {
-    const envelope = nativePreferenceEnvelope(await fetchPreferenceDeviceJson('seal', { plaintext }));
-    if (!envelope) throw new Error('Notification encryption returned an invalid envelope.');
-    return envelope;
-  },
-  open: async (envelope) => {
-    const result = await fetchPreferenceDeviceJson('open', envelope);
-    return String(value(result, 'plaintext', 'body') || '');
-  },
+  encrypt: encryptNativePreference,
+  decrypt: decryptNativePreference,
   write: (message) => activeWalletSigner().write(message, 'notification receipt'),
 });
 
@@ -543,14 +539,7 @@ async function writeNativePreference(key: string, preferenceValue: any): Promise
   const current = await fetchNativePreferenceState(owner);
   const preferences = { ...current?.preferences, [key]: preferenceValue };
   const timestamp = Math.max(Date.now(), (current?.reference.timestamp || 0) + 1);
-  const sealed = await fetchPreferenceDeviceJson('seal', {
-    plaintext: nativePreferencePlaintext(preferences),
-  });
-  const envelope = nativePreferenceEnvelope(sealed);
-  if (!envelope || envelope.owner !== owner) {
-    throw new Error('HyperBEAM preference encryption returned an invalid owner or envelope');
-  }
-
+  const envelope = await encryptNativePreference(nativePreferencePlaintext(preferences), owner);
   const snapshotMessage = nativePreferenceSnapshotMessage(envelope, timestamp);
   const snapshotId = await writeNativePreferenceMessage(snapshotMessage, 'preference snapshot');
   nativePreferenceReferenceQueryCache.clear();
@@ -615,15 +604,7 @@ async function fetchNativePreferenceState(owner: string): Promise<NativePreferen
   const snapshot = await fetchNativePreferenceSnapshotById(reference.reference_value);
   if (!snapshot || snapshot.owner !== owner || snapshot.encrypted_for !== owner) return null;
 
-  const opened = await fetchPreferenceDeviceJson('open', {
-    algorithm: snapshot.algorithm,
-    'key-version': snapshot.key_version,
-    owner: snapshot.encrypted_for,
-    iv: snapshot.iv,
-    ciphertext: snapshot.ciphertext,
-    tag: snapshot.tag,
-  });
-  const plaintext = value(opened, 'plaintext', 'body');
+  const plaintext = await decryptNativePreference(snapshot, owner);
   const preferences = parseNativePreferencePlaintext(plaintext);
   if (!preferences) return latestNativePreferenceState(null, locallyVerified || null);
   const discovered = { reference, snapshot, preferences };
@@ -673,23 +654,15 @@ async function fetchNativePreferenceSnapshotById(id: string): Promise<NativePref
   });
 }
 
-function nativePreferenceEnvelope(result: any): NativePreferenceEnvelope | null {
-  const envelope = {
-    algorithm: String(value(result, 'algorithm') || ''),
-    key_version: toNumber(value(result, 'key-version', 'key_version'), -1),
-    owner: String(value(result, 'owner') || ''),
-    iv: String(value(result, 'iv') || ''),
-    ciphertext: String(value(result, 'ciphertext') || ''),
-    tag: String(value(result, 'tag') || ''),
-  };
-  return envelope.algorithm === NATIVE_PREFERENCE_ALGORITHM &&
-    envelope.key_version === NATIVE_PREFERENCE_KEY_VERSION &&
-    isNativeMessageId(envelope.owner) &&
-    envelope.iv &&
-    envelope.ciphertext &&
-    envelope.tag
-    ? envelope
-    : null;
+// Preferences and notification receipts are encrypted in the browser to the
+// owner's wallet, as private playlists are.
+async function encryptNativePreference(plaintext: string, owner: string): Promise<NativePreferenceEnvelope> {
+  const keyfile = await ownerWalletKeyfile(owner);
+  return { ...(await encryptWeavemailEnvelope(plaintext, keyfile.n, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES)), owner };
+}
+
+async function decryptNativePreference(envelope: WeavemailEnvelope, owner: string): Promise<string> {
+  return decryptWeavemailEnvelope(envelope, await ownerWalletKeyfile(owner), NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES);
 }
 
 async function writeNativePreferenceMessage(message: Record<string, any>, label: string): Promise<string> {
@@ -1998,11 +1971,6 @@ async function fetchPublicDeviceJson(path: string, body: Record<string, any>): P
   return parseDeviceJson(text);
 }
 
-function fetchPreferenceDeviceJson(method: 'seal' | 'open', body: Record<string, any>): Promise<any> {
-  if (getHyperbeamAccount()?.wallet) throw new Error('Private settings require Gateway Wallet.');
-  return fetchAuthDeviceJson(SEAL_DEVICE, method, body);
-}
-
 // The signed-in owner's Gateway Wallet, exported through the cookie-authenticated
 // secret@1.0 boundary and held in memory only. It is the WeaveMail recipient:
 // identity and key are the same wallet, so recovery follows the account.
@@ -2011,7 +1979,7 @@ function fetchPreferenceDeviceJson(method: 'seal' | 'open', body: Record<string,
 const walletKeyfiles = new Map<string, Promise<WalletKeyfile>>();
 
 function ownerWalletKeyfile(owner: string): Promise<WalletKeyfile> {
-  if (getHyperbeamAccount()?.wallet) throw new Error('Private playlists require Gateway Wallet.');
+  if (getHyperbeamAccount()?.wallet) throw new Error('Private data requires Gateway Wallet.');
   let pending = walletKeyfiles.get(owner);
   if (!pending) {
     pending = fetchAuthDeviceJson(SECRET_DEVICE, 'export', {}, { 'accept-bundle': 'true' }).then((exported) => {

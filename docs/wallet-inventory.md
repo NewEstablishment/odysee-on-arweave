@@ -11,11 +11,11 @@ refer to their `view.tsx` files unless stated otherwise.
 | `ui/util/hyperbeamAccount.ts` | Signup clears visible secret cookies and posts channel headers. Expects a reply ID. Stores name and ID. Login delegates verification and discovery. |
 | `ui/component/hyperbeamSignUp`, `ui/component/userSignIn` | Name form and browser-session login. The latter initially shows legacy login. Neither selects a signer. |
 | `ui/redux/actions/user.ts` | Restores an exact profile at boot and builds a native Redux user. |
-| `ui/util/hyperbeam.ts` | Uses the preference device for cookie owner, seal and open. Verifies exact commitment IDs and committers. Posts comments, controls, profile revisions, reactions, subscriptions, upload revisions, playlists and notification receipts through `writeNativeMessage`. Uses a separate cookie write for preference records. |
+| `ui/util/hyperbeam.ts` | Exports the cookie wallet in memory to encrypt and open private playlists, preferences and notification receipts. Verifies exact commitment IDs and committers. Posts comments, controls, profile revisions, reactions, subscriptions, upload revisions, playlists and notification receipts through `writeNativeMessage`. Uses a separate cookie write for preference records. |
 | `ui/util/nativeMessageVerification.ts` | Checks exact ID and translates HyperBEAM DID labels to addresses. No signing. |
 | `ui/services/hyperbeamUpload.ts` | Posts bytes, then the upload descriptor, with the cookie and resolves the signed record. |
 | `ui/services/thumbnailUpload.ts` | Cookie write of thumbnail and profile image bytes. |
-| `ui/util/weavemail.ts` | PermawebOS-Browser-derived envelope encryption. The playlist caller exports the hosted recipient in memory. No wallet connector. |
+| `ui/util/weavemail.ts` | PermawebOS-Browser-derived envelope encryption. Its callers export the hosted recipient in memory. No wallet connector. |
 | `build/arweave-manifest.mjs` | Node-only deployment tool. Signs ANS-104 items using warp-arbundles, outside the application. |
 
 ## Payment code

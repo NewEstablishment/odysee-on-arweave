@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import {
   createNativeNotificationInbox,
@@ -10,6 +10,8 @@ import {
   parseNotificationReceipt,
   NATIVE_NOTIFICATION_RECEIPT_SCHEMA,
 } from '../../ui/util/nativeNotifications.ts';
+import { NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES } from '../../ui/util/nativePreferences.ts';
+import { decryptWeavemailEnvelope, encryptWeavemailEnvelope } from '../../ui/util/weavemail.ts';
 
 const id = (letter) => letter.repeat(43);
 const viewer = { id: id('p'), owner: id('o') };
@@ -48,15 +50,26 @@ const claim = {
   value_type: 'stream',
   value: { title: 'Video', source: { media_type: 'video/mp4' } },
 };
+// Each owner's Gateway Wallet, as an RSA-4096 JWK.
+const wallets = new Map([
+  [viewer.owner, await walletKeyfile()],
+  [creator.owner, await walletKeyfile()],
+]);
+
+async function walletKeyfile() {
+  const pair = await crypto.subtle.generateKey(
+    { name: 'RSA-OAEP', modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['encrypt', 'decrypt']
+  );
+  const { alg: _alg, key_ops: _keyOps, ext: _ext, ...keyfile } = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  return keyfile;
+}
 
 function fixture() {
   let identity = viewer;
   const records = new Map();
   const indexed = new Set();
-  const keys = new Map([
-    [viewer.owner, randomBytes(32)],
-    [creator.owner, randomBytes(32)],
-  ]);
   const writes = [];
   const controls = {
     follows: [follow],
@@ -117,25 +130,17 @@ function fixture() {
         .concat(controls.indexJunk);
     },
     read: async (key) => records.get(key) || null,
-    seal: async (plaintext) => {
-      const owner = identity.owner;
-      const iv = randomBytes(12);
-      const cipher = createCipheriv('aes-256-gcm', keys.get(owner), iv);
-      const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    encrypt: async (plaintext, owner) => {
+      assert.equal(owner, identity.owner);
+      const wallet = wallets.get(owner);
       return {
-        algorithm: 'aes-256-gcm',
-        key_version: 1,
+        ...(await encryptWeavemailEnvelope(plaintext, wallet.n, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES)),
         owner,
-        iv: iv.toString('base64url'),
-        ciphertext: ciphertext.toString('base64url'),
-        tag: cipher.getAuthTag().toString('base64url'),
       };
     },
-    open: async (envelope) => {
-      assert.equal(envelope.owner, identity.owner);
-      const cipher = createDecipheriv('aes-256-gcm', keys.get(identity.owner), Buffer.from(envelope.iv, 'base64url'));
-      cipher.setAuthTag(Buffer.from(envelope.tag, 'base64url'));
-      return Buffer.concat([cipher.update(Buffer.from(envelope.ciphertext, 'base64url')), cipher.final()]).toString();
+    decrypt: async (envelope, owner) => {
+      assert.equal(owner, identity.owner);
+      return decryptWeavemailEnvelope(envelope, wallets.get(owner), NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES);
     },
     write: async (payload) => {
       if (controls.writeFailure) throw Error('Write unavailable');
@@ -270,7 +275,7 @@ test('receipt envelope and plaintext bind the verified owner, family and profile
     operation: 'read',
     ids: [`reply:${reply.comment_id}`],
   });
-  const payload = notificationReceiptMessage(await f.ports.seal(plaintext), Date.now());
+  const payload = notificationReceiptMessage(await f.ports.encrypt(plaintext, viewer.owner), Date.now());
   const verified = { payload, messageId: id('b'), owner: viewer.owner, committers: [viewer.owner] };
   assert.ok(notificationReceiptEnvelope(verified, viewer.owner));
   assert.equal(notificationReceiptEnvelope({ ...verified, owner: creator.owner }, viewer.owner), null);
@@ -312,13 +317,14 @@ test('wrong exact receipt readback never acknowledges a save, and missing indexe
   f.ports.write = async () =>
     write(
       notificationReceiptMessage(
-        await f.ports.seal(
+        await f.ports.encrypt(
           JSON.stringify({
             schema: NATIVE_NOTIFICATION_RECEIPT_SCHEMA,
             profile: viewer.id,
             operation: 'seen',
             ids: [`reply:${reply.comment_id}`],
-          })
+          }),
+          viewer.owner
         ),
         Date.now()
       )
@@ -337,7 +343,7 @@ test('large read operations persist every ID in bounded encrypted receipt batche
   const ids = Array.from({ length: 201 }, (_, index) => `reply:batch-reference-${index}`);
   await f.inbox.update(ids, 'read');
   assert.equal(f.writes.length, 2);
-  const stored = await Promise.all(f.writes.map((payload) => f.ports.open({ ...payload, owner: viewer.owner })));
+  const stored = await Promise.all(f.writes.map((payload) => f.ports.decrypt(payload, viewer.owner)));
   assert.deepEqual(
     stored.flatMap((plaintext) => JSON.parse(plaintext).ids),
     ids
@@ -350,9 +356,9 @@ test('account changes discard cached plaintext and reject an in-flight private w
   f.setIdentity(creator);
   assert.equal((await f.inbox.list()).length, 0);
   f.setIdentity(viewer);
-  const originalSeal = f.ports.seal;
-  f.ports.seal = async (plaintext) => {
-    const envelope = await originalSeal(plaintext);
+  const originalEncrypt = f.ports.encrypt;
+  f.ports.encrypt = async (plaintext, owner) => {
+    const envelope = await originalEncrypt(plaintext, owner);
     f.setIdentity(creator);
     return envelope;
   };

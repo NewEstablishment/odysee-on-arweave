@@ -13,7 +13,7 @@ export type HyperbeamDebugEvent = {
 
 const EVENT_NAME = 'odysee-hyperbeam-debug';
 const MAX_BUFFERED_EVENTS = 320;
-const AUTH_REQUIRED_DEVICE_PATHS = new Set(['/~seal@1.0/owner', '/~seal@1.0/seal', '/~seal@1.0/open']);
+const AUTH_REQUIRED_DEVICE_PATHS = new Set(['/~secret@1.0/export']);
 let installed = false;
 let resourceDebugInstalled = false;
 let fetchDebugCallId = 0;
@@ -674,6 +674,7 @@ function isSensitiveFieldName(name: string) {
     key === 'authorization' ||
     key === 'auth' ||
     key === 'authtoken' ||
+    key === 'wallet' ||
     key === 'xlbryauthtoken' ||
     key.includes('auth') ||
     key.includes('token') ||

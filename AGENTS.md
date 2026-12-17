@@ -73,8 +73,8 @@ Static manifest browser
 3. **Writes are generic committed messages.** Do not add application upload,
    comment, account, reaction, playlist, subscription, preference-persistence,
    or moderation devices when a signed message plus exact query expresses the
-   contract. A narrow request-authenticated cryptographic boundary may seal or
-   open private payloads, but it must not own storage or revision behavior.
+   contract. Private payloads are encrypted and decrypted in the browser with
+   the shared WeaveMail primitives; no device sees their plaintext.
 4. **One LBRY commitment device.** `lbry@1.0` verifies every evidence kind.
    Do not restore the old family of per-kind codec devices.
 5. **Immutable reads are exact.** An immutable ID, or a path under one such as
@@ -160,8 +160,7 @@ Use this ownership table before implementing a fix:
 | Historical lookup, playback bytes, cache warming, or source normalization | `src/dev_odysee_store*.erl` and `src/lib_odysee_*.erl`. Use stock HyperBEAM. |
 | Node store stack, cookie hook, match index, or manifest publishing | `config.json` (tested in `src/hb_odysee_node_test.erl`) and `src/hb_odysee_ui.erl`. |
 | Generic full-text search | `src/dev_search_index*.erl`, [offline measurements](scripts/search/README.md) and [device contract](docs/search-index.md). The device names no application key and has no node policy. Page filters and the message keys they name belong in `odysee-frontend/ui/util/hyperbeamSearch.ts` ([page requests](docs/search-requests.md)). The legacy image's messages belong in `scripts/search/search_legacy.erl`. |
-| Authenticated preference encryption/decryption | `src/dev_seal.erl` (`seal@1.0`); persistence and reference projection remain generic writes plus frontend hydration. |
-| Private-playlist envelope encryption | Shared WeaveMail client primitives in `odysee-frontend/ui/util/weavemail.ts` (vendored from PermawebOS-Browser), keyed to the owner's Gateway Wallet via `~secret@1.0/export`; persistence and reference projection remain generic writes plus frontend hydration. Do not add a private-playlist or WeaveMail HTTP device, and do not reimplement the envelope. |
+| Private-playlist, preference and notification-receipt envelope encryption | Shared WeaveMail client primitives in `odysee-frontend/ui/util/weavemail.ts` (vendored from PermawebOS-Browser), keyed to the owner's Gateway Wallet via `~secret@1.0/export`; persistence and reference projection remain generic writes plus frontend hydration. Do not add an encryption or WeaveMail HTTP device, and do not reimplement the envelope. |
 | Browser routing, hydration, upload/comment messages, and SDK-shaped Redux adaptation | `odysee-frontend/ui/lbry.ts`, `ui/util/hyperbeam.ts`, and related services. |
 | Rendering only | React components. |
 | Global or geographic content-policy evaluation | Upstream `blacklist@1.0`. See [content restrictions](docs/content-restrictions.md). |
@@ -278,9 +277,9 @@ User preferences:
   verified committer, and verify every reference and snapshot. Reject foreign,
   stale, tied, or owner-mismatched state. Retain the newest exact-verified state
   per owner while the query index catches up so queued saves advance one chain.
-- `seal@1.0` is a seal/open/owner crypto boundary only. It must
-  authenticate through the cookie wallet, return `no-store, private`,
-  and never persist plaintext, credentials, or wallet material.
+- Encrypt and decrypt in the browser exactly as private playlists do: a
+  WeaveMail envelope to the owner's Gateway Wallet, exported through
+  `~secret@1.0/export` and held in memory only. No plaintext reaches the node.
 - Do not let the preference blob shadow native follows, moderation/blocked
   state, or local/private collection drafts. Do not fall back to legacy wallet
   sync when a native preference request fails.

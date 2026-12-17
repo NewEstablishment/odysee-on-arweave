@@ -22,9 +22,9 @@ The architectural points worth emphasizing are:
 - The selected wallet signs native records. Gateway Wallet is the default.
 - Search and query only discover locators. Exact committed messages remain the
   source of truth.
-- Preferences are AES-256-GCM ciphertext at rest. A narrow authenticated
-  device seals and opens them, while generic immutable snapshots and
-  `reference@1.0` provide append-only history and stable identity.
+- Preferences are WeaveMail ciphertext at rest. The browser encrypts and
+  opens them with the owner's Gateway Wallet, while generic immutable
+  snapshots and `reference@1.0` provide append-only history and stable identity.
 - Historical transactions, claim outputs, descriptors, and blobs are checked
   against their native hashes before they are cached or served.
 - The player reports a qualified play once, to `views@1.0`.
@@ -217,8 +217,8 @@ then refresh the manifest. The chosen values should already be present before
 re-entering Settings.
 
 What to say: preferences hydrate during application startup. Public storage
-contains only IV, ciphertext, authentication tag, owner, and algorithm
-metadata; plaintext exists only at the authenticated seal/open boundary.
+contains only the WeaveMail envelope (ciphertext, wrapped key, IV and tag) and
+its owner; plaintext exists only in the browser.
 
 ### 8. Optional network proof
 
