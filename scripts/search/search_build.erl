@@ -31,7 +31,7 @@ run() ->
     ]),
     ok = hb_store:start(Store),
     Stats = dev_search_index_build:build(
-        Store, search_corpus:path(Name ++ "-runs"), N, Source, Workers, search_legacy:options()
+        Store, search_corpus:path(Name ++ "-runs"), N, Source, Workers
     ),
     ok = hb_store:stop(Store),
     Done = erlang:monotonic_time(millisecond),
