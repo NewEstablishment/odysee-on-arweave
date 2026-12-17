@@ -150,8 +150,9 @@ transport commitments when decoding those fields.
 | limit and cursor | 1–100 results, default 20. Repeat the same selection, including the original time bounds, with the opaque cursor. Reset on change. Use `ids` for ordered hydration and `scores` for diagnostics. A full page may be followed by an empty one. |
 
 A value is a string, a number or a boolean. A number or boolean matches
-its text, such as `4` or `true`. A string matches exact bytes, with no
-case folding, trimming or normalization. A key matches the key that
+its text, such as `4` or `true`. A string matches a whole value after
+the NFKC normalization and case folding of words, so `Music` matches
+`music`, but with no trimming. A key matches the key that
 directly holds a value, at any depth. A list member, and a value under a
 decimal key such as a list position or an output index, takes the key
 above it. So `tags` matches `value/tags/1` and `claim-id` matches
@@ -209,8 +210,9 @@ Every scalar of at most 64 bytes is the exact term `<key>=<value>`. That
 includes valid UTF-8 strings without control characters, opaque values
 and decimal numbers, and numbers, atoms and booleans as text. An empty
 string is not a term. `<key>` is the key that holds the value. A list
-member, and a value under a decimal key, takes the key above it. Exact
-values keep their bytes. A `signer` key in a message makes no term. The
+member, and a value under a decimal key, takes the key above it. The
+value is compared after the normalization of words, and only if that
+leaves at most 64 bytes. A `signer` key in a message makes no term. The
 committer of the document's commitment is the term `signer=<address>`.
 Every document also holds one term that matches any listing.
 
@@ -368,9 +370,10 @@ time is the claim's release time, or else its transaction time. The
 projection is the hook's. The rows carry no `signer`, so filter them by
 `signing-channel-id`.
 
-The first 100 export pages gave 97,274 documents, 716,303 terms and a
-188,088,320-byte image. A 1,483,097-document rehearsal gave
-1,631,911,936 bytes, about 1,100 bytes per document.
+The first 100 export pages gave 97,274 documents, 715,834 terms and a
+187,662,336-byte image. A 1,483,097-document rehearsal before exact
+values were case-folded gave 1,631,911,936 bytes, about 1,100 bytes per
+document.
 
 ## Building, recovery and rotation
 
@@ -399,8 +402,8 @@ no leaves and fits in 64 bytes shares a bucket
 `s3/u/<partition>/<bucket>` with other such roots. `<partition>` is the
 term's merge partition, so no two reducers write one bucket. `<bucket>`
 is 12 bits of the term's SHA-256 digest, and 12 further bytes of it mark
-the root within the bucket. Lowercase hex values of 24 or more
-characters are stored as bytes.
+the root within the bucket. Hex values of 24 or more characters, which
+folding lowercases, are stored as bytes.
 
 At most 16 workers invert windows of 16,384 rows. A term's entire spelling
 survives the hash into one of 256 disposable merge runs. At most four

@@ -202,7 +202,8 @@ unfamiliar_fields_test() ->
     ?assertEqual(Both, lists:sort(search(where(#{ <<"cuisine">> => <<"Basque">> }), Opts))),
     ?assertEqual([A], search(where(#{ <<"serves">> => 4, <<"vegan">> => true }), Opts)),
     ?assertEqual([A], search(where(#{ <<"dish">> => <<"Smoky Lentil Stew">> }), Opts)),
-    ?assertEqual([], search(where(#{ <<"dish">> => <<"smoky lentil stew">> }), Opts)),
+    ?assertEqual([A], search(where(#{ <<"dish">> => <<"smoky lentil stew">> }), Opts)),
+    ?assertEqual([], search(where(#{ <<"dish">> => <<"Smoky Lentil">> }), Opts)),
     ?assertEqual(Both,
         lists:sort(search(where(#{ <<"steps">> => <<"Simmer with paprika">> }), Opts))),
     ?assertEqual(Both, lists:sort(search(where(#{ <<"not-blue">> => <<"navy">> }), Opts))),
@@ -534,7 +535,14 @@ filters_test() ->
     Shade = #{ <<"shade">> => <<"New Wave">> },
     ?assertEqual(lists:sort([New, ID]), lists:sort(search(where(Shade), Opts))),
     ?assertEqual([], search(where(#{ <<"shade">> => <<"wave">> }), Opts)),
-    ?assertEqual([], search(where(#{ <<"shelf">> => <<"casesensitive">> }), Opts)),
+    ?assertEqual([ID], search(where(#{ <<"shelf">> => <<"casesensitive">> }), Opts)),
+    ?assertEqual([ID], search(where(#{ <<"shelf">> => <<"CASESENSITIVE">> }), Opts)),
+    % Twenty-one ligatures fit in 64 bytes but normalize to far more.
+    Ligatures = binary:copy(<<"\x{FDFA}"/utf8>>, 21),
+    ?assertMatch(
+        {error, #{ <<"status">> := 400 }},
+        request(where(#{ <<"shelf">> => Ligatures }), Opts)
+    ),
     ?assertEqual([], search(#{ <<"signer">> => <<"impostor">> }, Opts)),
     ?assertEqual([ID], search(#{ <<"signer">> => Signer }, Opts)),
     ?assertEqual(
@@ -851,15 +859,17 @@ columns_test() ->
 
 %% @doc The compact spelling of an exact value cannot merge two
 %% different strings or bleed into another field with the same value.
+%% Case folds before packing, and bytes that are not text have no term.
 exact_keys_test() ->
     Key = fun(Field, V) ->
         dev_search_index_block:term(dev_search_index_text:filter(Field, V))
     end,
     ID = <<"ab0123456789ab0123456789">>,
     Short = Key(<<"first">>, ID),
-    ?assert(byte_size(Short) < byte_size(Key(<<"first">>, string:uppercase(ID)))),
+    ?assert(byte_size(Short) < byte_size(Key(<<"first">>, <<"xy0123456789ab0123456789">>))),
+    ?assertEqual(Short, Key(<<"first">>, string:uppercase(ID))),
     ?assertNotEqual(Short, Key(<<"second">>, ID)),
-    ?assertNotEqual(Short, Key(<<"first">>, binary:decode_hex(ID))),
+    ?assertEqual(none, dev_search_index_text:filter(<<"first">>, binary:decode_hex(ID))),
     ?assertNotEqual(Short, Key(<<"first">>, <<"xy0123456789ab0123456789">>)).
 
 %% @doc An exact value held by few documents shares a bucket with other

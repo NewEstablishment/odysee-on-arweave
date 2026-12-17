@@ -25,10 +25,12 @@
 %%% An exact term `<key>=<value>' is made for every scalar of at most 64
 %%% bytes at any depth: a binary that is valid UTF-8 without control
 %%% characters (opaque values and decimal numbers included), or a number,
-%%% atom or boolean as text. `<key>' is the key
-%%% that holds the value. A member of a list, and a value under a decimal
-%%% key such as a list position or output index, takes the key above it.
-%%% IDs and hashes are exact terms but not words.
+%%% atom or boolean as text. The value is compared after the NFKC
+%%% normalization and case folding of words, and only if that leaves at
+%%% most 64 bytes. `<key>' is the key that holds the value. A member of a
+%%% list, and a value under a decimal key such as a list position or output
+%%% index, takes the key above it. IDs and hashes are exact terms but not
+%%% words.
 -module(dev_search_index_text).
 -export([project/2, split/1, filter/2, time/1, signer/2, sequence/1, public/1, linked/2]).
 
@@ -160,16 +162,28 @@ exact(none, _, Doc) -> Doc;
 exact(<<"signer">>, _, Doc) -> Doc;
 exact(_, _, Doc = #doc{ filters = Filters }) when map_size(Filters) >= 128 -> Doc;
 exact(K, V, Doc = #doc{ filters = Filters }) when byte_size(V) > 0, byte_size(V) =< 64 ->
-    Doc#doc{ filters = Filters#{ filter(K, V) => 0 } };
+    case filter(K, V) of
+        none -> Doc;
+        Term -> Doc#doc{ filters = Filters#{ Term => 0 } }
+    end;
 exact(_, _, Doc) -> Doc.
 
 %% @doc A committer is supplied separately from the public fields.
-signer(ID, Terms) when is_binary(ID), byte_size(ID) > 0, byte_size(ID) =< 128 ->
-    Terms#{ filter(<<"signer">>, ID) => 0 };
+signer(ID, Terms) when is_binary(ID), byte_size(ID) > 0, byte_size(ID) =< 64 ->
+    case filter(<<"signer">>, ID) of
+        none -> Terms;
+        Term -> Terms#{ Term => 0 }
+    end;
 signer(_, Terms) -> Terms.
 
-%% @doc Literal bytes on both sides of a lookup.
-filter(Field, V) -> <<$f, (byte_size(Field)), Field/binary, V/binary>>.
+%% @doc The normalization of words on both sides of a lookup. A value that
+%% normalizes to more than 64 bytes has no term.
+filter(Field, V) ->
+    case normalize(V) of
+        F when is_binary(F), byte_size(F) > 0, byte_size(F) =< 64 ->
+            <<$f, (byte_size(Field)), Field/binary, F/binary>>;
+        _ -> none
+    end.
 
 %% @doc Words cannot contain NUL or SOH. Keep phrase matches at token
 %% boundaries, separating distinct values with SOH.

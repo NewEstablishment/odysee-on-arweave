@@ -109,7 +109,9 @@ exact(K, N) when is_integer(N), abs(N) < 1 bsl 64; is_float(N); is_boolean(N) ->
     exact(K, hb_util:bin(N));
 exact(K, V) ->
     valid(scalar(V, 64) =/= <<>>),
-    dev_search_index_text:filter(K, V).
+    Term = dev_search_index_text:filter(K, V),
+    valid(Term =/= none),
+    Term.
 
 decode(Bin) ->
     try json:decode(Bin) catch error:_ -> throw('invalid-query') end.
