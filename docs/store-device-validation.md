@@ -1,5 +1,8 @@
 # Stock v0.11.1 read validation
 
+This records a run on `38daba5`. Its device reads have since been replaced
+by reads by ID through the node's stores ([LBRY units](lbry-units.md)).
+
 Both stock nodes matched the captured 38daba5 status codes in **44/44**
 requests and the response bodies in **40/44**. The two stock nodes
 matched each other in all 44 bodies and all headers except for `Date`.
