@@ -96,4 +96,80 @@ transaction_test() ->
     ?assertEqual([], search(#{<<"q">> => ClaimID}, Opts)),
     ?assertEqual([], search(Where#{<<"not">> => json(#{<<"claim-op">> => maps:get(<<"claim-op">>, Output)})}, Opts)).
 
+%% @doc The home page script's own listings, sent by the stock Lua device to
+%% this index, find a decoded LBRY transaction by the keys of its claim
+%% output. The device accepts every request that the script sends.
+homepage_listings_test_() -> {timeout, 30, fun homepage_listings/0}.
+homepage_listings() ->
+    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
+    {ok, Msg} = lib_lbry_commitment:transaction_message(Raw),
+    #{<<"outputs">> := #{<<"0">> := Output}} = Msg,
+    Opts = candidate(),
+    {ok, _} = hb_cache:write(Msg, Opts),
+    [ID] = maps:keys(maps:get(<<"commitments">>, Msg)),
+    {ok, Script} = file:read_file("odysee-frontend/homepage/homepage.lua"),
+    Lua = #{
+        <<"device">> => <<"lua@5.3a">>,
+        <<"module">> => #{
+            <<"content-type">> => <<"application/lua">>,
+            <<"body">> => <<Script/binary, (homepage_listings_lua())/binary>>
+        }
+    },
+    Req = #{
+        <<"path">> => <<"listings">>,
+        <<"channel">> => maps:get(<<"signing-channel-id">>, Output),
+        <<"name">> => maps:get(<<"claim-name">>, Output),
+        <<"now">> => os:system_time(second) + 60
+    },
+    {ok, Found} = hb_ao:resolve(Lua, Req, Opts),
+    ?assertMatch(
+        #{
+            <<"row">> := ID, <<"featured">> := ID, <<"named">> := ID,
+            <<"excluded">> := <<>>, <<"tagged">> := <<>>, <<"language">> := <<>>,
+            <<"later">> := <<>>, <<"earlier">> := <<>>
+        },
+        Found
+    ),
+    ?assertEqual(
+        lists:duplicate(8, <<"ok">>),
+        binary:split(maps:get(<<"statuses">>, Found), <<" ">>, [global])
+    ).
+
+%% @doc Appended to the script, so that it calls the script's own filters and
+%% search. Each listing gives its IDs, and each search its status.
+homepage_listings_lua() ->
+    <<"
+function listings(base, req)
+    local statuses = {}
+    local resolve = ao.resolve
+    ao.resolve = function(request)
+        local status, result = resolve(request)
+        if request.path == '/~search-index@1.0/query' then table.insert(statuses, status) end
+        return status, result
+    end
+    local now, month, channel = req.now, 30 * 86400, { req.channel }
+    local function row(category, since, before)
+        local where, exclude = category_filters(category)
+        return table.concat(search({ where = where, exclude = exclude, since = since, before = before }), ' ')
+    end
+    local result = {
+        row = row({ channelIds = channel }, now - month, now),
+        excluded = row({ channelIds = channel, excludedChannelIds = channel }, now - month, now),
+        tagged = row({ channelIds = channel, tags = { 'gaming' } }, now - month, now),
+        language = row({ channelIds = channel, searchLanguages = { 'en' } }, now - month, now),
+        later = row({ channelIds = channel }, now, now + month),
+        earlier = row({ channelIds = channel }, now - 2 * month, now - month),
+        featured = table.concat(search({
+            where = { [CHANNEL_KEY] = channel, [STREAM_TYPE_KEY] = STREAM_TYPES },
+            exclude = { [TAG_KEY] = EXCLUDED_TAG_LIST },
+            before = now
+        }), ' '),
+        named = table.concat(search({ where = { [NAME_KEY] = { req.name } }, exclude = {} }), ' ')
+    }
+    ao.resolve = resolve
+    result.statuses = table.concat(statuses, ' ')
+    return result
+end
+">>.
+
 -endif.
