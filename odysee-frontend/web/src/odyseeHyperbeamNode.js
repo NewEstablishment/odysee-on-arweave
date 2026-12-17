@@ -3,7 +3,6 @@ const { ODYSEE_HYPERBEAM_NODE_API } = require('../../config.cjs');
 const HYPERBEAM_NODE_TIMEOUT_MS = 15000;
 const SEARCH_HYDRATION_CONCURRENCY = 8;
 const HYPERBEAM_DEVICE_STREAM = '~odysee-stream@1.0';
-const HYPERBEAM_DEVICE_UPLOAD = '~odysee-upload@1.0';
 const HYPERBEAM_DEVICE_ACCOUNT = '~odysee-account@1.0';
 const HYPERBEAM_DEVICE_CACHE = '~cache@1.0';
 const HYPERBEAM_DEVICE_STORE = '~odysee-store@1.0';
@@ -12,7 +11,6 @@ const HYPERBEAM_DEVICES = new Set([
   HYPERBEAM_DEVICE_CACHE,
   HYPERBEAM_DEVICE_STORE,
   HYPERBEAM_DEVICE_STREAM,
-  HYPERBEAM_DEVICE_UPLOAD,
   '~odysee-channel@1.0',
   '~odysee-comment@1.0',
   '~odysee-file@1.0',
@@ -101,7 +99,7 @@ async function hyperbeamNodeResolveEntries(urls, extraHeaders) {
         }
       }
 
-      return [uri, await hyperbeamNodeUploadResolve(uri, extraHeaders)];
+      return [uri, null];
     })
   );
 }
@@ -118,23 +116,6 @@ async function hyperbeamNodeImmutableResolve(uri) {
   if (!claim) return null;
 
   return !name || claim.name.replace(/^@/, '') === safeClaimName(name) ? claim : null;
-}
-
-async function hyperbeamNodeUploadResolve(uri, extraHeaders) {
-  const claimId = routeModifierFromUri(uri);
-  const name = claimNameFromUri(uri);
-  if (!claimId && !name) return null;
-
-  const result = await hyperbeamNodeUploadList(
-    {
-      ...(claimId ? { claim_ids: [claimId] } : {}),
-      ...(name ? { name } : {}),
-      page_size: 1,
-    },
-    extraHeaders
-  ).catch(() => null);
-
-  return Array.isArray(result && result.items) ? result.items[0] || null : null;
 }
 
 async function hyperbeamNodeClaimIdChannelEntries(urls, extraHeaders) {
@@ -159,13 +140,8 @@ async function hyperbeamNodeClaimSearch(params = {}, extraHeaders) {
   const immutableIds = paramValues(params, 'immutable_ids', 'immutable-ids', 'immutable_id', 'immutable-id');
   if (immutableIds.length) return hyperbeamNodeImmutableList(immutableIds, params);
 
-  const localParams = localUploadSearchParams(params);
-  const localUploadsPromise = localParams
-    ? hyperbeamNodeUploadList(localParams, extraHeaders).catch(() => null)
-    : Promise.resolve(null);
-
   const storeResult = await hyperbeamNodeChannelClaimSearch(params, extraHeaders);
-  if (storeResult) return mergeClaimSearchResults(storeResult, await localUploadsPromise, params);
+  if (storeResult) return storeResult;
 
   const claimIds = paramValues(params, 'claim_ids', 'claim-ids', 'claim_id', 'claim-id');
   if (claimIds.length) {
@@ -173,7 +149,7 @@ async function hyperbeamNodeClaimSearch(params = {}, extraHeaders) {
       const result = await hyperbeamNodeFetchStoreJson(storePath('odysee/claim-id', id));
       return sdkClaimFromHyperbeam(storeResponsePayload(result));
     });
-    return mergeClaimSearchResults(claimSearchPage(claims.filter(Boolean), params), await localUploadsPromise, params);
+    return claimSearchPage(claims.filter(Boolean), params);
   }
 
   return hyperbeamNodeSearch(params);
@@ -239,31 +215,6 @@ async function hyperbeamNodeQueueImmutableClaims(ids) {
   return results.filter(Boolean);
 }
 
-async function hyperbeamNodeUploadList(params, extraHeaders) {
-  const result = await hyperbeamNodeFetchJson(
-    hyperbeamNodeJsonPath(HYPERBEAM_DEVICE_UPLOAD, 'list', params || {}),
-    extraHeaders
-  );
-  const search = sdkSearchFromHyperbeam(result);
-  const sourceItems = search && search.items;
-  if (!Array.isArray(sourceItems)) return null;
-
-  const items = sourceItems.map(uploadClaimFromHyperbeam).filter((claim) => claimMatchesSearchParams(claim, params));
-  const pageSize = Number(search.page_size || search['page-size'] || params.page_size || items.length || 1);
-  const totalItems = Number(search.total_items || search['total-items'] || items.length);
-
-  return {
-    ...search,
-    items,
-    page: Number(search.page || params.page || 1),
-    page_size: pageSize,
-    total_items: Math.max(totalItems, items.length),
-    total_pages: Number(
-      search.total_pages || search['total-pages'] || totalPages(Math.max(totalItems, items.length), pageSize)
-    ),
-  };
-}
-
 async function hyperbeamNodeImmutableList(immutableIds, params) {
   const uniqueIds = Array.from(new Set(immutableIds));
   const claims = (
@@ -294,9 +245,6 @@ async function hyperbeamNodeGet(params, extraHeaders) {
 
   const immutablePayload = playbackPayloadFromUploadClaim(await hyperbeamNodeImmutableResolve(uri));
   if (immutablePayload) return immutablePayload;
-
-  const uploadPayload = playbackPayloadFromUploadClaim(await hyperbeamNodeUploadResolve(uri, extraHeaders));
-  if (uploadPayload) return uploadPayload;
 
   const storePayload = playbackPayloadFromHyperbeam(
     storeResponsePayload(await hyperbeamNodeFetchStoreJson(storePath('odysee/stream', uri)))
@@ -872,77 +820,6 @@ function isObject(source) {
   return Boolean(source) && typeof source === 'object' && !Array.isArray(source);
 }
 
-function localUploadSearchParams(params) {
-  const hasTarget =
-    paramValues(params, 'channel_ids', 'channel-ids', 'channel_id', 'channel-id').length > 0 ||
-    paramValues(params, 'claim_ids', 'claim-ids', 'claim_id', 'claim-id', 'txid').length > 0 ||
-    paramValues(params, 'name', 'claim-name', 'claim_name').length > 0 ||
-    paramValues(params, 'uri', 'uris', 'url', 'urls').length > 0;
-
-  return hasTarget ? params : null;
-}
-
-function mergeClaimSearchResults(publicResult, localResult, params) {
-  if (!publicResult) return localResult;
-  if (!localResult || !localResult.items.length) return publicResult;
-
-  const publicItems = Array.isArray(publicResult.items) ? publicResult.items : [];
-  const localOnlyItems = localResult.items.filter((claim) => !publicItems.some((item) => sameClaim(item, claim)));
-  if (!localOnlyItems.length) return publicResult;
-
-  const items = [...localOnlyItems, ...publicItems];
-  const publicTotal = Number(publicResult.total_items || publicItems.length);
-  const totalItems = publicTotal + localOnlyItems.length;
-  const pageSize = Number(publicResult.page_size || params.page_size || items.length || 1);
-
-  return {
-    ...publicResult,
-    items,
-    page: Number(publicResult.page || params.page || 1),
-    page_size: pageSize,
-    total_items: totalItems,
-    total_pages: Math.max(Number(publicResult.total_pages || 1), totalPages(totalItems, pageSize)),
-  };
-}
-
-function uploadClaimFromHyperbeam(item) {
-  const claim = sdkClaimFromHyperbeam(item);
-  if (!claim) return claim;
-
-  const hyperbeam = claim.hyperbeam || {};
-  const claimValue = claim.value || {};
-  const source = claimValue.source || {};
-  const dataId = value(hyperbeam, 'data-id', 'data_id') || value(source, 'sd_hash', 'sd-hash', 'source');
-  const recordId = value(hyperbeam, 'record-id', 'record_id') || claim.claim_id;
-  const routeId = recordId || dataId || claim.claim_id;
-  const routeUrl = routeId ? `lbry://${routeId}` : claimUrl(claim.name, routeId);
-  const explicitMediaUrl = absoluteHyperbeamUrl(claim.streaming_url || claim.download_url || source.url);
-  const mediaUrl =
-    normalizedUploadMediaUrl(explicitMediaUrl, recordId) ||
-    (recordId ? `${hyperbeamNodeBase()}/${encodeDataPath(String(recordId))}` : '') ||
-    (dataId ? `${hyperbeamNodeBase()}/${encodeDataPath(String(dataId))}` : '');
-  const releaseTime = value(claimValue, 'release_time', 'release-time') || claim.timestamp;
-
-  return {
-    ...claim,
-    canonical_url: routeUrl,
-    permanent_url: routeUrl,
-    short_url: routeUrl,
-    confirmations: Number(claim.confirmations) > 0 ? claim.confirmations : 1,
-    is_my_output: claim.is_my_output !== undefined ? claim.is_my_output : true,
-    streaming_url: mediaUrl || claim.streaming_url,
-    download_url: mediaUrl || claim.download_url,
-    value: {
-      ...claimValue,
-      release_time: releaseTime,
-      source: {
-        ...source,
-        url: source.url || mediaUrl,
-      },
-    },
-  };
-}
-
 function playbackPayloadFromUploadClaim(claim) {
   if (!claim) return null;
 
@@ -952,7 +829,7 @@ function playbackPayloadFromUploadClaim(claim) {
   const recordId = value(hyperbeam, 'record-id', 'record_id') || value(claim, 'claim_id', 'claim-id');
   const explicitMediaUrl = absoluteHyperbeamUrl(claim.streaming_url || claim.download_url || source.url);
   const mediaUrl =
-    normalizedUploadMediaUrl(explicitMediaUrl, recordId) ||
+    explicitMediaUrl ||
     (recordId ? `${hyperbeamNodeBase()}/${encodeDataPath(String(recordId))}` : '') ||
     (dataId ? `${hyperbeamNodeBase()}/${encodeDataPath(String(dataId))}` : '');
   if (!mediaUrl) return null;
@@ -1188,14 +1065,6 @@ function paramValues(source, ...keys) {
     .filter(Boolean);
 }
 
-function sameClaim(a, b) {
-  const aId = value(a, 'claim_id', 'claim-id');
-  const bId = value(b, 'claim_id', 'claim-id');
-  const aImmutableId = value(a?.hyperbeam, 'immutable_id', 'immutable-id');
-  const bImmutableId = value(b?.hyperbeam, 'immutable_id', 'immutable-id');
-  return Boolean((aImmutableId && bImmutableId && aImmutableId === bImmutableId) || (aId && bId && aId === bId));
-}
-
 function totalPages(totalItems, pageSize) {
   return Math.max(1, Math.ceil(totalItems / Math.max(1, pageSize || 1)));
 }
@@ -1213,11 +1082,6 @@ function absoluteHyperbeamUrl(url) {
   if (/^https?:\/\//.test(url)) return url;
   const baseUrl = hyperbeamNodeBase();
   return baseUrl && url.startsWith('/') ? `${baseUrl}${url}` : url;
-}
-
-function normalizedUploadMediaUrl(url, recordId) {
-  if (!url || !recordId || !url.includes('/~odysee-upload@1.0/')) return url || '';
-  return `${hyperbeamNodeBase()}/${encodeDataPath(String(recordId))}`;
 }
 
 function value(source, ...keys) {

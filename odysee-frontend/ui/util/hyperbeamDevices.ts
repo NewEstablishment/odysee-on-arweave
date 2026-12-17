@@ -11,7 +11,6 @@ export const HYPERBEAM_DEVICE = {
   reaction: '~odysee-reaction@1.0',
   query: '~query@1.0',
   search: '~search-index@1.0',
-  upload: '~odysee-upload@1.0',
 };
 
 export function hyperbeamNodeBase() {

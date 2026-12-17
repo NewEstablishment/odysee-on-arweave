@@ -36,10 +36,6 @@ const HYPERBEAM_AUTH_DEVICE_PREFIX = '/$/api/hyperbeam-auth-device/v1';
 const HYPERBEAM_PUBLIC_DEVICE_PREFIX = '/$/api/hyperbeam-public-device/v1';
 const { NATIVE_WRITE_PATH, BYTE_WRITE_PATH } = require('../../ui/util/nativeWrite.mjs');
 const { Readable } = require('node:stream');
-const HYPERBEAM_UPLOAD_INDEX_PATH = '/~odysee-upload@1.0/index?!=true';
-const HYPERBEAM_UPLOAD_LIST_PATH = '/~odysee-upload@1.0/list';
-const HYPERBEAM_UPLOAD_DELETE_PATH = '/~odysee-upload@1.0/delete?!=true';
-const HYPERBEAM_UPLOAD_UPDATE_PATH = '/~odysee-upload@1.0/update?!=true';
 // The thumbnail upload writes straight to the node's native, trust-gated cache.
 // There is no custom ~odysee-product-events@1.0 device any more: the proxy signs
 // the write, and the node's cache_writers gate (native ~cache@1.0) authorizes it.
@@ -297,62 +293,6 @@ async function postHyperbeamLargeUpload(ctx) {
   };
 }
 
-async function postHyperbeamUploadIndex(ctx) {
-  const nodeUrl = hyperbeamNodeUrl();
-
-  if (!nodeUrl) {
-    ctx.status = 404;
-    ctx.body = { error: 'hyperbeam node unavailable' };
-    return;
-  }
-
-  const authToken = getRequestAuthToken(ctx);
-  if (!authToken) {
-    ctx.status = 401;
-    ctx.set('Cache-Control', 'no-store');
-    ctx.body = { error: 'auth_token cookie required' };
-    return;
-  }
-
-  const requestBody = await readJsonBody(ctx);
-  const claim = requestBody.claim || requestBody;
-  const uploadId = uploadIdFromClaim(claim) || uploadIdFromClaim(requestBody);
-  const uploadMetadata = uploadMetadataFromClaim(claim);
-  const encodedClaim = Buffer.from(JSON.stringify(claim)).toString('base64url');
-  const response = await postJson(
-    `${nodeUrl}${HYPERBEAM_UPLOAD_INDEX_PATH}`,
-    {
-      claim,
-      ...uploadMetadata,
-      ...(uploadId ? { id: uploadId, data_id: uploadId } : {}),
-    },
-    {
-      authorization: `Bearer ${authToken}`,
-      'x-odysee-auth-token': authToken,
-      'auth-token': authToken,
-      'x-odysee-upload-claim': encodedClaim,
-    }
-  );
-  const contentType = String(response.headers['content-type'] || '');
-
-  ctx.status = response.statusCode;
-  ctx.set('Cache-Control', 'no-store');
-  if (contentType.includes('text/html') || looksLikeHtml(response.body)) {
-    ctx.set('Content-Type', 'application/json');
-    ctx.body = {
-      error: 'HyperBEAM upload index returned HTML instead of JSON',
-      status: response.statusCode,
-      route: HYPERBEAM_UPLOAD_INDEX_PATH,
-      hyperbeam_details: response.headers.details || response.headers['www-authenticate'] || undefined,
-      html: htmlResponseDetails(response.body),
-    };
-    return;
-  }
-
-  ctx.set('Content-Type', contentType || 'application/json');
-  ctx.body = normalizeUploadIndexResponse(parseJsonBuffer(response.body)) || response.body;
-}
-
 // The convenience the old device did node-side now lives here: pull the image
 // out of whatever the client sent (raw base64 or a data: URL) and its type.
 function decodeThumbnail(requestBody) {
@@ -472,134 +412,6 @@ async function postHyperbeamThumbnailUpload(ctx) {
     ctx.status = 502;
     ctx.body = { type: 'error', message: String((err && err.message) || err) };
   }
-}
-
-async function postHyperbeamUploadList(ctx) {
-  const nodeUrl = hyperbeamNodeUrl();
-
-  if (!nodeUrl) {
-    ctx.status = 404;
-    ctx.body = { error: 'hyperbeam node unavailable' };
-    return;
-  }
-
-  const requestBody = await readJsonBody(ctx);
-  const authToken = getRequestAuthToken(ctx);
-  const channelIds = ctx.get('x-odysee-channel-ids');
-  const claimIds = ctx.get('x-odysee-claim-ids');
-  const headers = {
-    ...(authToken ? { 'x-odysee-auth-token': authToken } : {}),
-    ...(channelIds ? { 'x-odysee-channel-ids': channelIds } : {}),
-    ...(claimIds ? { 'x-odysee-claim-ids': claimIds } : {}),
-  };
-  const response = await postJson(`${nodeUrl}${HYPERBEAM_UPLOAD_LIST_PATH}`, requestBody, headers);
-
-  ctx.status = response.statusCode;
-  ctx.set('Cache-Control', 'no-store');
-  ctx.set('Content-Type', response.headers['content-type'] || 'application/json');
-  ctx.body = response.body;
-}
-
-async function postHyperbeamUploadDelete(ctx) {
-  const nodeUrl = hyperbeamNodeUrl();
-
-  if (!nodeUrl) {
-    ctx.status = 404;
-    ctx.body = { error: 'hyperbeam node unavailable' };
-    return;
-  }
-
-  const authToken = getRequestAuthToken(ctx);
-  if (!authToken) {
-    ctx.status = 401;
-    ctx.set('Cache-Control', 'no-store');
-    ctx.body = { error: 'auth_token cookie required' };
-    return;
-  }
-
-  const requestBody = await readJsonBody(ctx);
-  const uploadId = String(
-    requestBody.id ||
-      requestBody.immutable_id ||
-      requestBody.immutableId ||
-      requestBody.upload_id ||
-      requestBody.uploadId ||
-      requestBody.claim_id ||
-      requestBody.claimId ||
-      ''
-  ).trim();
-  if (!uploadId) {
-    ctx.status = 400;
-    ctx.set('Cache-Control', 'no-store');
-    ctx.body = { error: 'upload id required' };
-    return;
-  }
-
-  const response = await postJson(
-    `${nodeUrl}${HYPERBEAM_UPLOAD_DELETE_PATH}`,
-    { id: uploadId, immutable_id: uploadId },
-    {
-      'x-odysee-auth-token': authToken,
-      'x-odysee-upload-id': uploadId,
-    }
-  );
-
-  ctx.status = response.statusCode;
-  ctx.set('Cache-Control', 'no-store');
-  ctx.set('Content-Type', response.headers['content-type'] || 'application/json');
-  ctx.body = response.body;
-}
-
-async function postHyperbeamUploadUpdate(ctx) {
-  const nodeUrl = hyperbeamNodeUrl();
-
-  if (!nodeUrl) {
-    ctx.status = 404;
-    ctx.body = { error: 'hyperbeam node unavailable' };
-    return;
-  }
-
-  const authToken = getRequestAuthToken(ctx);
-  if (!authToken) {
-    ctx.status = 401;
-    ctx.set('Cache-Control', 'no-store');
-    ctx.body = { error: 'auth_token cookie required' };
-    return;
-  }
-
-  const requestBody = await readJsonBody(ctx);
-  const claim = requestBody.claim || requestBody;
-  const uploadId = String(
-    claim.claim_id ||
-      claim.immutable_id ||
-      claim.immutableId ||
-      claim.upload_id ||
-      claim.uploadId ||
-      claim?.hyperbeam?.upload_id ||
-      ''
-  ).trim();
-  if (!uploadId) {
-    ctx.status = 400;
-    ctx.set('Cache-Control', 'no-store');
-    ctx.body = { error: 'upload id required' };
-    return;
-  }
-
-  const response = await postJson(
-    `${nodeUrl}${HYPERBEAM_UPLOAD_UPDATE_PATH}`,
-    { claim },
-    {
-      authorization: `Bearer ${authToken}`,
-      'x-odysee-auth-token': authToken,
-      'auth-token': authToken,
-      'x-odysee-upload-id': uploadId,
-    }
-  );
-
-  ctx.status = response.statusCode;
-  ctx.set('Cache-Control', 'no-store');
-  ctx.set('Content-Type', response.headers['content-type'] || 'application/json');
-  ctx.body = response.body;
 }
 
 async function getHyperbeamLargeUpload(ctx) {
@@ -781,61 +593,6 @@ function mediaIdFromClaim(claim) {
   ).replace(/^\//, '');
 }
 
-function uploadIdFromClaim(claim) {
-  if (!claim || typeof claim !== 'object') return '';
-  const hyperbeam = claim.hyperbeam || claim['hyperbeam'] || {};
-  return String(
-    hyperbeam['upload-id'] ||
-      hyperbeam.upload_id ||
-      hyperbeam.uploadId ||
-      hyperbeam['media-id'] ||
-      hyperbeam.media_id ||
-      hyperbeam.mediaId ||
-      claim['upload-id'] ||
-      claim.upload_id ||
-      claim.uploadId ||
-      claim['immutable-id'] ||
-      claim.immutable_id ||
-      claim.immutableId ||
-      claim['claim-id'] ||
-      claim.claim_id ||
-      claim.claimId ||
-      claim.id ||
-      ''
-  ).replace(/^\/+/, '');
-}
-
-function uploadMetadataFromClaim(claim) {
-  if (!claim || typeof claim !== 'object') return {};
-  const value = claim.value && typeof claim.value === 'object' ? claim.value : {};
-  const source = value.source && typeof value.source === 'object' ? value.source : {};
-  return {
-    ...(source.media_type || source['media-type'] ? { media_type: source.media_type || source['media-type'] } : {}),
-    ...(source.name
-      ? { filename: source.name, name: claim.name || source.name }
-      : claim.name
-        ? { name: claim.name }
-        : {}),
-    ...(source.size ? { size: source.size } : {}),
-    ...(value.title ? { title: value.title } : {}),
-  };
-}
-
-function normalizeUploadIndexResponse(json) {
-  if (!json || typeof json !== 'object') return null;
-  const result = json.result && typeof json.result === 'object' ? json.result : {};
-  const item = result.item || json.item || (Array.isArray(result.outputs) ? result.outputs[0] : null);
-  if (!item) return json;
-  return {
-    ...json,
-    item: json.item || item,
-    result: {
-      ...result,
-      item,
-    },
-  };
-}
-
 function parseByteRange(header, totalSize) {
   if (!header || !Number.isFinite(totalSize) || totalSize <= 0) return null;
   const match = String(header).match(/^bytes=(\d*)-(\d*)$/);
@@ -914,25 +671,6 @@ function parseJsonString(value) {
   } catch {
     return null;
   }
-}
-
-function looksLikeHtml(body) {
-  return /<!doctype html|<html[\s>]/i.test(Buffer.isBuffer(body) ? body.toString('utf8') : String(body || ''));
-}
-
-function htmlResponseDetails(body) {
-  const text = Buffer.isBuffer(body) ? body.toString('utf8') : String(body || '');
-  const title = text.match(/<title>([^<]*)<\/title>/i)?.[1];
-  const bodyText = text
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return {
-    title: title || null,
-    text: bodyText.slice(0, 500),
-  };
 }
 
 function postJson(url, payload, extraHeaders = {}) {
@@ -1316,10 +1054,6 @@ router.post(`${HYPERBEAM_PUBLIC_DEVICE_PREFIX}/:device/:method`, postHyperbeamPu
 router.post(`/$/api/hyperbeam-native-message/v1/write`, postHyperbeamUpload);
 router.post(`/$/api/hyperbeam-upload/v1/write`, postHyperbeamUpload);
 router.post(`/$/api/hyperbeam-upload/v1/large`, postHyperbeamLargeUpload);
-router.post(`/$/api/hyperbeam-upload/v1/index`, postHyperbeamUploadIndex);
-router.post(`/$/api/hyperbeam-upload/v1/list`, postHyperbeamUploadList);
-router.post(`/$/api/hyperbeam-upload/v1/delete`, postHyperbeamUploadDelete);
-router.post(`/$/api/hyperbeam-upload/v1/update`, postHyperbeamUploadUpdate);
 router.post(`/$/api/hyperbeam-thumbnail/v1/upload`, postHyperbeamThumbnailUpload);
 router.head(`/$/api/hyperbeam-upload/v1/read/:id`, getHyperbeamLargeUpload);
 router.get(`/$/api/hyperbeam-upload/v1/read/:id`, getHyperbeamLargeUpload);
