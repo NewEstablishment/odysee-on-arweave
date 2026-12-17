@@ -3518,7 +3518,6 @@ async function nativeUploadClaim(current: NativeUploadHead): Promise<any | null>
     },
     init.id,
     signingChannel,
-    null,
     signingChannel ? channelId : undefined
   );
   if (!claim) return null;
