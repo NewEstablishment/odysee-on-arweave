@@ -61,7 +61,7 @@ const uploadSearch = process.argv.includes('--upload-search');
 const received = new Map();
 let playlist, pieces;
 const digest = (bytes) => createHash('sha256').update(bytes).digest('base64url');
-let current, account, upload, legacy;
+let current, account, upload, legacy, commentId;
 const idPattern = /^[\w-]{43}$/;
 const hosts = (events) => [...new Set(events.map((e) => new URL(e.url).host).filter(Boolean))].sort();
 const writes = () => steps.flatMap((s) => s.writes);
@@ -369,9 +369,10 @@ async function setTo(reference, item) {
   );
 }
 
-// The newest committed item of a kind that matches.
-async function latest(kind, match, label) {
-  const find = () => current.writes.findLast((w) => w.file && w.kind === kind && match(json(w)));
+// The newest committed item of a kind that matches, other than those seen.
+async function latest(kind, match, label, seen = []) {
+  const find = () =>
+    current.writes.findLast((w) => w.file && w.kind === kind && !seen.includes(w.id) && match(json(w)));
   await expect.poll(find, { timeout: 20000, message: 'Missing committed ' + label }).toBeTruthy();
   const write = find();
   assert(!write.error, write.error);
@@ -642,7 +643,7 @@ try {
       assert.equal(saved.data.author, account.id);
       assert.equal(saved.data.body, comment);
       await visible(posted);
-      evidence.comment = (await referenceTo(saved.id)).id;
+      evidence.comment = commentId = (await referenceTo(saved.id)).id;
     });
     // A reaction is a reference@1.0 init naming the first reaction item and
     // carrying its target; each change is a new item and a set.
@@ -694,6 +695,7 @@ try {
   await step('comment-controls', async (evidence) => {
     // The owner's hide, pin and heart on the video are one reference@1.0 init
     // carrying the video; each change is a new list and a set.
+    assert(commentId, 'No native comment available');
     await nativePage();
     const row = () =>
       page
@@ -709,14 +711,14 @@ try {
     const lists = (data) => JSON.parse(data.data ?? data.body);
     await visible(row());
     await menu('Pin');
-    const pinned = await controls((list) => list.pinned.includes(evidence.comment), 'pin');
+    const pinned = await controls((list) => list.pinned.includes(commentId), 'pin');
     const reference = await referenceTo(pinned.id);
     assert.equal(reference.data['reference-type'], 'odysee-comment-controls');
     assert.equal(reference.data.target, upload.id);
     evidence.controls = reference.id;
     evidence.pin = pinned.id;
     await row().locator('.comment__action--creator-like').click();
-    const hearted = await controls((list) => list.hearted.includes(evidence.comment), 'heart');
+    const hearted = await controls((list) => list.hearted.includes(commentId), 'heart');
     evidence.heart = (await setTo(reference.id, hearted.id)).id;
     await reload();
     await visible(row());
@@ -724,7 +726,7 @@ try {
     await expect(row().locator('.comment__creator-like')).toBeVisible();
     await screenshot('08-comment-pinned', row());
     await menu('Hide comment');
-    const hidden = await controls((list) => list.hidden.includes(evidence.comment), 'hide');
+    const hidden = await controls((list) => list.hidden.includes(commentId), 'hide');
     evidence.hide = (await setTo(reference.id, hidden.id)).id;
     await expect(page.getByText(comment, { exact: true })).toHaveCount(0, { timeout: 20000 });
     await reload();
@@ -744,14 +746,14 @@ try {
     // each follow, bell change and unfollow is a new list and a set.
     const actions = page.locator('.channel__quick-actions');
     const entry = (data) => JSON.parse(data.data ?? data.body).find((item) => item['channel-id'] === id);
-    const listed = (match, label) => latest('odysee-subscription@1.0', (data) => match(entry(data)), label);
+    const listed = (match, label, seen) => latest('odysee-subscription@1.0', (data) => match(entry(data)), label, seen);
     await follow.click();
-    const followed = await listed((item) => item?.['notifications-disabled'] === true, 'follow');
-    const reference = await referenceTo(followed.id);
+    const first = await listed((item) => item?.['notifications-disabled'] === true, 'follow');
+    const reference = await referenceTo(first.id);
     assert.equal(reference.data['reference-type'], 'odysee-follows');
     assert.equal(reference.data['profile-id'], account.id);
     evidence.follows = reference.id;
-    evidence.follow = followed.id;
+    evidence.follow = first.id;
     await actions.getByRole('button', { name: 'Turn on notifications', exact: true }).click();
     const bell = await listed((item) => item?.['notifications-disabled'] === false && item['enabled-at'] > 0, 'bell');
     evidence.bell = (await setTo(reference.id, bell.id)).id;
@@ -761,8 +763,7 @@ try {
     evidence.unfollow = (await setTo(reference.id, unfollowed.id)).id;
     await visible(follow);
     await follow.click();
-    const refollowed = await listed((item) => item?.['notifications-disabled'] === true, 'refollow');
-    assert.notEqual(refollowed.id, followed.id);
+    const refollowed = await listed((item) => item?.['notifications-disabled'] === true, 'refollow', [first.id]);
     evidence.refollow = (await setTo(reference.id, refollowed.id)).id;
     await reload();
     await visible(actions.getByTitle('Unfollow this channel', { exact: true }));

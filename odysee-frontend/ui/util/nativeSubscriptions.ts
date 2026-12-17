@@ -8,7 +8,9 @@ import { boundedText, hasControlCharacters } from './nativeMessageFields.ts';
 export const NATIVE_SUBSCRIPTION_SCHEMA = 'odysee-subscription@1.0';
 export const NATIVE_SUBSCRIPTION_TYPE = 'follows';
 export const NATIVE_SUBSCRIPTION_REFERENCE_TYPE = 'odysee-follows';
-export const NATIVE_SUBSCRIPTION_CONTENT_TYPE = 'application/json';
+// JSON as text: a stock node answers an `application/json` message with its
+// body alone, and the wallet signer writes text bodies as the item's data.
+export const NATIVE_SUBSCRIPTION_CONTENT_TYPE = 'text/plain; charset=utf-8';
 
 export type NativeFollow = {
   // A native channel's ID, or a legacy channel's full claim ID.

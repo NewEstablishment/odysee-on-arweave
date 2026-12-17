@@ -55,7 +55,7 @@ const legacyFollow = {
 assert.equal(legacyFollow.channel_id, legacy.toLowerCase());
 const list = [...followed, legacyFollow];
 const item = nativeSubscriptionItem(profile, list);
-assert.equal(item['content-type'], 'application/json');
+assert.equal(item['content-type'], 'text/plain; charset=utf-8');
 const verified = { ...item, data: item.body, body: undefined };
 assert.deepEqual(normalizeNativeSubscriptions(verified, profile), [followed[0], legacyFollow]);
 assert.equal(normalizeNativeSubscriptions(verified, id('q')), null, 'another account’s list is not this one');

@@ -265,13 +265,11 @@ async function walletItem(message: Message | Blob, part?: VideoPart): Promise<It
       value: String(value),
     }));
   const data = new TextEncoder().encode(message[dataKey] || '');
-  // Use the raw data field for profile bios, M3U8, description text and JSON
-  // lists. Stock verification re-encodes a renamed data field above 3072
-  // bytes as a bundle.
+  // Use the raw data field for profile bios, M3U8 and description text. Stock
+  // verification re-encodes a renamed data field above 3072 bytes as a bundle.
   const rawBody =
     message.type === NATIVE_CHANNEL_TYPE ||
-    (dataKey === 'body' &&
-      [HLS_TYPE, NATIVE_UPLOAD_DESCRIPTION_TYPE, 'application/json'].includes(message['content-type']));
+    (dataKey === 'body' && [HLS_TYPE, NATIVE_UPLOAD_DESCRIPTION_TYPE].includes(message['content-type']));
   if (data.length && !rawBody) {
     if (data.length > 3072) throw new Error(`Wallet-signed ${dataKey} exceeds 3072 UTF-8 bytes.`);
     tags.push({ name: 'ao-data-key', value: dataKey });

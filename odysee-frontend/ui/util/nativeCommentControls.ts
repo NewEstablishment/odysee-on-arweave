@@ -11,7 +11,8 @@ export const NATIVE_COMMENT_CONTROLS_TYPE = 'comment-controls';
 export const NATIVE_COMMENT_BLOCKS_TYPE = 'comment-blocks';
 export const NATIVE_COMMENT_CONTROLS_REFERENCE_TYPE = 'odysee-comment-controls';
 export const NATIVE_COMMENT_BLOCKS_REFERENCE_TYPE = 'odysee-comment-blocks';
-const CONTENT_TYPE = 'application/json';
+// JSON as text, as for follow lists (see `nativeSubscriptions.ts`).
+const CONTENT_TYPE = 'text/plain; charset=utf-8';
 const idPattern = /^[A-Za-z0-9_-]{43}$/;
 
 export type NativeCommentControlKind = 'hidden' | 'pinned' | 'hearted';

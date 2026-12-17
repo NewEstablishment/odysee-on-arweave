@@ -125,13 +125,14 @@ export async function referenceStates(node, keys) {
   return states;
 }
 
-// `~query@1.0/only` with exactly these keys, as message IDs.
+// `~query@1.0/only` with exactly these keys, as message IDs. No match is a 404.
 export async function queryPaths(node, selectors) {
   const response = await fetch(node + '/~query@1.0/only', {
     method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/json' },
     body: JSON.stringify({ ...selectors, only: Object.keys(selectors), return: 'paths' }),
   });
+  if (response.status === 404) return [];
   const text = await response.text();
   assert.equal(response.ok, true, `query failed: ${response.status} ${text.slice(0, 500)}`);
   let answer = JSON.parse(text);
