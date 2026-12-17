@@ -7,6 +7,12 @@ import { GATEWAY_WALLET_PATH, STORE_ITEM_PATH, STORE_VIDEO_PATH, BYTE_WRITE_PATH
 import { checkBundler } from '../scripts/stock-bundler.mjs';
 import { injectWallet } from '../scripts/injected-wallet.mjs';
 import { committerAddress, verifyNativeMessage } from '../../ui/util/nativeMessageVerification.ts';
+import {
+  normalizeReferenceMessage,
+  referenceQueryPage,
+  referenceSetsQuery,
+  selectReferenceSet,
+} from '../../ui/util/nativeReferences.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -31,7 +37,8 @@ const submitted = new Map();
 const home = base.origin + base.pathname + base.search;
 const stamp = Date.now().toString(36);
 const handle = 'viewer-' + stamp;
-const title = 'Candidate ' + stamp;
+// The upload's title until upload-edit changes it.
+let title = 'Candidate ' + stamp;
 const comment = 'Watching ' + stamp;
 const out = path.resolve(
   process.env.CANDIDATE_OUTPUT || path.join(import.meta.dirname, '../../test-results/candidate-' + stamp)
@@ -320,6 +327,8 @@ async function step(name, run) {
   if (legacyOnly && name !== 'legacy-play') return;
   if (videoOnly && !['signup', 'upload', 'native-play'].includes(name)) return;
   if (uploadSearch && name !== 'signup' && !name.startsWith('upload')) return;
+  // The upload search module edits and deletes the upload itself.
+  if (uploadSearch && ['upload-edit', 'upload-delete'].includes(name)) return;
   const file = String(stepNumber).padStart(2, '0') + '-' + name;
   current = { name, file, errors: [], network: [], console: [], media: [], writes: [], evidence: {} };
   steps.push(current);
@@ -393,6 +402,51 @@ async function nativePage() {
   assert(upload, 'No uploaded record available');
   await goto('$/id/' + upload.id);
   await visible(page.getByText(title, { exact: true }));
+}
+
+// A reference's head by the device's rules, over the device's own discovery
+// query on the node, each set read back and verified by the node.
+async function head(reference) {
+  const owner = (write) => committerAddress(write.signer);
+  const init = normalizeReferenceMessage(reference.data, reference.id, owner(reference));
+  const url = origin + '/~query@1.0/graphql';
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify({ query: referenceSetsQuery(init.owner, init.id), variables: {} }),
+    signal: AbortSignal.timeout(20000),
+  });
+  current.network.push({ method: 'POST', url, status: response.status, source: 'readback' });
+  assert(response.ok, url + ' returned ' + response.status);
+  const { candidates } = referenceQueryPage(await response.json());
+  const load = async (id) => {
+    const write = { id, type: 'application/json' };
+    await readBack(write, current);
+    return normalizeReferenceMessage(json(write), id, owner(write));
+  };
+  return (await selectReferenceSet(init, candidates, load)) || init;
+}
+
+// Search as a viewer does. Returns the hits the page lists once every one
+// has resolved.
+async function searched(term) {
+  await searchInput.fill(term);
+  await searchInput.press('Enter');
+  await page.waitForURL((url) => decodeURIComponent(url.hash.replaceAll('+', ' ')).includes(term));
+  const listed = await page.waitForFunction(
+    (term) => {
+      const search = window.store?.getState().search;
+      // `createNormalizedSearchKey`: the query and its options.
+      const key = Object.keys(search?.resultsByQuery || {}).find((key) => {
+        const [query, options] = JSON.parse(key);
+        return query.trim() === term && !options.related_to;
+      });
+      return key && !(key in search.loadingByQuery) && search.resultsByQuery[key].uris;
+    },
+    term,
+    { timeout: 30000 }
+  );
+  return listed.jsonValue();
 }
 
 async function play(evidence, expected) {
@@ -637,6 +691,65 @@ try {
       );
     evidence.streams = streams(fetched);
     assert.equal(evidence.streams, streams(clip));
+  });
+
+  await step('upload-edit', async (evidence) => {
+    // An edit is a new signed item and a set on the upload's reference, whose
+    // ID stays the upload's. Later steps use the edited upload.
+    const word = 'revised' + stamp;
+    const revised = title + ' ' + word;
+    const description = 'Edited ' + stamp;
+    await nativePage();
+    await page.locator('.media__actions').getByRole('button', { name: 'Edit', exact: true }).click();
+    const field = page.locator('input[name="content_title"]');
+    await expect(field).toHaveValue(title);
+    await field.fill(revised);
+    await field.blur();
+    const text = page.locator('textarea#content_description');
+    await text.fill(description);
+    await text.blur();
+    const footer = page.locator('.publish-wizard__footer');
+    const next = footer.getByRole('button', { name: 'Next', exact: true });
+    await next.click();
+    await next.click();
+    await footer.getByRole('button', { name: 'Update', exact: true }).click();
+    const item = await committed((write) => write.kind === 'video' && write.id !== upload.item.id, 'upload edit');
+    assert.equal(item.data.title, revised);
+    assert.equal(item.data.description, description);
+    assert.equal(item.data['channel-id'], account.id);
+    assert.equal(wallet ? item.data.data : item.data.body, playlist);
+    assert.equal(item.signer, upload.signer);
+    const set = await setOf(upload.id);
+    assert.equal(set.data['reference-value'], item.id);
+    assert.equal(set.signer, upload.signer);
+    assert(!current.writes.some((w) => w.reference && !json(w)['reference-id']), 'An edit wrote a new reference');
+    assert.equal((await head(upload)).id, set.id);
+    evidence.reference = upload.id;
+    evidence.before = upload.item.id;
+    evidence.after = item.id;
+    evidence.set = set.id;
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('heading', { name: 'Success', exact: true }).waitFor();
+    const card = dialog.locator('.claim-preview__wrapper').first();
+    assert.equal(await card.getAttribute('data-hyperbeam-claim-id'), upload.id);
+    const original = title;
+    upload = { ...upload, item };
+    title = revised;
+    await page.goto('about:blank');
+    await nativePage();
+    await reload();
+    await visible(page.getByText(title, { exact: true }));
+    await expect(page.getByText(original, { exact: true })).toHaveCount(0);
+    evidence.url = page.url();
+    assert(evidence.url.includes(upload.id), 'The upload moved to ' + evidence.url);
+    // The index keeps every version; a hit shows the reference's head.
+    evidence.hits = await searched(word);
+    await visible(
+      page
+        .locator('.search .claim-preview__wrapper[data-hyperbeam-claim-id="' + upload.id + '"]:visible')
+        .filter({ has: page.getByText(title, { exact: true }) })
+    );
+    evidence.word = word;
   });
 
   await step('comment-reaction', async (evidence) => {
@@ -999,6 +1112,41 @@ try {
     assert(evidence.afterReload > evidence.initial, 'Displayed view count did not increase');
   });
 
+  await step('upload-delete', async (evidence) => {
+    // A delete is a signed tombstone naming the reference and a set to it.
+    // The items and media stay readable by their IDs; nothing lists them.
+    await page.goto('about:blank');
+    await nativePage();
+    evidence.reference = upload.id;
+    evidence.before = (await head(upload)).reference_value;
+    assert.equal(evidence.before, upload.item.id);
+    await page.locator('.media__actions').getByTitle('Remove from your library', { exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden', timeout: 60000 });
+    const tombstone = await committed((write) => json(write).state === 'deleted', 'tombstone');
+    assert.equal(tombstone.data['reference-id'], upload.id);
+    assert.equal(tombstone.signer, upload.signer);
+    const set = await setOf(upload.id);
+    assert.equal(set.data['reference-value'], tombstone.id);
+    assert.equal(set.signer, upload.signer);
+    evidence.after = (await head(upload)).reference_value;
+    assert.equal(evidence.after, tombstone.id);
+    evidence.set = set.id;
+    await page.goto('about:blank');
+    await goto('$/id/' + upload.id);
+    await reload();
+    await visible(page.getByText('No Content Found', { exact: true }));
+    await expect(page.getByText(title, { exact: true })).toHaveCount(0);
+    // Every version is still a hit in the index; none is listed.
+    const word = steps.find((s) => s.name === 'upload-edit')?.evidence.word;
+    assert(word, 'Needs the edited upload');
+    const versions = [upload.id, ...writes().flatMap((w) => (w.kind === 'video' ? [w.id] : []))];
+    evidence.hits = await searched(word);
+    assert(!evidence.hits.some((uri) => versions.some((id) => uri.includes(id))), 'Search still lists the upload');
+    await expect(page.locator('.search .claim-preview__wrapper:visible').filter({ hasText: title })).toHaveCount(0);
+  });
+
   await step('sign-out', async (evidence) => {
     await profile.click();
     await signOut.click();
@@ -1056,7 +1204,7 @@ try {
     steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),
   };
   save('report.json', report);
-  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 15;
+  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 17;
   console.log(report.passed + '/' + expected + ' passed', report.hosts);
   if (report.passed !== expected) process.exitCode = 1;
 }
