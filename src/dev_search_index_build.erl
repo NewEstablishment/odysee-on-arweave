@@ -1,10 +1,11 @@
 %%% @doc Offline inversion into a fresh store. Source(Offset, Count)
-%%% supplies exactly Count rows of {-UnixSeconds, ID, Terms} in ascending
-%%% tuple order, where Terms is dev_search_index_text:document/2. The
-%%% input may also supply a list of distinct {Term, Impact} pairs.
-%%% Scratch is a fresh directory for disposable merge runs.
+%%% supplies exactly Count rows of {-UnixSeconds, ID, Terms, Text} in
+%%% ascending order of {-UnixSeconds, ID}, where {Terms, Text} is
+%%% dev_search_index_text:project/2. Terms may also be a list of distinct
+%%% {Term, Impact} pairs. The time is the image's own order. Scratch is a
+%%% fresh directory for disposable merge runs.
 -module(dev_search_index_build).
--export([build/5, build/6, details/1, maxima/2, word/1]).
+-export([build/5, word/1]).
 
 -define(WINDOW, 16384).
 -define(BUCKETS, 256).
@@ -12,36 +13,25 @@
 
 %% @doc A single producer owns the store. Refuse a retry in a dirty store.
 %% Readers accept only a complete generation after all data is flushed.
-build(Store, Scratch, Count, Source, Workers) ->
-    build(Store, Scratch, Count, Source, Workers, #{}).
-
-%% @doc A configured source supplies a fourth column with numeric
-%% attributes and a phrase sequence and uses a separate format marker.
-build(Store, Scratch, Count, Source, Workers, Options)
+build(Store, Scratch, Count, Source, Workers)
         when Count > 0, Count =< 50000000, Workers >= 1, Workers =< 16 ->
     {error, not_found} = hb_store:read(Store, ?STATE, #{}),
     ok = file:make_dir(Scratch),
     ok = hb_store:write(Store, #{ ?STATE => <<"building">> }, #{}),
     ok = hb_store:flush(Store, #{}),
     N = (Count + ?WINDOW - 1) div ?WINDOW,
-    Extended = dev_search_index_text:extended(Options),
-    Width = length(dev_search_index_text:columns(Options)),
-    Write = fun(I) -> invert(I, Count, Source, Extended, Width, Scratch) end,
+    Write = fun(I) -> invert(I, Count, Source, Scratch) end,
     Spill = fun(Result, Acc) -> spill(Store, Scratch, Result, Acc) end,
     {_, Postings, Sizes} =
         parallel(lists:seq(0, N - 1), Workers, Write, Spill, {none, 0, #{}}),
-    Merge = fun({B, Size}) -> merge(Store, Scratch, B, Size, Extended) end,
+    Merge = fun({B, Size}) -> merge(Store, Scratch, B, Size) end,
     Terms = parallel(lists:sort(maps:to_list(Sizes)), min(4, Workers),
         Merge, fun erlang:'+'/2, 0),
     ok = file:del_dir(Scratch),
     ok = hb_store:flush(Store, #{}),
     ID = crypto:strong_rand_bytes(16),
-    Stats = case Extended of
-        true -> dev_search_index_prefix:build(Store);
-        false -> #{}
-    end,
-    Layout = dev_search_index_text:layout(Options),
-    Meta = <<7, Count:32, ID/binary, Layout/binary>>,
+    Stats = dev_search_index_prefix:build(Store),
+    Meta = <<8, Count:32, ID/binary>>,
     ok = hb_store:write(Store, #{ ?STATE => Meta }, #{}),
     ok = hb_store:flush(Store, #{}),
     Stats#{documents => Count, terms => Terms, postings => Postings}.
@@ -72,30 +62,20 @@ collect([{Pid, Ref} | Jobs], Items, Work, Accept, Acc) ->
 
 %% @doc One worker holds a window, including its dictionary. The map
 %% stores small integers in reverse order until it is packed.
-invert(I, Total, Source, Extended, Width, Scratch) ->
+invert(I, Total, Source, Scratch) ->
     Offset = I * ?WINDOW,
     N = min(Total - Offset, ?WINDOW),
     Input = Source(Offset, N),
-    {Rows, Extra} = case Extended of
-        false -> {Input, #{}};
-        true ->
-            N = length(Input),
-            Positions = dev_search_index_column:pack(Input, Offset),
-            {[{T, ID, Terms} || {T, ID, Terms, _} <- Input], extra(Input, Offset, Width, Positions)}
-    end,
-    N = length(Rows),
+    N = length(Input),
+    Phrases = dev_search_index_column:pack(Input, Offset),
+    Rows = [{T, ID, Terms} || {T, ID, Terms, _} <- Input],
     {Last, Words, TotalTerms} = documents(Rows, 0, none, #{}, 0),
     {Time, ID, _} = hd(Rows),
     Emit = fun(K, V, A) -> partition(I, K, V, A) end,
     Terms = maps:fold(Emit, #{}, Words),
-    {Pairs, Groups} = case Extended of
-        true ->
-            IDs = dev_search_index_column:directory(Rows, Offset, Terms),
-            Path = filename:join(hb_util:list(Scratch), "pairs-" ++ integer_to_list(I) ++ "-"),
-            dev_search_index_pairs:index(Input, Words, Path, Emit, IDs);
-        false -> {0, Terms}
-    end,
-    {{Time, ID}, Last, TotalTerms + Pairs, locators(Rows, Offset, Extra),
+    Path = filename:join(hb_util:list(Scratch), "pairs-" ++ integer_to_list(I) ++ "-"),
+    {Pairs, Groups} = dev_search_index_pairs:index(Input, Words, Path, Emit, Terms),
+    {{Time, ID}, Last, TotalTerms + Pairs, locators(Rows, Offset, Phrases),
         maps:map(fun(_, Data) ->
             Raw = iolist_to_binary(Data),
             {byte_size(Raw), iolist_to_binary(zstd:compress(Raw))}
@@ -123,51 +103,7 @@ insert([{K, Score} | Rest], Ord, Acc)
         _ -> insert(Rest, Ord, Acc#{ K => [E] })
     end.
 
-%% @doc Keep the numeric columns aligned with the 64-locator groups.
-details(N) -> dev_search_index_block:path(<<"s2/n/", (hb_util:bin(N div 64))/binary>>).
 word(W) -> dev_search_index_block:path(<<"s2/words/", (binary:encode_hex(W))/binary>>).
-
-%% @doc One directory per sortable column and window. Each 20-byte
-%% entry covers the same ordinals as a group of numeric details.
-maxima(Window, I) ->
-    W = hb_util:bin(Window),
-    dev_search_index_block:path(<<"s2/m/", W/binary, "/", (hb_util:bin(I))/binary>>).
-
-extra(Rows, Ord, Width, Acc) ->
-    Dirs = [{I, []} || I <- lists:seq(1, Width)],
-    groups(Rows, Ord, Width, Dirs, Acc).
-
-groups([], Ord, _, Dirs, Acc) ->
-    Window = (Ord - 1) div ?WINDOW,
-    lists:foldl(fun({I, Runs}, A) ->
-        A#{maxima(Window, I) => iolist_to_binary(lists:reverse(Runs))}
-    end, Acc, Dirs);
-groups(Rows, Ord, Width, Dirs, Acc) ->
-    {Left, Values} = column(Rows, 64, Width, <<>>),
-    Next = case Width of
-        0 -> Acc;
-        _ -> Acc#{details(Ord) => Values}
-    end,
-    Bounds = [{I, [bound(Values, (I - 1) * 6, (Width - I) * 6) | L]} || {I, L} <- Dirs],
-    groups(Left, Ord + 64, Width, Bounds, Next).
-
-%% @doc Missing and zero tie. Keep the maximum of the lower half as
-%% well, so unrelated high values cannot force a filtered detail read.
-bound(Values, Before, After) ->
-    L = [max(0, V - 1) || <<_:Before/binary, V:48, _:After/binary>> <= Values],
-    Sorted = lists:sort(L),
-    Mid = lists:nth((length(L) + 1) div 2, Sorted),
-    High = lists:foldr(fun(V, Bits) ->
-        case V > Mid of true -> (Bits bsl 1) bor 1; false -> Bits bsl 1 end
-    end, 0, L),
-    <<(lists:last(Sorted)):48, Mid:48, High:64>>.
-
-column([], _, _, Bin) -> {[], Bin};
-column(Rows, 0, _, Bin) -> {Rows, Bin};
-column([{_, _, _, {Values, _}} | Rest], N, Width, Bin) when length(Values) =:= Width ->
-    Data = << <<(V + 1):48>> || V <- Values, is_integer(V), V >= -1, V < (1 bsl 48) - 1 >>,
-    true = byte_size(Data) =:= Width * 6,
-    column(Rest, N - 1, Width, <<Bin/binary, Data/binary>>).
 
 %% @doc Pack IDs apart from postings. Only final winners need these reads.
 locators([], _, Acc) -> Acc;
@@ -207,32 +143,34 @@ spill(Store, Scratch, {First, Last, N, IDs, Groups}, {Prev, Count, Sizes}) ->
 
 %% @doc Require every run written during inversion. Group nearby keys in
 %% each batch and flush promptly to limit LMDB copy-on-write growth.
-merge(Store, Scratch, B, {Length, Size}, Extended) ->
+merge(Store, Scratch, B, {Length, Size}) ->
     Path = bucket(Scratch, B),
     {ok, Packed} = file:read_file(Path),
     Size = byte_size(Packed),
     Data = iolist_to_binary(zstd:decompress(Packed)),
     Length = byte_size(Data),
-    Count = case B >= ?BUCKETS of
-        true ->
-            flush(Store, dev_search_index_column:buckets(Data)),
-            0;
-        false -> postings(Store, Data, Extended)
-    end,
+    Count = postings(Store, Data),
     ok = file:delete(Path),
     Count.
 
-postings(Store, Data, Extended) ->
+postings(Store, Data) ->
     Index = runs(Data, #{}),
-    Remaining = maps:fold(
-        fun(K, Windows, Batch) ->
-            Key = dev_search_index_block:term(Extended, K),
-            write(Store, dev_search_index_block:entries(Key, lists:reverse(Windows)), Batch)
+    {Remaining, Shared} = maps:fold(
+        fun(K, Windows, {Batch, Buckets}) ->
+            Key = dev_search_index_block:term(K),
+            case dev_search_index_block:entries(Key, lists:reverse(Windows)) of
+                [{Key, Root}] when binary_part(K, 0, 1) =:= <<$f>>, byte_size(Root) =< 64 ->
+                    {Bucket, Digest} = dev_search_index_block:shared(K),
+                    Entry = <<Digest/binary, (byte_size(Root)), Root/binary>>,
+                    {Batch, Buckets#{Bucket => [Entry | maps:get(Bucket, Buckets, [])]}};
+                Entries -> {write(Store, Entries, Batch), Buckets}
+            end
         end,
-        #{},
+        {#{}, #{}},
         maps:iterator(Index, ordered)
     ),
-    flush(Store, Remaining),
+    Packed = [{B, iolist_to_binary(E)} || {B, E} <- lists:sort(maps:to_list(Shared))],
+    flush(Store, write(Store, Packed, Remaining)),
     map_size(Index).
 
 runs(<<>>, Acc) -> Acc;

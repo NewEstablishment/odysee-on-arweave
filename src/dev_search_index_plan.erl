@@ -1,54 +1,49 @@
 %%% @doc Parse a bounded query into positive disjunctions, negative terms
-%%% and numeric constraints. No parameter may resolve a link or run a device.
+%%% and bounds on the index order. No parameter may resolve a link or run a
+%%% device.
 -module(dev_search_index_plan).
--export([parse/2, keys/1, expand/3, matches/2, score/2, order/4, keep/4, simple/1, ranges/2]).
+-export([parse/1, keys/1, expand/3, matches/2, score/2, order/3, keep/4, simple/1]).
 
 -define(MAX, 281474976710655).
 
-%% @doc Validate the whole request before looking up a word. Only the
-%% configured shorthands and signer may be flat. Share one value limit.
-parse(Req, Opts) ->
+%% @doc Validate the whole request before looking up a word. `where'
+%% and `not' map any key to one value or a list of values. Share one
+%% value limit.
+parse(Req) ->
     Q = scalar(maps:get(<<"q">>, Req, <<>>), 2048),
     Words = dev_search_index_text:split(Q),
     valid(length(Words) =< 16),
-    valid(not maps:is_key(<<"offset">>, Req) andalso not maps:is_key(<<"filter">>, Req)),
     Default = case Words of [] -> <<"newest">>; _ -> <<"relevance">> end,
-    Numbers = dev_search_index_text:columns(Opts),
-    Sort = sort(maps:get(<<"sort">>, Req, Default), Numbers),
+    Sort = maps:get(<<"sort">>, Req, Default),
+    valid(lists:member(Sort, [<<"relevance">>, <<"newest">>, <<"oldest">>])),
     Mode = maps:get(<<"mode">>, Req, <<"all">>),
     valid(lists:member(Mode, [<<"all">>, <<"any">>, <<"phrase">>, <<"prefix">>])),
     valid(Mode =:= <<"all">> orelse Words =/= []),
-    Basic = [<<"signer">> | maps:get(<<"search-index-flat">>, Opts, [])],
-    Flat = maps:with(Basic, Req),
-    [valid(is_binary(V)) || V <- maps:values(Flat)],
-    Where = decode(scalar(maps:get(<<"where">>, Req, <<"{}">>), 128 * 1024)),
-    valid(is_map(Where) andalso map_size(Where) =< 64),
-    valid(map_size(maps:with(maps:keys(Flat), Where)) =:= 0),
-    Fields = case dev_search_index_text:filters(Opts) of
-        all -> Basic;
-        Allowed -> lists:usort([<<"signer">> | Allowed])
-    end,
-    Nested = [<<"since">>, <<"until">> | Fields -- Basic] ++
-        [<<Op/binary, K/binary>> || Op <- [<<"min-">>, <<"max-">>], K <- Numbers] ++
-        [<<Op/binary, K/binary>> || Op <- [<<"all-">>, <<"not-">>, <<"is-">>], K <- Fields],
-    valid(map_size(maps:with(Nested, Req)) =:= 0),
-    Args = maps:merge(Where, Flat),
-    valid(lists:sum([count(K, V) || {K, V} <- maps:to_list(Args)]) =< 2048),
-    Plan = maps:fold(
-        fun(K, V, P) -> predicate(K, V, P, Opts) end,
-        #{groups => [], exclude => [], sort => Sort, mode => Mode,
-            columns => Numbers, ranges => []},
+    Where = object(maps:get(<<"where">>, Req, #{})),
+    Not = object(maps:get(<<"not">>, Req, #{})),
+    Signer = maps:with([<<"signer">>], Req),
+    [valid(is_binary(V)) || V <- maps:values(Signer)],
+    valid(not maps:is_key(<<"signer">>, Where)),
+    Args = maps:merge(Where, Signer),
+    valid(lists:sum([count(V) || V <- maps:values(Args) ++ maps:values(Not)]) =< 2048),
+    Positive = maps:fold(
+        fun(K, V, P = #{groups := G}) -> P#{groups := [values(K, V) | G]} end,
+        #{groups => [], exclude => [], sort => Sort, mode => Mode},
         Args
     ),
-    valid(maps:is_key(<<"search-index-fields">>, Opts) orelse
-        (Mode =/= <<"prefix">> andalso Mode =/= <<"phrase">>)),
-    Timed = maps:is_key(<<"since">>, Plan) orelse maps:is_key(<<"until">>, Plan),
-    P = Plan#{timed => Timed, limit => limit(maps:get(<<"limit">>, Req, 20))},
-
+    Plan = maps:fold(
+        fun(K, V, P = #{exclude := X}) -> P#{exclude := values(K, V) ++ X} end,
+        Positive, Not
+    ),
+    Bounds = maps:map(fun(_, V) -> bound(V) end, maps:with([<<"since">>, <<"until">>], Req)),
+    P = (maps:merge(Plan, Bounds))#{
+        timed => map_size(Bounds) > 0,
+        limit => limit(maps:get(<<"limit">>, Req, 20))
+    },
     Terms = [<<$w, W/binary>> || W <- Words],
     Query = case {Q, Terms} of
-        {<<>>, []} when map_size(Args) > 0, map_get(groups, P) =:= [] ->
-            valid(dev_search_index_text:extended(Opts) orelse is_map_key(<<"search-index-date">>, Opts)),
+        {<<>>, []} when map_size(Args) + map_size(Not) + map_size(Bounds) > 0,
+                map_get(groups, P) =:= [] ->
             P#{groups := [[<<"*">>]]};
         {<<>>, []} -> P;
         {_, []} -> P#{groups := []};
@@ -59,23 +54,14 @@ parse(Req, Opts) ->
         maps:is_key(prefix, Query)),
     {Query, Cursor}.
 
-%% @doc Bind a numeric sort to a column ordinal once. No request can
-%% choose a field outside the configured list.
-sort(S, _) when S =:= <<"newest">>; S =:= <<"oldest">>; S =:= <<"relevance">> -> S;
-sort(S, Fields) ->
-    case [{I, Sign} || {I, K} <- lists:enumerate(Fields),
-            {Suffix, Sign} <- [{<<"-asc">>, 1}, {<<"-desc">>, -1}],
-            S =:= <<K/binary, Suffix/binary>>] of
-        [Order] -> Order;
-        [] -> throw('invalid-query')
-    end.
+%% @doc A JSON text in a query string, or a map in a structured body.
+object(M) when is_map(M) ->
+    valid(map_size(M) =< 64),
+    M;
+object(B) -> object(decode(scalar(B, 128 * 1024))).
 
-count(<<"since">>, _) -> 0;
-count(<<"until">>, _) -> 0;
-count(<<"min-", _/binary>>, _) -> 0;
-count(<<"max-", _/binary>>, _) -> 0;
-count(_, L) when is_list(L) -> length(L);
-count(_, _) -> 1.
+count(L) when is_list(L) -> length(L);
+count(_) -> 1.
 
 words(<<"prefix">>, Terms, P) ->
     {Before, [<<$w, Last/binary>>]} = lists:split(length(Terms) - 1, Terms),
@@ -88,51 +74,26 @@ words(<<"phrase">>, Terms, P) ->
 words(_, Terms, P = #{groups := G}) ->
     P#{groups := [[K] || K <- lists:usort(Terms)] ++ G}.
 
-predicate(K, V, P, _) when K =:= <<"since">>; K =:= <<"until">> ->
-    P#{K => bound(V)};
-predicate(<<"min-", K/binary>>, V, P, _) -> range(K, bound(V), ?MAX, P);
-predicate(<<"max-", K/binary>>, V, P, _) -> range(K, 0, bound(V), P);
-predicate(<<"not-", K/binary>>, V, P = #{exclude := X}, Opts) ->
-    P#{exclude := values(K, V, Opts) ++ X};
-predicate(<<"all-", K/binary>>, V, P = #{groups := G}, Opts) ->
-    P#{groups := [[Key] || Key <- values(K, V, Opts)] ++ G};
-predicate(<<"is-", K/binary>>, V, P = #{groups := G}, Opts) ->
-    P#{groups := [values(K, V, Opts) | G]};
-predicate(K, V, P = #{groups := G}, Opts) ->
-    P#{groups := [values(K, V, Opts) | G]}.
-
+bound(V) when is_binary(V) ->
+    case hb_util:safe_int(V) of
+        {ok, N} -> bound(N);
+        {error, invalid} -> throw('invalid-query')
+    end;
 bound(V) ->
     valid(is_integer(V) andalso V >= 0 andalso V =< ?MAX),
     V.
 
-range(K, Low, High, P = #{columns := Fields, ranges := Ranges}) ->
-    case lists:keyfind(K, 2, lists:enumerate(Fields)) of
-        {I, K} -> P#{ranges := [{I, Low, High} | Ranges]};
-        false -> throw('invalid-query')
-    end.
-
-ranges(_, #{ranges := []}) -> true;
-ranges(Values, #{ranges := Ranges}) ->
-    lists:all(fun({I, Low, High}) ->
-        Value = lists:nth(I, Values),
-        Low =< Value andalso Value =< High
-    end, Ranges).
-
-values(K, V, Opts) ->
+values(K, V) ->
     valid(scalar(K, 128) =/= <<>> andalso dev_search_index_text:public(K)),
-    Fields = dev_search_index_text:filters(Opts),
-    valid(K =:= <<"signer">> orelse Fields =:= all orelse lists:member(K, Fields)),
     List = case is_list(V) of true -> V; false -> [V] end,
     valid(List =/= []),
-    lists:usort([exact(K, Item, Opts) || Item <- List]).
+    lists:usort([exact(K, Item) || Item <- List]).
 
-exact(K, N, Opts) when is_integer(N), abs(N) < 1 bsl 64; is_float(N); is_boolean(N) ->
-    exact(K, hb_util:bin(N), Opts);
-exact(K, V, Opts) ->
+exact(K, N) when is_integer(N), abs(N) < 1 bsl 64; is_float(N); is_boolean(N) ->
+    exact(K, hb_util:bin(N));
+exact(K, V) ->
     valid(scalar(V, 128) =/= <<>>),
-    Key = dev_search_index_text:filter(K, V, Opts),
-    valid(Key =/= invalid),
-    Key.
+    dev_search_index_text:filter(K, V).
 
 decode(Bin) ->
     try json:decode(Bin) catch error:_ -> throw('invalid-query') end.
@@ -163,8 +124,7 @@ expand(P, _, _) -> P.
 simple(#{groups := G, exclude := X, sort := S} = P) ->
     (S =:= <<"relevance">> orelse S =:= <<"newest">>) andalso
         X =:= [] andalso lists:all(fun(L) -> length(L) =:= 1 end, G) andalso
-        not maps:get(timed, P) andalso not maps:is_key(phrase, P) andalso
-        maps:get(ranges, P) =:= [].
+        not maps:get(timed, P) andalso not maps:is_key(phrase, P).
 
 matches(#{groups := Groups, exclude := Exclude}, Terms) ->
     Has = fun(K) -> is_map_key(K, Terms) end,
@@ -178,9 +138,8 @@ score(#{completions := Terms}, Scores) ->
 score(_, Scores) -> lists:sum([S || {_, S} <- Scores]).
 
 %% @doc One ordering key for cursors, merging and bounded heaps.
-order(<<"oldest">>, _, Time, _) -> Time;
-order({I, Sign}, _, _, Values) -> Sign * max(0, lists:nth(I, Values));
-order(_, Score, _, _) -> -Score.
+order(<<"oldest">>, _, Time) -> Time;
+order(_, Score, _) -> -Score.
 
 keep(Hit, #{cut := Cut}, Top, _) when Cut =/= none, Hit =< Cut -> Top;
 keep(Hit, #{limit := Limit}, Top, Eligible) ->

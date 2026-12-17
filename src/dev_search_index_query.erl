@@ -8,7 +8,7 @@
 %% when the query cannot prove the order of its next page.
 run(Req, Opts) ->
     try
-        {Plan, Cursor} = dev_search_index_plan:parse(Req, Opts),
+        {Plan, Cursor} = dev_search_index_plan:parse(Req),
         case Plan of
             #{groups := [], prefix := _} -> search(Plan, Cursor, Opts);
             #{groups := []} -> response([], Plan, <<>>);
@@ -72,18 +72,26 @@ dated([F | Rest], P, Acc) ->
 
 open(Ctx, Keys) ->
     case required(Ctx, dev_search_index_block:path(<<"s1/state">>)) of
-        <<7, Count:32, ID:16/binary, Layout:32/binary>> ->
-            Layout =:= dev_search_index_text:layout(element(3, Ctx)) orelse throw('unavailable'),
+        <<8, Count:32, ID:16/binary>> ->
             Roots = maps:from_list([{K, root(Ctx, K)} || K <- Keys]),
             {Count, ID, Ctx, Roots};
         _ -> throw('unavailable')
     end.
 
 root(Ctx, K) ->
-    case read(Ctx, dev_search_index_block:term(Ctx, K)) of
-        missing -> {0, []};
+    case read(Ctx, dev_search_index_block:term(K)) of
+        missing -> shared(Ctx, K);
         Bin -> dev_search_index_block:root(Bin)
     end.
+
+%% @doc An exact value of a few documents has its root in a shared bucket.
+shared(Ctx, <<$f, _/binary>> = K) ->
+    {Bucket, Digest} = dev_search_index_block:shared(K),
+    case read(Ctx, Bucket) of
+        missing -> {0, []};
+        Bin -> dev_search_index_block:find(Bin, Digest)
+    end;
+shared(_, _) -> {0, []}.
 
 %% @doc A rare spelling must not outweigh every common completion.
 %% The greatest document frequency gives the least inverse weight.
@@ -110,7 +118,7 @@ segment({Count, _, Ctx, Roots}, P = #{weights := Weights, limit := Limit, cut :=
 
 conjunction(Count, Ctx, Roots, Weights, Limit, Cut) ->
     Streams = [
-        {Weight, dev_search_index_block:term(Ctx, K), Pages}
+        {Weight, dev_search_index_block:term(K), Pages}
     ||
         {K, Weight} <- Weights,
         {_, Pages} <- [maps:get(K, Roots)],

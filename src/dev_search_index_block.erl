@@ -1,9 +1,12 @@
 %%% @doc Frozen index format. Each term has a root, optionally pointing
 %%% to leaves. A leaf packs consecutive nonempty posting windows. The root
 %%% describes the first window and maximum impact of each leaf in two
-%%% bytes. Document ordinals increase from the newest to the oldest.
+%%% bytes. Document ordinals increase from the newest to the oldest. Most
+%%% exact values occur in a few documents: their small roots share a
+%%% bucket of the build partition, keyed by a digest of the term.
 -module(dev_search_index_block).
--export([path/1, term/2, leaf/2, rows/1, window/2, entries/2, root/1, row/2]).
+-export([path/1, term/1, leaf/2, rows/1, window/2, entries/2, root/1, row/2]).
+-export([shared/1, find/2]).
 
 -define(ROOT, "~search-index@1.0/").
 
@@ -11,19 +14,33 @@
 path(Key) -> <<?ROOT, Key/binary>>.
 
 %% @doc A missing exact key must never be the parent of another key.
-term({_, _, Opts}, Key) -> term(dev_search_index_text:extended(Opts), Key);
-term(true, <<$w, W/binary>>) -> dev_search_index_build:word(W);
-term(true, <<$f, N, Name:N/binary, V/binary>> = Key)
+term(<<$w, W/binary>>) -> dev_search_index_build:word(W);
+term(<<$f, N, Name:N/binary, V/binary>> = Key)
         when byte_size(V) >= 24, byte_size(V) rem 2 =:= 0 ->
     % Pack high-cardinality lowercase hex strings only on an exact round trip.
     try binary:decode_hex(V) of
         Bytes ->
             case binary:encode_hex(Bytes, lowercase) of
                 V -> path(<<"s3/h/", (hb_util:encode(<<N, Name/binary, Bytes/binary>>))/binary>>);
-                _ -> term(false, Key)
+                _ -> plain(Key)
             end
-    catch error:badarg -> term(false, Key) end;
-term(_, Key) -> path(<<"s1/t/", (hb_util:encode(Key))/binary>>).
+    catch error:badarg -> plain(Key) end;
+term(Key) -> plain(Key).
+
+plain(Key) -> path(<<"s1/t/", (hb_util:encode(Key))/binary>>).
+
+%% @doc The bucket of an exact term's small root, and the digest that
+%% marks it there. The partition is the build's, so that no two merge
+%% workers write one bucket.
+shared(<<$f, _/binary>> = Key) ->
+    <<Bucket:12, _:4, Digest:12/binary, _/binary>> = crypto:hash(sha256, Key),
+    Partition = hb_util:bin(erlang:phash2(Key, 256)),
+    {path(<<"s3/u/", Partition/binary, "/", (hb_util:bin(Bucket))/binary>>), Digest}.
+
+%% @doc A digest names at most one root of a bucket.
+find(<<Digest:12/binary, Size, Root:Size/binary, _/binary>>, Digest) -> root(Root);
+find(<<_:12/binary, Size, _:Size/binary, Rest/binary>>, Digest) -> find(Rest, Digest);
+find(<<>>, _) -> {0, []}.
 leaf(<<?ROOT, Key/binary>>, First) ->
     path(<<"s1/p/", (hb_util:bin(First))/binary, "/", Key/binary>>).
 rows(N) -> path(<<"s1/d/", (hb_util:bin(N div 64))/binary>>).

@@ -25,7 +25,6 @@ index(_Base, Req, Opts) ->
     case hb_private:get(<<"hook-caller">>, Req, Opts) of
         <<"kernel">> ->
             dev_search_index_live:write(
-                hb_maps:get(<<"signed-ids">>, Req, [], Opts),
                 hb_store:scope(dev_search_index_live:stores(Opts), local),
                 Req,
                 Opts
