@@ -56,10 +56,11 @@ const MIME_TYPES: Record<string, Array<string>> = { document: ['text', 'applicat
 // A listing asks for what the page can show: a message whose `content-type`
 // the page plays or views, or an Odysee kind. The index matches exact values,
 // so the types are listed. Decoded LBRY claims name their `claim-type`; the
-// page's upload and channel items their ANS-110 `type`. A requested claim
-// type, or a channel, asks for those kinds only. Scripts, styles and fonts,
-// such as the page's own assets, are none of these; its untitled images and
-// text, and video pieces, are left out when hits resolve.
+// page's upload and channel items their ANS-110 `type`. Chosen media kinds
+// narrow the content types as they narrow the claims. A claim type narrower
+// than files and channels, or a channel, asks for Odysee kinds only. Scripts,
+// styles and fonts, such as the page's own assets, are none of these; its
+// untitled images and text, and video pieces, are left out when hits resolve.
 const TEXT_TYPES = ['text/plain', 'text/markdown', 'text/html', 'text/csv', 'application/json'];
 export const VIEWABLE_TYPES = [
   'video/mp4',
@@ -157,7 +158,12 @@ export function hyperbeamSearchRequest(
   const media = MEDIA_TYPES.filter((type) => options[type]);
   const claimTypes = normalizedClaimTypes(options.claimType);
   if (claimTypes.join() !== 'channel') excludeMedia(not, media);
-  kinds(any, claimTypes, !stringList(options.channel_ids).length);
+  const everything = ['stream', 'repost', 'channel'].every((type) => claimTypes.includes(type));
+  kinds(
+    any,
+    claimTypes,
+    (everything || !claimTypes.length) && !stringList(options.channel_ids).length ? viewableTypes(media) : []
+  );
   if (options.related_to) not['claim-id'] = options.related_to;
   alternatives(where, 'claim-id', options.claim_ids);
   scope(where, any, options.channel_ids);
@@ -225,9 +231,11 @@ export function hyperbeamClaimSearchRequest(
   const any: Array<Filter> = [];
   const not: Filter = {};
   const channels = options.channel_ids || options.channelIds || options.channel_id || options['channel-id'];
-  excludeMedia(not, stringList(options.stream_types || options.media_type));
+  const media = stringList(options.stream_types || options.media_type);
+  const claimTypes = normalizedClaimTypes(options.claim_type || options['claim-type']);
+  excludeMedia(not, media);
   excludeTags(not, options, options.nsfw !== true);
-  kinds(any, normalizedClaimTypes(options.claim_type || options['claim-type']), !stringList(channels).length);
+  kinds(any, claimTypes, !claimTypes.length && !stringList(channels).length ? viewableTypes(media) : []);
   alternatives(where, 'languages', options.any_languages || options.language);
   scope(where, any, channels, options.name);
   excludeChannels(not, stringList(options.not_channel_ids));
@@ -282,8 +290,8 @@ function tagFilter(filter: Filter, tags: Array<string>, complete = true) {
 
 // One `any` object: a message of any requested kind, or of every kind or
 // one the page can show.
-function kinds(any: Array<Filter>, claimTypes: Array<string>, viewable = false) {
-  const either: Filter = viewable && !claimTypes.length ? { 'content-type': VIEWABLE_TYPES } : {};
+function kinds(any: Array<Filter>, claimTypes: Array<string>, viewable: Array<string> = []) {
+  const either: Filter = viewable.length ? { 'content-type': viewable } : {};
   for (const kind of claimTypes.length ? claimTypes : Object.keys(CLAIM_KINDS)) {
     for (const [key, values] of Object.entries(CLAIM_KINDS[kind])) {
       alternatives(either, key, [...new Set([...stringList(either[key]), ...stringList(values)])]);
@@ -311,6 +319,12 @@ function excludeChannels(not: Filter, ids: Array<string>) {
     const own = ids.filter((id) => LBRY_CLAIM_ID.test(id) === (keys === LBRY_KEYS));
     alternatives(not, keys.channel, [...stringList(not[keys.channel]), ...own]);
   }
+}
+
+// The content types the page can show, of the chosen media kinds if any.
+function viewableTypes(kinds: Array<string>): Array<string> {
+  const majors = kinds.flatMap((kind) => MIME_TYPES[kind] || [kind]);
+  return majors.length ? VIEWABLE_TYPES.filter((type) => majors.includes(type.split('/')[0])) : VIEWABLE_TYPES;
 }
 
 // Messages without either key, such as channels and reposts, still match.

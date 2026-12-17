@@ -286,7 +286,8 @@ export const doFetchRecommendedContent =
     const searchInLanguage = selectClientSetting(state, SETTINGS.SEARCH_IN_LANGUAGE);
     const language = searchInLanguage ? languageSetting : null;
 
-    if (claim && claim.value && claim.claim_id) {
+    // An untitled message shows by its ID, which relates it to nothing.
+    if (claim && claim.value && claim.claim_id && !claim.hyperbeam?.untitled) {
       const options: SearchOptions = getRecommendationSearchOptions(
         matureEnabled,
         selectMutedAndBlockedChannelIds(state),

@@ -24,8 +24,9 @@ const profile = 'N'.repeat(43);
 const channels = [channel, profile];
 const files = ['stream', 'repost'];
 // Every listing asks for content: LBRY claims by `claim-type`, the page's
-// upload and channel items by their ANS-110 `type`. Without a claim type or a
-// channel it also asks for any message whose `content-type` the page shows.
+// upload and channel items by their ANS-110 `type`. Without a claim type
+// narrower than files and channels, or a channel, it also asks for any message
+// whose `content-type` the page shows, of the chosen media kinds.
 const KINDS = {
   stream: { 'claim-type': ['stream'], type: ['video', 'music', 'image', 'blog-post', 'social-post'] },
   repost: { 'claim-type': ['repost'] },
@@ -33,8 +34,9 @@ const KINDS = {
   collection: { 'claim-type': ['collection'] },
 };
 const ALL = Object.keys(KINDS);
+const viewable = (...majors) => VIEWABLE_TYPES.filter((type) => majors.includes(type.split('/')[0]));
 function content(kinds = ALL, shows = false) {
-  const merged = shows ? { 'content-type': VIEWABLE_TYPES } : {};
+  const merged = shows ? { 'content-type': shows === true ? VIEWABLE_TYPES : shows } : {};
   for (const kind of kinds) {
     for (const [key, values] of Object.entries(KINDS[kind])) merged[key] = [...(merged[key] || []), ...values];
   }
@@ -149,6 +151,7 @@ test('T1 results, options, phrases and date order', () => {
     q: 'green tea',
     limit: 20,
     kinds: [...files, 'channel'],
+    shows: true,
     not: listed,
   });
   check(text('green tea', { exact: true }), { q: 'green tea', mode: 'phrase', limit: 20, not: listed });
@@ -157,6 +160,7 @@ test('T1 results, options, phrases and date order', () => {
     q: 'tea',
     limit: 20,
     kinds: [...files, 'channel'],
+    shows: viewable('audio', 'video'),
     not: { ...only.av, ...hidden },
   });
   check(
@@ -551,9 +555,11 @@ test('L18 homepage lists through the generic search and reads by ID only', () =>
 
 test('media kinds map to LBRY stream types and upload MIME types', () => {
   listing({ stream_types: ['document'] }, 20, {
+    shows: viewable('text', 'application'),
     not: { stream_type: ['audio', 'video', 'image'], media: ['audio', 'video', 'image'], ...hidden },
   });
   listing({ stream_types: ['binary'] }, 20, {
+    shows: viewable('application'),
     not: { stream_type: ['audio', 'video', 'image'], media: ['audio', 'video', 'text', 'image'], ...hidden },
   });
   listing({ stream_types: ['audio', 'video', 'image', 'document'] }, 20, { not: hidden });
