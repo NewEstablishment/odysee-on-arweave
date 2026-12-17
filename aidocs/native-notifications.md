@@ -36,7 +36,7 @@ Read, seen, and dismissed state uses append-only
 signature scope `native-notification-receipt-v1`. Public fields contain the
 AES-GCM envelope, owner selector, and update time. Plaintext contains the same
 schema, active profile ID, operation, and notification IDs. Stable IDs are
-`reply:<logical-comment-reference>` and `upload:<immutable-upload-ID>`.
+`reply:<comment-reference-ID>` and `upload:<immutable-upload-ID>`.
 
 The existing authenticated `odysee-preference@1.0` seal/open boundary supplies
 cryptography only. Receipts are ordinary cookie-signed messages written through

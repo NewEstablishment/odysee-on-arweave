@@ -44,12 +44,13 @@ forever (committed messages are immutable, historical shapes never go away).
 
 | Family | Chain ref (`revision-of` referent) |
 |---|---|
-| `odysee-comment@1.0` | the root comment id |
 | `odysee-reaction@1.0` | `reaction-ref`, random per (owner, target) |
 | `odysee-subscription@1.0` | `subscription-ref` = `<owner>.<channel-ref>`, deterministic |
 | `odysee-playlist@1.0` | none: immutable snapshots, every save is a new message |
 | `odysee-private-playlist@1.0` | none: owner-bound encrypted immutable snapshots, every save is a new message |
 | uploads | none: an ANS-110 item per version, named by a stock `reference@1.0` init; an edit sets the reference to a new item, a delete to a tombstone |
+| channels | none: a `type: channel` profile item per version, named by a stock `reference@1.0` init; an edit sets the reference to a new item |
+| `odysee-comment@1.0` | none: a comment item per version, named by a stock `reference@1.0` init; an edit sets the reference to a new item, a delete to a tombstone |
 
 ## Identity and verification
 

@@ -104,7 +104,7 @@ the default relative paths remain private to that run.
 | Legacy blob or descriptor | 96-character SHA-384 hash. |
 | Legacy claim ID | Mutable locator for the current claim state. |
 | Name or URI | Mutable lookup input, never immutable identity. |
-| Native comment revision | Its own immutable message ID, linked to a logical root comment. |
+| Native channel or comment | The canonical `reference@1.0` init ID; same-owner set messages advance its item. |
 | Native reaction revision | Its own immutable message ID, linked through stable logical reaction and version references. |
 | Native playlist snapshot | Any verified commitment ID for its immutable message. Later saved payloads receive new exact-read IDs. |
 | Native preference snapshot | Its verified immutable message ID. |
@@ -173,11 +173,11 @@ for isolated tests. Private preferences and private playlists require Gateway Wa
 
 ### Uploads
 
-Native profiles support owner-authorized display-name, bio, avatar and banner
-editing through generic append-only metadata snapshots. The original profile
-ID and handle remain stable; exact historical reads are preserved. See
-[profile revisions](decisions/native-profile-revisions.md). Google account
-linking and recovery remain a separate authentication workstream.
+A native channel is a stock `reference@1.0` whose value is its signed profile
+item. Display-name, bio, avatar and banner edits write a new item with the
+same handle and set the reference, so the channel ID and handle stay stable.
+Google account linking and recovery remain a separate authentication
+workstream.
 
 For compatible H.264 MP4, the browser writes an initialization item,
 keyframe-aligned fMP4 pieces and a [signed HLS playlist](decisions/hls-video.md).
@@ -253,11 +253,12 @@ concurrency, search ownership and validation. The worker uses `HYPERBEAM_BASE_UR
 The selected wallet signs each comment. `query@1.0/only` discovers them from the
 match index, then the frontend hydrates and verifies exact immutable IDs.
 
-- Roots and replies are committed messages.
-- Edits and author deletes are append-only revisions.
-- A revision must be contiguous and owned by the same verified committer.
-- Claimed profile fields never establish authority; the profile message must
-  verify under the same committer.
+- A root or reply is a signed item and a stock `reference@1.0` init naming
+  it; the init's ID is the comment's.
+- An edit is a new item in the same place and a set; a delete is a set to a
+  tombstone. Only the reference's authority moves its head.
+- Claimed channel fields never establish authority; the author's channel must
+  be owned by the same verified committer.
 - Creator hide, pin, heart, and channel-block actions are append-only
   `odysee-comment-control@1.0` messages authorized by the verified content
   committer. Delegates, blocked-word settings, and additional emoji reaction
@@ -466,7 +467,7 @@ Frontend:
 cd odysee-frontend
 pnpm run typecheck:tsc
 pnpm run check
-pnpm run test:native-comment-revisions
+pnpm run test:native-comments
 pnpm run test:native-message-verification
 pnpm run test:hyperbeam-session
 pnpm run test:native-comment-controls
