@@ -88,7 +88,8 @@ Static manifest browser
 9. **Credentials are request-only.** Never persist cookies, tokens, private
    keys, or auth carriers in a public message.
 10. **Native state is append-only.** Edits, deletes, reactions, moderation, and
-    metadata updates need signed revisions/events, not mutation.
+    metadata updates write a new signed item and a `reference@1.0` set, not
+    mutation.
 11. **Indexes are not authority.** Match/full-text indexes locate messages;
     committed messages and verified source evidence remain authoritative.
 12. **Observed diagnostics report reality.** Do not fabricate devices, calls,
@@ -222,13 +223,15 @@ Comments:
 
 Reactions:
 
-- Video and comment likes/dislikes are generic `odysee-reaction@1.0` messages.
-- Discover paths with exact `query@1.0/only`, then hydrate and verify each
-  immutable message and committer.
-- Treat toggles, switches, and removals as contiguous append-only revisions
-  linked by stable reaction/version references.
-- Project at most one current reaction per verified committer and target;
-  duplicate roots must not inflate counts.
+- A video or comment like/dislike is a stock `reference@1.0` per reactor and
+  target: an `odysee-reaction@1.0` item and an init naming it that carries
+  `reference-type: odysee-reaction`, `target` and `subject`. A switch or a
+  clear is a new item (`none` for a clear) and a `set`.
+- Discover inits with exact `query@1.0/only` on those keys; keep those whose
+  authority is their signer; the head and its item, signed by that authority,
+  come from `nativeReferences.ts`.
+- Project one current reaction per signer and target; of one signer's several
+  inits follow the newest head, so duplicates never inflate counts.
 - Never derive authority from claimed profile or channel fields and never call
   the legacy reaction API.
 
@@ -282,23 +285,24 @@ User preferences:
 
 Subscriptions:
 
-- Free channel follows are generic `odysee-subscription@1.0` messages, not
-  paid memberships and not a custom device.
-- Bind the deterministic `subscription-ref` to the verified cookie committer
-  and a stable native profile ID or full legacy channel claim ID.
-- Follow, notification-preference update, unfollow, and re-follow are
-  contiguous same-owner revisions. Reject gaps, forks, foreign writers, and
-  conflicting semantic duplicates.
+- An account's free channel follows are one stock `reference@1.0`, not paid
+  memberships and not a custom device: an `odysee-subscription@1.0` item of
+  type `follows` listing each followed channel (stable native profile ID or
+  full legacy channel claim ID) with its bell, and an init carrying
+  `reference-type: odysee-follows` and the account's `profile-id`.
+- Follow, bell change, unfollow and re-follow write the new list and a `set`.
+  Only the reference the account's owner signed counts.
 - Redux/local storage is only an optimistic cache; hydrate the authoritative
-  list from exact verified node messages whenever the active account changes.
-- A future one-time legacy import may write roots with explicit import
-  provenance, but normal list/toggle flows must never call the legacy
-  subscription API or wallet sync.
+  list from the reference's head whenever the active account changes. Never
+  call the legacy subscription API or wallet sync.
 
-Creator hide, pin, heart, and channel block/unblock use generic append-only
-comment-control messages with explicit content-owner authority. Moderation
-delegates and blocked-word settings remain unimplemented and must follow the
-same generic message/event pattern and authority checks.
+Creator hide, pin and heart are one stock `reference@1.0` per content owner and
+content (an `odysee-comment-control@1.0` `comment-controls` list, init keys
+`reference-type: odysee-comment-controls` and `target`); channel blocks are one
+per owner (`comment-blocks`, init key `content-owner`). Only the content
+committer's reference counts. Moderation delegates and blocked-word settings
+remain unimplemented and must follow the same reference pattern and authority
+checks.
 
 ## Frontend rules
 
@@ -347,20 +351,20 @@ and hydration happens afterward. Indexing a message must not mutate it.
 - One target-wide `query@1.0/only` discovery request finds the items; product
   logic finds each comment's reference, selects its head with the device's
   rules, and handles hierarchy, counts, sorting, moderation and pagination.
-- Channel-owner hide, pin, creator-heart, and creator-channel-block actions are
-  append-only `odysee-comment-control@1.0` messages. Apply only the latest valid,
-  authorized control state.
+- Channel-owner hide, pin and creator-heart are lists in one stock
+  `reference@1.0` per owner and content; creator channel blocks are a list in
+  one per owner. Each change is a new `odysee-comment-control@1.0` item and a
+  set; only the content committer's reference counts.
 - Historical Commentron comments and controls are not served; browser code
   must not call Commentron directly.
 
 ### Reactions
 
-- Video and comment reactions are generic `odysee-reaction@1.0` messages.
-- Query only returns locators. Hydrate and verify each exact message and derive
-  ownership from its selected commitment's committer.
-- Toggle, switch, and removal operations are contiguous append-only revisions.
-  Reject forks and conflicting semantic duplicates, and project at most one
-  active reaction per committer and target.
+- A reaction is a stock `reference@1.0` per reactor and target, its value an
+  `odysee-reaction@1.0` item; a toggle, switch or clear is a new item and a set.
+- Query only returns init locators. Verify each init, its head and the item,
+  and derive ownership from the init's signer; project one current reaction
+  per signer and target.
 - Browser actions must not call the legacy reaction API.
 
 ### Playlists
@@ -379,15 +383,13 @@ and hydration happens afterward. Indexing a message must not mutate it.
 
 ### Follows and subscriptions
 
-- Free channel follows are generic `odysee-subscription@1.0` messages written
-  through the generic committed-message path, not the legacy subscription API
-  or a custom device.
-- Follow, notification-preference updates, unfollow, and re-follow form one
-  contiguous same-owner append-only revision chain bound to a stable channel
-  reference.
-- Query results are locators. Hydrate and verify each exact message, derive the
-  owner from its commitment committer, and accept profile display metadata only
-  when the profile verifies under that same committer.
+- An account's free channel follows are one stock `reference@1.0` whose value
+  is an `odysee-subscription@1.0` follow list, written through the generic
+  committed-message path, not the legacy subscription API or a custom device.
+- Follow, notification-preference updates, unfollow, and re-follow each write
+  the new list and a set on that reference.
+- Query results are init locators. Verify the init, its head and the list, and
+  accept the list only when the account's owner signed them.
 - Legacy subscription import, aggregate subscriber counts, paid memberships,
   and Following-feed aggregation are separate contracts.
 

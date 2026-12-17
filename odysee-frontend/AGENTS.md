@@ -215,26 +215,34 @@ Other permaweb items show their own ANS-110 tags.
 
 ## Reactions
 
-- Video and comment likes/dislikes are generic `odysee-reaction@1.0` messages
-  written through the selected signer.
-- Discover them by target and subject through stock `query@1.0/only`, hydrate
-  exact paths, and verify commitments and committers before projection.
-- A like/dislike switch and removal creates a contiguous append-only revision
-  using stable logical reaction/version references.
-- Count at most one current state per verified committer and target, even when
-  duplicate roots or physical representations exist.
+- A video or comment like/dislike is a stock `reference@1.0` per reactor and
+  target (`ui/util/nativeReactions.ts`): an `odysee-reaction@1.0` item
+  (`reaction` `like`, `dislike` or `none`) and an init that names it and
+  carries `reference-type: odysee-reaction`, `target` and `subject`. A switch
+  or a clear writes a new item and a `set`; a clear is a set to a `none` item.
+- Discover the inits by those keys through stock `query@1.0/only`, keep those
+  whose authority is their own signer, and take each head and its item from
+  `nativeReferences.ts`. The item must be signed by that authority and name the
+  init's target and subject.
+- Count one current state per signer and target; of one signer's several inits
+  (two first reactions at once) follow the newest head.
 - Key Redux "my reaction" state by the active native profile so identity
   changes cannot inherit another account's UI state.
 - Never use claimed profile fields as authority and never call the legacy
   reaction API or a custom reaction device.
 
-Creator hide, pin, heart, and channel block/unblock are generic append-only
-comment-control messages authorized by the exact content committer. Moderation
-delegates and blocked-word settings remain unsupported; fail explicitly
-instead of falling back to legacy services.
+Creator hide, pin and heart are one stock `reference@1.0` per content owner and
+content (`ui/util/nativeCommentControls.ts`): an `odysee-comment-control@1.0`
+item of type `comment-controls` whose JSON body lists the `hidden`, `pinned`
+and `hearted` comment IDs, and an init carrying
+`reference-type: odysee-comment-controls` and `target`. Channel blocks are one
+such reference per owner (type `comment-blocks`, init key `content-owner`),
+each block until an optional `expires-at`. Every change writes the new list and
+a `set`. Only the content's committer's reference counts. Moderation delegates
+and blocked-word settings remain unsupported; fail explicitly instead of
+falling back to legacy services.
 
-Creator Hide/Unhide uses the existing owner visibility control, not author
-deletion. The owner-only Hidden comments review panel uses a separate local
+Creator Hide/Unhide uses the owner's `hidden` list, not author deletion. The owner-only Hidden comments review panel uses a separate local
 list so suppressed bodies do not enter the public Redux thread. Include hidden
 replies in review; suppress descendants of hidden parents in public lists and
 logical comment links. Exact historical message reads remain unchanged.
@@ -277,20 +285,21 @@ logical comment links. Exact historical message reads remain unchanged.
 
 ## Subscriptions
 
-- Free follows use generic `odysee-subscription@1.0` messages written through
-  the selected signer. Do not call the legacy `subscription` API,
-  wallet sync, or add a subscription device.
-- Build a deterministic owner/channel `subscription-ref` from the verified
-  committer and a stable native profile ID or full legacy channel claim ID.
-- Follow, bell-preference update, unfollow, and re-follow append contiguous
-  revisions. Hydrate exact IDs and reject gaps, forks, conflicting versions,
-  and foreign committers.
+- An account's free follows are one stock `reference@1.0`
+  (`ui/util/nativeSubscriptions.ts`): an `odysee-subscription@1.0` item of type
+  `follows` whose JSON body lists each followed channel (a stable native
+  profile ID or full legacy channel claim ID) with its bell, and an init
+  carrying `reference-type: odysee-follows` and the account's `profile-id`. Do
+  not call the legacy `subscription` API, wallet sync, or add a subscription
+  device.
+- Follow, bell change, unfollow and re-follow each write the whole new list
+  and a `set`. Only the reference whose init the active account's owner signed
+  counts; its head comes from `nativeReferences.ts`.
 - A new follow defaults notifications off unless the user explicitly enables
   the bell; omitted preferences must behave the same from every UI entry point.
+  A follow with the bell on keeps `enabled-at`, the time it went on.
 - Redux and persisted subscription arrays are optimistic caches only. Replace
   them with the verified node projection on account load/change.
-- A future one-time legacy import may create missing roots with explicit
-  provenance. It must not become a fallback or recurring synchronization path.
 - Paid creator memberships are not free follows and are outside this contract.
 
 ## User preferences
@@ -329,8 +338,9 @@ logical comment links. Exact historical message reads remain unchanged.
 
 ## Notifications
 
-- Derive the inbox from exact-verified native comments, uploads, and current
-  bell-enabled subscriptions. Self activity and suppressed comments do not notify.
+- Derive the inbox from exact-verified native comments, uploads, and the
+  current follow list's bell-enabled native channels, each from its
+  `enabled-at`. Self activity and suppressed comments do not notify.
 - Receipt IDs use the logical comment reference or immutable upload ID.
 - Seen, read, and dismiss actions append encrypted
   `odysee-notification-receipt@1.0` messages through the generic cookie-signed

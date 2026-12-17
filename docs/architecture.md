@@ -195,8 +195,8 @@ The [wallet signer](../decisions/wallet-signers.md) owns write transport.
    named commitment verifies.
 4. Native account ownership is the verified committer established by the
    selected wallet. Claimed profile/channel fields are display
-   metadata only. Product projections such as comment revisions, reactions,
-   and subscriptions accept only contiguous same-committer chains. Public
+   metadata only. Comments, reactions, follows and comment controls are stock
+   `reference@1.0`s whose head and items only the init's signer moves. Public
    playlist content is an independently addressable immutable full snapshot;
    the pinned generic `reference@1.0` init commitment supplies its stable route
    and same-owner set messages select later snapshots.
@@ -208,13 +208,11 @@ The [wallet signer](../decisions/wallet-signers.md) owns write transport.
    profiles, and creates a native Redux user only for a same-committer match.
    Encrypted preference hydration follows that verification for Gateway users.
 
-Free channel subscriptions use `odysee-subscription@1.0`. A deterministic
-`subscription-ref` combines the verified subscriber committer with a stable
-channel reference (`native:<profile-id>` or `lbry:<full-channel-claim-id>`).
-Follow, notification-preference, unfollow, and re-follow events revise that
-same relationship. A future migration may seed missing roots from a one-time
-legacy export, but imported roots must carry explicit provenance and normal
-browser operation never reads or writes the legacy subscription service.
+Free channel subscriptions are one `reference@1.0` per account whose value is
+an `odysee-subscription@1.0` follow list of stable channel IDs (a native
+profile ID or a full legacy channel claim ID). Follow, notification-preference,
+unfollow, and re-follow each write the new list and a set. Normal browser
+operation never reads or writes the legacy subscription service.
 5. Peers replicate write traffic the same way they replicate evidence: via
    `hb_store_remote_node` against nodes that accepted the writes.
 
@@ -231,9 +229,8 @@ init or set, select its exact commitment and send the record as the explicit
 subject of `POST /~message@1.0/verify`. Calling `/verify` on the reference
 itself follows the reference to its current value.
 
-Reactions and subscriptions model changes as contiguous append-only
-revisions. Uploads, channels and comments are stock `reference@1.0`s whose
-value is their current signed item. Playlists separate identity from content: each save writes an
+Uploads, channels, comments, reactions, follow lists and comment controls are
+stock `reference@1.0`s whose value is their current signed item. Playlists separate identity from content: each save writes an
 immutable full public `odysee-playlist@1.0` snapshot or private
 `odysee-private-playlist@1.0` ciphertext snapshot, while the pinned external
 `reference@1.0` device supplies the stable public identity. Its init commitment
