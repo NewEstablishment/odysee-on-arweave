@@ -19,7 +19,7 @@ for (const status of [200, 404, 451]) {
     await page.route('**/*', (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== home.origin) return route.abort();
-      if (url.searchParams.get('read') === 'odysee/claim-id/' + target) {
+      if (url.searchParams.get('read') === '~lbry@1.0/claims/' + target) {
         requested = true;
         if (status === 404) return route.fulfill({ status });
         if (status === 451) return route.fulfill({ status, json: { body: 'Restricted by this node' } });
