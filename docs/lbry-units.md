@@ -39,8 +39,7 @@ outputs   map      present when the transaction has claim outputs
 ```
 
 Outputs that are not claims (payments, supports) are not listed: they are in
-`raw`. A key is absent when the claim does not have it; no key is ever empty
-or null.
+`raw`. A key is absent when the claim does not have it.
 
 `claim-op` is what the script says. A create's `claim-id` is derived from the
 transaction (`hash160(txid_internal || nout:32/big)`, reversed); an update's is
@@ -67,21 +66,14 @@ Version 1 claims sign a different digest; see `docs/lbry-data-model.md`.
 ## Stream descriptor
 
 ```
-raw                  binary  the descriptor JSON bytes
-sd-hash              binary  96 lowercase hex, sha384(raw)
-stream-type          binary  as in the JSON
-stream-name          binary  hex, as in the JSON
-suggested-file-name  binary  hex, as in the JSON
-key                  binary  32 lowercase hex (AES-128 key)
-stream-hash          binary  96 lowercase hex
-blobs                list    in order, the terminator last
-  blob-num   integer
-  length     integer  bytes of the encrypted blob; 0 for the terminator
-  iv         binary   32 lowercase hex
-  blob-hash  binary   96 lowercase hex; absent on the terminator
+raw      binary  the descriptor JSON bytes, which must be a valid descriptor
+sd-hash  binary  96 lowercase hex, sha384(raw)
 ```
 
-A blob's ID is the SHA-256 of its `blob-hash` bytes, base64url.
+The descriptor's fields are in `raw`, as LBRY gives them: `key`, `blobs`
+(each with `blob_num`, `length`, `iv` and, but for the terminator,
+`blob_hash`), `stream_name`, `suggested_file_name`, `stream_hash`,
+`stream_type`. A blob's ID is the SHA-256 of its `blob_hash` bytes, base64url.
 
 ## Blob
 
@@ -109,9 +101,9 @@ wire.
 
 `lbry@1.0` verifies a commitment by re-deriving the whole unit from its LBRY
 bytes (`raw`, or `data` for a blob) with the `type` named, and comparing:
-the unit's keys and values, `committed` and `signature` must all be what the
-bytes give. Any difference, a missing key or an extra committed key, is
-`false`.
+the unit's keys and values, and the commitment's four fields, must be what
+the bytes give. Any difference is `false`: a changed or missing key, another
+committed key, or another commitment field (a `committer`, say).
 
 ## The codec
 

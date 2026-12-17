@@ -13,6 +13,9 @@
     blob_hash/1,
     verify_blob_hash/2
 ]).
+-ifdef(TEST).
+-export([old_sort_descriptor/0]).
+-endif.
 
 -define(MAX_BLOB_SIZE, 2_097_152).
 
