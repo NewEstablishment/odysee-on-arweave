@@ -814,15 +814,7 @@ function ssrTemplatePlugin() {
         const serverAssetTags = assetTags.map((tag) =>
           tag.replace(/(src|href)="\.?\/?(assets\/[^"]+)"/, '$1="/public/$2"')
         );
-        // The template's Google Analytics loader belongs to odysee.com.
-        const cleanTemplate = stripInjectedAssetTags(
-          isStaticManifestBuild
-            ? template.replace(
-                /\s*<script>(?:(?!<\/script>)[\s\S])*googletagmanager(?:(?!<\/script>)[\s\S])*<\/script>/,
-                ''
-              )
-            : template
-        );
+        const cleanTemplate = stripInjectedAssetTags(template);
         const injected = cleanTemplate.replace('</head>', `    ${serverAssetTags.join('\n    ')}\n  </head>`);
 
         fs.writeFileSync(templateHtml, injected, 'utf8');

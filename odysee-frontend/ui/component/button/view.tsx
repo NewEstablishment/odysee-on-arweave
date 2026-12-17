@@ -187,7 +187,6 @@ const Button = forwardRef<any, Props>((props: Props, ref: any) => {
   const isAnInternalLink = (href || navigate) && (isAnOdyseeLink(href) || isAnOdyseeLink(navigate));
 
   if (href || (navigate && navigate.startsWith('http'))) {
-    // TODO: replace the below with an outbound link tracker for matomo
     return (
       <a
         target={navigateTarget || (isAnInternalLink ? '' : '_blank')}

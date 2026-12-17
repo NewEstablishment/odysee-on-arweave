@@ -8,13 +8,7 @@ export const NATIVE_PREFERENCE_KEY_VERSION = 1;
 export const NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES = 256 * 1024;
 
 const NATIVE_PREFERENCE_KEYS = new Set(['shared', 'local', 'enable-sync']);
-const SHARED_STATE_FIELDS = new Set([
-  'settings',
-  'tags',
-  'app_welcome_version',
-  'sharing_3P',
-  'lastViewedAnnouncement',
-]);
+const SHARED_STATE_FIELDS = new Set(['settings', 'tags', 'app_welcome_version', 'lastViewedAnnouncement']);
 
 export type NativePreferenceSnapshot = {
   schema: string;

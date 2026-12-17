@@ -21,7 +21,6 @@ const FILTERS = {
     'searchOptionsExpanded',
     'volume',
     'muted',
-    'allowAnalytics',
     'welcomeVersion',
     'interestedInYoutubeSync',
     'splashAnimationEnabled',

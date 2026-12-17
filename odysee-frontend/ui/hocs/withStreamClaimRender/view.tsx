@@ -2,7 +2,6 @@ import React from 'react';
 import { matchPath, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { HYPERBEAM_IMMUTABLE_WEB_PREFIX, hyperbeamImmutableUri } from 'util/hyperbeam-route';
 import { isCastSessionActive } from 'component/viewers/videoViewer/internal/hooks/useChromecast';
-import analytics from 'analytics';
 import * as RENDER_MODES from 'constants/file_render_modes';
 import * as COLLECTIONS_CONSTS from 'constants/collections';
 import * as SETTINGS from 'constants/settings';
@@ -366,8 +365,6 @@ const withStreamClaimRender = (StreamClaimComponent: FunctionalComponentParam) =
       if (shouldStartFloating || !check) {
         dispatch(doStartFloatingPlayingUri(playingOptions));
       }
-
-      analytics.event.playerLoaded(renderMode, embedded);
 
       if (!shouldStartFloating && check) {
         setCurrentStreamingUri(uri);

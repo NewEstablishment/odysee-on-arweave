@@ -9,7 +9,7 @@ import Button from 'component/button';
 import { isURIEqual } from 'util/lbryURI';
 import { useAppDispatch, useAppSelector } from 'redux/hooks';
 import { selectInsufficientCreditsForUri, selectPlayingUri } from 'redux/selectors/content';
-import { doHideModal, doAnaltyicsPurchaseEvent } from 'redux/actions/app';
+import { doHideModal } from 'redux/actions/app';
 import { makeSelectMetadataForUri } from 'redux/selectors/claims';
 import { doPlayUri, doSetPlayingUri } from 'redux/actions/content';
 // This number is tied to transitions in scss/purchase.scss
@@ -38,15 +38,14 @@ function ModalAffirmPurchase(props: Props) {
   function onAffirmPurchase() {
     setPurchasing(true);
     dispatch(
-      doPlayUri(uri, true, undefined, ((fileInfo: GetResponse) => {
+      doPlayUri(uri, true, undefined, () => {
         setPurchasing(false);
         setSuccess(true);
-        dispatch(doAnaltyicsPurchaseEvent(fileInfo));
 
         if (playingUri.uri !== uri) {
           dispatch(doSetPlayingUri({ ...playingUri, uri }));
         }
-      }) as any)
+      })
     );
   }
 

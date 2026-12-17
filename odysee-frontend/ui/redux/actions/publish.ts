@@ -76,29 +76,6 @@ function preserveBrowserFile(filePath: any, state: State) {
     : filePath;
 }
 
-function resolveClaimTypeForAnalytics(claim) {
-  if (!claim) {
-    return 'undefined_claim';
-  }
-
-  switch (claim.value_type) {
-    case 'stream':
-      if (claim.value) {
-        if (!claim.value.source) {
-          return 'livestream';
-        } else {
-          return claim.value.stream_type;
-        }
-      } else {
-        return 'stream';
-      }
-
-    default:
-      // collection, channel, repost, undefined
-      return claim.value_type;
-  }
-}
-
 export const doPublishDesktop = (filePath?: any, preview?: boolean) => {
   return (dispatch: Dispatch, getState: () => State) => {
     const publishPreviewFn = (publishPayload, previewResponse) => {
@@ -149,9 +126,6 @@ export const doPublishDesktop = (filePath?: any, preview?: boolean) => {
       const actions: Array<any> = [];
       actions.push({
         type: ACTIONS.PUBLISH_SUCCESS,
-        data: {
-          type: resolveClaimTypeForAnalytics(pendingClaim),
-        },
       });
 
       // We have to fake a temp claim until the new pending one is returned by claim_list_mine
@@ -263,9 +237,6 @@ export const doPublishResume = (publishPayload: FileUploadSdkParams) => (dispatc
     const actions: Array<any> = [];
     actions.push({
       type: ACTIONS.PUBLISH_SUCCESS,
-      data: {
-        type: resolveClaimTypeForAnalytics(pendingClaim),
-      },
     });
     actions.push({
       type: ACTIONS.UPDATE_PENDING_CLAIMS,

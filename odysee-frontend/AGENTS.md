@@ -335,8 +335,8 @@ logical comment links. Exact historical message reads remain unchanged.
 - `seal@1.0` only derives the authenticated owner and seals/opens
   AES-GCM envelopes. Its responses are private/no-store; plaintext, cookies,
   and wallet keys must never appear in public messages or browser storage.
-- The native shared blob includes settings, tags, welcome state, analytics
-  sharing choice, and announcement state. Exclude subscriptions/follows,
+- The native shared blob includes settings, tags, welcome state, and
+  announcement state. Exclude subscriptions/follows,
   blocked/moderation state, coin-swap state, and private/local collections so
   their authoritative domains cannot be overwritten during hydration.
 - The page calls the node's `~seal@1.0` directly with cookie credentials, from

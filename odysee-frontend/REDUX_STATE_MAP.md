@@ -42,8 +42,7 @@ createStore(enableBatching(persistedReducer), {}, composeEnhancers(applyMiddlewa
 3. `routerMiddleware()` — custom router ↔ Redux sync
 4. `thunk` — async action creators
 5. `createBulkThunkMiddleware()` — `BATCH_ACTIONS` support
-6. `createAnalyticsMiddleware()` — analytics event tracking
-7. `tabStateSyncMiddleware` — tab state synchronization
+6. `tabStateSyncMiddleware` — tab state synchronization
 
 **Persistence:** `redux-persist` with `localForage`, `autoMergeLevel2`, compression transform.
 

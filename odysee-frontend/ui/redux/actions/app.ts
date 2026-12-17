@@ -32,7 +32,6 @@ import {
   selectRemoteVersion,
   selectUpgradeTimer,
   selectModal,
-  selectAllowAnalytics,
   selectAppDrawerOpen,
 } from 'redux/selectors/app';
 import { selectDaemonSettings, selectClientSetting } from 'redux/selectors/settings';
@@ -261,24 +260,7 @@ export function doDaemonReady() {
     const state = getState();
     // TODO: call doFetchDaemonSettings, then get usage data, and call doAuthenticate once they are loaded into the store
     const shareUsageData = IS_WEB || LocalStorage.getItem(LS.SHARE_INTERNAL) === 'true';
-    dispatch(
-      (doAuthenticate as Function)(
-        appVersion,
-        shareUsageData,
-        (status: any) => {
-          const trendingAlgorithm =
-            status &&
-            status.wallet &&
-            status.wallet.connected_features &&
-            status.wallet.connected_features.trending_algorithm;
-
-          if (trendingAlgorithm) {
-            analytics.event.trendingAlgorithm(trendingAlgorithm);
-          }
-        },
-        undefined
-      )
-    );
+    dispatch((doAuthenticate as Function)(appVersion, shareUsageData));
     dispatch({
       type: ACTIONS.DAEMON_READY,
     });
@@ -333,16 +315,6 @@ export function doClickCommentButton() {
 export function doToggleSearchExpanded() {
   return {
     type: ACTIONS.TOGGLE_SEARCH_EXPANDED,
-  };
-}
-export function doAnaltyicsPurchaseEvent(fileInfo: any) {
-  return (dispatch: Dispatch) => {
-    let purchasePrice = fileInfo.purchase_receipt && fileInfo.purchase_receipt.amount;
-
-    if (purchasePrice) {
-      const purchaseInt = Number(Number(purchasePrice).toFixed(0));
-      analytics.event.purchase(purchaseInt);
-    }
   };
 }
 export function doSignIn() {
@@ -462,21 +434,6 @@ export function doSetHasNavigated() {
   return {
     type: ACTIONS.SET_HAS_NAVIGATED,
     data: true,
-  };
-}
-export function doToggle3PAnalytics(allowParam: any, doNotDispatch: any) {
-  return (dispatch: Dispatch, getState: GetState) => {
-    const state = getState();
-    const allowState = selectAllowAnalytics(state);
-    const allow = allowParam !== undefined && allowParam !== null ? allowParam : allowState;
-    (analytics as any).toggleThirdParty(allow);
-
-    if (!doNotDispatch) {
-      return dispatch({
-        type: ACTIONS.SET_ALLOW_ANALYTICS,
-        data: allow,
-      });
-    }
   };
 }
 export function doGetAndPopulatePreferences(syncId?: number) {

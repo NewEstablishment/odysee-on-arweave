@@ -3,7 +3,6 @@ import { Form, FormField } from 'component/common/form';
 import Tag from 'component/tag';
 import { setUnion, setDifference } from 'util/set-operations';
 import I18nMessage from 'component/i18nMessage';
-import analytics from 'analytics';
 import {
   CONTROL_TAGS,
   INTERNAL_TAGS,
@@ -242,9 +241,7 @@ export default function TagsSearch(props: Props) {
         },
       ]);
     } else {
-      const wasFollowing = followedTags.map((t) => t.name).includes(tag);
       doToggleTagFollowDesktop(tag);
-      analytics.event.tagFollow(tag, !wasFollowing, undefined);
     }
   }
 

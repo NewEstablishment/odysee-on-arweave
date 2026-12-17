@@ -6,7 +6,6 @@ import * as SETTINGS from 'constants/settings';
 import { webDownloadClaim } from 'util/downloadClaim';
 import usePlaybackSource from 'effects/use-playback-source';
 import Card from 'component/common/card';
-import analytics from 'analytics';
 const DocumentViewer: React.ComponentType<any> = lazyImport(
   () =>
     import(
@@ -76,8 +75,6 @@ function StreamClaimRenderInline(props: Props) {
   const prevUriRef = React.useRef<string | undefined>(undefined);
 
   React.useEffect(() => {
-    analytics.event.playerLoaded(renderMode, embedded);
-
     if (uri && streamingUrl) {
       prevUriRef.current = uri;
       dispatch(doClaimEligiblePurchaseRewards());

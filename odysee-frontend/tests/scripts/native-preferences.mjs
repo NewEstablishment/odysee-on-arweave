@@ -62,7 +62,7 @@ const shared = normalizeNativePreferenceValue(
 );
 assert.deepEqual(shared.value.settings, { theme: 'dark', show_mature: true });
 assert.deepEqual(shared.value.tags, ['science']);
-assert.equal(shared.value.sharing_3P, false);
+assert.equal(shared.value.sharing_3P, undefined, 'the retired analytics choice is not synced');
 assert.equal(shared.value.subscriptions, undefined, 'native follows remain authoritative outside preferences');
 assert.equal(shared.value.blocked, undefined, 'unsupported moderation state is not synced as a preference');
 assert.equal(shared.value.unpublishedCollections, undefined, 'private drafts remain local');

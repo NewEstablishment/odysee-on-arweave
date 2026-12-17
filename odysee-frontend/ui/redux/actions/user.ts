@@ -143,7 +143,7 @@ export function doFetchInviteStatus(shouldCallRewardList = true) {
       });
   };
 }
-export function doInstallNew(appVersion, callbackForUsersWhoAreSharingData, domain) {
+export function doInstallNew(appVersion, domain) {
   const payload: Record<string, any> = {
     app_version: appVersion,
     domain,
@@ -157,10 +157,6 @@ export function doInstallNew(appVersion, callbackForUsersWhoAreSharingData, doma
         payload.operating_system = version.os_system;
         payload.platform = version.platform;
         Lbryio.call('install', 'new', payload);
-
-        if (callbackForUsersWhoAreSharingData) {
-          callbackForUsersWhoAreSharingData(status);
-        }
       })
       .catch(() => {});
   });
@@ -303,12 +299,7 @@ export function doChannelsHavePremium(channelClaimIds) {
   };
 }
 // TODO: Call doInstallNew separately so we don't have to pass appVersion and os_system params?
-export function doAuthenticate(
-  appVersion,
-  shareUsageData = true,
-  callbackForUsersWhoAreSharingData,
-  callInstall = true
-) {
+export function doAuthenticate(appVersion, shareUsageData = true, callInstall = true) {
   return async (dispatch) => {
     dispatch({
       type: ACTIONS.AUTHENTICATION_STARTED,
@@ -361,7 +352,7 @@ export function doAuthenticate(
             dispatch(doRewardList());
 
             if (callInstall && !user?.device_types?.includes('web')) {
-              doInstallNew(appVersion, callbackForUsersWhoAreSharingData, DOMAIN);
+              doInstallNew(appVersion, DOMAIN);
             }
           }
         });

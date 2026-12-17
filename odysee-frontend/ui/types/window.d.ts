@@ -24,9 +24,6 @@ interface Window {
   // -- Homepages --
   homepages: any;
 
-  // -- Analytics --
-  gtag?: (...args: any[]) => void;
-
   // -- Chromecast --
   __onGCastApiAvailable?: (available: boolean) => void;
   cast?: any;

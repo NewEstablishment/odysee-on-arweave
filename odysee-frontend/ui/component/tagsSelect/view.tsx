@@ -4,7 +4,6 @@ import Button from 'component/button';
 import Tag from 'component/tag';
 import TagsSearch from 'component/tagsSearch';
 import usePersistedState from 'effects/use-persisted-state';
-import analytics from 'analytics';
 import Card from 'component/common/card';
 import { useAppSelector, useAppDispatch } from 'redux/hooks';
 import { selectFollowedTags } from 'redux/selectors/tags';
@@ -66,9 +65,6 @@ export default function TagsSelect(props: Props) {
       onRemove(tag);
     } else if (doToggleTagFollowDesktop) {
       doToggleTagFollowDesktop(tag.name);
-      const wasFollowing = followedTags.map((tag) => tag.name).includes(tag.name);
-      const nowFollowing = !wasFollowing;
-      analytics.event.tagFollow(tag.name, nowFollowing, 'tag-select');
     }
   }
 

@@ -63,7 +63,7 @@ import SnackBar from 'component/snackBar';
 import * as MODALS from 'constants/modal_types';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
-import { doDaemonReady, doOpenModal, doHideModal, doToggle3PAnalytics } from 'redux/actions/app';
+import { doDaemonReady, doOpenModal, doHideModal } from 'redux/actions/app';
 import Lbry from 'lbry';
 import {
   doFetchDevStrings,
@@ -76,7 +76,6 @@ import { store, persistor } from 'store';
 import app from './app';
 import { BrowserRouter, HashRouter, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { PersistGate } from 'redux-persist/integration/react';
-import analytics from 'analytics';
 import { getAuthToken, setAuthToken, doAuthTokenRefresh } from 'util/saved-passwords';
 import { PROXY_URL, LBRY_API_URL } from 'config';
 import {
@@ -185,7 +184,6 @@ window.addEventListener('vite:preloadError', (event) => {
   }
 });
 Lbry.setDaemonConnectionString(PROXY_URL);
-analytics.event.initAppStartTime(Date.now());
 if (LBRY_API_URL) {
   Lbryio.setLocalApi(LBRY_API_URL);
 }
@@ -245,7 +243,6 @@ function AppWrapper() {
   useEffect(() => {
     if (persistDone) {
       const cancelIdle = scheduleWhenIdle(() => {
-        app.store.dispatch(doToggle3PAnalytics(null, true));
         app.store.dispatch(doSendPastRecsysEntries());
       });
 
@@ -263,7 +260,6 @@ function AppWrapper() {
         app.store.dispatch(doUpdateIsNightAsync());
         app.store.dispatch(doBlackListedDataSubscribe());
         app.store.dispatch(doFilteredDataSubscribe());
-        analytics.event.startup(Date.now());
       });
       const cancelIdle = scheduleWhenIdle(() => {
         app.store.dispatch(doFetchDevStrings());
