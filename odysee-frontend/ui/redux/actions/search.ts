@@ -176,13 +176,29 @@ export const doSearch =
 
         // Keep the ranked slots while each claim resolves independently. Finish
         // this page before using its cursor, even if some claims cannot be resolved.
+        // Every version of an upload is a hit: show its reference once, at its best
+        // rank, and not among the results related to it.
+        const claimIds = new Map<string, string>();
+        const shown = new Set([
+          searchOptions.related_to,
+          ...(previous?.uris || []).map((uri) => selectClaimIdForUri(getState(), uri)),
+        ]);
+        const first = (uri: string) => {
+          const claimId = claimIds.get(uri);
+          return !claimId || (!shown.has(claimId) && candidates.find((hit) => claimIds.get(hit) === claimId) === uri);
+        };
         let remaining = candidates;
         publish(remaining, true);
         await Promise.all(
           candidates.map(async (uri) => {
             const resolved = await dispatch(doResolveUri(uri, false, true, { searchOutpoints }));
-            if (!resolved?.[uri]?.error) return;
-            remaining = remaining.filter((hit) => hit !== uri);
+            const error = Boolean(resolved?.[uri]?.error);
+            const claimId = !error && selectClaimIdForUri(getState(), uri);
+            if (!error && !claimId) return;
+            if (claimId) claimIds.set(uri, claimId);
+            const next = remaining.filter((other) => other !== uri || !error).filter(first);
+            if (next.length === remaining.length) return;
+            remaining = next;
             publish(remaining, true);
           })
         );
