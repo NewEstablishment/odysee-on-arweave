@@ -1,0 +1,123 @@
+# Self-custody: wallets users hold, no Gateway Wallet
+
+Written 17 Dec before the code. Supersedes `cookie-identity-persistence.md`
+and the Gateway parts of `wallet-signers.md`, `stock-writes.md`,
+`private-playlists.md` and `native-user-preferences.md`.
+
+## The task as understood
+
+The owner's words, 17 Dec:
+
+- "Users are smoothly transitioned to being self-hosted; without logging
+  out. We can eventually terminate our wallet hosting server."
+- "we don't need the gateway wallet. The whole idea here was to remove the
+  necessity for the gateway wallet completely."
+- Sign with the browser extension if it is installed, otherwise with the
+  PermawebOS web wallet embedded in the page.
+- "we just want to keep the channel key. That's the one." No fresh key and
+  no lookup table from old identities to new ones.
+- The UI exports the key from the hosted wallet on the user's behalf, and
+  Odysee.com stays "just a normal HyperBEAM node".
+- Writes use the wallet's `dispatch`, so the wallet takes them to the user's
+  chosen bundler. A wallet need not ask for every signature ("sign if not
+  spending"), and PermawebOS should be fixed if it does.
+- Video pieces are signed with the user's real key, and a write is stored by
+  the request that sends it.
+- Recovery: a welcome email carrying the key or a recovery kit (12 Dec).
+
+## What the code does today (17 Dec, 0.2.26 and beta `011ee8d8`)
+
+PermawebOS `release/v0.2.26`:
+
+- `dispatch` takes an L1 transaction and posts it to a **gateway's `/tx`** as
+  a base-layer transaction, paid in AR (`browserWalletApi.ts:1122-1176`). It
+  never uses the user's bundler, `bundlerUrl` (default `up.arweave.net`),
+  which only the wallet's own uploads use (`dataItemPublisher.ts:114-131`,
+  `publishSignedDataItem`).
+- Auto-sign (mode `auto`, the default for new connections) covers `sign`,
+  `dispatch`, `signMessage`, `signDataItem` and `batchSignDataItem`, but
+  only in the extension. The embedded web wallet turns it off
+  (`webWalletHostAdapter.ts:511`), so every signature opens the wallet's
+  top-level approval window.
+- No call lets a page import a key. Keys are imported in the wallet's own
+  screens: Arweave keyfiles, `0x` private keys, keystores and recovery
+  phrases.
+- A secp256k1 ("Ethereum") account signs ANS-104 type 3 (EIP-191 over
+  keccak-256), with a 65-byte uncompressed owner. `getActiveAddress` is the
+  base64url SHA-256 of the 33-byte compressed key. `encrypt` and `decrypt`
+  are not available for it.
+
+The node (stock v0.11.1 with the Odysee stores) reads an ID it lacks through
+`peer-store@1.0` (no peers) and `hb_store_arweave` over published offset
+indexes. Those find settled data, not an item a bundler accepted seconds ago.
+So a node cannot learn of a dispatched item in time to show it.
+
+The legacy hosted wallet: with the user's own session token the browser
+already pulls the whole encrypted wallet (`sync/get`), scrypt N=8192, r=16,
+p=1 and AES-256-CBC, usually with an empty or cookie-saved password. The
+channel keys are secp256k1 PEMs in `accounts[].certificates`. A decryptor
+and real lbry-sdk fixtures exist (port repo `23dff26:importer/`).
+
+## Decisions
+
+1. **Signers.** The extension (`window.permawebConnect`, else
+   `window.arweaveWallet`), otherwise `@permawebos/web-wallet` embedded in
+   the page. The Gateway Wallet and arweave.app choices go: arweave.app
+   cannot sign binary data, so it cannot sign video with the real key.
+
+2. **A write.** The wallet signs the item (`signDataItem`, or
+   `batchSignDataItem` for video pieces). The page posts the signed bytes to
+   the node once, storing them
+   (`/~ans104@1.0/deserialize&cache-control=no-cache,store`), so the item
+   shows at once. Then the page asks the wallet to `dispatch` a bundle
+   holding exactly that item (ANS-104 nested bundle: `Bundle-Format: binary`,
+   `Bundle-Version: 2.0.0`). The wallet takes it to its own bundler, and the
+   item keeps its ID on Arweave and on the node. No relay, no second store,
+   no bundler address read from the node. Video pieces stay on the node
+   (paid sizes); only metadata is dispatched.
+
+3. **PermawebOS changes** (branch `feat/odysee-key-import`):
+   - `dispatch` of a data-only transaction (no target, zero quantity) signs
+     a data item and publishes it with `publishSignedDataItem` to the
+     user's `bundlerUrl`, returning `type: 'BUNDLED'`, as Wander does.
+     Transfers keep the L1 path.
+   - The embedded wallet honours auto-sign once the user has chosen it in
+     the wallet's own top-level window, under the same spending rules.
+   - `importKey`: a page asks the wallet to add a key. The wallet shows the
+     address and the requesting site in its approval window, the user
+     approves, and the key is stored the way the import screen stores it.
+
+4. **Identity.** An account's address is the base64url SHA-256 of its public
+   key: the RSA modulus for type 1, the compressed secp256k1 key for type 3.
+   The page derives it from the item's owner bytes. A legacy channel's
+   address is derived the same way from the public key in its claim, so an
+   item signed by the channel key proves it is that channel's, with nothing
+   looked up.
+
+5. **Migration**, on load when no wallet account is signed in:
+   - With a legacy session (the `auth_token` cookie): `sync/get`, decrypt in
+     the page (empty password, then the saved one, then ask), take the
+     channel keys, and `importKey` each into the wallet. Then the account
+     is the legacy channel: its claim ID, its name, the wallet's address.
+   - With a Gateway cookie from the beta: stock `~secret@1.0/export`, then
+     `importKey`.
+   - The legacy calls (`sync/get`, the proxy's `channel_list`) go through
+     one migration module, the only exception to the legacy fetch guard.
+
+6. **Recovery kit.** After an import the page offers the kit: each key as a
+   file (JWK, plus the `0x` form for secp256k1) with instructions for
+   PermawebOS and Wander. The welcome email is a template with the kit
+   attached. Nothing is sent from here.
+
+7. **Private data** (private playlists, preferences, receipts): the content
+   key is wrapped to the wallet's public key and unwrapped by the wallet's
+   `decrypt`. For RSA accounts this is RSA-OAEP with PermawebOS's label. For
+   secp256k1 accounts PermawebOS has no `decrypt`; until it does, the page
+   says those features need an Arweave key.
+
+## Evidence still owed
+
+- That the node verifies and stores a type-3 item (kernel read pending).
+- That bundlers accept a nested bundle from `dispatch`, and that gateways
+  index the inner item.
+- A browser run of every step above.
