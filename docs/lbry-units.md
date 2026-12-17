@@ -69,7 +69,12 @@ by type:
 A version 1 stream has `title`, `description`, `author`, `license`,
 `license_url`, `thumbnail`, `languages` (one), `tags` (`mature` when its
 `nsfw` flag is set), `stream_type` and `source` (`sd_hash`, `media_type`).
-Version 1 channels and JSON claims carry no `value`. Not decoded: a stream's
+A JSON (version 0) claim is a stream, read as the SDK reads it: `title`,
+`description`, `author`, `license`, `license_url`, `thumbnail`, `languages`
+(`English` is `en`), `tags` (`mature` when `nsfw`), `stream_type` and `source`
+(`sd_hash` from `sources/lbry_sd_hash`, `media_type` from `content_type` or
+`content-type`); its `sd-hash` is that `sd_hash`. Version 1 channels carry no
+`value`. Not decoded: a stream's
 `fee`, a channel's `featured` list and its key in the value (it is
 `public-key`), location coordinates, a collection's `list_type`.
 

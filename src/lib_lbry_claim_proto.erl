@@ -32,8 +32,11 @@ decode_metadata(#{ <<"encoding">> := <<"v1-protobuf">>, <<"message">> := Claim }
         {ok, {Metadata, Source, Hash}} ?= v1_stream(Claim),
         {ok, v1_value(Metadata, Source, Hash)}
     end;
-decode_metadata(#{ <<"encoding">> := <<"v0-json">> }) ->
-    not_found;
+decode_metadata(#{ <<"encoding">> := <<"v0-json">>, <<"message">> := JSON }) ->
+    maybe
+        {ok, Metadata} ?= v0_metadata(JSON),
+        {ok, v0_value(Metadata)}
+    end;
 decode_metadata(#{ <<"message">> := Message }) ->
     decode_metadata(Message);
 decode_metadata(Message) when is_binary(Message) ->
@@ -99,6 +102,74 @@ v1_value(Metadata, Source, Hash) ->
             <<"media_type">> => MediaType
         })
     }).
+
+%% A JSON claim is an object of stream metadata.
+v0_metadata(JSON) ->
+    try json:decode(JSON) of
+        Metadata when is_map(Metadata) -> {ok, Metadata};
+        _ -> {error, invalid_json_claim}
+    catch
+        error:_ -> {error, invalid_json_claim}
+    end.
+
+%% The SDK reads a JSON claim as a stream: its title, description, author,
+%% license, license URL and thumbnail, its language (`English' is `en'),
+%% `mature' when `nsfw', and its content type and `sd_hash' as the source.
+v0_value(Metadata) ->
+    MediaType =
+        value_or(
+            v0_string(Metadata, <<"content_type">>),
+            v0_string(Metadata, <<"content-type">>)
+        ),
+    put_if_present(#{
+        <<"title">> => v0_string(Metadata, <<"title">>),
+        <<"description">> => v0_string(Metadata, <<"description">>),
+        <<"author">> => v0_string(Metadata, <<"author">>),
+        <<"license">> => v0_string(Metadata, <<"license">>),
+        <<"license_url">> => v0_string(Metadata, <<"license_url">>),
+        <<"thumbnail">> =>
+            case v0_string(Metadata, <<"thumbnail">>) of
+                not_found -> not_found;
+                Url -> #{ <<"url">> => Url }
+            end,
+        <<"languages">> => v0_languages(v0_string(Metadata, <<"language">>)),
+        <<"tags">> =>
+            case maps:get(<<"nsfw">>, Metadata, false) of
+                true -> [<<"mature">>];
+                _ -> []
+            end,
+        <<"stream_type">> => stream_type(MediaType),
+        <<"source">> => put_if_present(#{
+            <<"sd_hash">> => v0_sd_hash(Metadata),
+            <<"media_type">> => MediaType
+        })
+    }).
+
+v0_string(Metadata, Key) ->
+    case maps:get(Key, Metadata, not_found) of
+        <<_, _/binary>> = Value -> Value;
+        _ -> not_found
+    end.
+
+v0_languages(not_found) ->
+    [];
+v0_languages(Language) ->
+    case string:lowercase(Language) of
+        <<"english">> -> [<<"en">>];
+        _ ->
+            case lists:member(Language, binary:split(language_codes(), <<" ">>, [global])) of
+                true -> [Language];
+                false -> []
+            end
+    end.
+
+v0_sd_hash(#{ <<"sources">> := #{ <<"lbry_sd_hash">> := <<_:96/binary>> = Hex } }) ->
+    case re:run(Hex, <<"^[0-9a-fA-F]+$">>, [{capture, none}]) of
+        match -> string:lowercase(Hex);
+        nomatch -> not_found
+    end;
+v0_sd_hash(_) ->
+    not_found.
 
 %% V1 metadata field 2 numbers languages as version 2 does.
 v1_languages(N) ->
@@ -402,6 +473,14 @@ stream_sd_hash(#{ <<"encoding">> := <<"v1-protobuf">>, <<"message">> := Claim })
     maybe
         {ok, {_, _, Hash}} ?= v1_stream(Claim),
         {ok, Hash}
+    end;
+stream_sd_hash(#{ <<"encoding">> := <<"v0-json">>, <<"message">> := JSON }) ->
+    maybe
+        {ok, Metadata} ?= v0_metadata(JSON),
+        case v0_sd_hash(Metadata) of
+            not_found -> {error, {missing_field, <<"lbry_sd_hash">>}};
+            Hash -> {ok, Hash}
+        end
     end;
 stream_sd_hash(#{ <<"message">> := Message }) ->
     stream_sd_hash(Message);
@@ -742,8 +821,42 @@ decode_metadata_gives_audio_and_image_dimensions_test() ->
     ?assertEqual(#{ <<"width">> => 800, <<"height">> => 600 }, maps:get(<<"image">>, Image)).
 
 decode_metadata_without_type_returns_not_found_test() ->
-    ?assertEqual(not_found, decode_metadata(field(8, <<"title">>))),
-    ?assertEqual(not_found, decode_metadata(#{ <<"encoding">> => <<"v0-json">>, <<"message">> => <<"{}">> })).
+    ?assertEqual(not_found, decode_metadata(field(8, <<"title">>))).
+
+%% A JSON claim's metadata is a stream's, as the SDK reads it.
+decode_metadata_reads_json_claims_test() ->
+    SDHash = binary:copy(<<"ab">>, 48),
+    JSON =
+        hb_json:encode(#{
+            <<"title">> => <<"Fight of the Century">>,
+            <<"author">> => <<"Emergent Order">>,
+            <<"language">> => <<"English">>,
+            <<"nsfw">> => true,
+            <<"thumbnail">> => <<"https://example.com/t.jpg">>,
+            <<"content-type">> => <<"video/mp4">>,
+            <<"description">> => <<>>,
+            <<"sources">> => #{ <<"lbry_sd_hash">> => SDHash },
+            <<"fee">> => #{ <<"LBC">> => #{ <<"amount">> => 12.9 } }
+        }),
+    Envelope = #{ <<"encoding">> => <<"v0-json">>, <<"message">> => JSON },
+    ?assertEqual(
+        {ok, #{
+            <<"title">> => <<"Fight of the Century">>,
+            <<"author">> => <<"Emergent Order">>,
+            <<"languages">> => [<<"en">>],
+            <<"tags">> => [<<"mature">>],
+            <<"thumbnail">> => #{ <<"url">> => <<"https://example.com/t.jpg">> },
+            <<"stream_type">> => <<"video">>,
+            <<"source">> => #{ <<"sd_hash">> => SDHash, <<"media_type">> => <<"video/mp4">> }
+        }},
+        decode_metadata(Envelope)
+    ),
+    ?assertEqual({ok, SDHash}, stream_sd_hash(Envelope)),
+    ?assertEqual({ok, <<"stream">>}, claim_type(Envelope)),
+    ?assertEqual(
+        {error, invalid_json_claim},
+        decode_metadata(#{ <<"encoding">> => <<"v0-json">>, <<"message">> => <<"{not json">> })
+    ).
 
 varint_field_bin(Number, Value) ->
     Key = Number bsl 3,
