@@ -1,15 +1,19 @@
-// A read by ID takes the plain form, `GET /<ID>[/<field>]`, on the node that
-// serves this page (or its playback worker) under /<ManifestID>/: that node is
-// a plain host. At the origin root (a name host, where `GET /<ID>` is the page,
-// or a development server) and on another node named by `?hb-node=`, the page
-// cannot tell, so it reads through the cache device, which resolves the same
-// store list on every node.
+// A read by ID takes the plain form, `GET /<ID>[/<field>]`, so the reply is
+// the message as committed (an LBRY transaction keeps its lbry@1.0
+// commitment): on the node that serves this page (or its playback worker)
+// under /<ManifestID>/, and on any other node, such as one named by
+// `?hb-node=`, which is a node origin. Where `GET /<ID>` is the page itself,
+// at the origin root of the node serving it (a name host, or a development
+// or web server), the page reads through the cache device, which resolves the
+// same store list but replies under the node's own commitment. So does a
+// reader with no page (the web server's own reads), which cannot tell a name
+// host from a node.
 const MANIFEST_PATH = /^\/[A-Za-z0-9_-]{43}(?=\/|$)/;
 const ID = /^[A-Za-z0-9_-]{43}$/;
 
 export function hyperbeamReadUrl(node: string, id: string, field?: string): string {
   const here = globalThis.location;
-  const plain = ID.test(id) && here?.origin === node && MANIFEST_PATH.test(here.pathname);
+  const plain = ID.test(id) && Boolean(here) && (here.origin !== node || MANIFEST_PATH.test(here.pathname));
   return plain ? `${node}/${id}${field ? '/' + field : ''}` : `${node}/${hyperbeamStoreReadPath(id, field)}`;
 }
 

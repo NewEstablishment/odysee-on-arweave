@@ -3547,11 +3547,12 @@ async function fetchHyperbeamImmutableResolve(uri: string): Promise<any | null> 
 // One read by ID, in the node's own reply form. Its `signature-input` names
 // each commitment's device: `alg="<device>/<type>"`, or a bare algorithm for
 // httpsig@1.0. A message committed by lbry@1.0 is an LBRY transaction, held
-// to that codec's rule: its `raw` hashes to the ID. A cache read replaces
-// that commitment with the node's own httpsig, so a multipart reply with no
-// commitment of another device is held to the same rule. Any other reply's
-// body is left unread: its data is read where it shows. Headers carry the
-// message's own fields.
+// to that codec's rule: its `raw` hashes to the ID. A cache read (the page at
+// its node's origin root, see `hyperbeamReadUrl`) replaces that commitment
+// with the node's own httpsig, so a multipart reply with no commitment of
+// another device is held to the same rule. Any other reply's body is left
+// unread: its data is read where it shows. Headers carry the message's own
+// fields.
 type LbryTransaction = Awaited<ReturnType<typeof verifiedTransaction>>;
 
 async function readMessage(id: string): Promise<{ fields: Record<string, string>; tx?: LbryTransaction } | null> {

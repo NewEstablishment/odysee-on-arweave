@@ -132,8 +132,9 @@ describe('legacy claims read by ID', () => {
   it.each([
     ['serves this page under its manifest', `${node}/${'M'.repeat(43)}/`, true],
     ['serves this page at its root', `${node}/`, false],
-    ['is another node', `http://127.0.0.1:19761/${'M'.repeat(43)}/`, false],
-  ])('reads a unit by plain ID only on a node that %s', async (_, page, plain) => {
+    ['is another node', `http://127.0.0.1:19761/${'M'.repeat(43)}/`, true],
+    ['is named by a static host serving this page at its root', 'http://127.0.0.1:19761/', true],
+  ])('reads a unit by plain ID unless GET /<ID> is this page, on a node that %s', async (_, page, plain) => {
     vi.stubGlobal('location', new URL(page));
     const uri = claimUri(stream.txid);
     expect((await resolve(uri))[uri].is_channel_signature_valid).toBe(true);
