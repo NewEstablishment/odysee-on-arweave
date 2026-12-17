@@ -1,14 +1,16 @@
 %%% @doc Offline import of the operator's frozen Chainquery export. Each
 %%% legacy document becomes the message of the LBRY transaction that holds
-%%% its claim, as the node's decoder gives it (`docs/lbry-units.md'), with
-%%% the claim under `outputs/<nout>'. The document ID is the transaction's
-%%% ID and its time, the image's own order, is the claim's release time or
-%%% else its transaction time. The export does not hold the transaction's
-%%% `raw' bytes, the claim's `claim', `claim-signature', `sd-hash' and
-%%% `public-key', nor the value's `license', `license_url', `author' and
-%%% the source's `hash', `url', `size' and `sd_hash'. None of the first
-%%% group is a word or a short value. A channel, repost or collection
-%%% claim carries no value: its title and description are in `claim'.
+%%% its claim, as the node's decoder gives it (`docs/lbry-units.md' on
+%%% `feat/lbry-units'), with the claim under `outputs/<nout>'. The
+%%% document ID is the transaction's ID and its time, the image's own
+%%% order, is the claim's release time or else its transaction time. No
+%%% two exported claims share a transaction. The export does not hold the
+%%% transaction's `raw' bytes, the claim's `claim', `claim-signature',
+%%% `sd-hash' and `public-key', nor the value's `license', `license_url',
+%%% `author' and the source's `hash', `url', `size' and `sd_hash'. None of
+%%% the first group is a word or a short value. A channel, repost or
+%%% collection claim carries no value: its title and description are in
+%%% `claim'.
 -module(search_legacy).
 -export([run/0, page/1, message/1]).
 

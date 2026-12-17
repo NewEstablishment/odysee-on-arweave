@@ -92,9 +92,10 @@ Static manifest browser
     IDs at request time. Response and geographic checks require upstream
     support. Check global providers before country providers. The browser
     renders decisions without fetching policy lists or viewer location.
-14. **Search controls stay server-side.** Product filters, sort order, limit,
-    and offset are mapped in the frontend integration layer and sent through
-    generic `search@1.0`; never post-filter ranked pages in React.
+14. **Search controls stay server-side.** Product filters, sort order, time
+    bounds, limit, and cursor are mapped in the frontend integration layer and
+    sent through generic `search-index@1.0`; never post-filter ranked pages in
+    React.
 
 1. **Immutable reads are ID-first.** A read for an immutable ID returns that
    exact object. It must never silently resolve to an unrelated current claim
@@ -102,8 +103,9 @@ Static manifest browser
 2. **Discovery returns locators.** Exact query and full-text search return IDs
    or paths. Callers hydrate objects separately through normal store reads and
    preserve the returned order.
-3. **Generic devices stay generic.** Upstream-style `query@1.0`, `search@1.0`,
-   `cache@1.0`, `auth-hook@1.0`, and message `/id` behavior must remain reusable.
+3. **Generic devices stay generic.** Upstream-style `query@1.0`, `cache@1.0`,
+   `auth-hook@1.0`, message `/id` behavior, and the generic `search-index@1.0`
+   must remain reusable.
    Do not add Odysee ranking, moderation, grouping, pagination, hydration, or
    compatibility semantics to them.
 4. **Product behavior belongs in narrow devices.** Odysee contracts and legacy
@@ -121,7 +123,7 @@ Static manifest browser
 8. **Credentials are request-only.** Cookies, auth tokens, private keys, and
    credential carriers must be stripped before public messages are signed,
    cached, indexed, or persisted.
-9. **Indexes are not sources of truth.** Chainquery and Meilisearch discover
+9. **Indexes are not sources of truth.** Chainquery and the search index discover
    objects. Native messages and verified source evidence remain authoritative.
 10. **Native state changes are append-only.** Comment edits, comment controls,
     upload metadata updates, deletes, and mutable references create signed new
@@ -146,8 +148,7 @@ Use this ownership table before implementing a fix:
 | LBRY evidence construction or verification | `src/dev_lbry.erl` and the shared `src/lib_lbry_*.erl` libraries. |
 | Historical lookup, playback bytes, cache warming, or source normalization | `src/dev_odysee_store*.erl` and `src/lib_odysee_*.erl`. Use stock HyperBEAM. |
 | Node store stack, cookie hook, match index, or manifest publishing | `src/hb_odysee_node.erl`, `src/hb_odysee_ui.erl`, and `config.json`. |
-| Generic local full-text behavior | `src/dev_search.erl` and `src/dev_search_engine.erl`. |
-| Store-backed search candidate | `src/dev_search_index*.erl`, [offline measurements](scripts/search/README.md) and [candidate contract](docs/search-index.md). Keep native field and revision bindings in [node policy](scripts/search/odysee.json) and legacy projection in `odysee-store@1.0/search-document`. Keep the production route separate until the [page callers](docs/search-requests.md) migrate. |
+| Generic full-text search | `src/dev_search_index*.erl`, [offline measurements](scripts/search/README.md) and [device contract](docs/search-index.md). The device names no application key and has no node policy. Page filters and the message keys they name belong in `odysee-frontend/ui/util/hyperbeamSearch.ts` ([page requests](docs/search-requests.md)). The legacy image's messages belong in `scripts/search/search_legacy.erl`. |
 | Authenticated preference encryption/decryption | `src/dev_odysee_preference.erl`; persistence and reference projection remain generic writes plus frontend hydration. |
 | Private-playlist envelope encryption | Shared WeaveMail client primitives in `odysee-frontend/ui/util/weavemail.ts` (vendored from PermawebOS-Browser), keyed to the owner's Gateway Wallet via `~secret@1.0/export`; persistence and reference projection remain generic writes plus frontend hydration. Do not add a private-playlist or WeaveMail HTTP device, and do not reimplement the envelope. |
 | Browser routing, hydration, upload/comment messages, and SDK-shaped Redux adaptation | `odysee-frontend/ui/lbry.ts`, `ui/util/hyperbeam.ts`, and related services. |
@@ -169,10 +170,11 @@ metadata revisions while preserving the root profile ID and handle. See
 `decisions/native-profile-revisions.md`; keep authentication/Google linking
 separate and preserve exact historical snapshots.
 
-Upload revision/search ownership is clarified by
-`decisions/native-upload-projection.md`: generic immutable writes, verified
-shared projection, and an operator search worker. Public channel/Following
-search uses the shared indexed corpus and server-side filters/pagination.
+Upload revision ownership is clarified by
+`decisions/native-upload-projection.md`: generic immutable writes and verified
+shared projection. Search indexes each upload message, root, edit or delete,
+as written and selects no version. Public channel/Following search uses the
+shared indexed corpus and server-side filters/pagination.
 Older upload-device/SSR instructions below do not override that decision.
 
 For wallet selection and write transport, follow `decisions/wallet-signers.md`
@@ -320,13 +322,14 @@ same generic message/event pattern and authority checks.
 Keep these surfaces distinct:
 
 - `query@1.0`: generic exact structured discovery over stored messages.
-- `search@1.0`: generic full-text discovery for arbitrary HyperBEAM messages and
-  the only fuzzy-search device used by Odysee.
+- `search-index@1.0`: generic full-text and exact-value discovery over every
+  committed message, with no application keys in the device. It is the only
+  full-text device used by Odysee.
 
-Odysee search filters and sort options must reach `search@1.0`; browser
-post-filtering breaks ranking and pagination. Search responses expose ordered
-immutable locators, and hydration happens afterward. Indexing or deleting a
-Meilisearch document must not mutate the underlying object.
+Odysee search filters and sort options must reach `search-index@1.0` as
+`where`, `not`, `since`, `until` and `sort`; browser post-filtering breaks
+ranking and pagination. Search responses expose ordered immutable locators,
+and hydration happens afterward. Indexing a message must not mutate it.
 
 ### Comments and moderation
 

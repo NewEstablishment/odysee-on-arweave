@@ -1,16 +1,18 @@
 # Candidate search measurements
 
-The [full measurements](search-format4.md) compare the current format
-with round 1. The [HTTP checks](search-suggestions.md) cover suggestions,
-quoted text and the refusal rates by request shape.
+The [full measurements](search-format4.md) compare format 4 with
+round 1. The [HTTP checks](search-suggestions.md) cover suggestions,
+quoted text and the refusal rates by request shape. All of these predate
+the generic projection. The runs below sent exclusions inside `where`,
+before `not` existed.
 
 ## Selection limits
 
-Keep **2,048 values total and 128 KiB of JSON**. All exact fields count,
-including flat parameters, exclusions and duplicates. A list with 23
-exclusions leaves 2,025 channel slots. Each further exact value uses
-one of those slots. Neither the device nor a caller should truncate the
-selection. Numeric range endpoints and text terms have separate limits.
+Keep **2,048 values total** across `where`, `not` and `signer`, and
+**128 KiB of JSON** in each of `where` and `not`. Exclusions and
+duplicates count. A list with 23 exclusions leaves 2,025 channel slots.
+Each further exact value uses one of those slots. Neither the device nor
+a caller should truncate the selection. Text terms have a separate limit.
 
 ### With prefix summaries
 
@@ -35,9 +37,10 @@ IDs in the same order on all three passes. The columns count bytes in
 The 2,048-channel request leaves no room for excluded tags. The 400
 is intentional. For a music-tag list, excluding 2,047 channels fits.
 The text request ranks either music or video. Ordering all streams by
-decreasing amount now works on this image because the reader
-skips locators that cannot win. It still hits the
-call ceiling at 44 million. See [suggestions and five-page text
+decreasing amount worked on this image because the reader
+skipped locators that could not win. It still hit the
+call ceiling at 44 million. Amount order has since been removed.
+See [suggestions and five-page text
 requests](search-suggestions.md) for the HTTP runs.
 
 A second check read the 245,792,768-byte first real 100k image through
@@ -49,9 +52,9 @@ Nothing was published.
 
 Rebuilt from 649,090 imported records on stock v0.11.1 at the format of
 `763555b`, with candidate policy, withdrawals and an empty writable
-store. Run `python3 scripts/search/selections.py` after the snapshot,
-then `search_selections:run/0` against the closed `legacy` image.
-Sample 2,048 distinct nonempty channel IDs without replacement from
+store. `scripts/search/selections.py` and `search_selections:run/0`,
+both removed after `05cdd16`, read the snapshot and the closed `legacy`
+image. Sample 2,048 distinct nonempty channel IDs without replacement from
 the sorted population, seed 59033. Cycle through the requests once per
 cursor depth, 12 pages of 24 hits, one warm-up walk and three measured
 walks. Count actual LMDB read/list calls during the device reader.
@@ -74,8 +77,8 @@ per page, pooled nearest-rank p95. Errors were repeated three times.
 
 Each successful walk returned 288 distinct IDs. Channel unions pay a
 term root read plus a live list per channel. The exclusion on the tag
-list only scans one live list. The last request forces the reader to
-visit numeric columns throughout a dense result. All three attempts
+list only scans one live list. The last request forced the reader to
+visit numeric columns, since removed, throughout a dense result. All three attempts
 stopped at the existing call cap with no IDs. The new parser limits
 do not buy a larger work budget.
 

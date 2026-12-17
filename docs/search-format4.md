@@ -6,8 +6,8 @@ closed LMDB file. A signed write cost **324 µs** more on average with
 the hook. Searching two common words took **1.581 ms at p95** in the
 node. The [HTTP suggestions and five-page text requests](search-suggestions.md)
 all answered at both sizes. The [remaining refusals](search-index.md#reproducing-remaining-refusals)
-include an ordinary channel search ordered by amount. These extra
-requests had no round-1 latency target.
+included an ordinary channel search ordered by amount, an order since
+removed. These extra requests had no round-1 latency target.
 
 ## Targets at 44 million
 
@@ -33,9 +33,10 @@ The terms and frequencies changed with the field policy. The
 
 ## Inputs and method
 
-* Use the [candidate field and revision policy](../config.json) on
-  unmodified HyperBEAM v0.11.1 (`acb90b141`), OTP 28.5, an 18-core
-  machine with 128 GB shared with other work. The [reproduction
+* Use the candidate field and revision policy, removed from
+  `config.json` after `05cdd16`, on unmodified HyperBEAM v0.11.1
+  (`acb90b141`), OTP 28.5, an 18-core machine with 128 GB shared with
+  other work. The [reproduction
   guide](../scripts/search/README.md) covers the builder, scorer
   and HTTP checks. The [scale decision](../decisions/search-scale.md)
   and [prefix decision](../decisions/search-suggestions.md) explain
@@ -108,7 +109,7 @@ so this is not a measurement of the change in closed file length.
 
 On the first 44M image the phrase column occupied 11.28 GB of leaves,
 the exact ID filter 5.38 GB, locator membership 0.43 GB and numbers
-0.83 GB. The configured policy omits field names and addresses from text.
+0.83 GB. The configured policy omitted field names and addresses from text.
 The extra columns increase the stored bytes per posting. The 2.75 million groups of
 phrase sequences alone occupy much more space than the summaries.
 
@@ -432,7 +433,8 @@ shapes out of 42. These are in-process requests.
 * `exhaust` requests all streams by decreasing amount. It exhausts
   the budget at 10M and 44M. T4 orders a single channel by amount
   with duration and date filters. At 44M it requires 16,980 numeric
-  groups. See the [exact refusals](search-index.md#reproducing-remaining-refusals).
+  groups. Amount order and duration ranges have since been removed. See
+  the [remaining refusals](search-index.md#reproducing-remaining-refusals).
 * T1–T8 and L1–L18 use the fixed inventory examples. L7 runs both
   scheduled tags. L11 includes an empty-result control. L18 is retained
   as an older list control. The remaining text cases use `music video`

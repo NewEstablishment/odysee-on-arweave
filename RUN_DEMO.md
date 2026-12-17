@@ -121,7 +121,7 @@ Confirm the stack and published entry page:
 
 ```sh
 curl -fsS -H 'accept: application/json' -H 'accept-bundle: true' \
-  'http://127.0.0.1:18801/~search-index@1.0/query?type=stream&limit=1' | jq -e '.ids | length == 1'
+  'http://127.0.0.1:18801/~search-index@1.0/query?since=0&limit=1' | jq -e '.ids | length == 1'
 curl -I http://127.0.0.1:18801/~meta@1.0/info
 curl -I "http://127.0.0.1:18801/$(tr -d '\n' < .demo-manifest)/"
 ```
