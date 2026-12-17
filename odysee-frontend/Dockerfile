@@ -79,11 +79,9 @@ WORKDIR /app
 
 COPY --from=web-deps --chown=odysee:odysee /app/web/node_modules web/node_modules
 
-# Copy root-level node_modules deps needed by server (config.cjs, lbry.js)
-# Root-level node_modules needed by server code (config.cjs, lbry.js, rss.js, googleVideo.js)
+# Root-level node_modules needed by server code (config.cjs, rss.js, googleVideo.js)
 COPY --from=build --chown=odysee:odysee /app/node_modules/dotenv-defaults node_modules/dotenv-defaults
 COPY --from=build --chown=odysee:odysee /app/node_modules/dotenv node_modules/dotenv
-COPY --from=build --chown=odysee:odysee /app/node_modules/proxy-polyfill node_modules/proxy-polyfill
 COPY --from=build --chown=odysee:odysee /app/node_modules/dayjs node_modules/dayjs
 COPY --from=build --chown=odysee:odysee /app/node_modules/rss node_modules/rss
 COPY --from=build --chown=odysee:odysee /app/node_modules/xml node_modules/xml
@@ -95,7 +93,7 @@ COPY --from=build --chown=odysee:odysee /app/web/dist web/dist
 
 # Web server code
 COPY --chown=odysee:odysee web/cluster.js web/
-COPY --chown=odysee:odysee web/index.js web/lbry.js web/
+COPY --chown=odysee:odysee web/index.js web/
 COPY --chown=odysee:odysee web/src web/src
 COPY --chown=odysee:odysee web/middleware web/middleware
 COPY --chown=odysee:odysee web/setup web/setup

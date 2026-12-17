@@ -4,8 +4,7 @@ dayjs.extend(duration);
 
 const removeMd = require('remove-markdown');
 
-// TODO: fix relative path for server
-const { generateContentUrl } = require('../fetchStreamUrl');
+const { contentUrl } = require('../odyseeHyperbeamNode');
 
 const { parseURI } = require('../lbryURI');
 
@@ -104,7 +103,7 @@ async function buildGoogleVideoMetadata(uri, claim) {
 
   const claimThumbnail =
     escapeHtmlProperty(thumbnail) || getThumbnailCardCdnUrl(OG_IMAGE_URL) || `${URL}/public/v2-og.png`;
-  const claimStreamUrl = generateContentUrl(claim);
+  const claimStreamUrl = contentUrl(claim);
   // https://developers.google.com/search/docs/data-types/video
   const googleVideoMetadata = {
     // --- Must ---

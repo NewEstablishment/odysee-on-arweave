@@ -1,15 +1,12 @@
-const { lbryProxy: Lbry } = require('../lbry');
+const hyperbeam = require('./odyseeHyperbeamNode');
 
-const { URL, SITE_NAME, PROXY_URL } = require('../../config.cjs');
+const { URL, SITE_NAME } = require('../../config.cjs');
 const { escapeHtmlProperty } = require('../../ui/util/web.cjs');
 
 const Rss = require('rss');
 
 const dayjs = require('dayjs');
 
-const { generateRssContentUrl } = require('./fetchStreamUrl');
-
-Lbry.setDaemonConnectionString(PROXY_URL);
 const NUM_ENTRIES = 500;
 
 // ****************************************************************************
@@ -19,7 +16,7 @@ async function doClaimSearch(options) {
   let results;
 
   try {
-    results = await Lbry.claim_search(options);
+    results = await hyperbeam.claim_search(options);
   } catch {}
 
   return results ? results.items : undefined;
@@ -33,7 +30,7 @@ async function getChannelClaim(name, claimId) {
   const urls = [`lbry://${normalizedName}#${normalizedClaimId}`, `lbry://${normalizedName}:${normalizedClaimId}`];
 
   try {
-    const response = await Lbry.resolve({
+    const response = await hyperbeam.resolve({
       urls,
     });
 
@@ -104,7 +101,9 @@ function fetchStreamUrls(claims) {
       return [];
     }
 
-    const results = claims.map((c) => generateRssContentUrl(c));
+    // What the page plays: a native upload's data on the node, or a legacy
+    // stream through the page's playback worker.
+    const results = claims.map((c) => c.streaming_url);
     return results;
   } catch (error) {
     console.error(error); // eslint-disable-line no-console
