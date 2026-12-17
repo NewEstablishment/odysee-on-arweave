@@ -1,5 +1,5 @@
 import { MATURE_TAGS, PURCHASE_TAG, RENTAL_TAG, VISIBILITY_TAGS } from '../constants/tags.ts';
-import { NATIVE_PROFILE_SCHEMA } from './nativeProfileRevisions.ts';
+import { NATIVE_CHANNEL_TYPE } from './nativeChannels.ts';
 import { NATIVE_UPLOAD_TYPES } from './nativeUploads.ts';
 
 export const SEARCH_PATH = '/~search-index@1.0/query';
@@ -52,13 +52,12 @@ const STREAM_TYPE: Record<string, string> = {
 };
 const MIME_TYPES: Record<string, Array<string>> = { document: ['text', 'application'], binary: ['application'] };
 // A listing asks for content. Decoded LBRY claims name their `claim-type`;
-// the page's uploads and channels their ANS-110 `type`, and profile edits
-// their `schema`. Other messages the node holds, such as the page's own
-// assets, have none of these values.
+// the page's upload and channel items their ANS-110 `type`. Other messages
+// the node holds, such as the page's own assets, have none of these values.
 const CLAIM_KINDS: Record<string, Filter> = {
   stream: { 'claim-type': 'stream', type: NATIVE_UPLOAD_TYPES },
   repost: { 'claim-type': 'repost' },
-  channel: { 'claim-type': 'channel', type: 'channel', schema: NATIVE_PROFILE_SCHEMA },
+  channel: { 'claim-type': 'channel', type: NATIVE_CHANNEL_TYPE },
   collection: { 'claim-type': 'collection' },
 };
 

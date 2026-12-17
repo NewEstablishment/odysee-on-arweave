@@ -152,7 +152,6 @@ assert.deepEqual(
       {
         'claim-type': ['stream', 'repost', 'channel', 'collection'],
         type: ['video', 'music', 'image', 'blog-post', 'social-post', 'channel'],
-        schema: 'odysee-profile-revision@1.0',
       },
     ],
     not: {

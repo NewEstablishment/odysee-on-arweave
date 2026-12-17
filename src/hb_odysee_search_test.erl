@@ -97,14 +97,13 @@ transaction_test() ->
     ?assertEqual([], search(Where#{<<"not">> => json(#{<<"claim-op">> => maps:get(<<"claim-op">>, Output)})}, Opts)).
 
 %% @doc The content every page listing asks for (`hyperbeamSearch.ts'):
-%% decoded LBRY claims by `claim-type', the page's uploads and channels by
-%% `type', profile edits by `schema'.
+%% decoded LBRY claims by `claim-type', the page's upload and channel items
+%% by `type'.
 page_kinds() ->
     #{
         <<"claim-type">> => [<<"stream">>, <<"repost">>, <<"channel">>, <<"collection">>],
         <<"type">> => [<<"video">>, <<"music">>, <<"image">>, <<"blog-post">>, <<"social-post">>,
-            <<"channel">>],
-        <<"schema">> => <<"odysee-profile-revision@1.0">>
+            <<"channel">>]
     }.
 
 %% @doc The device indexes every message the node caches, the page's own

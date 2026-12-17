@@ -8,6 +8,7 @@ import { verifyNativeMessage } from './nativeMessageVerification';
 import { NATIVE_UPLOAD_TYPES, nativeUploadItem, normalizeNativeUpload } from './nativeUploads';
 import { referenceInitMessage, referenceSetMessage } from './nativeReferences';
 import { nativeCommentItem } from './nativeComments';
+import { nativeChannelItem } from './nativeChannels';
 import { walletSigner } from './walletSigner';
 
 // Original ANS-104 responses from the local test nodes.
@@ -466,10 +467,21 @@ describe('native record display', () => {
     expect(next.byId[channel.id].meta.claims_in_channel).toBe(0);
   });
 
-  it("lists a channel's uploads by the channel-id their items sign", async () => {
-    const { item: profile, reference: channel } = await channelOf('creator');
+  it("lists a channel's uploads by the channel-id their items sign, and channels by their type", async () => {
+    // The channel and its upload as the page writes them.
+    const profile = await signed(nativeChannelItem('creator'));
+    const channel = await signed(referenceInitMessage(profile.id, 1000));
+    const written = await signed(
+      flatMessage(
+        nativeUploadItem(
+          { name: 'movie', media_type: 'video/mp4', channel_id: channel.id },
+          { data_id: piece, streaming_url: `/~cache@1.0/read/body?read=${piece}` },
+          { title: 'Movie' }
+        )
+      )
+    );
+    const own = { item: written, reference: await signed(referenceInitMessage(written.id, 0)) };
     const elsewhere = await channelOf('elsewhere');
-    const own = await uploaded({ 'channel-id': channel.id });
     const other = await uploaded({ 'channel-id': elsewhere.reference.id });
     const foreign = await uploaded({ 'channel-id': channel.id }, 1, new ArweaveSigner(generateWallet()));
     const bare = await signed({ Title: 'Names the channel', 'channel-id': channel.id });
@@ -477,24 +489,38 @@ describe('native record display', () => {
       .flatMap((entry) => ('reference' in entry ? [entry.item, entry.reference] : [entry]))
       .concat(bare);
     serve(items);
-    // The index answers with the signed items whose fields match `where`.
+    // The index answers with the signed items that hold every pair of `where`
+    // and some pair of each `any` object.
     const node = globalThis.fetch;
-    const wheres: Array<Record<string, any>> = [];
+    const requests: Array<Record<string, any>> = [];
     vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
       if (!url.endsWith('/~search-index@1.0/query')) return node(url, options);
-      const where = JSON.parse(JSON.parse(options.body as string).where || '{}');
-      wheres.push(where);
+      const request = JSON.parse(options.body as string);
+      const where = JSON.parse(request.where || '{}');
+      const any: Array<Record<string, any>> = JSON.parse(request.any || '[]');
+      requests.push({ where, any });
+      const holds =
+        (item: Signed) =>
+        ([key, value]: [string, any]) =>
+          [value].flat().includes(item.fields?.[key]);
       const matches = (item: Signed) =>
-        Object.entries(where).every(([key, value]) => [value].flat().includes(item.fields?.[key]));
+        Object.entries(where).every(holds(item)) && any.every((object) => Object.entries(object).some(holds(item)));
       return Response.json({ ids: items.filter(matches).map(({ id }) => id) });
     });
     const { fetchHyperbeamSearch } = await import('./hyperbeam');
     const listed = await fetchHyperbeamSearch({ channel: `lbry://@creator#${channel.id}`, page_size: 20 });
-    expect(wheres).toEqual([{ 'channel-id': channel.id }]);
+    expect(requests[0].where).toEqual({ 'channel-id': channel.id });
+    expect(requests[0].any).toHaveLength(1);
     // Only the channel owner's upload: not another wallet's upload or item
     // that names the channel.
     expect(listed.items.map((claim) => claim.claim_id)).toEqual([own.reference.id]);
     expect(listed.items[0].signing_channel).toMatchObject({ claim_id: channel.id, name: '@creator' });
+    // A channel listing finds the channels by their profile items.
+    const channels = await fetchHyperbeamSearch({ claim_type: 'channel', page_size: 20 } as any);
+    expect(channels.items.map((claim) => [claim.claim_id, claim.value_type])).toEqual([
+      [channel.id, 'channel'],
+      [elsewhere.reference.id, 'channel'],
+    ]);
   });
 
   // A comment: an item and a reference init by the same signer.

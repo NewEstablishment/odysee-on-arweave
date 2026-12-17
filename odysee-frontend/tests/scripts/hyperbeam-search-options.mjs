@@ -23,12 +23,12 @@ const profile = 'N'.repeat(43);
 const channels = [channel, profile];
 const files = ['stream', 'repost'];
 // Every listing asks for content: LBRY claims by `claim-type`, the page's
-// uploads and channels by their ANS-110 `type`, profile edits by `schema`.
-// Other messages, such as the page's own assets, have none of these.
+// upload and channel items by their ANS-110 `type`. Other messages, such as
+// the page's own assets, have none of these.
 const KINDS = {
   stream: { 'claim-type': ['stream'], type: ['video', 'music', 'image', 'blog-post', 'social-post'] },
   repost: { 'claim-type': ['repost'] },
-  channel: { 'claim-type': ['channel'], type: ['channel'], schema: ['odysee-profile-revision@1.0'] },
+  channel: { 'claim-type': ['channel'], type: ['channel'] },
   collection: { 'claim-type': ['collection'] },
 };
 const ALL = Object.keys(KINDS);

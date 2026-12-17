@@ -19,8 +19,8 @@ locator order.
   other messages the node indexes, such as the page's own published
   assets, never match: LBRY claims by `claim-type`, the page's uploads
   by their ANS-110 `type` (`video`, `music`, `image`, `blog-post`,
-  `social-post`) and its channels by `type` `channel` and profile edits by
-  `schema`. A `claim_type` or search type control (`file` is `stream` and
+  `social-post`) and its channels' profile items by `type` `channel`. A
+  `claim_type` or search type control (`file` is `stream` and
   `repost`) narrows the object; channel content asks for files.
   Hydration drops no kind.
 * **Text** requires all words by default. Quotes around the entire query
