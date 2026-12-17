@@ -3,7 +3,7 @@ import { hyperbeamNodeOrigin } from 'util/hyperbeamNode';
 
 export const HYPERBEAM_DEVICE = {
   cache: '~cache@1.0',
-  file: '~odysee-file@1.0',
+  views: '~views@1.0',
   fileReaction: '~odysee-file-reaction@1.0',
   preference: '~odysee-preference@1.0',
   reaction: '~odysee-reaction@1.0',

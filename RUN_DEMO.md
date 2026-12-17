@@ -27,7 +27,7 @@ The architectural points worth emphasizing are:
   `reference@1.0` provide append-only history and stable identity.
 - Historical transactions, claim outputs, descriptors, and blobs are checked
   against their native hashes before they are cached or served.
-- The player reports a qualified play once, to `odysee-file@1.0`.
+- The player reports a qualified play once, to `views@1.0`.
 
 ## Where a write goes
 
@@ -242,7 +242,7 @@ queries should target `127.0.0.1:18801`.
 ```sh
 rebar3 compile
 rebar3 eunit-all
-HB_PORT=18951 rebar3 device test -m dev_odysee_file
+HB_PORT=18951 rebar3 device test -m dev_views
 
 cd odysee-frontend
 pnpm run fmt:check

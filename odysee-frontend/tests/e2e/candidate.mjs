@@ -780,12 +780,12 @@ try {
       .first()
       .evaluate((v) => v.currentTime);
     await screenshot('11-watched');
-    const url = origin + '/~odysee-file@1.0/view-count';
+    const url = origin + '/~views@1.0/view-count';
     await attempt('aggregate', async () => {
       const aggregate = await fetch(url, {
         method: 'POST',
         headers: { accept: 'application/json', 'content-type': 'application/json' },
-        body: JSON.stringify({ 'claim-ids': [upload.id] }),
+        body: JSON.stringify({ ids: [upload.id] }),
         redirect: 'error',
         signal: AbortSignal.timeout(10000),
       });

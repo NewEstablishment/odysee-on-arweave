@@ -331,10 +331,10 @@ The [caller inventory](search-requests.md) documents the input to the
 migration. See [measured coverage](search-parity.md) and the
 [page contract](search-index.md#page-request-contract).
 
-The player sends one qualified playback to `odysee-file@1.0/view`.
-The device stores a distinct marker per file, UTC day and viewer.
-Its batch `view-count` key adds the [historical snapshot](views.md#cutover)
-for legacy claims. Native IDs skip the historical read. These totals are
+The player sends one qualified playback to `views@1.0/view`.
+The device stores a distinct marker per subject ID, UTC day and viewer.
+Its batch `view-count` key adds the [frozen baseline](views.md#cutover)
+of each subject, which only legacy claims have. These totals are
 observational and do not affect verification. See the [store layout and
 roll-up decision](../decisions/view-counter.md).
 

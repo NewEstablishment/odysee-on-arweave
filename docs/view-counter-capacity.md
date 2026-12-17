@@ -79,7 +79,9 @@ For each round seed a separate set of real LMDB markers and version keys
 through `hb_store:write`, then flush before starting the server. One file
 has 1,000,000 views, ten have 10,000 each, nine have three and 80 have
 none. All markers are on the same day. Half the IDs are legacy hex with
-no matching historical row. Half are native. Validate the ID order and
+no matching historical row. Half are native and, under the device of that
+date, skipped the historical read (see [generic device](#generic-device)).
+Validate the ID order and
 all 100 totals on every request. Cold is one first read without published
 counts, with no OS page-cache eviction. Warm is 100 unchanged reads. Dirty
 is 100 more reads each following a new viewer of the million-view file.
@@ -192,10 +194,38 @@ The time check uses observed media events and outgoing request times.
 | `pnpm run test:static-manifest` | 15 passed | 15 passed |
 
 The base suite included the retired collector. The candidate runs
-`HB_PORT=19441 rebar3 device test -m dev_odysee_file`. The six cases cover
+`HB_PORT=19441 rebar3 device test -m dev_odysee_file`, now
+`rebar3 device test -m dev_views`. The six cases cover
 snapshot addition and disabled writes, bad inputs, caller identity, stale
 summaries, parallel writes and a deterministic day boundary. The production
 static build also passed. Excluded public integration tests,
 a physical midnight wait, crash recovery, multi-node
 coordination and a year-long soak. The [design review](../decisions/view-counter.md)
 describes the consistency and durability limits.
+
+## Generic device
+
+On 16 December the device became `views@1.0` (`dev_views`). The live layout,
+salt, writes and roll-up are unchanged, under `~views@1.0/` instead of
+`~odysee-file@1.0/`. The measurements above were taken with the earlier
+device. One step changed: every subject now reads its baseline, where native
+IDs used to skip that read, so each subject without a baseline row costs one
+ordinary-store miss, as legacy IDs without a row always did.
+
+Measured the old and new handlers side by side, called directly in one VM on
+the same three LMDB stores (cache and snapshot as the ordinary store, a
+separate `view-store`): 100 native subjects, ten with 1,000 viewers and 90
+with three, all baseline misses. Each round alternated 200 batch reads and
+1,000 single views per device, ms p50 / p99, at 04:14 UTC on 17 December
+with a one-minute load of about 4.5.
+
+| Round | `view-count` of 100, old | `view-count` of 100, new | `view`, old | `view`, new |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 0.94 / 1.76 | 1.54 / 3.00 | 0.006 / 0.015 | 0.006 / 0.014 |
+| 2 | 0.88 / 1.48 | 1.46 / 2.44 | 0.006 / 0.015 | 0.006 / 0.015 |
+| 3 | 0.90 / 1.26 | 1.48 / 2.20 | 0.006 / 0.018 | 0.006 / 0.014 |
+
+Writes cost the same. A batch of 100 native subjects costs about 0.6 ms more,
+about 6 µs per subject, against an HTTP batch median of 43.85 ms above. The
+single-ID read at the requested rate adds the same few microseconds. The
+capacity conclusions stand.

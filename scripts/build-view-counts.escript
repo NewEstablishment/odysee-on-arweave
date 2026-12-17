@@ -68,7 +68,7 @@ output(DB, Previous, N) ->
                     case ID of
                         Prev -> error({duplicate_claim, ID});
                         _ ->
-                            ok = elmdb:put(DB, <<"~odysee-file@1.0/views/", ID/binary>>, Count),
+                            ok = elmdb:put(DB, <<"~views@1.0/baseline/", ID/binary>>, Count),
                             ID
                     end
                 end,

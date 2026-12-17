@@ -1,17 +1,23 @@
 # Playback views
 
+`views@1.0` counts views of any subject a caller names. A subject ID is
+one to 64 case-sensitive base64url characters (`A-Z`, `a-z`, `0-9`, `_`
+and `-`), so message IDs and hexadecimal IDs both fit. The device knows
+nothing else about the subject.
+
 The player sends a single bodyless
-`POST /~odysee-file@1.0/view?claim-id=<id>` at 30 seconds of active
+`POST /~views@1.0/view?id=<id>` at 30 seconds of active
 playback. Pausing, buffering and seeking stop the playback timer. Replaying
-can send another request. The device counts a viewer once per file and
+can send another request. The device counts a viewer once per subject and
 UTC day. Use the default HTTP codec for this request. An explicit JSON
 body replaces the message and loses the transport user agent.
 
-For totals use `POST /~odysee-file@1.0/view-count` with JSON
-`{"claim-ids":["<id>"]}` and up to 100 IDs. The JSON response contains
-`counts` in input order. Each row has `subject-id`, `baseline`,
-`qualified` and their sum `total`. Legacy IDs are lowercased 40-digit hex.
-Native IDs are case-sensitive and skip the historical read.
+For totals use `POST /~views@1.0/view-count` with JSON
+`{"ids":["<id>"]}` and up to 100 IDs. The JSON response contains
+`counts` in input order. Each row has `id`, `baseline`,
+`qualified` and their sum `total`. Every subject reads its baseline, which
+is 0 when the snapshot has no row for it. The page sends legacy claim IDs
+as lowercase 40-digit hex and native IDs unchanged.
 
 ## Live store
 
@@ -34,9 +40,10 @@ For example, a dedicated 2 TiB map can be configured with
 Use the [measured growth by audience mix](view-counter-capacity.md#storage)
 to choose the map size and provision physical disk for expected traffic.
 Markers and summaries stay in the store indefinitely. Use one site per
-store. Keep the node wallet and `view-site` (default `odysee`) stable.
+store. Keep the node wallet and `view-site` (default `views@1.0`) stable.
 Changing either mid-day can count a repeat twice. The salt is a keyed
-hash of the date using the node wallet. Protect the wallet as usual.
+hash of the device name and date using the node wallet. Protect the
+wallet as usual.
 The device hashes the resolved caller address from `priv/ip` and user
 agent without storing either in the view keys. Set trusted proxies on the
 node. Shared addresses and identical browser agents can merge people.
@@ -74,8 +81,9 @@ the node's `store` list. Use an absolute directory path on the serving host.
 }
 ```
 
+The builder writes each count at `~views@1.0/baseline/<lowercase-claim-id>`.
 Verify a known row with
-`GET /~cache@1.0/read?read=~odysee-file@1.0/views/<lowercase-claim-id>`.
+`GET /~cache@1.0/read?read=~views@1.0/baseline/<lowercase-claim-id>`.
 Check this before serving traffic because an omitted mount also looks empty.
 The file is an operator snapshot. It carries no proof of the original counts.
 

@@ -5,9 +5,9 @@ report a play once at 30 seconds. The server can deduplicate it by the
 site, resolved caller, user agent, subject and UTC day. Treat the result
 as observational. No session, dashboard or event storage is needed.
 
-Keep the two operations on `odysee-file@1.0`. One batch of up to 100 IDs
-can add the frozen snapshot where applicable. This keeps legacy ID rules
-together and avoids an extra request per historical claim. Use the
+Keep the two operations on `views@1.0`. One batch of up to 100 IDs adds
+each subject's frozen baseline. This avoids an extra request per historical
+subject. The device knows nothing about what a subject ID names. Use the
 scheduler cache convention for a dedicated store option falling back to
 the standard store. Derive daily salts deterministically from node key
 material so the first two requests cannot initialize different salts.
@@ -50,9 +50,10 @@ appropriate for reads. The HTTP key `view-count` maps to the Erlang export
 ## Layout and limits
 
 Use `view-store` as the live store, falling back to `store` with an empty
-list as the final default. Keep the historical lookup in `store`. The
+list as the final default. Keep the baseline lookup at
+`~views@1.0/baseline/<id>` in `store`. The
 [operator guide](../docs/views.md) covers the cutover and the disabled
-case. All live paths below are relative to `~odysee-file@1.0/view/<id>`.
+case. All live paths below are relative to `~views@1.0/view/<id>`.
 
 | Path | Value |
 | --- | --- |
@@ -63,7 +64,7 @@ case. All live paths below are relative to `~odysee-file@1.0/view/<id>`.
 | `count/<day>` | Version observed before summing, then a 64-bit unsigned count |
 
 The day is the node's Unix time in seconds divided by 86,400, rounded
-down. The salt is HMAC-SHA256 of `~odysee-file@1.0/view/<day>` keyed by
+down. The salt is HMAC-SHA256 of `~views@1.0/view/<day>` keyed by
 the deterministic Erlang encoding of the node wallet. The device gets the
 node key via `hb_http_server:with_node_committer/1`. No salt creation race
 or salt record is needed. The viewer is the base64url encoding of

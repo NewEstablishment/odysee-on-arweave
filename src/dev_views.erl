@@ -1,19 +1,18 @@
-%%% @doc Count one view per file, viewer and UTC day. The browser reports
-%%% a qualified playback. Only the node supplies the date and peer.
--module(dev_odysee_file).
--implements(<<"odysee-file@1.0">>).
--device_libraries([lib_odysee_util]).
+%%% @doc Count one view per subject, viewer and UTC day. A subject is any
+%%% ID the caller names. Only the node supplies the date and peer.
+-module(dev_views).
+-implements(<<"views@1.0">>).
 -export([device_info/1, view/3, view_count/3]).
 -include_lib("eunit/include/eunit.hrl").
 
--define(ROOT, <<"~odysee-file@1.0">>).
+-define(ROOT, <<"~views@1.0">>).
 
 device_info(_Base) ->
     #{ exports => [<<"view">>, <<"view-count">>] }.
 
-%% @doc Record a play without reading any counter.
+%% @doc Record a view without reading any counter.
 view(_Base, #{ <<"method">> := <<"POST">> } = Req, Opts) ->
-    case subject(hb_maps:get(<<"claim-id">>, Req, <<>>, Opts)) of
+    case subject(hb_maps:get(<<"id">>, Req, <<>>, Opts)) of
         {ok, ID} ->
             Day = hb_util:bin(erlang:system_time(second) div 86400),
             case record(ID, Day, viewer(Day, Req, Opts), store_opts(Opts)) of
@@ -27,7 +26,7 @@ view(_Base, _Req, _Opts) ->
 
 %% @doc Read up to 100 totals in request order.
 view_count(_Base, Req, Opts) ->
-    IDs = hb_maps:get(<<"claim-ids">>, Req, [], Opts),
+    IDs = hb_maps:get(<<"ids">>, Req, [], Opts),
     case is_list(IDs) andalso IDs =/= [] andalso length(IDs) =< 100 of
         true ->
             case counts(IDs, store_opts(Opts), Opts, []) of
@@ -43,10 +42,10 @@ counts([], _Live, _Opts, Acc) ->
 counts([Raw | Rest], Live, Opts, Acc) ->
     maybe
         {ok, ID} ?= subject(Raw),
-        {ok, Old} ?= historical(ID, Opts),
+        {ok, Old} ?= baseline(ID, Opts),
         {ok, New} ?= total(root(ID), 2, Live),
         Count = #{
-            <<"subject-id">> => ID,
+            <<"id">> => ID,
             <<"baseline">> => Old,
             <<"qualified">> => New,
             <<"total">> => Old + New
@@ -54,21 +53,19 @@ counts([Raw | Rest], Live, Opts, Acc) ->
         counts(Rest, Live, Opts, [Count | Acc])
     end.
 
-%% @doc Legacy claim IDs are hexadecimal. Native IDs are case sensitive.
-subject(ID) when is_binary(ID), byte_size(ID) == 43 ->
-    case re:run(ID, <<"^[A-Za-z0-9_-]{43}$">>, [{capture, none}]) of
+%% @doc A subject is one case-sensitive path segment of up to 64 base64url
+%% characters, so 43-character message IDs and hexadecimal IDs both fit.
+subject(ID) when is_binary(ID) ->
+    case re:run(ID, <<"^[A-Za-z0-9_-]{1,64}$">>, [dollar_endonly, {capture, none}]) of
         match -> {ok, ID};
         nomatch -> {error, 'invalid-ids'}
     end;
-subject(ID) ->
-    case lib_odysee_util:valid_hex(ID, 20) of
-        true -> {ok, hb_util:to_lower(ID)};
-        false -> {error, 'invalid-ids'}
-    end.
+subject(_ID) ->
+    {error, 'invalid-ids'}.
 
-%% @doc Read a frozen decimal count for a legacy claim.
-historical(ID, Opts) when byte_size(ID) == 40 ->
-    case hb_store:read([?ROOT, <<"views">>, ID], Opts) of
+%% @doc Read a frozen decimal count for the subject, if there is one.
+baseline(ID, Opts) ->
+    case hb_store:read([?ROOT, <<"baseline">>, ID], Opts) of
         {ok, Value} when is_binary(Value) ->
             case string:to_integer(Value) of
                 {N, <<>>} when N >= 0 -> {ok, N};
@@ -76,11 +73,9 @@ historical(ID, Opts) when byte_size(ID) == 40 ->
             end;
         {error, not_found} -> {ok, 0};
         _ -> {error, unavailable}
-    end;
-historical(_ID, _Opts) ->
-    {ok, 0}.
+    end.
 
-%% @doc Select the live store independently of the historical snapshot.
+%% @doc Select the live store independently of the frozen baseline.
 store_opts(Opts) ->
     Opts#{
         <<"store">> =>
@@ -97,9 +92,9 @@ viewer(Day, Req, Opts) ->
     Salt =
         crypto:mac(
             hmac, sha256, term_to_binary(Wallet, [deterministic]),
-            [<<"~odysee-file@1.0/view/">>, Day]
+            [?ROOT, <<"/view/">>, Day]
         ),
-    Site = hb_opts:get(<<"view-site">>, <<"odysee">>, Opts),
+    Site = hb_opts:get(<<"view-site">>, <<"views@1.0">>, Opts),
     IP = hb_private:get(<<"ip">>, Req, <<"unknown">>, Opts),
     UA = hb_maps:get(<<"user-agent">>, Req, <<>>, Opts),
     crypto:hash(sha256, [Salt, $|, Site, $|, IP, $|, UA]).
@@ -123,7 +118,7 @@ record(ID, Day, Hash = <<Partition, _/binary>>, Opts) ->
     end.
 
 %% @doc Count distinct viewer keys. Above the leaves, sum the partitions
-%% of a day and the days of a file. Only changed children need a recount.
+%% of a day and the days of a subject. Only changed children need a recount.
 total(Path, 0, Opts) ->
     case hb_store:list(Path, Opts) of
         {ok, Keys} -> {ok, length(Keys)};
@@ -178,7 +173,7 @@ write(Rows, Opts) ->
     end.
 
 error_reply({error, 'invalid-ids'}) ->
-    json(400, #{ <<"error">> => <<"Expected 1 to 100 valid claim IDs.">> });
+    json(400, #{ <<"error">> => <<"Expected 1 to 100 valid IDs.">> });
 error_reply({error, unavailable}) ->
     json(503, #{ <<"error">> => <<"View store unavailable.">> }).
 
@@ -192,7 +187,7 @@ json(Status, Body) ->
 
 -ifdef(TEST).
 
--define(CLAIM, <<"0f462458e87ffccad6a93fa102eeaec1d51ab391">>).
+-define(HEX, <<"0f462458e87ffccad6a93fa102eeaec1d51ab391">>).
 -define(NATIVE, <<"buyMM5krk81CNpKSWExfsKfe-ZuFuNwmwApjVIQtR_M">>).
 
 test_opts() ->
@@ -213,49 +208,58 @@ request(Key, Fields, Opts) ->
 
 totals(IDs, Opts) ->
     {200, #{ <<"counts">> := Rows }} =
-        request(<<"view-count">>, #{ <<"claim-ids">> => IDs }, Opts),
-    [ {ID, N} || #{ <<"subject-id">> := ID, <<"total">> := N } <- Rows ].
+        request(<<"view-count">>, #{ <<"ids">> => IDs }, Opts),
+    [ {ID, N} || #{ <<"id">> := ID, <<"total">> := N } <- Rows ].
 
 snapshot_test() ->
     Opts = test_opts(),
-    Key = <<"~odysee-file@1.0/views/", (?CLAIM)/binary>>,
-    ok = hb_store:write(#{ Key => <<"42">> }, Opts),
-    IDs = [string:uppercase(?CLAIM), ?NATIVE],
-    ?assertEqual([{?CLAIM, 42}, {?NATIVE, 0}], totals(IDs, Opts)),
+    Key = <<"~views@1.0/baseline/", (?HEX)/binary>>,
+    Native = <<"~views@1.0/baseline/", (?NATIVE)/binary>>,
+    ok = hb_store:write(#{ Key => <<"42">>, Native => <<"7">> }, Opts),
+    IDs = [?HEX, ?NATIVE],
+    ?assertEqual([{?HEX, 42}, {?NATIVE, 7}], totals(IDs, Opts)),
+    Upper = string:uppercase(?HEX),
+    ?assertEqual([{Upper, 0}], totals([Upper], Opts)),
     lists:foreach(
         fun(ID) ->
             ?assertMatch(
                 {200, #{ <<"ok">> := true }},
-                request(<<"view">>, #{ <<"claim-id">> => ID }, Opts)
+                request(<<"view">>, #{ <<"id">> => ID }, Opts)
             )
         end,
         IDs ++ IDs
     ),
-    ?assertEqual([{?CLAIM, 43}, {?NATIVE, 1}], totals(IDs, Opts)),
+    ?assertEqual([{?HEX, 43}, {?NATIVE, 8}], totals(IDs, Opts)),
     Disabled = Opts#{ <<"view-store">> => [] },
-    ?assertEqual([{?CLAIM, 42}, {?NATIVE, 0}], totals(IDs, Disabled)),
+    ?assertEqual([{?HEX, 42}, {?NATIVE, 7}], totals(IDs, Disabled)),
     ?assertMatch(
         {503, _},
-        request(<<"view">>, #{ <<"claim-id">> => ?CLAIM }, Disabled)
+        request(<<"view">>, #{ <<"id">> => ?HEX }, Disabled)
     ),
     ok = hb_store:write(#{ Key => <<"bad">> }, Opts),
     ?assertMatch(
         {503, _},
-        request(<<"view-count">>, #{ <<"claim-ids">> => IDs }, Opts)
+        request(<<"view-count">>, #{ <<"ids">> => IDs }, Opts)
     ),
     close(Opts).
 
 invalid_test() ->
     Opts = test_opts(),
-    ?assertMatch({400, _}, request(<<"view">>, #{ <<"claim-id">> => <<"a/b">> }, Opts)),
+    Bad = [<<>>, <<"a/b">>, <<"a.b">>, <<"a\n">>, binary:copy(<<"a">>, 65)],
+    lists:foreach(
+        fun(ID) ->
+            ?assertMatch({400, _}, request(<<"view">>, #{ <<"id">> => ID }, Opts))
+        end,
+        Bad
+    ),
     lists:foreach(
         fun(IDs) ->
             ?assertMatch(
                 {400, _},
-                request(<<"view-count">>, #{ <<"claim-ids">> => IDs }, Opts)
+                request(<<"view-count">>, #{ <<"ids">> => IDs }, Opts)
             )
         end,
-        [[], [?NATIVE, <<"bad">>], lists:duplicate(101, ?CLAIM)]
+        [[], [?NATIVE, <<"a/b">>], lists:duplicate(101, ?HEX)]
     ).
 
 peer_test() ->
@@ -297,13 +301,13 @@ parallel_test() ->
     Opts = maps:remove(<<"view-store">>, test_opts()),
     parallel(
         fun(I) ->
-            A = #{ <<"claim-id">> => ?NATIVE, <<"user-agent">> => hb_util:bin(I) },
+            A = #{ <<"id">> => ?NATIVE, <<"user-agent">> => hb_util:bin(I) },
             {200, _} = request(<<"view">>, A, Opts),
-            {200, _} = request(<<"view">>, #{ <<"claim-id">> => ?CLAIM }, Opts),
-            totals([?NATIVE, ?CLAIM], Opts)
+            {200, _} = request(<<"view">>, #{ <<"id">> => ?HEX }, Opts),
+            totals([?NATIVE, ?HEX], Opts)
         end
     ),
-    ?assertEqual([{?NATIVE, 64}, {?CLAIM, 1}], totals([?NATIVE, ?CLAIM], Opts)),
+    ?assertEqual([{?NATIVE, 64}, {?HEX, 1}], totals([?NATIVE, ?HEX], Opts)),
     ok = hb_store:stop(Opts).
 
 %% @doc Inject adjacent UTC days at the store boundary. Half the first
