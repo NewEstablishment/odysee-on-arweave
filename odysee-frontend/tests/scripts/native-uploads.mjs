@@ -170,6 +170,12 @@ assert.deepEqual(
   ['Topic:News', 'Topic:a%2Eb%20c'],
   'one topic per case-insensitive tag, escaped for the singleton parser'
 );
+assert.deepEqual(
+  Object.entries(item).filter(([key]) => key.startsWith('Language:')),
+  [['Language:fr', 'fr']],
+  'one key per language, as for topics'
+);
+assert.equal(item.languages, undefined, 'no list is signed as JSON text');
 // The verified form: lowercase tag names, JSON lists, the body as data.
 const verified = (message) =>
   Object.fromEntries(
@@ -182,6 +188,8 @@ const upload = normalizeNativeUpload(verified(item));
 assert.deepEqual(upload.content, { playlist });
 assert.deepEqual(upload.metadata.tags, ['News', 'a.b c']);
 assert.deepEqual(upload.metadata.languages, ['fr']);
+const bilingual = nativeUploadItem(source, { playlist }, { title: 'Both', languages: ['fr', 'en', 'FR'] });
+assert.deepEqual(normalizeNativeUpload(verified(bilingual)).metadata.languages, ['fr', 'en']);
 assert.equal(upload.source.channel_id, id('c'));
 const edit = nativeUploadItem(upload.source, upload.content, { ...upload.metadata, title: 'Edited', tags: ['nsfw'] });
 assert.equal(edit.body, playlist, 'an edit keeps the content');

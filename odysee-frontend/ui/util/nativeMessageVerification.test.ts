@@ -380,13 +380,13 @@ describe('native message writes', () => {
     expect(flatMessage({ body: 'See ' + link })).toEqual({ body: 'See ' + link });
   });
 
-  it('signs one playlist topic for News and news with a browser wallet', async () => {
+  it('signs one playlist topic for News and news, and a key per language, with a browser wallet', async () => {
     const file = readFileSync(new URL('../../tests/fixtures/native/frame.mp4', import.meta.url));
     const { playlist } = await uploadHls(new Blob([file]), async () => piece);
     const message = nativeUploadItem(
       { name: 'clip', media_type: 'video/mp4' },
       { playlist },
-      { title: 'Clip', tags: ['News', 'news'] }
+      { title: 'Clip', tags: ['News', 'news'], languages: ['fr', 'en'] }
     );
     vi.stubGlobal('window', {
       arweaveWallet: {
@@ -409,6 +409,10 @@ describe('native message writes', () => {
     const id = await browser.write(message, 'upload');
     const tags = new DataItem(bytes).tags;
     expect.soft(tags.filter(({ name }) => /^topic:/i.test(name))).toHaveLength(1);
+    expect.soft(tags.filter(({ name }) => /^languages?(:|$)/i.test(name))).toEqual([
+      { name: 'Language:fr', value: 'fr' },
+      { name: 'Language:en', value: 'en' },
+    ]);
     expect.soft(tags.filter(({ name }) => ['Title', 'Type', 'Content-Type'].includes(name))).toEqual([
       { name: 'Content-Type', value: 'application/vnd.apple.mpegurl' },
       { name: 'Title', value: 'Clip' },
@@ -416,7 +420,10 @@ describe('native message writes', () => {
     ]);
     const verified = await verify(bytes, id);
     expect(verified).toMatchObject({ payload: { 'topic:news': 'News', data: playlist } });
-    expect(normalizeNativeUpload(verified.payload)).toMatchObject({ content: { playlist } });
+    expect(normalizeNativeUpload(verified.payload)).toMatchObject({
+      content: { playlist },
+      metadata: { languages: ['fr', 'en'] },
+    });
   });
 });
 

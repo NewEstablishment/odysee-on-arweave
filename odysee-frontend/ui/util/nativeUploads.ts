@@ -3,11 +3,12 @@ import { HLS_TYPE } from './nativeHls.ts';
 // An upload is ordinary permaweb data named by a `reference@1.0` (see
 // `nativeReferences.ts`), whose ID is the upload's identity. The reference
 // points to the upload item: an ANS-110 item with the metadata as tags
-// (Title, Type, Description, one Topic per tag, and the fields the page
-// shows). A video's item is its HLS playlist. Any other file's item names
-// the stored bytes by `data-id`, so that reading the metadata never reads the
-// file; the page reads the bytes by that ID. A metadata edit is a new item
-// with the same content and a `set` on the reference. A delete is a `set` to a tombstone (`referenceTombstone`).
+// (Title, Type, Description, one Topic per tag, one Language per language,
+// and the fields the page shows). A video's item is its HLS playlist. Any
+// other file's item names the stored bytes by `data-id`, so that reading the
+// metadata never reads the file; the page reads the bytes by that ID. A
+// metadata edit is a new item with the same content and a `set` on the
+// reference. A delete is a `set` to a tombstone (`referenceTombstone`).
 
 export const NATIVE_UPLOAD_TYPES = ['video', 'music', 'image', 'blog-post', 'social-post'];
 // ANS-110 bounds. A longer description is its own text item, `description-id`.
@@ -101,11 +102,6 @@ export function nativeUploadItem(
     throw new Error(`Upload titles must be 1 to ${NATIVE_UPLOAD_TITLE_CHARS} characters.`);
   if (nativeUploadLongDescription(metadata.description) && !descriptionId)
     throw new Error('A long description needs its own item.');
-  const topics = new Map<string, string>();
-  for (const topic of metadata.tags || []) {
-    const key = topic.toLowerCase();
-    if (!topics.has(key)) topics.set(key, topic);
-  }
   return compact({
     ...('playlist' in content ? { body: content.playlist, 'content-type': HLS_TYPE } : { 'data-id': content.data_id }),
     title,
@@ -125,16 +121,27 @@ export function nativeUploadItem(
     'audio-duration': source.audio_duration,
     'channel-id': source.channel_id,
     'channel-name': source.channel_name,
-    languages: metadata.languages || [],
     'thumbnail-url': metadata.thumbnail_url || undefined,
     license: metadata.license || undefined,
     'license-url': metadata.license_url || undefined,
     'release-time': metadata.release_time || undefined,
-    // Spaces and + introduce types, dots scope keys in the singleton parser.
-    ...Object.fromEntries(
-      Array.from(topics.values(), (topic) => [`Topic:${encodeURIComponent(topic).replaceAll('.', '%2E')}`, topic])
-    ),
+    ...listKeys('Topic', metadata.tags),
+    ...listKeys('Language', metadata.languages),
   });
+}
+
+// One key per value of a list, whose value it is. Spaces and + introduce
+// types, dots scope keys in the singleton parser. The node reads keys in
+// lower case, so of values that differ in case only the first is kept.
+function listKeys(prefix: string, values: Array<string> = []): Record<string, string> {
+  const keys = new Map<string, string>();
+  for (const value of values) {
+    const key = value.toLowerCase();
+    if (!keys.has(key)) keys.set(key, value);
+  }
+  return Object.fromEntries(
+    Array.from(keys.values(), (value) => [`${prefix}:${encodeURIComponent(value).replaceAll('.', '%2E')}`, value])
+  );
 }
 
 // Inputs must already have exact commitment verification. Returns null for
@@ -183,10 +190,8 @@ export function normalizeNativeUpload(payload: Record<string, any>): NativeUploa
     metadata: {
       title,
       description: stringField(payload, 'description') ?? '',
-      tags: Object.keys(payload)
-        .filter((key) => /^topic:/i.test(key))
-        .map((key) => String(payload[key])),
-      languages: listField(payload, 'languages'),
+      tags: listValues(payload, 'topic'),
+      languages: listValues(payload, 'language'),
       thumbnail_url: stringField(payload, 'thumbnail-url'),
       license: stringField(payload, 'license'),
       license_url: stringField(payload, 'license-url'),
@@ -204,19 +209,11 @@ function compact(source: Record<string, any>): Record<string, any> {
   return Object.fromEntries(Object.entries(source).filter(([, value]) => value !== undefined && value !== null));
 }
 
-function listField(source: Record<string, any>, key: string): Array<string> {
-  const raw = source[key];
-  if (raw === undefined || raw === null || raw === '') return [];
-  if (Array.isArray(raw)) return raw.map(String);
-  if (typeof raw === 'string' && raw.startsWith('[')) {
-    try {
-      const list = JSON.parse(raw);
-      if (Array.isArray(list)) return list.map(String);
-    } catch {
-      // A single value can start with a bracket.
-    }
-  }
-  return [String(raw)];
+// The values of the keys that `listKeys` signs, as the node reads them.
+function listValues(source: Record<string, any>, prefix: string): Array<string> {
+  return Object.keys(source)
+    .filter((key) => key.toLowerCase().startsWith(prefix + ':'))
+    .map((key) => String(source[key]));
 }
 
 function stringField(source: Record<string, any>, key: string): string | undefined {

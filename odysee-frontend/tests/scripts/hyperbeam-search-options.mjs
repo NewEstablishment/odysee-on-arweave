@@ -49,6 +49,12 @@ function content(kinds = ALL, shows = false) {
 const topic = (tag) => `topic:${encodeURIComponent(tag).replaceAll('.', '%2E')}`.toLowerCase();
 const topics = (tags) => Object.fromEntries(tags.map((tag) => [topic(tag), tag]));
 const tagged = (...tags) => ({ tags: tags.length === 1 ? tags[0] : tags, ...topics(tags) });
+// LBRY claims list `languages`; the page's uploads sign one `Language:<code>`
+// key per language. A language filter is one `any` object naming both.
+const spoken = (...codes) => ({
+  languages: codes.length === 1 ? codes[0] : codes,
+  ...Object.fromEntries(codes.map((code) => [`language:${code}`, code])),
+});
 const blocked = ['b'.repeat(40), 'X'.repeat(43)];
 // Excluding a channel names it under the key its kind of message holds.
 const blockedBy = { 'signing-channel-id': blocked[0], 'channel-id': blocked[1] };
@@ -107,7 +113,7 @@ function check(request, { kinds = ALL, shows = kinds === ALL, ...expected }) {
     assert.equal(typeof filter, 'string');
     for (const object of [JSON.parse(filter)].flat()) {
       assert.deepEqual(
-        Object.keys(object).filter((key) => !KEYS.includes(key) && !key.startsWith('topic:')),
+        Object.keys(object).filter((key) => !KEYS.includes(key) && !/^(topic|language):/.test(key)),
         []
       );
     }
@@ -191,7 +197,7 @@ test('T1 results, options, phrases and date order', () => {
       shows: viewable('audio', 'video'),
       sort: 'oldest',
       since: 395200,
-      where: { languages: 'en' },
+      any: [spoken('en')],
       not: { ...only.av, ...blockedBy, ...safe(...paid) },
     }
   );
@@ -213,7 +219,7 @@ test('T2 related excludes the subject at the node', () => {
     limit: 20,
     kinds: files,
     shows: viewable('video'),
-    where: { languages: 'en' },
+    any: [spoken('en')],
     not: { ...only.video, 'claim-id': 'current', ...blockedBy, ...safe(...paid) },
   });
 });
@@ -225,7 +231,7 @@ test('T3 shorts', () => {
     limit: 50,
     kinds: ['stream'],
     shows: viewable('video'),
-    where: { languages: 'en' },
+    any: [spoken('en')],
     not: { ...only.video, 'claim-id': 'current', ...safe(...paid) },
   });
 });
@@ -281,7 +287,7 @@ test('T5 desktop and mobile completions', () => {
     q: 'motio',
     mode: 'prefix',
     limit: 5,
-    where: { languages: 'en' },
+    any: [spoken('en')],
     not: listed,
   });
 });
@@ -341,8 +347,7 @@ test('L1 Discover intersects groups and both bounds', () => {
     24,
     {
       kinds: files,
-      where: { languages: ['en', 'es'] },
-      any: [either, tagged('science', 'tea'), tagged('c:purchase'), tagged('tutorial')],
+      any: [spoken('en', 'es'), either, tagged('science', 'tea'), tagged('c:purchase'), tagged('tutorial')],
       not: { ...only.av, ...safe('mature', 'hidden') },
     },
     { sort: 'newest', since: 501, until: 899 }
@@ -371,8 +376,7 @@ test('L2 Following includes full channel sets and exclusions', () => {
 
 test('L3 followed tags', () => {
   listing({ page_size: 24, any_tags: ['tea', 'coffee'], not_tags: ['mature'], any_languages: ['en'] }, 24, {
-    where: { languages: 'en' },
-    any: [tagged('tea', 'coffee')],
+    any: [spoken('en'), tagged('tea', 'coffee')],
     not: safe('mature'),
   });
 });
@@ -544,8 +548,7 @@ test('L17 dynamic tiles', () => {
     8,
     {
       kinds: files,
-      where: { languages: 'en' },
-      any: [either, tagged('music')],
+      any: [spoken('en'), either, tagged('music')],
       not: { ...only.video, tags: ['hidden', ...visibility], ...topics(['hidden', ...visibility]) },
     }
   );
@@ -650,6 +653,18 @@ test('tag alternatives match LBRY tags in full and uploads by the first 63', () 
   });
 });
 
+test('language alternatives match LBRY languages in full and uploads by the first 63', () => {
+  const many = Array.from({ length: 100 }, (_, i) => `l${i}`);
+  listing({ nsfw: true, any_languages: many }, 20, {
+    any: [{ ...spoken(...many.slice(0, 63)), languages: many }],
+    not: listed,
+  });
+  listing({ nsfw: true, any_languages: ['zh-Hans', 'en'] }, 20, {
+    any: [{ languages: ['zh-Hans', 'en'], 'language:zh-hans': 'zh-Hans', 'language:en': 'en' }],
+    not: listed,
+  });
+});
+
 test('the related claim exclusion stays mandatory even when other exclusions consume the budget', () => {
   const excluded = ids.slice(1 + spent);
   check(text('clip', { related_to: channel, not_channel_ids: excluded }), {
@@ -702,10 +717,10 @@ test('128 KiB and one byte over count escaped UTF-8 in each filter', () => {
     filled[filled.length - 1] += 'x'.repeat(128 * 1024 - bytes);
     return filled;
   }
-  const required = fill({}, 'languages');
-  assert.equal(Buffer.byteLength(list({ any_languages: required }).where), 128 * 1024);
+  const required = fill({}, 'claim-id');
+  assert.equal(Buffer.byteLength(list({ claim_ids: required }).where), 128 * 1024);
   required[0] += 'x';
-  assert.throws(() => list({ any_languages: required }), SearchLimitError);
+  assert.throws(() => list({ claim_ids: required }), SearchLimitError);
 
   const excluded = fill(hidden, 'channel-id');
   assert.equal(Buffer.byteLength(list({ not_channel_ids: excluded }).not), 128 * 1024);

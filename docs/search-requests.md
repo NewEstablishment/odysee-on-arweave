@@ -43,7 +43,12 @@ locator order.
   per field, such as `{"signing-channel-id":[...],"channel-id":[...]}`,
   so either key matches. Without channels a name uses `claim-name`.
   `not` names excluded channels under both keys. Both kinds share
-  `languages` and `claim-id`.
+  `claim-id`.
+* **Languages.** LBRY claims list `languages`; an upload signs one
+  `Language:<code>` key per language, encoded as topics are, whose
+  value is the code. A language filter is one `any` object naming both:
+  `{"languages":"en","language:en":"en"}`. Alternatives find uploads by
+  their first 63 language keys.
 * **Media.** Choosing media kinds excludes the others: LBRY
   `stream_type` (`audio`, `video`, `image`, `document`) and upload
   `media`, the MIME major type (`audio`, `video`, `text`, `image`,
@@ -131,7 +136,7 @@ are not sent.
 | L15 | Latest link, `redux/actions/claims.ts:1404–1415`, `page/claim/internal/claimPageComponent/view.tsx:175` | List, first 20, optionally excluding media other than audio and video in embed mode. A URI needs separate resolution. | Empty text and `not` |
 | L16 | No-source setup and quick create, `redux/actions/claims.ts:1431–1444` | List in one channel, first 20. No source-presence predicate. | `where` |
 | L17 | Dynamic home tiles, `page/home/view.tsx:288`, `component/claimTilesDiscover/view.tsx:200–216,303,492` | List, first configured size (default 8), optional languages, channels, media, any/excluded tags and explicit mature setting. Only when neither explicit URIs nor homepage eligibility takes over. | `where`, `not` and date sort |
-| L18 | Home page rows, `../homepage/homepage.lua` (`category_filters`, `fill`, `find_channel`, `collect_uploads`) | List per category, newest with `until` at the hour and `since` at the row's first day: the stream types (`stream_type`) and the plan's channels (`signing-channel-id`), tags and languages in `where`, excluded channels and tags in `not`. A featured channel by its exact `claim-name`, then its streams. Hits are transactions read by ID. Unless all its channels are LBRY channels, a row also lists upload items: their `type` and native `channel-id` in `where`, the tags' `topic:<tag>` keys in `any`, excluded ones in `not`; each item's reference by `reference-value` and its sets by `reference-id`. | `where`, `any`, `not`, bounds, date sort and cursor |
+| L18 | Home page rows, `../homepage/homepage.lua` (`category_filters`, `fill`, `find_channel`, `collect_uploads`) | List per category, newest with `until` at the hour and `since` at the row's first day: the stream types (`stream_type`) and the plan's channels (`signing-channel-id`), tags and languages in `where`, excluded channels and tags in `not`. A featured channel by its exact `claim-name`, then its streams. Hits are transactions read by ID. Unless all its channels are LBRY channels, a row also lists upload items: their `type` and native `channel-id` in `where`, the tags' `topic:<tag>` keys and the languages' `language:<code>` keys in `any`, excluded tags in `not`; each item's reference by `reference-value` and its sets by `reference-id`. | `where`, `any`, `not`, bounds, date sort and cursor |
 
 ## Index writers
 

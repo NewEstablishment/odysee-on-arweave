@@ -189,7 +189,7 @@ homepage_uploads() ->
                     #{
                         <<"type">> => <<"video">>, <<"title">> => <<"Clip">>,
                         <<"media-type">> => <<"video/mp4">>, <<"channel-id">> => Channel,
-                        <<"languages">> => <<"[\"en\"]">>, <<"release-time">> => Now - 60,
+                        <<"language:en">> => <<"en">>, <<"release-time">> => Now - 60,
                         <<"video-duration">> => 38, <<"video-width">> => 320, <<"video-height">> => 180
                     },
                     maps:from_list([{<<"topic:", Tag/binary>>, Tag} || Tag <- Tags])

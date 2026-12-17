@@ -127,7 +127,7 @@ const fixture = `
             if where["claim-name"] then return "ok", { ids = { transaction_id(channel) } } end
             if where.type then
                 table.insert(result.uploads, {
-                    where = where, ["not"] = read_json(req["not"]),
+                    where = where, ["not"] = read_json(req["not"]), any = req.any and read_json(req.any),
                     sort = req.sort, since = req.since, ["until"] = req["until"]
                 })
                 return "ok", { ids = {} }
@@ -169,6 +169,18 @@ const fixture = `
         channelIds = { "e" }, excludedChannelIds = { "f" }, tags = { "gaming" }, searchLanguages = { "en" }
     })
     result.filters = { where = where, ["not"] = exclude }
+    local uploads = result.uploads
+    result.uploads = {}
+    collect_uploads({ tags = { "gaming" }, searchLanguages = { "en", "fr" } },
+        { now = 2, since = 1, selection = { units = {}, channels = {}, uploads = {} } }, 1, 1)
+    result.uploadFilters = result.uploads
+    result.uploads = uploads
+    result.languages = {
+        has_language({ ["language:en"] = "en" }, { "EN" }),
+        has_language({ ["language:fr"] = "fr", ["language:en"] = "en" }, { "en" }),
+        has_language({ languages = '["en"]' }, { "en" }),
+        has_language({ ["language:fr"] = "fr" }, { "en" })
+    }
     output.value.release_time = 1
     local listings = result.listings
     result.listings = {}
@@ -229,6 +241,16 @@ test('a row asks for native uploads before the hour, without mature, unlisted or
     assert.equal(listing.sort, 'newest');
   }
   assert.ok(uploads.some(({ since, until }) => since === 2 - 30 * 86400 && until === 2));
+});
+
+test('a row asks for native uploads of its tags and languages by their keys', () => {
+  const { uploadFilters, languages } = getSelection();
+  assert.deepEqual(
+    uploadFilters.map(({ any }) => any),
+    [[{ 'topic:gaming': 'gaming' }, { 'language:en': 'en', 'language:fr': 'fr' }]]
+  );
+  // An upload signs one `Language:<code>` key per language, never a list.
+  assert.deepEqual(languages, [true, true, false, false]);
 });
 
 test("listings ask for streams, and a featured channel's for its claim ID", () => {

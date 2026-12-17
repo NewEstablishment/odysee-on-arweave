@@ -31,7 +31,8 @@ local STREAM_TYPE_KEY = "stream_type"
 local STREAM_TYPES = { "video", "audio", "image", "document" }
 -- The keys of an upload item (`ui/util/nativeUploads.ts') that the listings
 -- filter on: its kind, of those a row can show, and its channel. Each tag is a
--- `Topic:<tag>' key, which the node reads in lower case.
+-- `Topic:<tag>' key and each language a `Language:<code>' key, which the node
+-- reads in lower case.
 local UPLOAD_TYPE_KEY = "type"
 local UPLOAD_TYPES = { "video", "music", "image", "blog-post" }
 local UPLOAD_CHANNEL_KEY = "channel-id"
@@ -488,16 +489,16 @@ local function fill(state, listing, target, pages)
     end
 end
 
--- The keys and values an upload item holds for these tags: each key is
--- `topic:' and the tag as `encodeURIComponent' writes it, with `.' as `%2E',
--- in lower case.
-local function topic_filter(tags)
+-- The keys and values an upload item holds for these values of a list: each
+-- key is the prefix, `:' and the value as `encodeURIComponent' writes it, with
+-- `.' as `%2E', in lower case.
+local function list_filter(prefix, values)
     local filter = {}
-    for _, tag in ipairs(tags) do
-        local encoded = string.gsub(tostring(tag), "[^%w%-_!~%*'%(%)]", function(character)
+    for _, value in ipairs(values) do
+        local encoded = string.gsub(tostring(value), "[^%w%-_!~%*'%(%)]", function(character)
             return string.format("%%%02X", string.byte(character))
         end)
-        filter["topic:" .. string.lower(encoded)] = tostring(tag)
+        filter[prefix .. ":" .. string.lower(encoded)] = tostring(value)
     end
     return filter
 end
@@ -511,31 +512,29 @@ local function native_ids(ids)
     return result
 end
 
-local function upload_tags(item)
-    local tags = {}
-    for key, tag in pairs(item) do
-        if type(key) == "string" and string.match(string.lower(key), "^topic:") then table.insert(tags, tag) end
+-- The values of an upload item's keys with this prefix.
+local function upload_list(item, prefix)
+    local values = {}
+    for key, value in pairs(item) do
+        if type(key) == "string" and string.match(string.lower(key), "^" .. prefix .. ":") then
+            table.insert(values, value)
+        end
     end
-    return tags
+    return values
 end
 
--- The item's languages are a list, which a signed item holds as JSON text.
--- (The stock Lua device has no `string.gmatch'.)
 local function has_language(item, languages)
     local accepted = {}
     for _, language in ipairs(languages) do accepted[string.lower(tostring(language))] = true end
-    local value = item.languages
-    local text = type(value) == "table" and table.concat(array(value), ",") or tostring(value or "")
-    local found = false
-    string.gsub(text, "[%w%-_]+", function(language)
-        if accepted[string.lower(language)] then found = true end
-    end)
-    return found
+    for _, language in ipairs(upload_list(item, "language")) do
+        if accepted[string.lower(tostring(language))] then return true end
+    end
+    return false
 end
 
 -- An upload item released after `since' and before `now', as for a stream.
 local function is_upload_eligible(item, now, since, languages)
-    if has_excluded_tag({ tags = upload_tags(item) }) then return false end
+    if has_excluded_tag({ tags = upload_list(item, "topic") }) then return false end
     local video = { duration = item["video-duration"], width = item["video-width"], height = item["video-height"] }
     if is_short({ video = video }) then return false end
     if languages ~= nil and not has_language(item, languages) then return false end
@@ -603,13 +602,16 @@ local function collect_uploads(category, state, target, pages)
     local channels = native_ids(category.channelIds)
     if listed(category.channelIds) and #channels == 0 then return {} end
     local where = { [UPLOAD_TYPE_KEY] = UPLOAD_TYPES }
-    local exclude = topic_filter(EXCLUDED_TAG_LIST)
+    local exclude = list_filter("topic", EXCLUDED_TAG_LIST)
     local excluded_channels = native_ids(category.excludedChannelIds)
     if #channels > 0 then where[UPLOAD_CHANNEL_KEY] = channels end
     if #excluded_channels > 0 then exclude[UPLOAD_CHANNEL_KEY] = excluded_channels end
     local listing = { where = where, exclude = exclude, since = state.since, before = state.now }
-    if listed(category.tags) then listing.any = { topic_filter(category.tags) } end
+    local any = {}
+    if listed(category.tags) then table.insert(any, list_filter("topic", category.tags)) end
     local languages = listed(category.searchLanguages) and category.searchLanguages or nil
+    if languages ~= nil then table.insert(any, list_filter("language", languages)) end
+    if #any > 0 then listing.any = any end
     local uploads = {}
     local seen_channels = {}
     local cursor = nil
