@@ -474,10 +474,11 @@ async function run(mode) {
     if (web) await page.locator('input[name=wallet_url]').fill(walletUrl);
     const restored = page.waitForEvent('domcontentloaded').then(() =>
       page.waitForResponse((response) => {
+        // The page reads by ID: `GET /<ID>` from its own node, else the cache form.
         const url = new URL(response.url());
         return (
-          url.pathname === '/~cache@1.0/read' &&
-          url.searchParams.get('read') === account.id &&
+          (url.pathname === '/' + account.id ||
+            (url.pathname === '/~cache@1.0/read' && url.searchParams.get('read') === account.id)) &&
           response.request().headers().accept === 'application/ans104' &&
           response.ok()
         );
