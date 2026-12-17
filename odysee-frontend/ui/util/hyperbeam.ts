@@ -2747,6 +2747,12 @@ export function fetchSearchIds(request: HyperbeamSearchRequest) {
   return fetchSearchLocators(request);
 }
 
+// A resolved hit that the search page does not list: untitled data, or a
+// mature claim while mature results are off.
+export function searchHidesClaim(claim: any, nsfw?: boolean): boolean {
+  return Boolean(claim?.hyperbeam?.untitled) || (nsfw === false && Boolean(claim) && isClaimNsfw(claim));
+}
+
 function withClaimMediaMetadata(claim: any, mediaMetadata?: Record<string, any>): any {
   if (
     !claim ||

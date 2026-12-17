@@ -17,8 +17,7 @@ import {
   searchErrorMessage,
 } from 'util/search';
 import { getRecommendationSearchQuery } from 'util/relatedSearch';
-import { isClaimNsfw } from 'util/claim';
-import { fetchSearchIds } from 'util/hyperbeam';
+import { fetchSearchIds, searchHidesClaim } from 'util/hyperbeam';
 import { hyperbeamImmutableUri } from 'util/hyperbeam-route';
 import { hyperbeamSearchRequest } from 'util/hyperbeamSearch';
 import { RECSYS_FYP_ENDPOINT } from 'config';
@@ -195,10 +194,7 @@ export const doSearch =
           candidates.map(async (uri) => {
             const resolved = await dispatch(doResolveUri(uri, false, true));
             const claim = selectClaimForUri(getState(), uri);
-            const error =
-              Boolean(resolved?.[uri]?.error) ||
-              Boolean(claim?.hyperbeam?.untitled) ||
-              (searchOptions.nsfw === false && claim && isClaimNsfw(claim));
+            const error = Boolean(resolved?.[uri]?.error) || searchHidesClaim(claim, searchOptions.nsfw);
             const claimId = !error && selectClaimIdForUri(getState(), uri);
             if (!error && !claimId) return;
             if (claimId) claimIds.set(uri, claimId);
