@@ -176,3 +176,11 @@ export function committerAddress(committer: string): string {
     return char === '-' ? '_' : char.toUpperCase();
   }).join('');
 }
+
+// The URI of the committer of an Arweave address: its label with no key type,
+// as commitments and the search index's `signer` name it.
+export function committerUri(address: string): string {
+  if (!/^[\w-]{43}$/.test(address)) return address;
+  const flags = Array.from(address).reduce((bits, char) => bits * 2 + (/[A-Z_]/.test(char) ? 1 : 0), 0);
+  return 'uri-did-ar-' + address.toLowerCase().replaceAll('_', '-') + (flags * 8).toString(36).padStart(9, '0');
+}

@@ -4,7 +4,7 @@ import { ArweaveSigner, createData, DataItem } from 'warp-arbundles';
 import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
 import { uploadHls } from '../services/hlsUpload';
 import { flatMessage } from './nativeWrite.mjs';
-import { verifyNativeMessage } from './nativeMessageVerification';
+import { committerAddress, committerUri, verifyNativeMessage } from './nativeMessageVerification';
 import { NATIVE_UPLOAD_TYPES, nativeUploadItem, normalizeNativeUpload } from './nativeUploads';
 import { referenceInitMessage, referenceSetMessage } from './nativeReferences';
 import { nativeCommentItem } from './nativeComments';
@@ -62,6 +62,15 @@ describe('native message verification', () => {
     const item = new DataItem(fixture(comment));
     item.rawOwner = new DataItem(fixture(upload)).rawOwner;
     expect(await verify(item.getRaw())).toBeNull();
+  });
+
+  // The kernel's example in `hb_committer`.
+  it('names the committer of an address by its DID label', () => {
+    const address = 'kY9RAgTJEImkBpiKgVeXrsGV02T-D4dI3ZvSpnn7HSk';
+    const uri = 'uri-did-ar-ky9ragtjeimkbpikgvexrsgv02t-d4di3zvspnn7hsk8xyj2kegg';
+    expect(committerUri(address)).toBe(uri);
+    expect(committerAddress(uri)).toBe(address);
+    expect(committerAddress(committerUri('_'.repeat(43)))).toBe('_'.repeat(43));
   });
 
   it('rejects a genuine item returned for another ID', async () => {
@@ -466,7 +475,7 @@ describe('native record display', () => {
     expect(next.byId[channel.id].meta.claims_in_channel).toBe(0);
   });
 
-  it("lists a channel's uploads by the channel-id their items sign", async () => {
+  it("lists a channel's uploads by the channel-id their items sign and their signer", async () => {
     const { item: profile, reference: channel } = await channelOf('creator');
     const elsewhere = await channelOf('elsewhere');
     const own = await uploaded({ 'channel-id': channel.id });
@@ -477,24 +486,31 @@ describe('native record display', () => {
       .flatMap((entry) => ('reference' in entry ? [entry.item, entry.reference] : [entry]))
       .concat(bare);
     serve(items);
-    // The index answers with the signed items whose fields match `where`.
+    // The index answers with the signed items whose fields match `where` and
+    // whose committer URI is `signer`. A dishonest index ignores `signer`.
     const node = globalThis.fetch;
-    const wheres: Array<Record<string, any>> = [];
+    const requests: Array<Record<string, any>> = [];
+    let honest = true;
     vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
       if (!url.endsWith('/~search-index@1.0/query')) return node(url, options);
-      const where = JSON.parse(JSON.parse(options.body as string).where || '{}');
-      wheres.push(where);
+      const { where = '{}', signer: committer } = JSON.parse(options.body as string);
+      requests.push({ where: JSON.parse(where), signer: committer });
       const matches = (item: Signed) =>
-        Object.entries(where).every(([key, value]) => [value].flat().includes(item.fields?.[key]));
+        (!honest || committerUri(item.owner) === committer) &&
+        Object.entries(JSON.parse(where)).every(([key, value]) => [value].flat().includes(item.fields?.[key]));
       return Response.json({ ids: items.filter(matches).map(({ id }) => id) });
     });
     const { fetchHyperbeamSearch } = await import('./hyperbeam');
-    const listed = await fetchHyperbeamSearch({ channel: `lbry://@creator#${channel.id}`, page_size: 20 });
-    expect(wheres).toEqual([{ 'channel-id': channel.id }]);
+    const list = () => fetchHyperbeamSearch({ channel: `lbry://@creator#${channel.id}`, page_size: 20 });
+    const listed = await list();
+    expect(requests).toEqual([{ where: { 'channel-id': channel.id }, signer: committerUri(channel.owner) }]);
     // Only the channel owner's upload: not another wallet's upload or item
     // that names the channel.
     expect(listed.items.map((claim) => claim.claim_id)).toEqual([own.reference.id]);
     expect(listed.items[0].signing_channel).toMatchObject({ claim_id: channel.id, name: '@creator' });
+    // The page still checks each hit's channel.
+    honest = false;
+    expect((await list()).items.map((claim) => claim.claim_id)).toEqual([own.reference.id]);
   });
 
   // A comment: an item and a reference init by the same signer.

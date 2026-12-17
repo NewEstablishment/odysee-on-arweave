@@ -19,6 +19,8 @@ export type HyperbeamSearchRequest = {
   where?: string;
   any?: string;
   not?: string;
+  // The committer URI of each hit's commitment.
+  signer?: string;
   sort?: 'newest' | 'oldest';
   since?: number;
   until?: number;

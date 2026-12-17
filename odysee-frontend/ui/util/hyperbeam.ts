@@ -59,6 +59,7 @@ import {
   type NativeComment,
 } from 'util/nativeComments';
 import {
+  committerUri,
   isNativeMessageId,
   nativeMessageVersionRef,
   verifiedNativeOwnerMatches,
@@ -2865,15 +2866,16 @@ export async function fetchHyperbeamSearch(params: ClaimSearchOptions): Promise<
     options = { ...params, channel_ids: [channel.claim_id] };
   }
 
-  const request = hyperbeamClaimSearchRequest(options, now);
+  const channels = paramValues(options, 'channel_ids', 'channelIds', 'channel_id', 'channel-id');
+  const request = { ...hyperbeamClaimSearchRequest(options, now), ...(await channelSigner(channels)) };
   const { ids: locators, cursor, continuation } = await fetchSearchPage(request, page, previous, fetchSearchLocators);
   // Search has no claim type, so drop the kinds the caller did not ask for.
   // Anyone can sign a channel's ID into an item, so a channel's listing keeps
-  // what that channel signed. Every version of an upload is a hit. Each shows
-  // its reference's head once, if the head itself still matches the filters
-  // that an older version matched.
+  // what that channel signed: the index already keeps a native channel's to
+  // what its owner committed, and the page checks every hit's channel again.
+  // Every version of an upload is a hit. Each shows its reference's head once,
+  // if the head itself still matches the filters that an older version matched.
   const types = paramValues(options, 'claim_type', 'claim-type');
-  const channels = paramValues(options, 'channel_ids', 'channelIds', 'channel_id', 'channel-id');
   const items = (
     await Promise.all(locators.map((locator) => resolveImmutableClaimById(locator).catch(() => null)))
   ).filter(
@@ -2896,6 +2898,17 @@ export async function fetchHyperbeamSearch(params: ClaimSearchOptions): Promise<
     total_items: discoveredItems + (hasNextPage ? 1 : 0),
     total_pages: hasNextPage ? page + 1 : page,
   };
+}
+
+// A native channel is a reference@1.0 init and holds what its authority
+// signs, so its listing asks the index for that committer. LBRY items have
+// no committer, and one signer cannot scope a feed of several channels.
+async function channelSigner(channels: Array<string>): Promise<{ signer?: string }> {
+  if (channels.length !== 1 || isClaimId(channels[0])) return {};
+  const init = await fetchReferenceMessage(channels[0]);
+  const authority = init && referenceAuthority(init);
+  if (!authority) throw new Error('Search channel unavailable');
+  return { signer: committerUri(authority) };
 }
 
 async function fetchHomepageEligibleSearchPage(

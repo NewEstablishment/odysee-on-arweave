@@ -801,6 +801,33 @@ try {
     evidence.reloaded = await page.locator('.claim-preview__wrapper:visible').count();
   });
 
+  await step('channel-listing', async (evidence) => {
+    // A page channel's listing asks the index for what the channel's owner
+    // committed, by the committer URI the node gives its commitments.
+    assert(account && upload, 'Needs a channel and an upload');
+    const queries = () =>
+      current.network.filter(
+        (r) =>
+          r.url === origin + '/~search-index@1.0/query' &&
+          JSON.parse(r.body?.where || '{}')['channel-id'] === account.id &&
+          r.reply
+      );
+    const listing = () =>
+      queries().findLast(
+        (r) => JSON.stringify(JSON.parse(r.body.where)) === JSON.stringify({ 'channel-id': account.id })
+      );
+    await page.goto('about:blank');
+    await goto('@' + handle + ':' + account.id);
+    await visible(page.locator('.claim-preview__wrapper[data-hyperbeam-claim-id="' + upload.id + '"]:visible'));
+    await expect.poll(listing, { timeout: 20000, message: 'Missing channel listing query' }).toBeTruthy();
+    for (const query of queries()) assert.equal(query.body.signer, account.signer);
+    const { body, status, reply } = listing();
+    assert.equal(status, 200);
+    evidence.request = body;
+    evidence.hits = reply.ids;
+    assert(reply.ids.includes(upload.item.id) || reply.ids.includes(upload.id), 'Upload missing from the index');
+  });
+
   await step('views', async (evidence) => {
     // Start a fresh visit without a floating player from the previous route.
     await page.goto('about:blank');
@@ -911,7 +938,7 @@ try {
     steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),
   };
   save('report.json', report);
-  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 13;
+  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 14;
   console.log(report.passed + '/' + expected + ' passed', report.hosts);
   if (report.passed !== expected) process.exitCode = 1;
 }
