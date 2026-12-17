@@ -1,4 +1,4 @@
-const { URL, SITE_NAME, PROXY_URL, THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH } = require('../../config.cjs');
+const { URL, SITE_NAME, THUMBNAIL_HEIGHT, THUMBNAIL_WIDTH } = require('../../config.cjs');
 
 const PAGES = require('../../ui/constants/pages.cjs');
 
@@ -10,21 +10,25 @@ const {
   escapeHtmlProperty,
 } = require('../../ui/util/web.cjs');
 
-const { lbryProxy: Lbry } = require('../lbry');
+const hyperbeam = require('./odyseeHyperbeamNode');
+
+const { HYPERBEAM_IMMUTABLE_WEB_PREFIX, hyperbeamImmutableUri } = require('../../ui/util/hyperbeam-route.ts');
 
 const { resolveSlashUrl } = require('./resolveSlashUrl');
-
-Lbry.setDaemonConnectionString(PROXY_URL);
 
 // ****************************************************************************
 // Fetch claim info
 // ****************************************************************************
 async function getClaim(requestUrl) {
   const webPath = requestUrl.replace(`${URL}/`, '');
-  const uri = `lbry://${webPath}`;
+  // The page's own route for an LBRY claim or a permaweb item is its ID.
+  const immutableUri =
+    webPath.startsWith(HYPERBEAM_IMMUTABLE_WEB_PREFIX.slice(1)) &&
+    hyperbeamImmutableUri(webPath.slice(HYPERBEAM_IMMUTABLE_WEB_PREFIX.length - 1));
+  const uri = immutableUri || `lbry://${webPath}`;
   let claim, error;
   // Try alternate interpretations for ambiguous slash URLs (missing @, name/claimid)
-  const resolved = await resolveSlashUrl(webPath);
+  const resolved = !immutableUri && (await resolveSlashUrl(webPath));
 
   if (resolved) {
     claim = resolved.claim;
@@ -33,7 +37,7 @@ async function getClaim(requestUrl) {
   // Fall back to resolving as-is (handles @channel/content, single-segment, etc.)
   if (!claim) {
     try {
-      const response = await Lbry.resolve({
+      const response = await hyperbeam.resolve({
         urls: [uri],
       });
 
@@ -155,14 +159,14 @@ async function getOEmbed(ctx) {
 
     if (collectionClaimId) {
       try {
-        const collectionResponse = await Lbry.claim_search({
+        const collectionResponse = await hyperbeam.claim_search({
           claim_ids: [collectionClaimId],
         });
         const collectionClaim = collectionResponse?.items?.at(0);
         const firstItemClaimId = collectionClaim?.value?.claims?.[0];
 
         if (firstItemClaimId) {
-          const firstItemResponse = await Lbry.claim_search({
+          const firstItemResponse = await hyperbeam.claim_search({
             claim_ids: [firstItemClaimId],
           });
           const firstItemClaim = firstItemResponse?.items?.at(0);

@@ -1,4 +1,4 @@
-const { lbryProxy: Lbry } = require('../lbry');
+const hyperbeam = require('./odyseeHyperbeamNode');
 
 /**
  * Resolves ambiguous URLs that have "/" without "@".
@@ -32,7 +32,7 @@ async function resolveSlashUrl(webPath) {
   if (isFullClaimId) {
     try {
       const fixedUri = `lbry://${webPath.substring(0, slashIdx)}#${secondPart}`;
-      const response = await Lbry.resolve({
+      const response = await hyperbeam.resolve({
         urls: [fixedUri],
       });
 
@@ -49,7 +49,7 @@ async function resolveSlashUrl(webPath) {
   // Try as @channel/content (malformed URLs from Grok/Twitter)
   try {
     const withAtUri = `lbry://@${webPath}`;
-    const response = await Lbry.resolve({
+    const response = await hyperbeam.resolve({
       urls: [withAtUri],
     });
 
@@ -66,7 +66,7 @@ async function resolveSlashUrl(webPath) {
   if (isHexClaimId && !isFullClaimId) {
     try {
       const fixedUri = `lbry://${webPath.substring(0, slashIdx)}#${secondPart}`;
-      const response = await Lbry.resolve({
+      const response = await hyperbeam.resolve({
         urls: [fixedUri],
       });
 

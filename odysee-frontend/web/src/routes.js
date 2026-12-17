@@ -1,4 +1,6 @@
-const { fetchStreamUrl } = require('./fetchStreamUrl');
+const hyperbeam = require('./odyseeHyperbeamNode');
+
+const { buildURI } = require('./lbryURI');
 
 const config = require('../../config.cjs');
 
@@ -29,8 +31,6 @@ const Router = require('@koa/router');
 // So any code from 'lbry-redux'/'lbryinc' that uses `fetch` can be run on the server
 global.fetch = globalThis.fetch;
 const router = new Router();
-const RSS_MEDIA_AUTH_DEFAULT_TTL_SECONDS = 600;
-const RSS_MEDIA_AUTH_MAX_TTL_SECONDS = 600;
 const AUTH_TOKEN_COOKIE = 'auth_token';
 const HYPERBEAM_AUTH_DEVICE_PREFIX = '/$/api/hyperbeam-auth-device/v1';
 const HYPERBEAM_PUBLIC_DEVICE_PREFIX = '/$/api/hyperbeam-public-device/v1';
@@ -43,45 +43,10 @@ const HYPERBEAM_CACHE_WRITE_PATH = '/~cache@1.0/write';
 const HYPERBEAM_UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024;
 const HYPERBEAM_UPLOAD_MANIFEST_TYPE = 'application/vnd.odysee.hyperbeam-upload-manifest+json';
 const HYPERBEAM_UPLOAD_MANIFEST_KIND = 'odysee-hyperbeam-chunked-upload';
-const HYPERBEAM_AUTH_DEVICE_PATHS = new Set([
-  '/~secret@1.0/export',
-  '/~odysee-preference@1.0/owner',
-  '/~odysee-preference@1.0/seal',
-  '/~odysee-preference@1.0/open',
-  '/~odysee-account@1.0/preference-get',
-  '/~odysee-account@1.0/preference-set',
-  '/~odysee-account@1.0/settings-get',
-  '/~odysee-account@1.0/settings-set',
-  '/~odysee-account@1.0/settings-clear',
-  '/~odysee-account@1.0/user-exists',
-  '/~odysee-account@1.0/user-new',
-  '/~odysee-account@1.0/user-signin',
-  '/~odysee-account@1.0/user-me',
-  '/~odysee-account@1.0/user-email-resend-token',
-  '/~odysee-account@1.0/user-email-confirm',
-  '/~odysee-account@1.0/account-status',
-  '/~odysee-comment@1.0/create',
-  '/~odysee-comment@1.0/edit',
-  '/~odysee-comment@1.0/pin',
-  '/~odysee-comment@1.0/abandon',
-  '/~odysee-comment@1.0/reaction-react',
-  '/~odysee-comment@1.0/setting-get',
-  '/~odysee-comment@1.0/setting-list',
-  '/~odysee-comment@1.0/setting-update',
-  '/~odysee-comment@1.0/setting-block-word',
-  '/~odysee-comment@1.0/setting-unblock-word',
-  '/~odysee-comment@1.0/setting-list-blocked-words',
-  '/~odysee-comment@1.0/moderation-block',
-  '/~odysee-comment@1.0/moderation-unblock',
-  '/~odysee-comment@1.0/moderation-block-list',
-  '/~odysee-comment@1.0/moderation-add-delegate',
-  '/~odysee-comment@1.0/moderation-remove-delegate',
-  '/~odysee-comment@1.0/moderation-list-delegates',
-  '/~odysee-comment@1.0/moderation-am-i',
-  '/~odysee-file-reaction@1.0/list',
-  '/~odysee-account@1.0/sub-count',
-]);
-const HYPERBEAM_PUBLIC_DEVICE_PATHS = new Set(['/~search-index@1.0/query', '/~cache@1.0/read']);
+// What the page sends to its node through this server when it is not served
+// from a manifest: its sealed settings and the wallet export, and its searches.
+const HYPERBEAM_AUTH_DEVICE_PATHS = new Set(['/~secret@1.0/export', '/~seal@1.0/seal', '/~seal@1.0/open']);
+const HYPERBEAM_PUBLIC_DEVICE_PATHS = new Set(['/~search-index@1.0/query']);
 
 function getCookieValue(cookieHeader, name) {
   if (!cookieHeader) return null;
@@ -170,9 +135,8 @@ async function postHyperbeamPublicDevice(ctx) {
 
   const response = await postJson(`${nodeUrl}${devicePath}`, await readJsonBody(ctx), {
     accept: 'application/json',
-    ...(devicePath === '/~search-index@1.0/query'
-      ? { 'accept-bundle': 'true', 'cache-control': 'no-cache, no-store' }
-      : { 'accept-bundle': 'false' }),
+    'accept-bundle': 'true',
+    'cache-control': 'no-cache, no-store',
   });
 
   ctx.status = response.statusCode;
@@ -792,126 +756,13 @@ function getBuffer(url, extraHeaders = {}, timeoutMs = 0) {
   });
 }
 
+// The media the page plays for the claim: a native upload's data on the
+// node, or a legacy stream through the page's playback worker.
 async function getStreamUrl(ctx) {
   const { claimName, claimId } = ctx.params;
-  return await fetchStreamUrl(claimName, claimId);
-}
-
-function buildRssMediaRedirectUrl(streamUrl, now = Date.now()) {
-  let redirectUrl;
-
-  try {
-    redirectUrl = new URL(streamUrl);
-  } catch {
-    return null;
-  }
-
-  if (!isAllowedRssMediaRedirectUrl(redirectUrl)) {
-    return null;
-  }
-
-  redirectUrl.searchParams.set('download', 'true');
-  redirectUrl.searchParams.set('magic', String(Math.round(now / 1000)));
-  if (!addRssMediaAuthParams(redirectUrl, now)) {
-    return null;
-  }
-  return redirectUrl.toString();
-}
-
-function addRssMediaAuthParams(redirectUrl, now) {
-  const secret = config.RSS_MEDIA_AUTH_SECRET;
-  if (!secret) {
-    return true;
-  }
-
-  const parts = getRssMediaStreamParts(redirectUrl);
-  if (!parts) {
-    return false;
-  }
-
-  const ttlSeconds = getRssMediaAuthTTLSeconds();
-  if (!ttlSeconds) {
-    return false;
-  }
-
-  const expiration = Math.round(now / 1000) + ttlSeconds;
-  const signature = signRssMediaAuth(secret, parts.claimId, parts.sdHash, expiration);
-  redirectUrl.searchParams.set('rss_claim', parts.claimId);
-  redirectUrl.searchParams.set('rss_sd', parts.sdHash);
-  redirectUrl.searchParams.set('rss_exp', String(expiration));
-  redirectUrl.searchParams.set('rss_sig', signature);
-  return true;
-}
-
-function getRssMediaStreamParts(url) {
-  const parts = url.pathname.split('/').filter(Boolean);
-  const streamsIndex = parts.indexOf('streams');
-  const version = parts[streamsIndex - 1];
-  const claimId = parts[streamsIndex + 1];
-  const sdHash = normalizeRssMediaAuthSD(parts[streamsIndex + 2]);
-
-  if (streamsIndex < 0 || version !== 'v6' || !claimId || !sdHash || !/^[0-9a-f]{40}$/i.test(claimId)) {
-    return null;
-  }
-  return {
-    claimId: claimId.toLowerCase(),
-    sdHash,
-  };
-}
-
-function normalizeRssMediaAuthSD(value) {
-  if (!value) {
-    return null;
-  }
-  let decoded;
-  try {
-    decoded = decodeURIComponent(value).toLowerCase();
-  } catch {
-    return null;
-  }
-  const withoutExtension = decoded.replace(/\.[^.]*$/, '');
-  if (!/^[0-9a-f]{6,96}$/.test(withoutExtension)) {
-    return null;
-  }
-  return withoutExtension;
-}
-
-function getRssMediaAuthTTLSeconds() {
-  const rawTTL = config.RSS_MEDIA_AUTH_TTL_SECONDS || String(RSS_MEDIA_AUTH_DEFAULT_TTL_SECONDS);
-  if (!/^\d+$/.test(rawTTL)) {
-    return 0;
-  }
-  const ttlSeconds = Number.parseInt(rawTTL, 10);
-  if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0 || ttlSeconds > RSS_MEDIA_AUTH_MAX_TTL_SECONDS) {
-    return 0;
-  }
-  return ttlSeconds;
-}
-
-function signRssMediaAuth(secret, claimId, sdHash, expiration) {
-  return crypto
-    .createHmac('sha256', secret)
-    .update(`rss-v1\n${claimId.toLowerCase()}\n${sdHash.toLowerCase()}\n${expiration}`)
-    .digest('base64url');
-}
-
-function getHostname(value) {
-  try {
-    return new URL(value).hostname.toLowerCase();
-  } catch {
-    return null;
-  }
-}
-
-function isAllowedRssMediaRedirectUrl(url) {
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    return false;
-  }
-
-  const hostname = url.hostname.toLowerCase();
-  const playerHostname = getHostname(config.PLAYER_SERVER);
-
-  return hostname === playerHostname || hostname === 'odycdn.com' || hostname.endsWith('.odycdn.com');
+  const uri = buildURI({ streamName: claimName, streamClaimId: claimId });
+  const claim = (await hyperbeam.resolve({ urls: [uri] }))[uri];
+  return claim?.streaming_url;
 }
 
 const rssMiddleware = async (ctx) => {
@@ -932,26 +783,6 @@ const oEmbedMiddleware = async (ctx) => {
 const tempfileMiddleware = async (ctx) => {
   const temp = await getTempFile(ctx);
   ctx.body = temp;
-};
-
-const rssMediaMiddleware = async (ctx) => {
-  const streamUrl = await getStreamUrl(ctx);
-
-  if (!streamUrl) {
-    ctx.status = 404;
-    ctx.body = '';
-    return;
-  }
-
-  const redirectUrl = buildRssMediaRedirectUrl(streamUrl);
-  if (!redirectUrl) {
-    ctx.status = 502;
-    ctx.body = 'Invalid stream URL';
-    return;
-  }
-
-  ctx.set('Cache-Control', 'no-store');
-  ctx.redirect(redirectUrl);
 };
 
 const fcManifestMiddleware = async (ctx) => {
@@ -1063,14 +894,8 @@ router.get(`/$/download/:claimName/:claimId`, async (ctx) => {
   const streamUrl = await getStreamUrl(ctx);
 
   if (streamUrl) {
-    const downloadUrl = buildRssMediaRedirectUrl(streamUrl);
-    if (!downloadUrl) {
-      ctx.status = 502;
-      ctx.body = 'Invalid stream URL';
-      return;
-    }
     ctx.append('odysee-download', 'true');
-    ctx.redirect(downloadUrl);
+    ctx.redirect(streamUrl);
   }
 });
 router.get(`/$/stream/:claimName/:claimId`, async (ctx) => {
@@ -1086,7 +911,6 @@ router.get(`/$/activate`, async (ctx) => {
 // to add a path for a temp file on the server, customize this path
 router.get('/.well-known/farcaster.json', fcManifestMiddleware);
 router.get('/.well-known/:filename', tempfileMiddleware);
-router.get(`/$/rss/media/:claimName/:claimId/:filename`, rssMediaMiddleware);
 router.get(`/rss/:claimName/:claimId`, rssMiddleware);
 router.get(`/rss/:claimName::claimId`, rssMiddleware);
 router.get(`/rss/:channelRef`, rssMiddleware);

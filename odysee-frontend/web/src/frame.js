@@ -1,14 +1,12 @@
-const { URL, PROXY_URL, OG_IMAGE_URL } = require('../../config.cjs');
+const { URL, OG_IMAGE_URL } = require('../../config.cjs');
 
-const { lbryProxy: Lbry } = require('../lbry');
+const hyperbeam = require('./odyseeHyperbeamNode');
 
 const { getThumbnailCardCdnUrl } = require('../../ui/util/web.cjs');
 
-Lbry.setDaemonConnectionString(PROXY_URL);
-
 async function getChannelLatestUploads(channelClaimId, pageSize = 5) {
   try {
-    const search = await Lbry.claim_search({
+    const search = await hyperbeam.claim_search({
       channel_ids: [channelClaimId],
       page: 1,
       page_size: pageSize,
@@ -42,7 +40,7 @@ async function handleFramePost(ctx) {
 
   if (!channelClaimId && currentClaimUrl) {
     try {
-      const response = await Lbry.resolve({
+      const response = await hyperbeam.resolve({
         urls: [currentClaimUrl],
       });
       const claim = response && response[currentClaimUrl];
@@ -59,7 +57,7 @@ async function handleFramePost(ctx) {
   // Fallback: use current claim as the only item
   if (!items.length && currentClaimUrl) {
     try {
-      const response = await Lbry.resolve({
+      const response = await hyperbeam.resolve({
         urls: [currentClaimUrl],
       });
       const claim = response && response[currentClaimUrl];

@@ -3,7 +3,6 @@ const {
   OG_HOMEPAGE_TITLE,
   OG_IMAGE_URL,
   OG_TITLE_SUFFIX,
-  PROXY_URL,
   SITE_CANONICAL_URL,
   SITE_DESCRIPTION,
   FARCASTER_ICON_URL,
@@ -20,9 +19,9 @@ const {
   unscapeHtmlProperty,
 } = require('../../ui/util/web.cjs');
 
-const { fetchStreamUrl } = require('./fetchStreamUrl');
+const hyperbeam = require('./odyseeHyperbeamNode');
 
-const { lbryProxy: Lbry } = require('../lbry');
+const { HYPERBEAM_IMMUTABLE_WEB_PREFIX, hyperbeamImmutableUri } = require('../../ui/util/hyperbeam-route.ts');
 
 const { getHomepageJsonV1 } = require('./getHomepageJSON');
 
@@ -40,7 +39,6 @@ const removeMd = require('remove-markdown');
 
 const { buildGoogleVideoMetadata } = require('./metadata/googleVideo');
 
-Lbry.setDaemonConnectionString(PROXY_URL);
 const BEGIN_STR = '<!-- VARIABLE_HEAD_BEGIN -->';
 const FINAL_STR = '<!-- VARIABLE_HEAD_END -->';
 const DOUBLE_TAB = '    ';
@@ -316,7 +314,7 @@ async function buildClaimOgMetadata(uri, claim, overrideOptions = {}, referrerQu
   let imageThumbnail;
 
   if (fee <= 0 && mediaType && mediaType.startsWith('image/')) {
-    imageThumbnail = await fetchStreamUrl(claim.name, claim.claim_id);
+    imageThumbnail = hyperbeam.contentUrl(claim);
   }
 
   let claimThumbnail =
@@ -335,8 +333,8 @@ async function buildClaimOgMetadata(uri, claim, overrideOptions = {}, referrerQu
   const cleanDescription = removeMd(description);
   const claimUrl = claim.canonical_url || claim.permanent_url || uri;
   const claimUrlPath = claimUrl.replace('lbry://', '').replace(/#/g, ':');
-  const claimPath = `${BASE}/${claimUrlPath}`;
-  const canonicalClaimPath = getCanonicalUrl(`/${claimUrlPath}`);
+  const claimPath = `${BASE}${hyperbeam.webPath(claimUrl)}`;
+  const canonicalClaimPath = getCanonicalUrl(hyperbeam.webPath(claimUrl));
   let head = '';
   head += `${addFavicon()}`;
   head += '<meta charset="utf8"/>';
@@ -499,7 +497,7 @@ async function resolveClaimOrRedirect(ctx, urlOrClaimId, ignoreRedirect = false)
   if (isClaimId) {
     try {
       const claimId = urlOrClaimId;
-      const response = await Lbry.claim_search({
+      const response = await hyperbeam.claim_search({
         claim_ids: [claimId],
       });
 
@@ -516,7 +514,7 @@ async function resolveClaimOrRedirect(ctx, urlOrClaimId, ignoreRedirect = false)
   } else {
     try {
       const url = urlOrClaimId;
-      const response = await Lbry.resolve({
+      const response = await hyperbeam.resolve({
         urls: [url],
       });
 
@@ -648,7 +646,7 @@ async function getHtml(ctx) {
 
         if (firstItemClaimId) {
           try {
-            const response = await Lbry.claim_search({
+            const response = await hyperbeam.claim_search({
               claim_ids: [firstItemClaimId],
             });
 
@@ -703,7 +701,7 @@ async function getHtml(ctx) {
 
       if (firstItemClaimId) {
         try {
-          const response = await Lbry.claim_search({
+          const response = await hyperbeam.claim_search({
             claim_ids: [firstItemClaimId],
           });
 
@@ -728,6 +726,23 @@ async function getHtml(ctx) {
     }
 
     return insertToHead(html);
+  }
+
+  // The page's own route for an LBRY claim or a permaweb item: its ID.
+  if (requestPath.startsWith(HYPERBEAM_IMMUTABLE_WEB_PREFIX)) {
+    const claimUri = hyperbeamImmutableUri(requestPath.slice(HYPERBEAM_IMMUTABLE_WEB_PREFIX.length));
+    const claim = claimUri && (await resolveClaimOrRedirect(ctx, claimUri));
+
+    if (claim) {
+      const ogMetadata = await buildClaimOgMetadata(claimUri, claim, {
+        userAgent: userAgent,
+        baseUrl: ctx.origin,
+      });
+      const googleVideoMetadata = await buildGoogleVideoMetadata(claimUri, claim);
+      return insertToHead(html, ogMetadata.concat('\n', googleVideoMetadata));
+    }
+
+    return insertToHead(html, buildHead());
   }
 
   const categoryMeta = getCategoryMeta(requestPath);
