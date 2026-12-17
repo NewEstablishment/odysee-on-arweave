@@ -1,8 +1,12 @@
 import React from 'react';
+import Base64url from 'crypto-js/enc-base64url.js';
+import Hex from 'crypto-js/enc-hex.js';
+import sha256 from 'crypto-js/sha256.js';
 import { sanitizeHyperbeamDebugValue, sanitizeHyperbeamDebugUrl, type HyperbeamDebugEvent } from 'util/hyperbeamDebug';
 import Lbry from 'lbry';
 import { hyperbeamStoreReadPath } from 'util/hyperbeam';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
+import { txIdFromTxid } from 'util/lbryClaim';
 import { getAuthToken } from 'util/saved-passwords';
 
 type TraceStatus = 'pending' | 'running' | 'ok' | 'warn' | 'failed' | 'skipped';
@@ -148,24 +152,14 @@ export default function ClaimTrace({
 
     const nodeBase = hyperbeamNodeBase();
 
-    if (nodeBase && !nativeUpload && selectedClaim.txid && !cachedSourceObservation(events, selectedClaim.txid)) {
-      enqueue(
-        `tx:${selectedClaim.txid}`,
-        `${nodeBase}/${hyperbeamStoreReadPath(`odysee/transaction/${selectedClaim.txid}`)}`
-      );
+    const txId = txIdFromTxid(selectedClaim.txid || '');
+    if (nodeBase && !nativeUpload && txId && !cachedSourceObservation(events, txId)) {
+      enqueue(`tx:${selectedClaim.txid}`, `${nodeBase}/${hyperbeamStoreReadPath(txId)}`);
     }
 
-    if (
-      nodeBase &&
-      !nativeUpload &&
-      selectedClaim.valueType === 'stream' &&
-      selectedClaim.sdHash &&
-      !cachedSourceObservation(events, selectedClaim.sdHash)
-    ) {
-      enqueue(
-        `descriptor:${selectedClaim.sdHash}`,
-        `${nodeBase}/${hyperbeamStoreReadPath(`odysee/descriptor/${selectedClaim.sdHash}`)}`
-      );
+    const descriptorId = selectedClaim.valueType === 'stream' ? hashedUnitId(selectedClaim.sdHash) : undefined;
+    if (nodeBase && !nativeUpload && descriptorId && !cachedSourceObservation(events, descriptorId)) {
+      enqueue(`descriptor:${selectedClaim.sdHash}`, `${nodeBase}/${hyperbeamStoreReadPath(descriptorId)}`);
     }
 
     if (requests.length !== 0) Promise.allSettled(requests);
@@ -1372,8 +1366,8 @@ function initialSteps(
   const isChannelClaim = selectedClaim?.valueType === 'channel';
   const nativeUpload = isHyperbeamUploadTraceClaim(selectedClaim);
   const outputLabel = isChannelClaim ? 'channel output' : 'claim output';
-  const txSource = txid ? cachedSourceObservation(events, txid) : undefined;
-  const descriptorSource = sdHash ? cachedSourceObservation(events, sdHash) : undefined;
+  const txSource = cachedSourceObservation(events, txid && txIdFromTxid(txid));
+  const descriptorSource = cachedSourceObservation(events, hashedUnitId(sdHash));
   const descriptorSteps: Array<TraceStep> = nativeUpload
     ? [
         {
@@ -1740,6 +1734,11 @@ function parseMaybeJson(value: any) {
   }
 }
 
+// LBRY descriptors and blobs are read by the SHA-256 of their SHA-384.
+function hashedUnitId(hash?: string) {
+  return hash && /^[0-9a-f]{96}$/i.test(hash) ? Base64url.stringify(sha256(Hex.parse(hash))) : undefined;
+}
+
 function cachedSourceObservation(events: Array<HyperbeamDebugEvent>, id: string | undefined) {
   if (!id) return undefined;
   const encodedId = encodeURIComponent(id).toLowerCase();
@@ -1749,10 +1748,7 @@ function cachedSourceObservation(events: Array<HyperbeamDebugEvent>, id: string 
     if (event.label !== 'response') return false;
     const data = event.data || {};
     const path = String(data.devicePath || data.url || '').toLowerCase();
-    return (
-      (path.includes('/~odysee-claim@1.0/transaction') || path.includes('/~odysee-stream-descriptor@1.0/fetch')) &&
-      (path.includes(encodedId) || path.includes(cleanId))
-    );
+    return path.includes('/~cache@1.0/read') && (path.includes(encodedId) || path.includes(cleanId));
   });
 }
 
