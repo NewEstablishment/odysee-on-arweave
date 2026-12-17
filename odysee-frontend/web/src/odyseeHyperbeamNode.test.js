@@ -18,6 +18,7 @@ const { committerUri } = require('../../ui/util/nativeMessageVerification.ts');
 const { hyperbeamClaimSearchRequest } = require('../../ui/util/hyperbeamSearch.ts');
 const { referenceInitMessage, referenceSetMessage, referenceTombstone } = require('../../ui/util/nativeReferences.ts');
 const { claim_search, contentUrl, resolve, webPath } = require('./odyseeHyperbeamNode');
+const { buildGoogleVideoMetadata } = require('./metadata/googleVideo');
 
 function fixture(name) {
   return JSON.parse(readFileSync(path.join(__dirname, `../../tests/fixtures/lbry/${name}.json`), 'utf8'));
@@ -221,6 +222,15 @@ describe('native references', () => {
 
     const other = await nativeUpload(channelId, stranger);
     assert.equal((await resolveOne(`lbry://immutable_${other.id}`)).signing_channel, undefined);
+  });
+
+  test("an upload's video meta tags name its data by ID", async () => {
+    const { id, dataId } = await nativeUpload();
+    const uri = `lbry://immutable_${id}`;
+    const head = await buildGoogleVideoMetadata(uri, await resolveOne(uri));
+    const video = JSON.parse(head.match(/<script type="application\/ld\+json">([^]*)<\/script>/)[1]);
+    assert.equal(video.name, 'A clip');
+    assert.equal(video.contentUrl, `${site}/~cache@1.0/read?read=${dataId}`);
   });
 
   test('a tombstone hides an upload', async () => {
