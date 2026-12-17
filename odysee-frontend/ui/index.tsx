@@ -158,8 +158,6 @@ function setupRewardCallbacks() {
     });
 }
 
-analytics.init();
-
 const _origOnUnhandledRejection = window.onunhandledrejection;
 window.onunhandledrejection = function (event) {
   const errorMessage = event.reason?.message || event.reason?.toString() || '';

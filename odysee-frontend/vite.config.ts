@@ -108,7 +108,6 @@ function buildEnvDefines() {
 
   defines['process.env.NODE_ENV'] = JSON.stringify(process.env.NODE_ENV || 'development');
   defines['process.env.COMMIT_ID'] = JSON.stringify(process.env.COMMIT_ID || '');
-  defines['process.env.SENTRY_AUTH_TOKEN'] = JSON.stringify(process.env.SENTRY_AUTH_TOKEN || '');
   defines['process.env.MOONPAY_SECRET_KEY'] = JSON.stringify(process.env.MOONPAY_SECRET_KEY || '');
   defines['process.env.SDK_API_URL'] = JSON.stringify(process.env.SDK_API_URL || process.env.LBRY_WEB_API || '');
   defines['process.env.BUILD_REV'] = JSON.stringify(process.env.BUILD_REV || '');

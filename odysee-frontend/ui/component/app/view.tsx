@@ -555,10 +555,7 @@ function App() {
       try {
         document.head.removeChild(script);
         document.head.removeChild(secondScript);
-      } catch (err) {
-        // eslint-disable-next-line no-console
-        // console.log(err); <-- disabling this ... it's clogging up Sentry logs.
-      }
+      } catch {}
     }; // eslint-disable-next-line react-hooks/exhaustive-deps -- one time after locale is fetched
   }, [locale]);
   // ready for sync syncs, however after signin when hasVerifiedEmail, that syncs too.

@@ -1,6 +1,5 @@
 import React from 'react';
 import classnames from 'classnames';
-import analytics from 'analytics';
 import ClaimInsufficientCredits from 'component/claimInsufficientCredits';
 import FilePrice from 'component/filePrice';
 import { Modal } from 'modal/modal';
@@ -76,17 +75,6 @@ function ModalAffirmPurchase(props: Props) {
       }
     }; // eslint-disable-next-line react-hooks/exhaustive-deps -- @see TODO_NEED_VERIFICATION
   }, [success, uri]);
-  React.useEffect(() => {
-    if (!metadata) {
-      analytics.log(new Error('ModalAffirmPurchase: null claim'), {
-        fingerprint: ['ModalAffirmPurchase-null-claim'],
-        tags: {
-          uri,
-          callbackExists: cancelCb ? 'yes' : 'no',
-        },
-      });
-    } // eslint-disable-next-line react-hooks/exhaustive-deps -- on mount
-  }, []);
 
   if (isInsufficientCredits) {
     return (

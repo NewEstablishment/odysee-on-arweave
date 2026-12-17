@@ -1,4 +1,3 @@
-import analytics from 'analytics';
 import Lbry from 'lbry';
 import { doFetchChannelListMine } from 'redux/actions/claims';
 import { batchActions } from 'util/batch-actions';
@@ -163,11 +162,7 @@ export function doInstallNew(appVersion, callbackForUsersWhoAreSharingData, doma
           callbackForUsersWhoAreSharingData(status);
         }
       })
-      .catch((e) => {
-        analytics.log(`'install/new' skipped due to: (${e.message})`, {
-          fingerprint: ['doInstallNew'],
-        });
-      });
+      .catch(() => {});
   });
 }
 

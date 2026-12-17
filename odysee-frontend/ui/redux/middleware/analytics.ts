@@ -66,23 +66,6 @@ function handleAnalyticsForAction(action: { type: string; data: any }) {
       analytics.event.eventCompleted('diag_authentication', Date.now());
       break;
 
-    case ACTIONS.RELOAD_REQUIRED:
-      {
-        const { reason, extra } = action.data;
-
-        if (reason === 'lazyImportFailed') {
-          analytics.log(extra, {
-            level: 'fatal',
-            fingerprint: [reason],
-            tags: {
-              reloadReason: reason,
-              reloadExtra: (extra.message || extra || '').replace('\n', ''),
-            },
-          });
-        }
-      }
-      break;
-
     default:
       // Do nothing
       break;

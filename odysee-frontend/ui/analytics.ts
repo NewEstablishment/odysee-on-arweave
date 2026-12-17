@@ -1,16 +1,12 @@
-import * as Sentry from '@sentry/react';
 import { apiLog } from 'analytics/apiLog';
 import { events } from 'analytics/events';
-import { sentryWrapper } from 'analytics/sentryWrapper';
 import type { ApiLog } from 'analytics/apiLog';
 import type { Events } from 'analytics/events';
-const isProduction = process.env.NODE_ENV === 'production';
 let gAnalyticsEnabled = false;
 // ****************************************************************************
 // ****************************************************************************
 export type Analytics = {
   readonly enabled: boolean;
-  init: () => void;
   setState: (enable: boolean) => void;
   // Enables/disables logging.
   setUser: (arg0: Record<string, any>) => void;
@@ -20,18 +16,7 @@ export type Analytics = {
   // General event-logging. Currently inactive.
   error: (arg0: string) => Promise<any>;
   // Logging using internal-apis.
-  sentryError: (arg0: {} | string, arg1: {}) => Promise<any>;
-  // Deprecated, only used for React ErrorBoundary. Use log() instead.
   toggleThirdParty: (enabled: boolean) => void;
-
-  /**
-   * The primary logging interface.
-   *
-   * @param error The string-form does not include the stacktrace; Error-form does.
-   * @param options Additional information and logging options.
-   * @param label Specific label to use for the event (easier to find in dashboard).
-   */
-  log: (error: Error | string, options?: LogOptions, label?: string) => Promise<LogId | null | undefined>;
 };
 // ****************************************************************************
 // ****************************************************************************
@@ -39,37 +24,15 @@ const analytics: Analytics = {
   get enabled() {
     return gAnalyticsEnabled;
   },
-  init: () => {
-    sentryWrapper.init();
-  },
   setState: (enable: boolean) => {
     gAnalyticsEnabled = enable;
     analytics.apiLog.setState(gAnalyticsEnabled);
     analytics.event.setState(gAnalyticsEnabled);
-    sentryWrapper.setState(gAnalyticsEnabled);
   },
   apiLog: apiLog,
   event: events,
   error: (message) => {
     return analytics.apiLog.desktopError(message);
-  },
-  log: (error: Error | string, options?: LogOptions, label?: string) => {
-    return sentryWrapper.log(error, { ...options }, label);
-  },
-  sentryError: (error, errorInfo) => {
-    return new Promise((resolve) => {
-      if (gAnalyticsEnabled && isProduction) {
-        Sentry.withScope((scope) => {
-          scope.setExtras(errorInfo);
-          scope.setTag('_origin', 'react-error-boundary');
-          scope.setLevel('fatal');
-          const eventId = Sentry.captureException(error);
-          resolve(eventId);
-        });
-      } else {
-        resolve(null);
-      }
-    });
   },
   setUser: (userId: Record<string, any>) => {
     analytics.event.setUser(userId as any); // Pass on to other submodules if needed...
