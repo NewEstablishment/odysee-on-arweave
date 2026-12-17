@@ -115,9 +115,21 @@ and real lbry-sdk fixtures exist (port repo `23dff26:importer/`).
    secp256k1 accounts PermawebOS has no `decrypt`; until it does, the page
    says those features need an Arweave key.
 
+## Evidence
+
+- Nested bundles, 17 Dec 17:48: a data item whose data is a two-item ANS-104
+  bundle (`Bundle-Format: binary`, `Bundle-Version: 2.0.0`), signed by a
+  throwaway key, was posted to `https://up.arweave.net/tx` (200). Within a
+  minute `https://arweave.net/<inner id>` served each inner item's data by its
+  own ID (`sJ7CS1Ge…`, `JIhQv621…`; outer `LkGPMgTL…`).
+- The node verifies ANS-104 types 1, 2, 3, 4 and 7 (`ar_bundles.erl:574-588`,
+  type 3 by key recovery over EIP-191, `ar_wallet.erl:230-233`). It names a
+  type-3 signer `uri-did-pkh-eip155-1-0x<keccak address>` and a type-1
+  signer `uri-did-ar-…` (`hb_committer.erl`).
+- The node does not find an item a bundler accepted seconds ago: remote reads
+  go through `hb_store_arweave`, which finds settled data only
+  (`hb_store_arweave.erl:115-116`). Hence the page's one storing POST.
+
 ## Evidence still owed
 
-- That the node verifies and stores a type-3 item (kernel read pending).
-- That bundlers accept a nested bundle from `dispatch`, and that gateways
-  index the inner item.
 - A browser run of every step above.
