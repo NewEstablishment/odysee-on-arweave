@@ -6,6 +6,8 @@ import {
   type NativePreferenceEnvelope,
 } from './nativePreferences.ts';
 import type { VerifiedNativeMessage } from './nativeMessageVerification.ts';
+import { normalizeReferenceMessage, referenceAuthority } from './nativeReferences.ts';
+import { NATIVE_UPLOAD_TYPES, normalizeNativeUpload } from './nativeUploads.ts';
 
 export const NATIVE_NOTIFICATION_RECEIPT_SCHEMA = 'odysee-notification-receipt@1.0';
 const RECEIPT_SCOPE = 'native-notification-receipt-v1';
@@ -317,20 +319,29 @@ export function createNativeNotificationInbox(ports: NotificationPorts) {
         check();
         const channel = await ports.read(subscription.channel_id);
         if (!channel || field(channel.payload, 'type') !== 'channel' || channel.owner === identity.owner) return [];
-        const paths = await ports.query({ schema: 'odysee-upload@1.0', 'channel-id': subscription.channel_id });
-        return mapBounded([...new Set(paths)], async (id) => {
+        // A new upload is a reference init by the channel's owner that points
+        // to one of the channel's upload items. Its sets are edits.
+        const items = await Promise.all(
+          NATIVE_UPLOAD_TYPES.map((type) => ports.query({ type, 'channel-id': subscription.channel_id }))
+        );
+        const inits = await mapBounded([...new Set(items.flat())], async (id) => {
           check();
           const upload = await ports.read(id);
           if (
             !upload ||
             upload.owner !== channel.owner ||
-            field(upload.payload, 'schema') !== 'odysee-upload@1.0' ||
-            field(upload.payload, 'channel-id', 'channel_id') !== subscription.channel_id ||
-            field(upload.payload, 'revision-of', 'revision_of') ||
-            field(upload.payload, 'state') === 'deleted'
+            !normalizeNativeUpload(upload.payload) ||
+            field(upload.payload, 'channel-id') !== subscription.channel_id
           )
-            return null;
-          const timestamp = Number(field(upload.payload, 'timestamp')) * 1000;
+            return [];
+          return ports.query({ 'reference-value': id });
+        });
+        return mapBounded([...new Set(inits.flat())], async (id) => {
+          check();
+          const reference = await ports.read(id);
+          const init = reference && normalizeReferenceMessage(reference.payload, reference.messageId, reference.owner);
+          if (!init?.is_init || referenceAuthority(init) !== channel.owner) return null;
+          const timestamp = Number(init.timestamp ?? NaN);
           if (
             !Number.isFinite(timestamp) ||
             timestamp < Math.floor(subscription.enabled_at / 1000) * 1000 ||

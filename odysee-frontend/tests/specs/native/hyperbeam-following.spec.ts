@@ -1,4 +1,6 @@
 import { walletCookie, writeMessage } from '../../scripts/stock-writes.mjs';
+import { referenceInitMessage } from '../../../ui/util/nativeReferences';
+import { nativeUploadItem } from '../../../ui/util/nativeUploads';
 import { expect, test, waitForWrite } from './test';
 
 const manifest = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
@@ -22,19 +24,20 @@ test('Following paginates past unavailable locators and persists unfollow after 
   for (let i = 0; i < 66; i++) {
     const profile = profiles[i % 2];
     const title = `Feed item ${String(i).padStart(2, '0')} ${stamp}`;
-    const id = await write({
-      schema: 'odysee-upload@1.0',
-      type: 'upload',
-      name: `feed-item-${i}-${stamp}`,
-      title,
-      'channel-id': profile.id,
-      'channel-name': profile.name,
-      'data-id': dataId,
-      'content-type': 'video/mp4',
-      media: 'video',
-      nsfw: 0,
-      timestamp: Math.floor(stamp / 1000) - i - 60,
-    });
+    // Search finds the upload item. Its reference init makes it an upload.
+    const id = await write(
+      nativeUploadItem(
+        {
+          name: `feed-item-${i}-${stamp}`,
+          media_type: 'video/mp4',
+          channel_id: profile.id,
+          channel_name: profile.name,
+        },
+        { data_id: dataId, streaming_url: `/~cache@1.0/read/body?read=${dataId}` },
+        { title, release_time: Math.floor(stamp / 1000) - i - 60 }
+      )
+    );
+    await write(referenceInitMessage(id, stamp));
     records.push({ id, title });
   }
   // Keep the real query and cursor. Substitute stale locators for two

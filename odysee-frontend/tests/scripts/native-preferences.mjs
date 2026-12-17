@@ -110,9 +110,10 @@ assert.equal(projectNativePreferenceReference(init, [update, foreign]).reference
 const conflict = reference(nativePreferenceReferenceSetMessage(init.reference_id, id('c'), 101, owner), id('b'), owner);
 assert.equal(
   projectNativePreferenceReference(init, [update, conflict]).reference_value,
-  snapshotId,
-  'equal-timestamp preference conflicts fail closed'
+  nextSnapshotId,
+  'of equal timestamps the earliest in discovery order wins, as in dev_reference.erl'
 );
+assert.equal(projectNativePreferenceReference(init, [conflict, update]).reference_value, id('c'));
 
 const laterDuplicateInit = reference(nativePreferenceReferenceInitMessage(id('d'), 200, owner), id('z'), owner);
 assert.equal(

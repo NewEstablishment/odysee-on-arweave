@@ -198,8 +198,9 @@ Uploads:
 - Keep video on the serving node. Never enqueue items signed with a disposable
   key. For compatible MP4, the selected wallet signs an HLS playlist binding
   the pieces. See `decisions/hls-video.md`.
-- Write a generic `odysee-upload@1.0` index message linking metadata to the
-  immutable data ID.
+- Write the metadata as a signed ANS-110 item and a stock `reference@1.0`
+  init naming it. The init's ID is the upload's ID. An edit writes a new
+  item and sets the reference; a delete sets it to a tombstone.
 - Resolve/list uploads through the match index and exact immutable reads.
 - Never enter the legacy transcode/TUS path in HyperBEAM mode.
 - Never persist browser `File` or transient pipeline objects.
@@ -388,10 +389,10 @@ Meilisearch document must not mutate the underlying object.
 
 ### Uploads and thumbnails
 
-- `odysee-upload@1.0` owns authenticated chunks, manifests, metadata records,
-  listing, updates, deletes, reconciliation, and native search indexing.
-- Metadata changes and deletes create new state while retaining immutable media
-  and history.
+- An upload is a stock `reference@1.0` whose value is a signed ANS-110 item.
+  The page resolves the head with stock reads and `~query@1.0` lookups.
+- Metadata changes and deletes set the reference while retaining immutable
+  items, media and history.
 - Thumbnail bytes use signed generic `cache@1.0/write`. The SSR server holds
   `HYPERBEAM_CACHE_WRITER_JWK`; the browser never receives it. Its address must
   be trusted in the node's `cache_writers` option.

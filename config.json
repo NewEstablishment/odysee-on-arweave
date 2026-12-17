@@ -41,11 +41,8 @@
   "search-index-admit": [
     {
       "signed": true,
-      "fields": {
-        "schema": "odysee-upload@1.0",
-        "type": ["upload", "video", "music", "image", "blog-post", "social-post"]
-      },
-      "required": ["data-id"],
+      "fields": {"type": ["video", "music", "image", "blog-post", "social-post"]},
+      "required": ["title"],
       "map": {
         "title": "title",
         "name": "name",
@@ -60,26 +57,13 @@
         "duration": ["video-duration", "audio-duration"]
       },
       "lists": ["tags", "languages"],
-      "numbers": ["revision-timestamp", "nsfw"],
+      "numbers": ["nsfw"],
       "values": {"type": "stream", "fee": 0},
       "root-filter": "claim-id",
       "reference": {
         "field": "channel-id",
         "fields": {"type": "channel"},
         "dependent": ["channel-name"]
-      },
-      "versions": {
-        "root": "revision-of",
-        "previous": "previous-version",
-        "number": "revision",
-        "alias": "version-ref",
-        "defaults": {"state": "active"},
-        "initial": {"state": "active"},
-        "edit": {"type": "upload", "operation": "edit", "state": "active"},
-        "delete": {"type": "upload", "operation": "delete", "state": "deleted"},
-        "fixed": ["name", "timestamp", "data-id", "channel-id"],
-        "replace": ["title", "description", "tags", "languages", "release-time", "nsfw"],
-        "compare": ["revision-timestamp", "channel-name", "thumbnail-url", "license", "license-url"]
       }
     }
   ],

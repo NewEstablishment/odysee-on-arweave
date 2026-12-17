@@ -1,4 +1,6 @@
 import { writeMessage } from './stock-writes.mjs';
+import { referenceInitMessage } from '../../ui/util/nativeReferences.ts';
+import { nativeUploadItem } from '../../ui/util/nativeUploads.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
@@ -23,22 +25,21 @@ assert.equal(readResponse.ok, true);
 assert.equal(readBody, svg);
 
 const index = await writeJson(
-  {
-    schema: 'odysee-upload@1.0',
-    type: 'upload',
-    name,
-    filename: `${name}.svg`,
-    'content-type': 'image/svg+xml',
-    'source-size': String(Buffer.byteLength(svg)),
-    'data-id': dataId,
-    'streaming-url': `/${dataId}`,
-    title: 'HB Smoke',
-    'channel-id': profile.id,
-    'channel-name': name,
-    timestamp: Math.floor(Date.now() / 1000),
-  },
+  nativeUploadItem(
+    {
+      name,
+      filename: `${name}.svg`,
+      media_type: 'image/svg+xml',
+      size: Buffer.byteLength(svg),
+      channel_id: profile.id,
+      channel_name: name,
+    },
+    { data_id: dataId, streaming_url: `/~cache@1.0/read/body?read=${dataId}` },
+    { title: 'HB Smoke' }
+  ),
   profile.cookie
 );
+const reference = await writeJson(referenceInitMessage(index.id, Date.now()), profile.cookie);
 
 const exactIndex = await fetch(`${baseUrl}/${index.id}?accept-bundle=true`, {
   headers: { accept: 'application/json' },
@@ -46,23 +47,28 @@ const exactIndex = await fetch(`${baseUrl}/${index.id}?accept-bundle=true`, {
 const exactText = await exactIndex.text();
 assert.equal(exactIndex.ok, true, `index read failed: ${exactIndex.status} ${exactText.slice(0, 500)}`);
 const exactMessage = JSON.parse(exactText);
-assert.equal(exactMessage.schema, 'odysee-upload@1.0');
+assert.equal(exactMessage.type, 'image');
 assert.equal(exactMessage['data-id'], dataId);
 
-const queryResponse = await fetch(`${baseUrl}/~query@1.0/only`, {
-  method: 'POST',
-  headers: { accept: 'application/json', 'content-type': 'application/json' },
-  body: JSON.stringify({
-    schema: 'odysee-upload@1.0',
-    name,
-    only: ['schema', 'name'],
-    return: 'paths',
-    'cache-control': ['no-store', 'no-cache'],
-  }),
-});
-const queryText = await queryResponse.text();
-assert.equal(queryResponse.ok, true, `query failed: ${queryResponse.status} ${queryText.slice(0, 500)}`);
-assert.ok(queryText.includes(index.id), 'the upload index must be discoverable by schema and name');
+async function discover(selectors) {
+  const response = await fetch(`${baseUrl}/~query@1.0/only`, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      ...selectors,
+      only: Object.keys(selectors),
+      return: 'paths',
+      'cache-control': ['no-store', 'no-cache'],
+    }),
+  });
+  const text = await response.text();
+  assert.equal(response.ok, true, `query failed: ${response.status} ${text.slice(0, 500)}`);
+  return { status: response.status, text };
+}
+const queryResponse = await discover({ type: 'image', name });
+assert.ok(queryResponse.text.includes(index.id), 'the upload item must be discoverable by type and name');
+const pointer = await discover({ 'reference-value': index.id });
+assert.ok(pointer.text.includes(reference.id), 'the upload reference must be discoverable by its value');
 
 let render = { skipped: true, reason: 'no chromium executable found' };
 if (chromiumPath) {
@@ -91,6 +97,7 @@ console.log(
       profileId: profile.id,
       dataId,
       indexId: index.id,
+      referenceId: reference.id,
       readback: { status: readResponse.status, contentType: readType, bytes: readBody.length },
       query: { status: queryResponse.status, discovered: true },
       render,

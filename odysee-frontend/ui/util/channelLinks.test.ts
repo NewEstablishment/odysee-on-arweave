@@ -47,24 +47,30 @@ describe('channel-scoped upload links', () => {
     }
     const channel = await sign({ type: 'channel', name: 'creator' });
     const movie = await sign({
-      type: 'upload',
-      schema: 'odysee-upload@1.0',
+      Type: 'video',
+      Title: 'Movie',
       name: 'movie',
+      'media-type': 'video/mp4',
       'channel-id': channel,
       'data-id': id,
+      'streaming-url': `/~cache@1.0/read/body?read=${id}`,
     });
-    vi.stubGlobal('fetch', async (url: string) => {
+    const reference = await sign({ device: 'reference@1.0', 'reference-value': movie });
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
       const { pathname, searchParams } = new URL(url);
-      if (pathname === '/~query@1.0/only') return Response.json([movie]);
+      if (pathname === '/~query@1.0/only')
+        return Response.json(JSON.parse(options.body as string)['reference-value'] ? [reference] : [movie]);
+      if (pathname === '/~query@1.0/graphql')
+        return Response.json({ data: { transactions: { pageInfo: { hasNextPage: false }, edges: [] } } });
       const bytes = items.get(searchParams.get('read'));
       return bytes ? new Response(new Uint8Array(bytes)) : new Response(null, { status: 404 });
     });
     const { fetchHyperbeamResolve } = await import('./hyperbeam');
     const uri = `lbry://@creator#${channel}/movie`;
-    const urls = [uri, uri + '#' + movie, uri + '#ab'];
+    const urls = [uri, uri + '#' + reference, uri + '#ab'];
     const claims = await fetchHyperbeamResolve({ urls });
-    expect(claims[urls[0]].claim_id).toBe(movie);
-    expect(claims[urls[1]].claim_id).toBe(movie);
+    expect(claims[urls[0]].claim_id).toBe(reference);
+    expect(claims[urls[1]].claim_id).toBe(reference);
     expect(claims[urls[2]].error?.code).toBe('NOT_FOUND');
   });
 });

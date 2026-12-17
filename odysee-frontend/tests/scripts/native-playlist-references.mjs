@@ -94,9 +94,10 @@ const conflictingB = reference(
 );
 assert.equal(
   projectNativePlaylistReference(init, [conflictingA, conflictingB]).reference_value,
-  firstSnapshot,
-  'local reads fail closed when equal-timestamp data-layer ordering is unavailable'
+  secondSnapshot,
+  'of equal timestamps the earliest in discovery order wins, as in dev_reference.erl'
 );
+assert.equal(projectNativePlaylistReference(init, [conflictingB, conflictingA]).reference_value, thirdSnapshot);
 
 assert.equal(
   normalizeNativePlaylistReference({ ...init, authority: id('z') }),
@@ -161,9 +162,14 @@ assert.equal(
   'later saves cannot resurrect a deleted reference'
 );
 assert.equal(
-  projectNativePlaylistReference(init, [update, deletion, { ...update, timestamp: 103 }]).message_id,
-  update.message_id,
-  'tied delete and save fail closed'
+  projectNativePlaylistReference(init, [update, deletion, { ...update, timestamp: 103 }]).playlist_state,
+  'deleted',
+  'of a tied delete and save, the earliest in discovery order wins'
+);
+assert.equal(
+  projectNativePlaylistReference(init, [update, { ...update, message_id: id('s'), timestamp: 103 }, deletion])
+    .message_id,
+  id('s')
 );
 
 function reference(message, { messageId, owner: messageOwner }) {

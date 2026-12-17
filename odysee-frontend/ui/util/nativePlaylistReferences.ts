@@ -110,10 +110,9 @@ export function nativePlaylistReferenceSetMessage(params: {
 }
 
 /**
- * Project the locally discoverable view of a reference. The canonical device
- * resolves data-layer ordering itself. Local query results do not expose that
- * ordering, so conflicting equal-timestamp sets fail closed instead of
- * guessing which one arrived first.
+ * Project a reference's head over candidates in the device's discovery order
+ * (`dev_reference.erl`): of equal timestamps the earliest wins. Deletion is
+ * terminal in this product projection.
  */
 export function projectNativePlaylistReference(
   init: NativePlaylistReference,
@@ -144,12 +143,7 @@ export function projectNativePlaylistReference(
     .forEach((timestamp) => {
       if (head.playlist_state === 'deleted') return;
       if (timestamp <= head.timestamp) return;
-      const group = byTimestamp.get(timestamp) || [];
-      const values = new Set(
-        group.map((candidate) => `${candidate.reference_value}:${candidate.playlist_state || 'active'}`)
-      );
-      if (values.size !== 1) return;
-      const next = group.slice().sort((left, right) => left.message_id.localeCompare(right.message_id))[0];
+      const next = byTimestamp.get(timestamp)?.[0];
       if (next?.playlist_state === 'deleted' && next.previous_reference !== head.message_id) {
         const aliases = byTimestamp.get(head.timestamp) || [];
         if (

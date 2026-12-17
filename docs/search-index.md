@@ -175,19 +175,22 @@ transaction bytes or authorize playback.
 
 ### What the page writes
 
-Keep signing the existing `odysee-upload@1.0` metadata. Include these
-two fields in the signed payload. Use text tags on ANS-104 items.
+Each version of an upload is a signed ANS-110 item with its metadata
+as text tags. A stock `reference@1.0` init names the first item; an
+edit sets the reference to a new item. The index admits items by
+`type` and `title`, so every version is a hit. The page resolves each
+hit to its reference's head, shows it once and applies the request's
+filters to the head. A delete sets the reference to a tombstone, which
+the index does not admit. Sign these two fields on every item.
 
-| Field | Value and when to sign |
+| Field | Value |
 | --- | --- |
-| `media` | On the root, the lowercase MIME major type before the slash, such as `video`, `audio`, `image` or `text`. Edits inherit the root's media. |
-| `nsfw` | On the root and each edit, `1` if any effective tag after trimming and case folding equals `nsfw` or `mature`, otherwise `0`. Clearing those tags must explicitly write `0`. |
+| `media` | The lowercase MIME major type before the slash, such as `video`, `audio`, `image` or `text`. |
+| `nsfw` | `1` if any tag after trimming and case folding equals `nsfw` or `mature`, otherwise `0`. |
 
-The node supplies stream type, zero fee and the root filter. Keep the
-existing signed binding fields on edits and deletes. A missing facet
-does not match a positive filter, including `nsfw=0`. A sparse edit
-inherits omitted values. The flag is a publisher assertion. Keep the
-page's explicit tag exclusions. No new fields are required on deletes.
+The node supplies stream type and zero fee. A missing facet does not
+match a positive filter, including `nsfw=0`. The flag is a publisher
+assertion. Keep the page's explicit tag exclusions.
 
 ### Current behavior for callers
 

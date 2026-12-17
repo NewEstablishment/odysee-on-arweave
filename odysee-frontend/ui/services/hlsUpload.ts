@@ -1,6 +1,5 @@
 import { createFile, DataStream, MP4BoxBuffer, MultiBufferStream, type Sample } from 'mp4box';
-import type { NativeUploadMetadata } from 'util/nativeUploadRevisions';
-import { HLS_TYPE, sha256 } from 'util/nativeHls';
+import { sha256 } from 'util/nativeHls';
 
 const TARGET_BYTES = 2 * 1024 * 1024;
 
@@ -85,11 +84,9 @@ async function* fragments(file: Blob) {
   }
 }
 
-export async function uploadHls(
-  file: Blob,
-  metadata: NativeUploadMetadata,
-  store: (body: Blob, hash: string) => Promise<string>
-) {
+// Store the pieces and return the playlist text and its digest. The upload
+// item is the playlist with the upload's metadata as tags (`nativeUploads.ts`).
+export async function uploadHls(file: Blob, store: (body: Blob, hash: string) => Promise<string>) {
   const lines: string[] = [];
   let longest = 0;
   for await (const { bytes, duration } of fragments(file)) {
@@ -114,25 +111,5 @@ export async function uploadHls(
     '#EXT-X-ENDLIST',
     '',
   ].join('\n');
-  const topics = new Map<string, string>();
-  for (const topic of metadata.tags || []) {
-    const key = topic.toLowerCase();
-    if (!topics.has(key)) topics.set(key, topic);
-  }
-  const message = {
-    body: playlist,
-    'content-type': HLS_TYPE,
-    title: Array.from(metadata.title || '')
-      .slice(0, 150)
-      .join(''),
-    type: 'video',
-    description: Array.from(metadata.description || '')
-      .slice(0, 300)
-      .join(''),
-    // Spaces and + introduce types, dots scope keys in the singleton parser.
-    ...Object.fromEntries(
-      Array.from(topics.values(), (topic) => [`Topic:${encodeURIComponent(topic).replaceAll('.', '%2E')}`, topic])
-    ),
-  };
-  return { message, digest: await sha256(new TextEncoder().encode(playlist).buffer) };
+  return { playlist, digest: await sha256(new TextEncoder().encode(playlist).buffer) };
 }

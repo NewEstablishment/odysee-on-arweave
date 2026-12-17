@@ -1,9 +1,11 @@
-import { writeFixture } from './stock-writes';
+import { writeFixture, writeUploadFixture } from './stock-writes';
 import { expect, test, waitForWrite } from './test';
 import { localManifestAssets } from './local-manifest-assets';
 
 const manifest = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
-test('native upload edit clears metadata, refreshes, and preserves exact history', async ({ page }) => {
+test('native upload edit sets the reference, clears metadata, refreshes, and preserves exact history', async ({
+  page,
+}) => {
   test.skip(!manifest, 'Set HYPERBEAM_MANIFEST_URL to an isolated node manifest.');
   test.setTimeout(120_000);
   const suffix = Date.now().toString(36);
@@ -14,20 +16,20 @@ test('native upload edit clears metadata, refreshes, and preserves exact history
   await expect(page).not.toHaveURL(/#\/\$\/signup/, { timeout: 20000 });
   const origin = new URL(manifest).origin;
   const dataId = await writeFixture(page.request, origin, Buffer.alloc(256));
-  const rootId = await writeFixture(page.request, origin, {
-    schema: 'odysee-upload@1.0',
-    type: 'upload',
-    name: `edit-${suffix}`,
-    title: `Original ${suffix}`,
-    description: 'Description to clear',
-    tags: ['revision-regression'],
-    languages: ['fr'],
-    'data-id': dataId,
-    'streaming-url': `/${dataId}`,
-    'content-type': 'video/mp4',
-    timestamp: 100,
-  });
-  await page.goto(`${manifest}/#/$/id/${rootId}`);
+  const { item, reference } = await writeUploadFixture(
+    page.request,
+    origin,
+    { name: `edit-${suffix}`, media_type: 'video/mp4' },
+    {
+      title: `Original ${suffix}`,
+      description: 'Description to clear',
+      tags: ['revision-regression'],
+      languages: ['fr'],
+    },
+    dataId,
+    100
+  );
+  await page.goto(`${manifest}/#/$/id/${reference}`);
   await expect(page.getByText(`Original ${suffix}`, { exact: true }).first()).toBeVisible({ timeout: 20000 });
   await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
   await page.locator('input[name="content_title"]').fill(`Edited ${suffix}`);
@@ -38,23 +40,35 @@ test('native upload edit clears metadata, refreshes, and preserves exact history
   await expect(page.locator('.content__viewer--floating')).toHaveCount(0);
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.getByRole('button', { name: 'Next', exact: true }).click();
-  const response = waitForWrite(page, (tags) => tags['revision-of'] === rootId);
+  // An edit is a new item with the same content, then a set naming it.
+  const edited = waitForWrite(page, (tags) => tags.title === `Edited ${suffix}`);
+  const set = waitForWrite(page, (tags) => tags['reference-id'] === reference);
   await page.locator('.publish-wizard__footer').getByRole('button', { name: 'Update', exact: true }).click();
-  const { id: revisionId, tags: revision } = await response;
-  expect(revision.description).toBe('');
-  expect(JSON.parse(revision.tags)).toContain('revision-regression');
-  expect(JSON.parse(revision.languages)).toContain('fr');
+  const { id: editId, tags: edit } = await edited;
+  expect(edit.description).toBe('');
+  expect(edit['data-id']).toBe(dataId);
+  expect(edit['topic:revision-regression']).toBe('revision-regression');
+  expect(JSON.parse(edit.languages)).toContain('fr');
+  const { tags: pointer } = await set;
+  expect(pointer.device).toBe('reference@1.0');
+  expect(pointer['reference-value']).toBe(editId);
+  expect(Number(pointer.timestamp)).toBeGreaterThan(100);
   // A write response precedes readback and the success callback. Wait for the
   // user-visible acknowledgement before navigating away from that callback.
   const success = page.getByRole('dialog');
   await expect(success.getByRole('heading', { name: 'Success', exact: true })).toBeVisible({ timeout: 20000 });
   await success.getByRole('button', { name: 'Close', exact: true }).first().click();
   await expect(page).not.toHaveURL(/#\/\$\/livestream/);
-  await page.goto(`${manifest}/#/$/id/${revisionId}`);
-  await expect(page.getByText(`Edited ${suffix}`, { exact: true }).first()).toBeVisible({ timeout: 20000 });
+  // Every ID of the upload shows the reference's head.
+  for (const id of [reference, editId, item]) {
+    await page.goto(`${manifest}/#/$/id/${id}`);
+    await expect(page.getByText(`Edited ${suffix}`, { exact: true }).first()).toBeVisible({ timeout: 20000 });
+  }
   await page.reload();
   await expect(page.getByText(`Edited ${suffix}`, { exact: true }).first()).toBeVisible({ timeout: 20000 });
   await expect(page.getByText('Description to clear', { exact: true })).toHaveCount(0);
-  await page.goto(`${manifest}/#/$/id/${rootId}`);
-  await expect(page.getByText(`Original ${suffix}`, { exact: true }).first()).toBeVisible({ timeout: 20000 });
+  const original = await page.request.get(`${origin}/~cache@1.0/read?read=${item}`, {
+    headers: { accept: 'application/json', 'accept-bundle': 'true' },
+  });
+  expect((await original.json()).title).toBe(`Original ${suffix}`);
 });
