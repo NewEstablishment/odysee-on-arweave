@@ -140,6 +140,10 @@ test('a listing asks for what the page can show, or narrows to Odysee kinds', ()
     assert.ok(!VIEWABLE_TYPES.includes(type), type);
   assert.deepEqual(JSON.parse(text('tea', { claimType: 'file' }).any)[0]['content-type'], VIEWABLE_TYPES);
   assert.equal(JSON.parse(text('tea', { claimType: 'channel' }).any)[0]['content-type'], undefined);
+  // Text is a document: the search page's Text choice finds JSON and PDF.
+  const documents = JSON.parse(text('tea', { claimType: 'file', text: true }).any)[0]['content-type'];
+  assert.deepEqual(documents, viewable('text', 'application'));
+  assert.ok(documents.includes('application/json') && !documents.includes('video/mp4'));
   assert.equal(JSON.parse(list({ claim_type: ['stream'] }).any)[0]['content-type'], undefined);
   assert.equal(JSON.parse(list({ channel_ids: [profile] }).any)[0]['content-type'], undefined);
   assert.equal(
@@ -564,7 +568,7 @@ test('media kinds map to LBRY stream types and upload MIME types', () => {
     not: { stream_type: ['audio', 'video', 'image'], media: ['audio', 'video', 'image'], ...hidden },
   });
   listing({ stream_types: ['binary'] }, 20, {
-    shows: viewable('application'),
+    shows: viewable('text', 'application'),
     not: { stream_type: ['audio', 'video', 'image'], media: ['audio', 'video', 'text', 'image'], ...hidden },
   });
   listing({ stream_types: ['audio', 'video', 'image', 'document'] }, 20, { not: hidden });

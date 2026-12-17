@@ -318,9 +318,10 @@ function excludeChannels(not: Filter, ids: Array<string>) {
   }
 }
 
-// The content types the page can show, of the chosen media kinds if any.
+// The content types the page can show, of the chosen media kinds if any. Text
+// is a document, as for LBRY streams: JSON, PDF and EPUB are documents too.
 function viewableTypes(kinds: Array<string>): Array<string> {
-  const majors = kinds.flatMap((kind) => MIME_TYPES[kind] || [kind]);
+  const majors = kinds.flatMap((kind) => MIME_TYPES[STREAM_TYPE[kind] || kind] || [kind]);
   return majors.length ? VIEWABLE_TYPES.filter((type) => majors.includes(type.split('/')[0])) : VIEWABLE_TYPES;
 }
 
