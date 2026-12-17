@@ -125,7 +125,10 @@ const fixture = `
         if req.path == "/~search-index@1.0/query" then
             local where = req.where and read_json(req.where) or {}
             if where["claim-name"] then return "ok", { ids = { transaction_id(channel) } } end
-            table.insert(result.listings, { where = where, ["not"] = read_json(req["not"]) })
+            table.insert(result.listings, {
+                where = where, ["not"] = read_json(req["not"]),
+                sort = req.sort, since = req.since, ["until"] = req["until"]
+            })
             return "ok", { ids = { transaction_id(video) } }
         end
         if req.path == "/~cache@1.0/read" and units[req.read] then return "ok", units[req.read] end
@@ -159,6 +162,12 @@ const fixture = `
         channelIds = { "e" }, excludedChannelIds = { "f" }, tags = { "gaming" }, searchLanguages = { "en" }
     })
     result.filters = { where = where, ["not"] = exclude }
+    output.value.release_time = 1
+    local listings = result.listings
+    result.listings = {}
+    result.older = collect_category({ pageSize = 1 }, 1 + 40 * 86400, 1, { units = {}, channels = {} }) ~= nil
+    result.olderListings = result.listings
+    result.listings = listings
     return encode_json(result)
 `;
 const run =
@@ -206,6 +215,27 @@ test("listings ask for streams, and a featured channel's for its claim ID", () =
   const { listings } = getSelection();
   for (const { where } of listings) assert.deepEqual(where.stream_type, ['video', 'audio', 'image', 'document']);
   assert.ok(listings.some(({ where }) => where['signing-channel-id']?.[0] === channelClaim));
+});
+
+test('listings ask for the newest streams before the hour, rows within their days', () => {
+  const { listings } = getSelection();
+  for (const listing of listings) assert.equal(listing.sort, 'newest');
+  const featured = listings.filter(({ where }) => where['signing-channel-id']);
+  assert.ok(featured.length && featured.every(({ since, until }) => since === undefined && until === 2));
+  assert.ok(listings.some(({ since, until }) => since === 2 - 30 * 86400 && until === 2));
+});
+
+test('a short row goes further back, from where its days end', () => {
+  const { older, olderListings } = getSelection();
+  const now = 1 + 40 * 86400;
+  assert.equal(older, true);
+  assert.deepEqual(
+    olderListings.map(({ since, until }) => [since, until]),
+    [
+      [now - 30 * 86400, now],
+      [now - 365 * 86400, now - 30 * 86400],
+    ]
+  );
 });
 
 test('rows name transactions and their channels by transaction ID', () => {

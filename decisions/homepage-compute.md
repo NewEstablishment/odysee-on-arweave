@@ -102,7 +102,9 @@ Nothing on the node knows about a home page. The script lists with
 `~search-index@1.0/query` and reads by ID with `~cache@1.0/read`, as any
 application on the node could.
 
-- A category is one listing. `where` holds the plan's channels
+- A category is one listing, newest first, of what was released in its
+  days before the hour (`sort=newest`, `since`, `until`); a short row goes
+  on to the year before. `where` holds the plan's channels
   (`signing-channel-id`), tags (`tags`) and languages (`languages`), and the
   kinds of stream a row shows (`stream_type`); `not` holds the excluded tags,
   which stay in the script, and the plan's excluded channels.
@@ -120,6 +122,5 @@ application on the node could.
 
 Rows name transactions by ID; the page hydrates and verifies them as it
 does any other ID. Not available from generic data: the legacy trending and
-staked-amount orders, so a row is in the listing's order. A transaction
-carries no time of its own, so a dated row needs the claim's
-`release_time`.
+staked-amount orders, so every row is newest first. A transaction carries
+no time of its own, so a dated row needs the claim's `release_time`.

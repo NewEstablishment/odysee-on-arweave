@@ -240,11 +240,18 @@ local function unit(units, id)
 end
 
 -- One page of the search index's listing of the units that hold every value
--- in `where' and none in `exclude', each a map of key to accepted values.
-local function search(where, exclude, cursor)
+-- in `where' and none in `exclude', each a map of key to accepted values. A
+-- dated listing is newest first, of units released before `before' and, when
+-- given, after `since'.
+local function search(listing, cursor)
     local request = { path = "/~search-index@1.0/query", limit = SEARCH_PAGE_SIZE }
-    if next(where) ~= nil then request.where = encode_json(where) end
-    if next(exclude) ~= nil then request["not"] = encode_json(exclude) end
+    if next(listing.where) ~= nil then request.where = encode_json(listing.where) end
+    if next(listing.exclude) ~= nil then request["not"] = encode_json(listing.exclude) end
+    if listing.before ~= nil then
+        request.sort = "newest"
+        request["until"] = listing.before
+        request.since = listing.since
+    end
     if cursor ~= nil then request.cursor = cursor end
     local status, result = ao.resolve(request)
     if status ~= "ok" or type(result) ~= "table" then return {}, nil end
@@ -455,11 +462,11 @@ local function category_filters(category)
 end
 
 -- Walk the listing until the row is full or the pages run out.
-local function fill(state, where, exclude, target, pages)
+local function fill(state, listing, target, pages)
     local cursor = nil
     for _ = 1, pages do
         local ids
-        ids, cursor = search(where, exclude, cursor)
+        ids, cursor = search(listing, cursor)
         for _, id in ipairs(ids) do
             if not state.seen[id] then
                 local transaction = unit(state.selection.units, id)
@@ -495,11 +502,15 @@ local function collect_category(category, now, pool_size, selection)
     }
     local pages = math.min(MAX_SEARCH_PAGES, math.max(1, math.ceil((target * 3) / SEARCH_PAGE_SIZE)))
     local where, exclude = category_filters(category)
+    local listing = { where = where, exclude = exclude, since = state.since, before = now }
 
-    fill(state, where, exclude, target, pages)
+    fill(state, listing, target, pages)
     if #state.ids < page_size then
+        -- A short row goes further back, from where its days end.
+        listing.before = state.since
         state.since = now - math.max(days * 4, 365) * 86400
-        fill(state, where, exclude, target, pages)
+        listing.since = state.since
+        fill(state, listing, target, pages)
     end
 
     local pinned_claim_ids = array(category.pinnedClaimIds)
@@ -568,7 +579,7 @@ local function find_channel(selection, name, prefix)
     local cursor = nil
     for _ = 1, MAX_SEARCH_PAGES do
         local ids
-        ids, cursor = search({ [NAME_KEY] = { name } }, {}, cursor)
+        ids, cursor = search({ where = { [NAME_KEY] = { name } }, exclude = {} }, cursor)
         for _, id in ipairs(ids) do
             for _, output in ipairs(claim_outputs(unit(selection.units, id))) do
                 local claim_id = output["claim-id"]
@@ -605,11 +616,11 @@ local function materialize_featured(items, now, selection)
             local cursor = nil
             for _ = 1, MAX_SEARCH_PAGES do
                 local ids
-                ids, cursor = search(
-                    { [CHANNEL_KEY] = { claim_id }, [STREAM_TYPE_KEY] = STREAM_TYPES },
-                    { [TAG_KEY] = EXCLUDED_TAG_LIST },
-                    cursor
-                )
+                ids, cursor = search({
+                    where = { [CHANNEL_KEY] = { claim_id }, [STREAM_TYPE_KEY] = STREAM_TYPES },
+                    exclude = { [TAG_KEY] = EXCLUDED_TAG_LIST },
+                    before = now
+                }, cursor)
                 for _, id in ipairs(ids) do
                     local transaction = unit(selection.units, id)
                     if transaction ~= nil then append_candidate(state, id, transaction) end
