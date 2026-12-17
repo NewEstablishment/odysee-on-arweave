@@ -406,8 +406,8 @@ export const selectClaimIdsForCollectionId = createSelector(
         return false;
       }
 
-      const locator = getClaimLocator(byId[claimId]);
-      ids.add(locator && validNativePlaylistItem(locator) ? locator : null);
+      const id = byId[claimId]?.claim_id;
+      ids.add(id && validNativePlaylistItem(id) ? id : null);
     });
     if (notFetched) return undefined;
     return Array.from(ids);

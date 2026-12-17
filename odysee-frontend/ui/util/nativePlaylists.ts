@@ -114,13 +114,14 @@ export function immutableNativePlaylists(playlists: Array<NativePlaylist>): Arra
 // The collection boundary lists immutable snapshots without a mutable head.
 export const activeNativePlaylists = immutableNativePlaylists;
 
-// An item is a native ID or a legacy claim's path in its transaction.
+// An item is a native ID, a legacy claim ID, or (in older snapshots) a legacy
+// claim's path in its transaction.
 export function validNativePlaylistItem(item: string): boolean {
-  return isNativeMessageId(item) || Boolean(claimPathParts(item));
+  return isNativeMessageId(item) || /^[0-9a-f]{40}$/.test(item) || Boolean(claimPathParts(item));
 }
 
 export function nativePlaylistItemsJson(items: Array<string>): string {
-  if (!validPlaylistItems(items)) throw new Error('Playlist contains an invalid immutable item locator');
+  if (!validPlaylistItems(items)) throw new Error('Playlist contains an invalid item ID');
   return JSON.stringify(items);
 }
 
