@@ -229,3 +229,8 @@ Writes cost the same. A batch of 100 native subjects costs about 0.6 ms more,
 about 6 µs per subject, against an HTTP batch median of 43.85 ms above. The
 single-ID read at the requested rate adds the same few microseconds. The
 capacity conclusions stand.
+
+On the candidate's full store list the store device and the Arweave store
+refuse a key that is not an ID without a lookup. Over HTTP on a local
+candidate (port 19863, same host), 50 batches of 100 fresh native IDs after
+ten warm-up requests took 12.37 ms at the median and 15.80 ms at p99.
