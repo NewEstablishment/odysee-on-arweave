@@ -1,5 +1,7 @@
+import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { runInNewContext } from 'node:vm';
 import dotenvDefaults from 'dotenv-defaults';
 import { validateStaticBuild } from './static-manifest.mjs';
 
@@ -16,7 +18,17 @@ function fail(message) {
 }
 
 const indexUrls = [...index.matchAll(/(?:src|href)="([^"]+)"/g)].map((match) => match[1]);
-if (!index.includes('window.__ODYSEE_MANIFEST_PREFIX__')) fail('manifest prefix bootstrap is missing');
+const bootstrap = index.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+if (!bootstrap?.includes('window.__ODYSEE_MANIFEST_PREFIX__')) fail('manifest prefix bootstrap is missing');
+const prefix = '/' + 'M'.repeat(43);
+for (const pathname of [prefix, prefix + '/', '/', prefix + '/x']) {
+  const replacements = [];
+  const location = { pathname, search: '?q', hash: '#h', replace: (url) => replacements.push(url) };
+  const document = { createElement: () => ({}), head: { appendChild() {} } };
+  runInNewContext(bootstrap, { location, document, window: {} });
+  assert.deepEqual(replacements, pathname === prefix ? [prefix + '/?q#h'] : [], pathname);
+}
+
 if (!indexUrls.some((url) => url.startsWith('./assets/'))) fail('index.html has no relative entry asset');
 if (indexUrls.some((url) => /^\/(?:assets|font|img|public)\//.test(url))) {
   fail('index.html contains a root-relative local asset');

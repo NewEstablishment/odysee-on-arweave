@@ -1,4 +1,4 @@
-// node tests/e2e/candidate.mjs <local manifest URL printed by scripts/candidate.sh> [--video | --upload-search]
+// node tests/e2e/candidate.mjs <local manifest URL> [--video | --upload-search | --legacy-only]
 // For a separate static host, append ?hb-node=<local node origin> to its page URL to use Wander.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -25,9 +25,10 @@ for (const url of [base, node]) {
   );
 }
 const { origin } = node;
-const bundler = await checkBundler(origin);
+const legacyOnly = process.argv.includes('--legacy-only');
+const bundler = legacyOnly ? null : await checkBundler(origin);
 const submitted = new Map();
-const home = base.origin + base.pathname.replace(/\/*$/, '/') + base.search;
+const home = base.origin + base.pathname + base.search;
 const stamp = Date.now().toString(36);
 const handle = 'viewer-' + stamp;
 const title = 'Candidate ' + stamp;
@@ -144,6 +145,14 @@ await cdp.send('Fetch.enable');
 let closing = false;
 async function handlePausedRequest({ requestId, request, resourceType }) {
   const { url, method } = request;
+  if (legacyOnly) {
+    const { hostname, pathname } = new URL(url);
+    const read =
+      ['GET', 'HEAD', 'OPTIONS'].includes(method) || (method === 'POST' && pathname === '/~lbry@1.0/verify-outpoint');
+    return hostname === base.hostname && read
+      ? cdp.send('Fetch.continueRequest', { requestId })
+      : cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' });
+  }
   const target = new URL(url).origin;
   if (
     target !== origin &&
@@ -159,7 +168,7 @@ cdp.on('Fetch.requestPaused', (event) => {
   handlePausedRequest(event).catch((error) => {
     if (page.isClosed()) return;
     // Navigation and Fetch.disable can cancel requests while their interception events are in flight.
-    if (event.request.url !== bundler.url && (closing || error.message.includes('Invalid InterceptionId'))) return;
+    if (event.request.url !== bundler?.url && (closing || error.message.includes('Invalid InterceptionId'))) return;
     step.errors.push(error.message);
   });
 });
@@ -168,7 +177,7 @@ context.on('request', (req) => {
   if (!/^https?:/.test(url)) return;
   const entry = { at: new Date().toISOString(), method: req.method(), url, type: req.resourceType(), status: null };
   if (new URL(url).pathname === '/~arweave@2.9/tx') current.errors.push('Unexpected forwarding request ' + url);
-  if (url === bundler.url && req.method() === 'POST') {
+  if (url === bundler?.url && req.method() === 'POST') {
     const raw = req.postDataBuffer();
     entry.id = digest(raw.subarray(2, 514));
     if (submitted.has(entry.id)) current.errors.push('Repeated bundler POST ' + entry.id);
@@ -193,7 +202,7 @@ context.on('response', (res) => {
   if (!record) return;
   const { step, entry } = record;
   entry.status = res.status();
-  if (req.url() === bundler.url && req.method() === 'POST') entry.receipt = res.headers().id;
+  if (req.url() === bundler?.url && req.method() === 'POST') entry.receipt = res.headers().id;
   const url = new URL(res.url());
   if (url.origin !== origin) return;
   if (res.headers()['content-range']) entry.contentRange = res.headers()['content-range'];
@@ -264,7 +273,7 @@ cdp.on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => {
 await cdp.send('Runtime.enable');
 await cdp.send('Network.enable');
 cdp.on('Network.responseReceived', ({ requestId, response, type }) => {
-  if (type === 'Preflight' && response.url === bundler.url)
+  if (type === 'Preflight' && response.url === bundler?.url)
     current.network.push({ method: 'OPTIONS', url: response.url, status: response.status });
   if (type !== 'Media') return;
   const chunk = { url: response.url, status: response.status, worker: response.fromServiceWorker, bytes: 0 };
@@ -298,6 +307,7 @@ async function attempt(label, run) {
 let stepNumber = 0;
 async function step(name, run) {
   stepNumber++;
+  if (legacyOnly && name !== 'legacy-play') return;
   if (videoOnly && !['signup', 'upload', 'native-play'].includes(name)) return;
   if (uploadSearch && name !== 'signup' && !name.startsWith('upload')) return;
   const file = String(stepNumber).padStart(2, '0') + '-' + name;
@@ -314,7 +324,7 @@ async function step(name, run) {
     if (account && !write.piece && write.signer !== account.signer)
       current.errors.push('Expected the account signer for ' + write.id);
   }
-  for (const post of current.network.filter((r) => r.url === bundler.url && r.method === 'POST')) {
+  for (const post of current.network.filter((r) => r.url === bundler?.url && r.method === 'POST')) {
     if (post.receipt !== post.id) current.errors.push('Missing or different relay receipt ' + post.id);
     if (!current.writes.some((w) => w.id === post.id && w.bundled)) current.errors.push('Missing node copy ' + post.id);
   }
@@ -815,13 +825,13 @@ try {
     handle,
     title,
     hosts: hosts(steps.flatMap((s) => s.network)),
-    balances: await bundler.balances(),
+    balances: await bundler?.balances(),
     writes: writes(),
     passed: steps.filter((s) => !s.errors.length).length,
     steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),
   };
   save('report.json', report);
-  const expected = videoOnly ? 3 : uploadSearch ? 6 : 12;
+  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 12;
   console.log(report.passed + '/' + expected + ' passed', report.hosts);
   if (report.passed !== expected) process.exitCode = 1;
 }

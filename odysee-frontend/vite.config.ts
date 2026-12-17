@@ -938,7 +938,7 @@ function staticManifestBootstrapPlugin() {
         if (!isStaticManifestBuild) return html;
 
         const bootstrap = `<script>
-(function(){var m=location.pathname.match(/^[/][A-Za-z0-9_-]{43}(?=[/]|$)/);var p=m?m[0]:'';window.__ODYSEE_MANIFEST_PREFIX__=p;if(p){var b=document.createElement('base');b.href=p+'/';document.head.appendChild(b)}var r=location.pathname.slice(p.length);if(r&&r!=='/'&&!location.hash)history.replaceState(null,'',(p||'/')+'#'+r+location.search)})();
+(function(){var m=location.pathname.match(/^[/][A-Za-z0-9_-]{43}(?=[/]|$)/);var p=m?m[0]:'';if(p&&location.pathname===p)return location.replace(p+'/'+location.search+location.hash);window.__ODYSEE_MANIFEST_PREFIX__=p;if(p){var b=document.createElement('base');b.href=p+'/';document.head.appendChild(b)}var r=location.pathname.slice(p.length);if(r&&r!=='/'&&!location.hash)history.replaceState(null,'',(p||'/')+'#'+r+location.search)})();
 </script>`;
         return html.replace('<head>', `<head>\n    ${bootstrap}`);
       },
