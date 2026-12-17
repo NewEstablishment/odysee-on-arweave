@@ -4,13 +4,16 @@
 %%% `feat/lbry-units'), with the claim under `outputs/<nout>'. The
 %%% document ID is the transaction's ID and its time, the image's own
 %%% order, is the claim's release time or else its transaction time. No
-%%% two exported claims share a transaction. The export does not hold the
-%%% transaction's `raw' bytes, the claim's `claim', `claim-signature',
-%%% `sd-hash' and `public-key', nor the value's `license', `license_url',
-%%% `author' and the source's `hash', `url', `size' and `sd_hash'. None of
-%%% the first group is a word or a short value. A channel, repost or
-%%% collection claim carries no value: its title and description are in
-%%% `claim'.
+%%% two exported claims share a transaction. Every key and value shape is
+%%% the decoder's, for every field the export has. The export does not
+%%% hold the transaction's `raw' bytes, the claim's `claim',
+%%% `claim-signature', `sd-hash' and `public-key' (none of them a word or a
+%%% short value but a JSON claim's `claim'), nor the value's `author',
+%%% `license', `license_url', `locations', the source's `hash', `url',
+%%% `size' and `sd_hash', a channel's `cover', `email' and `website_url',
+%%% or a collection's `claims'. Its `language' is the first language's
+%%% language subtag only, and its `tags' are Chainquery's: split at commas,
+%%% trimmed and merged by its collation.
 -module(search_legacy).
 -export([run/0, page/1, message/1]).
 
@@ -33,18 +36,22 @@ row(#{<<"legacy_outpoint">> := Outpoint} = D) ->
 %% @doc The transaction message of one exported claim.
 message(#{<<"legacy_outpoint">> := Outpoint, <<"claim_id">> := ClaimID} = D) ->
     [Tx, Nout] = binary:split(Outpoint, <<":">>),
-    Value = case maps:get(<<"claim_type">>, D) of
-        <<"stream">> -> present(value(D));
-        _ -> #{}
-    end,
+    Type = claim_type(maps:get(<<"claim_type">>, D)),
     Output = present(#{
         <<"claim-id">> => ClaimID,
         <<"claim-op">> => operation(Tx, binary_to_integer(Nout), ClaimID),
         <<"claim-name">> => maps:get(<<"name">>, D),
+        <<"claim-type">> => Type,
         <<"signing-channel-id">> => maps:get(<<"channel_claim_id">>, D, null),
-        <<"value">> => Value
+        <<"value">> => present(value(Type, D))
     }),
     #{<<"outputs">> => #{Nout => Output}}.
+
+%% @doc Chainquery's name of a claim type, as the decoder gives it.
+claim_type(<<"stream">>) -> <<"stream">>;
+claim_type(<<"channel">>) -> <<"channel">>;
+claim_type(<<"claimlist">>) -> <<"collection">>;
+claim_type(_) -> null.
 
 %% @doc A create's claim ID is derived from its own outpoint.
 operation(Tx, Nout, ClaimID) ->
@@ -58,31 +65,40 @@ operation(Tx, Nout, ClaimID) ->
 
 reverse(B) -> binary:list_to_bin(lists:reverse(binary:bin_to_list(B))).
 
-%% @doc The keys `lib_lbry_claim_proto:decode_metadata/1' gives a stream.
-value(D) ->
+%% @doc The keys `lib_lbry_claim_proto:decode_metadata/1' gives a claim of
+%% the type that the export has.
+value(null, _D) -> #{};
+value(<<"stream">>, D) ->
     Media = text(maps:get(<<"content_type">>, D, null)),
+    Width = maps:get(<<"width">>, D, null),
+    Height = maps:get(<<"height">>, D, null),
     Duration = maps:get(<<"duration">>, D, null),
     Dimensions = case Media of
         <<"audio/", _/binary>> -> #{<<"audio">> => present(#{<<"duration">> => Duration})};
+        <<"image/", _/binary>> ->
+            #{<<"image">> => present(#{<<"width">> => Width, <<"height">> => Height})};
         _ ->
             #{<<"video">> => present(#{
-                <<"width">> => maps:get(<<"width">>, D, null),
-                <<"height">> => maps:get(<<"height">>, D, null),
+                <<"width">> => Width,
+                <<"height">> => Height,
                 <<"duration">> => Duration
             })}
     end,
-    Dimensions#{
-        <<"title">> => maps:get(<<"title">>, D, null),
-        <<"description">> => maps:get(<<"description">>, D, null),
-        <<"thumbnail">> => present(#{<<"url">> => text(maps:get(<<"thumbnail_url">>, D, null))}),
-        <<"tags">> => maps:get(<<"tags">>, D, []),
-        <<"languages">> => [L || L <- [text(maps:get(<<"language">>, D, null))], L =/= null],
+    maps:merge(value(common, D), Dimensions#{
         <<"release_time">> => maps:get(<<"release_time">>, D, null),
         <<"stream_type">> => stream_type(Media),
         <<"source">> => present(#{
             <<"name">> => maps:get(<<"source_name">>, D, null),
             <<"media_type">> => Media
         })
+    });
+value(_Type, D) ->
+    #{
+        <<"title">> => maps:get(<<"title">>, D, null),
+        <<"description">> => maps:get(<<"description">>, D, null),
+        <<"thumbnail">> => present(#{<<"url">> => text(maps:get(<<"thumbnail_url">>, D, null))}),
+        <<"tags">> => maps:get(<<"tags">>, D, []),
+        <<"languages">> => [L || L <- [text(maps:get(<<"language">>, D, null))], L =/= null]
     }.
 
 stream_type(null) -> null;

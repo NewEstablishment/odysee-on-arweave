@@ -360,12 +360,20 @@ refusal and retain the requested filters.
 `scripts/search/search_legacy.erl` builds the frozen image from the
 operator's Chainquery export. Each row becomes the message of the LBRY
 transaction that holds its claim, with the claim under `outputs/<nout>`
-and the node decoder's keys: `claim-id`, `claim-op`, `claim-name`,
-`signing-channel-id` and `value` with `title`, `description`, `tags`,
-`languages`, `release_time`, `stream_type`, `source`, `video` or
-`audio` and `thumbnail/url`. A channel, repost or collection claim has
-no `value`. The export lacks the raw transaction, the claim's signature
-and public key and some value fields. The document ID is the transaction
+and the node decoder's keys and value shapes for every field the export
+has: `claim-id`, `claim-op`, `claim-name`, `claim-type` (`stream`,
+`channel`, or `collection` for Chainquery's `claimlist`),
+`signing-channel-id` and `value` with `title`, `description`,
+`thumbnail/url`, `tags` and `languages`, and for streams `release_time`,
+`stream_type`, `source` (`name`, `media_type`) and `image`, `video` or
+`audio`. The export lacks the raw transaction, the claim's signature and
+public key and some value fields (`author`, `license`, `license_url`,
+`locations`, the source's `size`, `url` and hashes, a channel's `cover`,
+`email` and `website_url`, a collection's `claims`); its `language` is
+the first language subtag only (`pt` for `pt-BR`) and its `tags` are
+split at commas, trimmed and merged by Chainquery's collation, as a
+comparison of 70 claims' rows with their transactions from the SDK showed
+(16 December). The document ID is the transaction
 ID, `hb_util:human_id` of the display-order transaction hash. No two of
 the 31,381,412 rows exported by 16 December share a transaction, and the
 sort refuses a repeated ID. The order
