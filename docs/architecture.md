@@ -280,7 +280,7 @@ exact-verified state per owner, so queued saves during index lag continue the
 same reference chain rather than creating another init.
 
 The [legacy playback worker](../decisions/legacy-playback.md) handles single
-byte ranges at the manifest's own `lbry/<txid>:<nout>` URL. The page supplies
+byte ranges at the manifest's own `lbry/<TxID>/outputs/<nout>` URL. The page supplies
 the data origin. The worker gets the whole stream record, recomputes the
 transaction ID and parses the selected output. It verifies the descriptor
 against the output's SHA-384 hash and each encrypted blob against its
