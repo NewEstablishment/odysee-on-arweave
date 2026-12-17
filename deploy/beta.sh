@@ -899,7 +899,7 @@ check_homepage() {
 }
 
 stage_check() {
-    local index id docs hits first code page s line addr port via seen=0
+    local index id docs hits first tx code page s line addr port via seen=0
     index=$(search_index)
     id=$(manifest_id)
 
@@ -921,12 +921,14 @@ stage_check() {
     else
         bad "search through the node gave no hits: $(printf '%s' "$hits" | head -c 200)"
     fi
-    # A page of the application's data: the first hit's claim, which the node's
-    # stores fetch from the legacy network and verify.
+    # A page of the application's data: the transaction of the first hit's
+    # claim, read by its ID, which the node's stores fetch from the legacy
+    # network. The ID is the base64url of the display-order txid.
     case "$first" in
         *:*)
-            code=$(http_code "$NODE_URL/~cache@1.0/read?read=odysee/outpoint/${first%%:*}/${first##*:}&accept-bundle=true" 60)
-            if [ "$code" = 200 ]; then ok "claim $first reads through the node"; else bad "claim $first: $code"; fi
+            tx=$(printf "$(printf '%s' "${first%%:*}" | sed 's/../\\x&/g')" | base64 | tr '+/' '-_' | tr -d '=')
+            code=$(http_code "$NODE_URL/$tx" 60)
+            if [ "$code" = 200 ]; then ok "claim $first: its transaction $tx reads through the node"; else bad "claim $first: transaction $tx: $code"; fi
             ;;
     esac
 

@@ -4,15 +4,12 @@
 -export([prepare/0, run/0]).
 
 %% @doc Generate a fresh key and sign outside the measured intervals.
-%% The transaction fixture is exported when lib_lbry_tx is built for tests.
 prepare() ->
     {ok, _} = application:ensure_all_started(prometheus),
     hb:init(),
     Wallet = ar_wallet:new(),
-    Raw = binary:decode_hex(lib_lbry_tx:task0_tx_hex()),
-    {ok, Claim} = lib_lbry_commitment:claim_output_message(Raw, 0),
     Items = [item(Wallet, I) || I <- lists:seq(1, 1088)],
-    file:write_file(search_corpus:path("hook-input"), term_to_binary({Items, Claim}), [exclusive]).
+    file:write_file(search_corpus:path("hook-input"), term_to_binary(Items), [exclusive]).
 
 item(Wallet, I) ->
     Msg = #{
@@ -31,11 +28,10 @@ run() ->
     {ok, _} = application:ensure_all_started(prometheus),
     hb:init(),
     {ok, Bin} = file:read_file(search_corpus:path("hook-input")),
-    {Items, Claim} = binary_to_term(Bin, [safe]),
+    Items = binary_to_term(Bin, [safe]),
     Policy = search_legacy:options(os:getenv("POLICY", "config.json")),
     io:format("start ~s", [os:cmd("uptime")]),
-    measure("native", Items, Policy, <<"periwinkle">>, 20),
-    measure("legacy", lists:duplicate(length(Items), Claim), Policy, <<"direct">>, 1).
+    measure("native", Items, Policy, <<"periwinkle">>, 20).
 
 %% @doc Separate cache and tail per arm. Warm both arms, then alternate
 %% which arm goes first for each batch of sixteen writes.

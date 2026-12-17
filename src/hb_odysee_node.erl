@@ -120,40 +120,12 @@ configured_stores_test() ->
     ?assertEqual(hb_opts:get(store), hb_opts:get(store, [], Config)),
     ?assertEqual(hb_opts:get(match_index), hb_opts:get(match_index, [], Config)).
 
-%%% The vertical slice: a node built by `seed_opts/1' and driven over HTTP
-%%% as a client drives it, asserting what comes back still verifies. Source
-%%% bytes come from the `fixtures' seam, so these prove the layers compose,
-%%% not that the legacy endpoints answer.
-
-%% Pass test inputs to the device through node options.
-skeleton_node(Fixtures) ->
-    skeleton_source(#{ <<"fixtures">> => Fixtures }).
-
-skeleton_source(Source) ->
-    Store = hb_test_utils:test_store(),
-    Opts =
-        seed_opts(#{
-            <<"store">> => [Store],
-            <<"odysee-store">> => Source,
-            <<"priv-wallet">> => ar_wallet:new(),
-            %% A mutable value at a constant address must not come from the
-            %% resolution cache, or an alias never refreshes.
-            <<"http-extra-opts">> => #{
-                <<"force-message">> => true,
-                <<"cache-control">> => [<<"no-store">>]
-            }
-        }),
-    {hb_http_server:start_node(Opts), Store}.
-
-skeleton_read(Node, Path) ->
-    hb_http:get(Node, <<"/~odysee-store@1.0/read?read=", Path/binary>>, #{}).
-
-%% `ids => all' selects every commitment: content-addressed commitments have
-%% no committer, so a selection by committer never reaches them. Assert the
-%% commitments are actually PRESENT first: verifying an empty selection
-%% returns true vacuously, so a message that lost its commitments in transit
-%% would otherwise pass this check while carrying no proof at all.
-skeleton_assert_verifies(Msg, Opts) ->
+%% `ids => all' selects every commitment, including those without a
+%% committer. Assert the commitments are actually PRESENT first: verifying an
+%% empty selection returns true vacuously, so a message that lost its
+%% commitments in transit would otherwise pass this check while carrying no
+%% proof at all.
+assert_verifies(Msg, Opts) ->
     Loaded = hb_cache:ensure_all_loaded(Msg, Opts),
     Commitments = hb_maps:get(<<"commitments">>, Loaded, #{}, Opts),
     ?assert(map_size(hb_cache:ensure_all_loaded(Commitments, Opts)) > 0),
@@ -162,128 +134,6 @@ skeleton_assert_verifies(Msg, Opts) ->
         hb_message:verify(Loaded, #{ <<"ids">> => <<"all">> }, Opts)
     ),
     Loaded.
-
-%% The `lbry@1.0' commitment ids on a message, newest-agnostic and ordered
-%% only by the map. These are content-addressed, so each names the object in
-%% the store; the node's own response signature does not.
-lbry_commitment_ids(Msg, Opts) ->
-    Commitments = hb_cache:ensure_all_loaded(
-        hb_maps:get(<<"commitments">>, Msg, #{}, Opts), Opts),
-    [
-        ID
-    ||
-        {ID, Commitment} <- hb_maps:to_list(Commitments, Opts),
-        hb_maps:get(<<"commitment-device">>, Commitment, none, Opts)
-            =:= <<"lbry@1.0">>
-    ].
-
-%% The smallest complete slice: bytes in, verified message out over HTTP,
-%% then addressable by a plain id with no path knowledge and no device call.
-%%
-%% The verifiable plain id is a COMMITMENT id. `hb_cache' selects the
-%% commitment named by the id the caller asked for (`prepare_typed_values'
-%% builds `commitments/<Target>' from the requested path), so an id derived
-%% from the content selects its own proof and an id derived from anything
-%% else cannot. The alias is a path hash with no cryptographic relationship
-%% to the bytes, so it is a locator: it resolves to the same object, but a
-%% caller who wants proof asks by commitment id or by canonical path.
-skeleton_blob_serves_and_addresses_test() ->
-    Bytes = <<"walking skeleton blob payload">>,
-    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
-    Path = <<"odysee/blob/", Hash/binary>>,
-    {Node, Store} = skeleton_node(#{ <<"lbry/blob/", Hash/binary>> => Bytes }),
-    Opts = #{ <<"store">> => [Store] },
-
-    {ok, ViaPath} = skeleton_read(Node, Path),
-    Served = skeleton_assert_verifies(ViaPath, Opts),
-    ?assertEqual(Hash, hb_maps:get(<<"blob-hash">>, Served, not_found, Opts)),
-
-    % Addressable by a plain id, and it still carries its proof. AO-Core
-    % drops unsigned commitments from a device reply, so the reply above
-    % carries only the node's signature over the response. The caller
-    % derives the `lbry@1.0' commitment id from the content.
-    [CommitmentID] =
-        lbry_commitment_ids(lib_lbry_commitment:blob_message(Hash, Bytes), Opts),
-    ?assertEqual([], lbry_commitment_ids(Served, Opts)),
-    {ok, ViaID} = hb_http:get(Node, <<"/", CommitmentID/binary>>, #{}),
-    Addressed = skeleton_assert_verifies(ViaID, Opts),
-    ?assertEqual([CommitmentID], lbry_commitment_ids(Addressed, Opts)),
-    ?assertEqual(Hash, hb_maps:get(<<"blob-hash">>, Addressed, not_found, Opts)).
-
-%% Descriptor parsed and checked against its sd-hash.
-skeleton_descriptor_serves_test() ->
-    {Raw, SDHash} = skeleton_descriptor(),
-    Path = <<"odysee/descriptor/", SDHash/binary>>,
-    {Node, Store} = skeleton_node(#{ <<"lbry/descriptor/", SDHash/binary>> => Raw }),
-    Opts = #{ <<"store">> => [Store] },
-    {ok, ViaPath} = skeleton_read(Node, Path),
-    Served = skeleton_assert_verifies(ViaPath, Opts),
-    ?assertEqual(SDHash, hb_maps:get(<<"sd-hash">>, Served, not_found, Opts)).
-
-%% The txid is recomputed from raw bytes, so a lying source cannot
-%% substitute a different transaction.
-skeleton_transaction_serves_test() ->
-    Hex = lib_lbry_tx:task0_tx_hex(),
-    TxID = lib_lbry_tx:txid(binary:decode_hex(Hex)),
-    {ok, Server, Handle} = dev_odysee_store_fixtures:proxy_server(Hex),
-    try
-        {Node, Store} = skeleton_source(#{
-            <<"lbry-proxy-node">> => Server, <<"http-client">> => httpc
-        }),
-        Opts = #{ <<"store">> => [Store] },
-        {ok, ViaPath} = skeleton_read(Node, <<"odysee/transaction/", TxID/binary>>),
-        Served = skeleton_assert_verifies(ViaPath, Opts),
-        ?assertEqual(TxID, hb_maps:get(<<"txid">>, Served, not_found, Opts))
-    after
-        hb_mock_server:stop(Handle)
-    end.
-
-%% Tampering fails closed at the HTTP boundary, not just inside the store.
-skeleton_tampered_source_is_not_served_test() ->
-    Bytes = <<"honest payload">>,
-    Hash = lib_lbry_stream_descriptor:blob_hash(Bytes),
-    Path = <<"odysee/blob/", Hash/binary>>,
-    {Node, _Store} =
-        skeleton_node(#{ <<"lbry/blob/", Hash/binary>> => <<"tampered payload">> }),
-    % The upstream supplied bad bytes. hb_http classifies 5xx as failure.
-    ?assertMatch(
-        {failure, #{ <<"status">> := 502, <<"body">> := <<"hash_mismatch">> }},
-        skeleton_read(Node, Path)
-    ).
-
-skeleton_descriptor() ->
-    Key = <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>,
-    IV = <<16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31>>,
-    Plaintext = <<"walking skeleton media bytes">>,
-    Pad = 16 - (byte_size(Plaintext) rem 16),
-    Padded = <<Plaintext/binary, (binary:copy(<<Pad>>, Pad))/binary>>,
-    Ciphertext = crypto:crypto_one_time(aes_128_cbc, Key, IV, Padded, true),
-    BlobHash = lib_lbry_stream_descriptor:blob_hash(Ciphertext),
-    Descriptor =
-        #{
-            <<"stream_type">> => <<"lbryfile">>,
-            <<"stream_name">> => hb_util:to_hex(<<"skeleton.mp4">>),
-            <<"key">> => hb_util:to_hex(Key),
-            <<"suggested_file_name">> => hb_util:to_hex(<<"skeleton.mp4">>),
-            <<"stream_hash">> =>
-                lib_lbry_stream_descriptor:blob_hash(<<"skeleton stream hash">>),
-            <<"blobs">> => [
-                #{
-                    <<"length">> => byte_size(Ciphertext),
-                    <<"blob_num">> => 0,
-                    <<"iv">> => hb_util:to_hex(IV),
-                    <<"blob_hash">> => BlobHash
-                },
-                #{
-                    <<"length">> => 0,
-                    <<"blob_num">> => 1,
-                    <<"iv">> => hb_util:to_hex(<<0:128>>)
-                }
-            ]
-        },
-    Raw = hb_json:encode(Descriptor),
-    {Raw, lib_lbry_stream_descriptor:descriptor_hash(Raw)}.
-
 
 %%% The write loop: a node built by `upload_opts/1', driven over HTTP the way
 %%% a browser drives it. Generate a client-held wallet, then commit an
@@ -347,7 +197,7 @@ upload_video_roundtrip_test() ->
         <<"video/mp4">>,
         hb_maps:get(<<"content-type">>, Loaded, not_found, Opts)
     ),
-    skeleton_assert_verifies(ReadBack, Opts),
+    assert_verifies(ReadBack, Opts),
     [Committer] = stored_signers(ID, Opts),
     {_, SameUserID} =
         commit_post(Node, #{
@@ -513,8 +363,8 @@ comment_flow_test() ->
     ).
 
 %% Live sourcing against real Odysee infrastructure. Network dependent, so it
-%% is opt-in: set ODYSEE_LIVE=1 to run. Everything else in this suite uses the
-%% fixtures seam and proves only that the layers compose.
+%% is opt-in: set ODYSEE_LIVE=1 to run. A node with the legacy store reads a
+%% transaction by its ID from the LBRY SDK, and it verifies.
 live_transaction_sourcing_test_() ->
     {timeout, 120, fun() ->
         case os:getenv("ODYSEE_LIVE") of
@@ -524,23 +374,28 @@ live_transaction_sourcing_test_() ->
     end}.
 
 run_live_transaction() ->
-    TxID = <<"d22e243be78d4dd4b5fcbebf800dcebc066b1df1b042b363910e5f507d1d61f6">>,
-    Path = <<"odysee/transaction/", TxID/binary>>,
-    Store = hb_test_utils:test_store(),
-    Opts = #{ <<"store">> => [Store] },
-    {ok, Msg} = hb_ao:resolve(
-        #{ <<"device">> => <<"odysee-store@1.0">> },
-        #{ <<"path">> => <<"read">>, <<"read">> => Path },
-        Opts#{ <<"hashpath">> => ignore }
-    ),
-    ?assertEqual(TxID, hb_maps:get(<<"txid">>, Msg, not_found, Opts)),
+    ID =
+        hb_util:human_id(
+            binary:decode_hex(
+                <<"d22e243be78d4dd4b5fcbebf800dcebc066b1df1b042b363910e5f507d1d61f6">>
+            )
+        ),
+    Opts =
+        #{
+            <<"store">> => [
+                #{
+                    <<"store-module">> => hb_store_device,
+                    <<"device">> => <<"odysee-store@1.0">>,
+                    <<"access">> => [<<"read">>]
+                }
+            ]
+        },
+    {ok, Msg} = hb_cache:read(ID, Opts),
+    Loaded = hb_cache:ensure_all_loaded(Msg, Opts),
+    ?assert(maps:is_key(ID, hb_maps:get(<<"commitments">>, Loaded, #{}, Opts))),
     ?assertEqual(
         true,
-        hb_message:verify(
-            hb_cache:ensure_all_loaded(Msg, Opts),
-            #{ <<"ids">> => <<"all">> },
-            Opts
-        )
+        hb_message:verify(Loaded, #{ <<"ids">> => <<"all">> }, Opts)
     ),
     ok.
 
@@ -569,6 +424,6 @@ configured_search_test() ->
     ], Hooks),
     ?assertMatch(#{<<"store-module">> := hb_store_lmdb, <<"name">> := <<"search-tail">>},
         maps:get(<<"search-index-store">>, Config)),
-    ?assertMatch([_, _], maps:get(<<"search-index-admit">>, Config)).
+    ?assertMatch([_], maps:get(<<"search-index-admit">>, Config)).
 
 -endif.

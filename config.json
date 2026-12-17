@@ -81,10 +81,6 @@
         "replace": ["title", "description", "tags", "languages", "release-time", "nsfw"],
         "compare": ["revision-timestamp", "channel-name", "thumbnail-url", "license", "license-url"]
       }
-    },
-    {
-      "proof": {"commitment-device": "lbry@1.0", "native-id-type": "outpoint", "evidence": ["claim", "channel"]},
-      "projection": "~odysee-store@1.0/search-document"
     }
   ],
   "search-index-fields": ["title", "name", "channel-name", "description", "tag"],
