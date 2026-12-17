@@ -25,8 +25,9 @@
 %%% `lbry@1.0' commitment whose key is their ID (see `docs/lbry-units.md').
 %%%
 %%% The sources are options of the store message: `lbry-proxy-node' (the SDK,
-%%% for transactions), `blob-node' and `edge-token' (for descriptors and blobs),
-%%% and `http-client'.
+%%% for transactions) with `lbry-proxy-timeout' and `lbry-proxy-retries',
+%%% `blob-node' and `edge-token' (for descriptors and blobs), and
+%%% `http-client'.
 -module(dev_odysee_store).
 -implements(<<"odysee-store@1.0">>).
 -device_libraries([
@@ -184,11 +185,19 @@ blob_path(Store, Hash, Opts) ->
             <<"/blob?", Query/binary>>
     end.
 
-%% The node's options, with the store's choice of SDK and HTTP client.
+%% The node's options, with the store's choice of SDK, its timeout and retries,
+%% and HTTP client.
 client_opts(Store, Opts) ->
     maps:merge(
         Opts,
-        hb_maps:with([<<"lbry-proxy-node">>, <<"http-client">>], Store, Opts)
+        hb_maps:with(
+            [
+                <<"lbry-proxy-node">>, <<"lbry-proxy-timeout">>,
+                <<"lbry-proxy-retries">>, <<"http-client">>
+            ],
+            Store,
+            Opts
+        )
     ).
 
 %%% Tests
@@ -303,6 +312,36 @@ tampered_blob_is_not_served_test() ->
         {ok, _} = hb_cache:read(id(Tx), Opts),
         {ok, _} = hb_cache:read(id(Descriptor), Opts),
         ?assertMatch({error, _}, hb_cache:read(id(Blob), Opts))
+    after
+        hb_mock_server:stop(Handle)
+    end.
+
+%% The SDK is given up on after the store's own `lbry-proxy-timeout'.
+proxy_timeout_test() ->
+    {ok, Server, Handle} =
+        hb_mock_server:start([
+            {"/api/v1/proxy", proxy, fun(_Req) ->
+                timer:sleep(250),
+                {200, <<"{}">>}
+            end}
+        ]),
+    try
+        Store =
+            #{
+                <<"store-module">> => hb_store_device,
+                <<"device">> => <<"odysee-store@1.0">>,
+                <<"access">> => [<<"read">>],
+                <<"index-store">> => hb_test_utils:test_store(),
+                <<"lbry-proxy-node">> => Server,
+                <<"lbry-proxy-timeout">> => 50,
+                <<"http-client">> => httpc
+            },
+        Started = erlang:monotonic_time(millisecond),
+        ?assertEqual(
+            {failure, timeout},
+            read(Store, #{ <<"read">> => hb_util:human_id(<<1:256>>) }, #{})
+        ),
+        ?assert(erlang:monotonic_time(millisecond) - Started < 200)
     after
         hb_mock_server:stop(Handle)
     end.
