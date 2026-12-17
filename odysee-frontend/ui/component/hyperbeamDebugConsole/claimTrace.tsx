@@ -24,8 +24,8 @@ type TraceStep = {
   response?: any;
 };
 
-const AUTH_TRACE_TARGET = 'auth:~seal@1.0/open:enable-sync';
-const SEAL_OPEN_PATH = '/~seal@1.0/open';
+const AUTH_TRACE_TARGET = 'auth:~secret@1.0/export:enable-sync';
+const WALLET_EXPORT_PATH = '/~secret@1.0/export';
 const WALLET_OWNER_PATH = '/~secret@1.0/commit/committers';
 const SEARCH_TRACE_TARGET = 'search:~search-index@1.0/query';
 
@@ -426,7 +426,7 @@ function authTraceFocus(status: TraceStatus): TraceFocus {
     kind: 'auth',
     label: `auth preference_get enable-sync · ${status}`,
     target: AUTH_TRACE_TARGET,
-    devicePath: SEAL_OPEN_PATH,
+    devicePath: WALLET_EXPORT_PATH,
   };
 }
 
@@ -1528,9 +1528,9 @@ function authTraceSteps(
   },
   events: Array<HyperbeamDebugEvent>
 ): Array<TraceStep> {
-  const openEvents = sealOpenEvents(events);
-  const requestEvent = [...openEvents].reverse().find((event) => event.label === 'request');
-  const responseEvent = [...openEvents].reverse().find((event) => event.label === 'response');
+  const exportEvents = walletExportEvents(events);
+  const requestEvent = [...exportEvents].reverse().find((event) => event.label === 'request');
+  const responseEvent = [...exportEvents].reverse().find((event) => event.label === 'response');
   const ownerEvent = [...events]
     .reverse()
     .find((event) => event.label === 'response' && event.data?.devicePath === WALLET_OWNER_PATH);
@@ -1540,13 +1540,13 @@ function authTraceSteps(
   return [
     {
       key: 'auth-target',
-      label: 'Select sealed preference read',
+      label: 'Select encrypted preference read',
       kind: 'input',
       status: 'ok',
       detail: 'preference_get key enable-sync',
       response: sanitizeHyperbeamDebugValue({
         target: AUTH_TRACE_TARGET,
-        devicePath: SEAL_OPEN_PATH,
+        devicePath: WALLET_EXPORT_PATH,
         authRequired: true,
       }),
     },
@@ -1561,17 +1561,17 @@ function authTraceSteps(
       response: sanitizeHyperbeamDebugValue(ownerEvent?.data),
     },
     {
-      key: 'auth-open-request',
-      label: 'Send the sealed snapshot with the wallet cookie',
+      key: 'auth-export-request',
+      label: 'Export the owner wallet with the cookie',
       kind: 'transport',
       status: requestEvent ? 'ok' : settled ? 'skipped' : 'pending',
-      detail: requestEvent ? SEAL_OPEN_PATH : settled ? 'no open request observed' : 'waiting for open request',
+      detail: requestEvent ? WALLET_EXPORT_PATH : settled ? 'no export request observed' : 'waiting for export request',
       url: requestEvent?.data?.url,
       response: sanitizeHyperbeamDebugValue(requestEvent?.data),
     },
     {
       key: 'auth-device-response',
-      label: 'Read seal device response',
+      label: 'Read secret device response',
       kind: 'facade',
       status: responseEvent
         ? responseData.ok
@@ -1593,10 +1593,10 @@ function authTraceSteps(
   ];
 }
 
-function sealOpenEvents(events: Array<HyperbeamDebugEvent>) {
+function walletExportEvents(events: Array<HyperbeamDebugEvent>) {
   return events.filter((event) => {
     const data = event.data || {};
-    return data.authRequired === true && data.devicePath === SEAL_OPEN_PATH;
+    return data.authRequired === true && data.devicePath === WALLET_EXPORT_PATH;
   });
 }
 

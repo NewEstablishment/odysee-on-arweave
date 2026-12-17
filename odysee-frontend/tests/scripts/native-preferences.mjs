@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 
 import {
-  NATIVE_PREFERENCE_ALGORITHM,
-  NATIVE_PREFERENCE_KEY_VERSION,
+  NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES,
   NATIVE_PREFERENCE_REFERENCE_TYPE,
   canonicalNativePreferenceReference,
   latestNativePreferenceState,
@@ -16,17 +15,19 @@ import {
   parseNativePreferencePlaintext,
   projectNativePreferenceReference,
 } from '../../ui/util/nativePreferences.ts';
+import { decryptWeavemailEnvelope, encryptWeavemailEnvelope } from '../../ui/util/weavemail.ts';
 
 const owner = id('o');
 const snapshotId = id('s');
 const nextSnapshotId = id('n');
+// An Arweave-shaped wallet keyfile (RSA-4096 JWK) plays the owner's Gateway Wallet.
+const wallet = await walletKeyfile();
+const secret = nativePreferencePlaintext({
+  shared: { type: 'object', version: '0.1', value: { settings: { theme: 'dark' } } },
+});
 const envelope = {
-  algorithm: NATIVE_PREFERENCE_ALGORITHM,
-  key_version: NATIVE_PREFERENCE_KEY_VERSION,
+  ...(await encryptWeavemailEnvelope(secret, wallet.n, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES)),
   owner,
-  iv: encoded('123456789012'),
-  ciphertext: encoded('encrypted preferences'),
-  tag: encoded('1234567890123456'),
 };
 
 const snapshotMessage = nativePreferenceSnapshotMessage(envelope, 100);
@@ -38,7 +39,15 @@ const snapshot = normalizeNativePreferenceSnapshot({
 assert.ok(snapshot);
 assert.equal(snapshot.encrypted_for, owner);
 assert.equal(JSON.stringify(snapshotMessage).includes('theme'), false, 'public snapshots carry ciphertext only');
-assert.throws(() => nativePreferenceSnapshotMessage({ ...envelope, tag: 'invalid' }, 100), /envelope is invalid/);
+assert.equal(
+  await decryptWeavemailEnvelope(snapshot, wallet, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES),
+  secret,
+  'the owner wallet opens the stored snapshot in the browser'
+);
+assert.throws(
+  () => nativePreferenceSnapshotMessage({ ...envelope, encrypted_tag: 'invalid' }, 100),
+  /envelope is invalid/
+);
 assert.equal(
   normalizeNativePreferenceSnapshot({ ...snapshotMessage, message_id: snapshotId, 'hyperbeam-owner': id('x') }),
   null,
@@ -156,8 +165,14 @@ function reference(message, messageId, messageOwner) {
   return normalized;
 }
 
-function encoded(value) {
-  return Buffer.from(value).toString('base64url');
+async function walletKeyfile() {
+  const pair = await crypto.subtle.generateKey(
+    { name: 'RSA-OAEP', modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['encrypt', 'decrypt']
+  );
+  const { alg: _alg, key_ops: _keyOps, ext: _ext, ...keyfile } = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  return keyfile;
 }
 
 function id(character) {

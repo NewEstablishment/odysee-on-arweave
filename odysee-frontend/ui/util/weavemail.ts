@@ -71,7 +71,7 @@ export async function decryptWeavemailEnvelope(
   maxPlaintextBytes: number
 ): Promise<string> {
   const envelope = normalizeWeavemailEnvelope(source, maxPlaintextBytes);
-  if (!envelope) throw new Error('Private playlist WeaveMail envelope is invalid');
+  if (!envelope) throw new Error('WeaveMail envelope is invalid');
   try {
     const privateKey = await importWalletPrivateKey(keyfile);
     const encodedAesKey = new Uint8Array(
@@ -93,7 +93,7 @@ export async function decryptWeavemailEnvelope(
     if (!plaintext.length || plaintext.length > maxPlaintextBytes) throw new Error('Invalid WeaveMail plaintext size');
     return new TextDecoder('utf-8', { fatal: true }).decode(plaintext);
   } catch {
-    throw new Error('Private playlist ciphertext failed authentication');
+    throw new Error('WeaveMail ciphertext failed authentication');
   }
 }
 

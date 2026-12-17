@@ -2,8 +2,7 @@ import * as stock from './stock-writes.mjs';
 import assert from 'node:assert/strict';
 
 import {
-  NATIVE_PREFERENCE_ALGORITHM,
-  NATIVE_PREFERENCE_KEY_VERSION,
+  NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES,
   NATIVE_PREFERENCE_REFERENCE_TYPE,
   nativePreferencePlaintext,
   nativePreferenceReferenceInitMessage,
@@ -14,6 +13,7 @@ import {
   parseNativePreferencePlaintext,
   projectNativePreferenceReference,
 } from '../../ui/util/nativePreferences.ts';
+import { decryptWeavemailEnvelope, encryptWeavemailEnvelope } from '../../ui/util/weavemail.ts';
 
 const nodeBase = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18801').replace(/\/+$/, '');
 const write = stock.writeMessage.bind(null, nodeBase);
@@ -26,13 +26,16 @@ const ownerA = await committer(profileA.id);
 const ownerB = await committer(profileB.id);
 assert.notEqual(ownerA, ownerB);
 
-const anonymousOwner = await preferenceRequest('owner', {}, '');
-assert.equal(anonymousOwner.response.ok, false, 'preference crypto requires an authenticated cookie wallet');
-
-const ownerResponse = await preferenceRequest('owner', {}, profileA.cookie);
-assert.equal(ownerResponse.response.ok, true, ownerResponse.text.slice(0, 500));
-assert.equal(ownerResponse.response.headers.get('cache-control'), 'no-store, private');
-assert.equal(String(ownerResponse.payload.owner || ownerResponse.payload.body), ownerA);
+const anonymousExport = await fetch(`${nodeBase}/~secret@1.0/export`, {
+  method: 'POST',
+  headers: { accept: 'application/json', 'accept-bundle': 'true', 'content-type': 'application/json' },
+  body: '{}',
+});
+assert.equal(anonymousExport.ok, false, 'only an authenticated cookie wallet exports its key');
+// The recipient key is the owner's hosted wallet, exported by the node for the
+// cookie that owns it, as for private playlists.
+const walletA = await exportWallet(profileA.cookie, ownerA);
+const walletB = await exportWallet(profileB.cookie, ownerB);
 
 const firstPreferences = {
   shared: {
@@ -46,16 +49,16 @@ const firstPreferences = {
   },
   'enable-sync': true,
 };
-const firstSeal = await seal(firstPreferences, profileA.cookie);
-assert.equal(firstSeal.response.headers.get('cache-control'), 'no-store, private');
-assert.equal(firstSeal.text.includes('science'), false, 'sealed responses must not echo preference plaintext');
-
-const firstSnapshot = await write(nativePreferenceSnapshotMessage(envelope(firstSeal.payload), now), profileA.cookie);
+const firstSnapshot = await write(
+  nativePreferenceSnapshotMessage(await encrypt(firstPreferences, walletA, ownerA), now),
+  profileA.cookie
+);
 assert.equal(await verified(firstSnapshot.id), true);
 assert.equal(await committer(firstSnapshot.id), ownerA);
 const firstSnapshotRecord = await hydrateSnapshot(firstSnapshot.id);
 assert.equal(firstSnapshotRecord?.owner, ownerA);
 const firstSnapshotPayload = unwrap(await read(firstSnapshot.id));
+assert.equal(JSON.stringify(firstSnapshotPayload).includes('science'), false, 'stored snapshots carry ciphertext only');
 assert.equal(firstSnapshotPayload.plaintext, undefined);
 assert.equal(firstSnapshotPayload.shared, undefined);
 
@@ -63,21 +66,17 @@ const referenceInit = await write(nativePreferenceReferenceInitMessage(firstSnap
 assert.equal(await verified(referenceInit.id), true);
 assert.equal(await committer(referenceInit.id), ownerA);
 
-const openedFirst = await open(firstSnapshotRecord, profileA.cookie);
-assert.deepEqual(
-  parseNativePreferencePlaintext(openedFirst.payload.plaintext || openedFirst.payload.body),
-  firstPreferences
+assert.deepEqual(parseNativePreferencePlaintext(await decrypt(firstSnapshotRecord, walletA)), firstPreferences);
+await assert.rejects(
+  decrypt(firstSnapshotRecord, walletB),
+  /failed authentication/,
+  'another owner wallet must not decrypt the snapshot'
 );
-
-const foreignOpen = await preferenceRequest('open', openRequest(firstSnapshotRecord), profileB.cookie);
-assert.equal(foreignOpen.response.ok, false, 'another authenticated wallet must not decrypt the snapshot');
-
-const tamperedOpen = await preferenceRequest(
-  'open',
-  { ...openRequest(firstSnapshotRecord), ciphertext: tamper(firstSnapshotRecord.ciphertext) },
-  profileA.cookie
+await assert.rejects(
+  decrypt({ ...firstSnapshotRecord, ciphertext: tamper(firstSnapshotRecord.ciphertext) }, walletA),
+  /failed authentication/,
+  'authenticated encryption must reject modified ciphertext'
 );
-assert.equal(tamperedOpen.response.ok, false, 'authenticated encryption must reject modified ciphertext');
 
 const secondPreferences = {
   shared: {
@@ -91,9 +90,8 @@ const secondPreferences = {
   },
   'enable-sync': true,
 };
-const secondSeal = await seal(secondPreferences, profileA.cookie);
 const secondSnapshot = await write(
-  nativePreferenceSnapshotMessage(envelope(secondSeal.payload), now + 1),
+  nativePreferenceSnapshotMessage(await encrypt(secondPreferences, walletA, ownerA), now + 1),
   profileA.cookie
 );
 const referenceSet = await write(
@@ -105,9 +103,8 @@ assert.equal(await verified(referenceSet.id), true);
 assert.equal(await committer(secondSnapshot.id), ownerA);
 assert.equal(await committer(referenceSet.id), ownerA);
 
-const foreignSeal = await seal(firstPreferences, profileB.cookie);
 const foreignSnapshot = await write(
-  nativePreferenceSnapshotMessage(envelope(foreignSeal.payload), now + 2),
+  nativePreferenceSnapshotMessage(await encrypt(firstPreferences, walletB, ownerB), now + 2),
   profileB.cookie
 );
 const foreignReference = await write(
@@ -136,13 +133,9 @@ assert.equal(head.reference_value, secondSnapshot.id, 'the valid newer set selec
 assert.equal(head.owner, ownerA);
 
 const secondSnapshotRecord = await hydrateSnapshot(head.reference_value);
-const openedSecond = await open(secondSnapshotRecord, profileA.cookie);
+assert.deepEqual(parseNativePreferencePlaintext(await decrypt(secondSnapshotRecord, walletA)), secondPreferences);
 assert.deepEqual(
-  parseNativePreferencePlaintext(openedSecond.payload.plaintext || openedSecond.payload.body),
-  secondPreferences
-);
-assert.deepEqual(
-  parseNativePreferencePlaintext((await open(firstSnapshotRecord, profileA.cookie)).payload.plaintext),
+  parseNativePreferencePlaintext(await decrypt(firstSnapshotRecord, walletA)),
   firstPreferences,
   'the first immutable snapshot remains exactly readable after the head moves'
 );
@@ -157,49 +150,40 @@ console.log(
     reference_update_id: referenceSet.id,
     discovered_reference_locators: referencePaths,
     encrypted_at_rest: true,
-    authenticated_open_verified: true,
+    owner_wallet_decrypt_verified: true,
     immutable_history_verified: true,
   })
 );
 
-async function seal(preferences, cookie) {
-  const result = await preferenceRequest('seal', { plaintext: nativePreferencePlaintext(preferences) }, cookie);
-  assert.equal(result.response.ok, true, result.text.slice(0, 500));
-  return result;
-}
-
-async function open(snapshot, cookie) {
-  const result = await preferenceRequest('open', openRequest(snapshot), cookie);
-  assert.equal(result.response.ok, true, result.text.slice(0, 500));
-  assert.equal(result.response.headers.get('cache-control'), 'no-store, private');
-  return result;
-}
-
-function envelope(payload) {
-  const result = {
-    algorithm: String(payload.algorithm || ''),
-    key_version: Number(payload['key-version']),
-    owner: String(payload.owner || ''),
-    iv: String(payload.iv || ''),
-    ciphertext: String(payload.ciphertext || ''),
-    tag: String(payload.tag || ''),
-  };
-  assert.equal(result.algorithm, NATIVE_PREFERENCE_ALGORITHM);
-  assert.equal(result.key_version, NATIVE_PREFERENCE_KEY_VERSION);
-  assert.match(result.owner, /^[0-9A-Za-z_-]{43}$/);
-  assert.ok(result.iv && result.ciphertext && result.tag);
-  return result;
-}
-
-function openRequest(snapshot) {
+async function encrypt(preferences, wallet, owner) {
   return {
-    algorithm: snapshot.algorithm,
-    'key-version': snapshot.key_version,
-    owner: snapshot.encrypted_for,
-    iv: snapshot.iv,
-    ciphertext: snapshot.ciphertext,
-    tag: snapshot.tag,
+    ...(await encryptWeavemailEnvelope(
+      nativePreferencePlaintext(preferences),
+      wallet.n,
+      NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES
+    )),
+    owner,
   };
+}
+
+function decrypt(snapshot, wallet) {
+  return decryptWeavemailEnvelope(snapshot, wallet, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES);
+}
+
+async function exportWallet(cookie, expectedOwner) {
+  const response = await fetch(`${nodeBase}/~secret@1.0/export`, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'accept-bundle': 'true', 'content-type': 'application/json', cookie },
+    body: '{}',
+  });
+  assert.equal(response.ok, true, 'the cookie owner must be able to export its hosted wallet');
+  const exported = unwrap(parse(await response.text()));
+  const wallets = (Array.isArray(exported) ? exported : Object.values(exported || {})).filter(
+    (wallet) => wallet && typeof wallet.wallet === 'string'
+  );
+  assert.equal(wallets.length, 1, 'the export must contain exactly one wallet record');
+  assert.equal(wallets[0].address, expectedOwner, 'the exported wallet must be the cookie owner');
+  return JSON.parse(wallets[0].wallet);
 }
 
 function tamper(value) {
@@ -223,21 +207,6 @@ async function hydrateReference(id) {
     message_id: id,
     'hyperbeam-owner': await committer(id),
   });
-}
-
-async function preferenceRequest(method, body, cookie) {
-  const response = await fetch(`${nodeBase}/~seal@1.0/${method}`, {
-    method: 'POST',
-    headers: {
-      accept: 'application/json',
-      'content-type': 'application/json',
-      ...(cookie ? { cookie } : {}),
-    },
-    body: JSON.stringify(body),
-  });
-  const text = await response.text();
-  const payload = unwrap(parse(text));
-  return { response, text, payload: payload && typeof payload === 'object' ? payload : { body: payload } };
 }
 
 async function read(id) {

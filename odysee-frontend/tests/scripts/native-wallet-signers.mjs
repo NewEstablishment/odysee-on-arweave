@@ -2,7 +2,7 @@
 // the wallet cryptography, HyperBEAM endpoints or application services.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createCipheriv, createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { ArweaveVerifier } from 'arweave-wallet-connector';
 import { createData, ArweaveSigner, DataItem } from 'warp-arbundles';
 import { chromium } from '@playwright/test';
@@ -12,7 +12,12 @@ import { injectWallet } from './injected-wallet.mjs';
 import { checkBundler } from './stock-bundler.mjs';
 import { verified } from './stock-writes.mjs';
 import { GATEWAY_WALLET_PATH, STORE_ITEM_PATH, STORE_VIDEO_PATH } from '../../ui/util/nativeWrite.mjs';
-import { nativePreferencePlaintext, nativePreferenceSnapshotMessage } from '../../ui/util/nativePreferences.ts';
+import {
+  NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES,
+  nativePreferencePlaintext,
+  nativePreferenceSnapshotMessage,
+} from '../../ui/util/nativePreferences.ts';
+import { encryptWeavemailEnvelope } from '../../ui/util/weavemail.ts';
 import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 
 const home = new URL(process.env.HYPERBEAM_MANIFEST_URL);
@@ -57,22 +62,10 @@ async function check(id, owner, selectors) {
 
 // Private settings use the Gateway cookie. Exercise browser wallet transport
 // with a real encrypted test snapshot without granting the signer a cookie.
-function preferenceFixture(owner) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', randomBytes(32), iv);
+async function preferenceFixture(owner) {
   const plaintext = nativePreferencePlaintext({ 'enable-sync': true });
-  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  return nativePreferenceSnapshotMessage(
-    {
-      owner,
-      algorithm: 'aes-256-gcm',
-      key_version: 1,
-      iv: iv.toString('base64url'),
-      ciphertext: ciphertext.toString('base64url'),
-      tag: cipher.getAuthTag().toString('base64url'),
-    },
-    Date.now()
-  );
+  const envelope = await encryptWeavemailEnvelope(plaintext, generateWallet().n, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES);
+  return nativePreferenceSnapshotMessage({ ...envelope, owner }, Date.now());
 }
 
 // Local RPC peer for the real connector. Exercise its published input verifier,
@@ -295,7 +288,7 @@ async function run(mode) {
         mp4: mp4.toString('base64'),
         thumbnail: thumbnail.toString('base64'),
         id: account.id,
-        preference: external ? preferenceFixture(owner) : null,
+        preference: external ? await preferenceFixture(owner) : null,
       }
     );
 

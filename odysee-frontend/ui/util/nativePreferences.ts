@@ -1,10 +1,11 @@
+import { normalizeWeavemailEnvelope, WEAVEMAIL_FORMAT, type WeavemailEnvelope } from './weavemail.ts';
+
 export const NATIVE_PREFERENCE_SCHEMA = 'odysee-preferences@1.0';
 export const NATIVE_PREFERENCE_TYPE = 'preferences';
 export const NATIVE_PREFERENCE_SIGNATURE_SCOPE = 'native-preferences-v1';
 export const NATIVE_PREFERENCE_REFERENCE_TYPE = 'odysee-preferences';
 export const NATIVE_PREFERENCE_REFERENCE_DEVICE = 'reference@1.0';
-export const NATIVE_PREFERENCE_ALGORITHM = 'aes-256-gcm';
-export const NATIVE_PREFERENCE_KEY_VERSION = 1;
+export const NATIVE_PREFERENCE_ENCRYPTION_FORMAT = WEAVEMAIL_FORMAT;
 export const NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES = 256 * 1024;
 
 const NATIVE_PREFERENCE_KEYS = new Set(['shared', 'local', 'enable-sync']);
@@ -16,15 +17,11 @@ const SHARED_STATE_FIELDS = new Set([
   'lastViewedAnnouncement',
 ]);
 
-export type NativePreferenceSnapshot = {
+export type NativePreferenceSnapshot = WeavemailEnvelope & {
   schema: string;
   type: string;
-  algorithm: string;
-  key_version: number;
+  encryption_format: string;
   encrypted_for: string;
-  iv: string;
-  ciphertext: string;
-  tag: string;
   updated_at: number;
   signature_scope: string;
   message_id: string;
@@ -43,13 +40,8 @@ export type NativePreferenceReference = {
   is_init: boolean;
 };
 
-export type NativePreferenceEnvelope = {
-  algorithm: string;
-  key_version: number;
+export type NativePreferenceEnvelope = WeavemailEnvelope & {
   owner: string;
-  iv: string;
-  ciphertext: string;
-  tag: string;
 };
 
 export type NativePreferenceMap = Record<string, any>;
@@ -70,15 +62,14 @@ export function latestNativePreferenceState(
 }
 
 export function normalizeNativePreferenceSnapshot(source: any): NativePreferenceSnapshot | null {
+  const envelope = normalizeWeavemailEnvelope(source, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES);
+  if (!envelope) return null;
   const snapshot: NativePreferenceSnapshot = {
+    ...envelope,
     schema: String(field(source, 'schema') || ''),
     type: String(field(source, 'type') || ''),
-    algorithm: String(field(source, 'algorithm') || ''),
-    key_version: integer(field(source, 'key-version', 'key_version'), -1),
+    encryption_format: String(field(source, 'encryption-format', 'encryption_format') || ''),
     encrypted_for: String(field(source, 'encrypted-for', 'encrypted_for') || ''),
-    iv: String(field(source, 'iv') || ''),
-    ciphertext: String(field(source, 'ciphertext') || ''),
-    tag: String(field(source, 'tag') || ''),
     updated_at: integer(field(source, 'updated-at', 'updated_at'), -1),
     signature_scope: String(field(source, 'signature-scope', 'signature_scope') || ''),
     message_id: String(field(source, 'message_id', 'hyperbeam_message_id') || '').replace(/^\/+/, ''),
@@ -88,17 +79,13 @@ export function normalizeNativePreferenceSnapshot(source: any): NativePreference
   if (
     snapshot.schema !== NATIVE_PREFERENCE_SCHEMA ||
     snapshot.type !== NATIVE_PREFERENCE_TYPE ||
-    snapshot.algorithm !== NATIVE_PREFERENCE_ALGORITHM ||
-    snapshot.key_version !== NATIVE_PREFERENCE_KEY_VERSION ||
+    snapshot.encryption_format !== NATIVE_PREFERENCE_ENCRYPTION_FORMAT ||
     snapshot.signature_scope !== NATIVE_PREFERENCE_SIGNATURE_SCOPE ||
     !isNativeMessageId(snapshot.encrypted_for) ||
     snapshot.encrypted_for !== snapshot.owner ||
     !isNativeMessageId(snapshot.message_id) ||
     !isNativeMessageId(snapshot.owner) ||
-    snapshot.updated_at < 0 ||
-    !encodedBytes(snapshot.iv, 12, 12) ||
-    !encodedBytes(snapshot.tag, 16, 16) ||
-    !encodedBytes(snapshot.ciphertext, 1, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES)
+    snapshot.updated_at < 0
   ) {
     return null;
   }
@@ -110,28 +97,20 @@ export function nativePreferenceSnapshotMessage(
   envelope: NativePreferenceEnvelope,
   timestamp: number
 ): Record<string, any> {
-  if (
-    envelope.algorithm !== NATIVE_PREFERENCE_ALGORITHM ||
-    envelope.key_version !== NATIVE_PREFERENCE_KEY_VERSION ||
-    !isNativeMessageId(envelope.owner) ||
-    !encodedBytes(envelope.iv, 12, 12) ||
-    !encodedBytes(envelope.tag, 16, 16) ||
-    !encodedBytes(envelope.ciphertext, 1, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES) ||
-    !Number.isSafeInteger(timestamp) ||
-    timestamp < 0
-  ) {
+  const weavemail = normalizeWeavemailEnvelope(envelope, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES);
+  if (!weavemail || !isNativeMessageId(envelope.owner) || !Number.isSafeInteger(timestamp) || timestamp < 0) {
     throw new Error('Native preference encryption envelope is invalid');
   }
 
   return {
     schema: NATIVE_PREFERENCE_SCHEMA,
     type: NATIVE_PREFERENCE_TYPE,
-    algorithm: envelope.algorithm,
-    'key-version': envelope.key_version,
+    'encryption-format': NATIVE_PREFERENCE_ENCRYPTION_FORMAT,
     'encrypted-for': envelope.owner,
-    iv: envelope.iv,
-    ciphertext: envelope.ciphertext,
-    tag: envelope.tag,
+    ciphertext: weavemail.ciphertext,
+    'encrypted-key': weavemail.encrypted_key,
+    'encrypted-iv': weavemail.encrypted_iv,
+    'encrypted-tag': weavemail.encrypted_tag,
     'updated-at': timestamp,
     'signature-scope': NATIVE_PREFERENCE_SIGNATURE_SCOPE,
   };
@@ -325,13 +304,6 @@ function parseJson(value: string): any {
   } catch (_error) {
     return undefined;
   }
-}
-
-function encodedBytes(value: string, minBytes: number, maxBytes: number): boolean {
-  if (!/^[0-9A-Za-z_-]+$/.test(value)) return false;
-  if (value.length % 4 === 1) return false;
-  const byteLength = Math.floor((value.length * 3) / 4);
-  return byteLength >= minBytes && byteLength <= maxBytes;
 }
 
 function assertReferenceFields(snapshotId: string, timestamp: number, owner: string) {

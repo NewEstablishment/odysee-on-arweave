@@ -8,6 +8,7 @@ import {
 import type { VerifiedNativeMessage } from './nativeMessageVerification.ts';
 import { normalizeReferenceMessage, referenceAuthority } from './nativeReferences.ts';
 import { NATIVE_UPLOAD_TYPES, normalizeNativeUpload } from './nativeUploads.ts';
+import type { WeavemailEnvelope } from './weavemail.ts';
 
 export const NATIVE_NOTIFICATION_RECEIPT_SCHEMA = 'odysee-notification-receipt@1.0';
 const RECEIPT_SCOPE = 'native-notification-receipt-v1';
@@ -34,8 +35,8 @@ type NotificationPorts = {
   channel: (id: string) => Promise<{ owner: string; name: string } | null>;
   claim: (id: string) => Promise<any | null>;
   channelUri: (id: string, name: string) => string;
-  seal: (plaintext: string) => Promise<NativePreferenceEnvelope>;
-  open: (envelope: Record<string, any>) => Promise<string>;
+  encrypt: (plaintext: string, owner: string) => Promise<NativePreferenceEnvelope>;
+  decrypt: (envelope: WeavemailEnvelope, owner: string) => Promise<string>;
   write: (message: Record<string, any>) => Promise<string>;
 };
 
@@ -244,14 +245,7 @@ export function createNativeNotificationInbox(ports: NotificationPorts) {
     if (!verified) throw new Error('A notification receipt could not be verified. Please retry.');
     const envelope = notificationReceiptEnvelope(verified, identity.owner);
     if (!envelope) return null;
-    const plaintext = await ports.open({
-      algorithm: envelope.algorithm,
-      'key-version': envelope.key_version,
-      owner: envelope.encrypted_for,
-      iv: envelope.iv,
-      ciphertext: envelope.ciphertext,
-      tag: envelope.tag,
-    });
+    const plaintext = await ports.decrypt(envelope, identity.owner);
     check();
     const receipt = parseNotificationReceipt(plaintext, identity.id);
     if (receipt && retain) receipts.set(id, receipt);
@@ -359,9 +353,8 @@ export function createNativeNotificationInbox(ports: NotificationPorts) {
         ids: uniqueIds.slice(offset, offset + MAX_RECEIPT_IDS),
       };
       check();
-      const envelope = await ports.seal(JSON.stringify(receipt));
+      const envelope = await ports.encrypt(JSON.stringify(receipt), identity.owner);
       check();
-      if (envelope.owner !== identity.owner) throw new Error('Notification encryption owner mismatch.');
       const id = await ports.write(notificationReceiptMessage(envelope, Date.now()));
       check();
       const written = await readReceipt(id, identity, check, false);
