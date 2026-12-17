@@ -8,7 +8,6 @@ const node = process.env.HYPERBEAM_BASE_URL?.replace(/\/+$/, '');
 if (!node) throw new Error('Set HYPERBEAM_BASE_URL to the node to check');
 const schemas = [
   'upload',
-  'profile-revision',
   'comment',
   'comment-control',
   'reaction',
@@ -75,7 +74,7 @@ for (const [kind, selectors] of Object.entries(queries)) {
   if (kind === 'comment-control') {
     for (const control of ['visibility', 'pin', 'creator-like', 'block']) count('comment-' + control);
   } else count(kind);
-  if (kind === 'upload' || kind === 'comment') {
+  if (kind === 'upload') {
     count(kind + '-edit');
     count(kind + '-delete');
   }
@@ -86,8 +85,7 @@ for (const [kind, selectors] of Object.entries(queries)) {
       const json = await read(id, 'application/json');
       if (kind === 'hls-piece' && !json['hls-key']) continue;
       if (kind === 'comment-control') row = count('comment-' + json.control);
-      else if ((kind === 'upload' || kind === 'comment') && json['revision-of'])
-        row = count(kind + '-' + json.operation);
+      else if (kind === 'upload' && json['revision-of']) row = count(kind + '-' + json.operation);
       else if (kind.endsWith('-reference') && json['reference-id']) row = count(kind + '-set');
       else row = count(kind);
       row.listed++;

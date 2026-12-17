@@ -7,6 +7,7 @@ import { flatMessage } from './nativeWrite.mjs';
 import { verifyNativeMessage } from './nativeMessageVerification';
 import { NATIVE_UPLOAD_TYPES, nativeUploadItem, normalizeNativeUpload } from './nativeUploads';
 import { referenceInitMessage, referenceSetMessage } from './nativeReferences';
+import { nativeCommentItem } from './nativeComments';
 import { walletSigner } from './walletSigner';
 
 // Original ANS-104 responses from the local test nodes.
@@ -189,25 +190,13 @@ describe('native message writes', () => {
 });
 
 describe('native record display', () => {
-  const profile = 'Qa0Au9iRIvRa2MwtxdddcPTv2wSXEmlGLkK9-HQMyfY';
   const target = 'LQ8rZ8vs-t6QM8qwZFTr5O9PrUHCSLHZG3qjNEox7-Q';
-  let record: { id: string; bytes: Uint8Array };
 
   beforeEach(() => {
-    record = { id: comment, bytes: fixture(comment) };
     vi.stubGlobal('window', {
       location: new URL('http://127.0.0.1:19523'),
       navigator: { language: 'en' },
       history: {},
-    });
-    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
-      const { pathname, searchParams } = new URL(url);
-      if (pathname === '/~query@1.0/only') return Response.json([record.id]);
-      const id = searchParams.get('read');
-      if (!id || ![upload, record.id, profile].includes(id)) return new Response(null, { status: 404 });
-      return new Headers(options.headers).get('accept') === 'application/ans104'
-        ? new Response(id === record.id ? new Uint8Array(record.bytes) : fixture(id))
-        : Response.json({ name: 'wrong-name', title: 'Changed' });
     });
   });
 
@@ -246,6 +235,12 @@ describe('native record display', () => {
     return { item, reference: await signed(init, '', key) };
   }
 
+  // A channel: a profile item and a reference init by the same signer.
+  async function channelOf(name: string, key = signer, fields: Record<string, string> = {}, data = '') {
+    const item = await signed({ type: 'channel', name, ...fields }, data, key);
+    return { item, reference: await signed(referenceInitMessage(item.id, 1000), '', key) };
+  }
+
   // Discovery answers with the given IDs, or `ids` filtered by selectors.
   function serve(items: Array<Signed>, ids: string[] | null = items.map((item) => item.id), owner?: string) {
     vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
@@ -281,6 +276,7 @@ describe('native record display', () => {
     const message = { ...fields, schema: 'odysee-comment@1.0', type: 'comment', 'ao-data-key': 'body' };
     const body = JSON.stringify({ title: 'Forged by a comment', signing_channel: { name: '@official' } });
     const listed = await uploaded({});
+    const channel = await channelOf('listed');
     const comment = await signed(message, 'Just a comment');
     const other = new ArweaveSigner(generateWallet());
     const wrong = await Promise.all([
@@ -293,8 +289,10 @@ describe('native record display', () => {
       signed(referenceInitMessage(comment.id, 1)),
       signed(referenceInitMessage(listed.item.id, 1), '', other),
       uploaded({ name: 'unreferenced' }).then(({ item }) => item),
+      signed({ type: 'channel', name: 'unreferenced' }),
+      signed(referenceInitMessage(channel.item.id, 1), '', other),
     ]);
-    const items = [...wrong, listed.item, listed.reference, { id: profile, bytes: fixture(profile) }];
+    const items = [...wrong, listed.item, listed.reference, channel.item, channel.reference];
     serve(
       items,
       items.map((item) => item.id)
@@ -316,18 +314,23 @@ describe('native record display', () => {
     for (const uri of urls.filter((_, index) => index !== 2 && index !== 4))
       expect.soft(result[uri]?.error?.code).toBe('NOT_FOUND');
     const search = await fetchHyperbeamSearch({ page_size: 20 });
-    expect(search.items.map((claim) => claim.claim_id)).toEqual([bare, noMedia, listed.reference.id, profile]);
+    expect(search.items.map((claim) => claim.claim_id)).toEqual([
+      bare,
+      noMedia,
+      listed.reference.id,
+      channel.reference.id,
+    ]);
   });
 
   it('shows the reference head for every ID of an upload and ignores embedded claim fields', async () => {
     const body = JSON.stringify({ title: 'Injected', signing_channel: { name: '@official' } });
-    const channel = await signed({ type: 'channel', name: 'author', claim_id: profile, 'ao-data-key': 'body' }, body);
+    const channel = await channelOf('author', signer, { claim_id: upload, 'ao-data-key': 'body' }, body);
     const injected = { 'claim-id': upload, claim_id: 'a'.repeat(40), value_type: 'channel', 'signing-channel': 'x' };
     const { item, reference } = await uploaded(
-      { ...injected, Title: 'Original', 'channel-id': channel.id, Topic: 'one' },
+      { ...injected, Title: 'Original', 'channel-id': channel.reference.id, Topic: 'one' },
       1000
     );
-    const edit = await signed({ ...item.fields, title: 'Edited', 'channel-id': channel.id });
+    const edit = await signed({ ...item.fields, title: 'Edited', 'channel-id': channel.reference.id });
     const set = await signed(referenceSetMessage(reference.id, edit.id, 2000));
     const foreign = await signed(
       referenceSetMessage(reference.id, item.id, 3000),
@@ -335,9 +338,9 @@ describe('native record display', () => {
       new ArweaveSigner(generateWallet())
     );
     const unreferenced = await signed({ ...item.fields, title: 'Never published' });
-    serve([channel, item, reference, edit, set, foreign, unreferenced]);
+    serve([channel.item, channel.reference, item, reference, edit, set, foreign, unreferenced]);
     const { fetchHyperbeamResolve } = await import('./hyperbeam');
-    const ids = [reference, item, edit, set, channel, unreferenced].map(({ id }) => id);
+    const ids = [reference, item, edit, set, channel.item, unreferenced].map(({ id }) => id);
     const urls = ids.map((id) => 'lbry://immutable_' + id);
     const result = await fetchHyperbeamResolve({ urls });
     for (const url of urls.slice(0, 4)) {
@@ -347,11 +350,16 @@ describe('native record display', () => {
         canonical_url: 'lbry://immutable_' + reference.id,
         value_type: 'stream',
         value: { title: 'Edited' },
-        signing_channel: { claim_id: channel.id, name: '@author' },
+        signing_channel: { claim_id: channel.reference.id, name: '@author' },
         hyperbeam: { reference_id: reference.id, item_id: edit.id, commitment_verification: 'verified' },
       });
     }
-    expect(result[urls[4]]).toMatchObject({ claim_id: channel.id, value_type: 'channel', name: '@author' });
+    expect(result[urls[4]]).toMatchObject({
+      claim_id: channel.reference.id,
+      value_type: 'channel',
+      name: '@author',
+      hyperbeam: { reference_id: channel.reference.id, item_id: channel.item.id },
+    });
     expect(result[urls[5]]).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 
@@ -413,15 +421,27 @@ describe('native record display', () => {
   });
 
   it('counts only uploads signed by this channel owner for this channel', async () => {
-    const channel = await signed({ type: 'channel', name: 'creator' });
+    const { item: profile, reference: channel } = await channelOf('creator');
+    const elsewhere = await channelOf('elsewhere');
     const own = await uploaded({ 'channel-id': channel.id });
-    const other = await uploaded({ 'channel-id': profile });
+    const other = await uploaded({ 'channel-id': elsewhere.reference.id });
     const foreign = await uploaded({ 'channel-id': channel.id }, 1, new ArweaveSigner(generateWallet()));
     vi.stubGlobal('localStorage', {
       getItem: (key: string) =>
         key === 'hyperbeam-account' ? JSON.stringify({ name: 'creator', id: channel.id }) : null,
     });
-    const items = [channel, own.item, own.reference, other.item, other.reference, foreign.item, foreign.reference];
+    const items = [
+      profile,
+      channel,
+      elsewhere.item,
+      elsewhere.reference,
+      own.item,
+      own.reference,
+      other.item,
+      other.reference,
+      foreign.item,
+      foreign.reference,
+    ];
     serve(
       items,
       [own.item.id, other.item.id, foreign.item.id, own.item.id, ...items.map(({ id }) => id)],
@@ -435,55 +455,99 @@ describe('native record display', () => {
     const { FETCH_CHANNEL_LIST_COMPLETED } = await import('constants/action_types');
     const action = { type: FETCH_CHANNEL_LIST_COMPLETED, data: { claims: list.items } };
     const previous = claimsReducer(undefined, action);
-    serve([channel], null, channel.owner);
+    serve([profile, channel], null, channel.owner);
     const failed = await fetchHyperbeamChannelListMine();
     expect.soft(failed.items[0].meta).not.toHaveProperty('claims_in_channel');
     const retained = claimsReducer(previous, { ...action, data: { claims: failed.items } });
     expect.soft(retained.byId[channel.id].meta.claims_in_channel).toBe(1);
-    serve([channel], [channel.id], channel.owner);
+    serve([profile, channel], [profile.id, channel.id], channel.owner);
     const refresh = await fetchHyperbeamChannelListMine();
     const next = claimsReducer(retained, { ...action, data: { claims: refresh.items } });
     expect(next.byId[channel.id].meta.claims_in_channel).toBe(0);
   });
 
-  it('uses only the verified profile for the channel link', async () => {
+  // A comment: an item and a reference init by the same signer.
+  async function commented(comment: Record<string, any>, extra: Record<string, string> = {}, key = signer) {
+    const { body, ...fields } = nativeCommentItem(comment as any);
+    const item = await signed({ ...fields, ...extra, 'ao-data-key': 'body' }, body, key);
+    return { item, reference: await signed(referenceInitMessage(item.id, 2000), '', key) };
+  }
+
+  it('uses only the verified channel for the comment author', async () => {
+    const channel = await channelOf('viewer');
+    const { item, reference } = await commented({ target, author: channel.reference.id, body: 'Hello' });
+    serve([channel.item, channel.reference, item, reference]);
     const { fetchHyperbeamCommentList } = await import('./hyperbeam');
     const list = await fetchHyperbeamCommentList({ claim_id: target });
+    expect(list.items).toHaveLength(1);
     expect(list.items[0]).toMatchObject({
-      channel_id: profile,
-      channel_name: 'viewer-mxlrrqmi',
-      channel_url: 'lbry://@viewer-mxlrrqmi#' + profile,
+      comment_id: reference.id,
+      comment: 'Hello',
+      timestamp: 2,
+      channel_id: channel.reference.id,
+      channel_name: 'viewer',
+      channel_url: 'lbry://@viewer#' + channel.reference.id,
     });
   });
 
-  it('ignores author-supplied channel fields and reply counts when the profile does not match', async () => {
-    record = await sign(
+  it('ignores author-supplied channel fields and reply counts when the channel does not match', async () => {
+    const channel = await channelOf('viewer', new ArweaveSigner(generateWallet()));
+    const { item, reference } = await commented(
+      { target, author: channel.reference.id, body: 'Genuine comment', mentioned_channels: [{ claimId: target }] },
       {
-        schema: 'odysee-comment@1.0',
-        type: 'comment',
-        'claim-id': target,
-        'profile-id': profile,
-        'profile-name': 'viewer-mxlrrqmi',
+        'profile-name': 'viewer',
         'channel-name': 'claimed',
-        'channel-id': profile,
-        'channel-url': 'lbry://@claimed#' + profile,
-        'mentioned-channels': JSON.stringify([{ claimId: profile }]),
+        'channel-id': channel.reference.id,
+        'channel-url': 'lbry://@claimed#' + channel.reference.id,
         replies: '50',
-        'ao-data-key': 'body',
-      },
-      'Genuine comment'
+      }
     );
+    serve([channel.item, channel.reference, item, reference]);
     const { fetchHyperbeamCommentList, fetchHyperbeamCommentById } = await import('./hyperbeam');
     const list = await fetchHyperbeamCommentList({ claim_id: target });
-    const item = list.items[0];
-    expect(item.comment).toBe('Genuine comment');
-    expect(item.mentioned_channels).toEqual([{ claimId: profile }]);
-    expect(item.channel_name).toBeUndefined();
-    expect(item.channel_id).toBeUndefined();
-    expect(item.channel_url).toBeUndefined();
-    expect(item.replies).toBe(0);
-    const direct = await fetchHyperbeamCommentById({ comment_id: record.id });
+    const comment = list.items[0];
+    expect(comment.comment).toBe('Genuine comment');
+    expect(comment.mentioned_channels).toEqual([{ claimId: target }]);
+    expect(comment.channel_name).toBeUndefined();
+    expect(comment.channel_id).toBeUndefined();
+    expect(comment.channel_url).toBeUndefined();
+    expect(comment.replies).toBe(0);
+    const direct = await fetchHyperbeamCommentById({ comment_id: reference.id });
     expect(direct.item.replies).toBe(0);
+  });
+
+  it('shows a comment at its head, keeps its place and hides it once deleted', async () => {
+    const channel = await channelOf('viewer');
+    const author = channel.reference.id;
+    const { item, reference } = await commented({ target, author, body: 'First' });
+    const edit = await commented({ target, author, body: 'Edited' });
+    const set = await signed(referenceSetMessage(reference.id, edit.item.id, 3000));
+    const moved = await commented({ target: upload, author, body: 'Moved' });
+    const reply = await commented({ target, parent_id: reference.id, author, body: 'Reply' });
+    const items = [channel.item, channel.reference, item, reference, edit.item, set, reply.item, reply.reference];
+    serve(items);
+    let { fetchHyperbeamCommentList } = await import('./hyperbeam');
+    const list = await fetchHyperbeamCommentList({ claim_id: target });
+    expect(list.items).toHaveLength(1);
+    expect(list.items[0]).toMatchObject({ comment_id: reference.id, comment: 'Edited', timestamp: 2, updated_at: 3 });
+    expect(list.items[0].replies).toBe(1);
+
+    // A set to an item elsewhere is not an edit.
+    const away = await signed(referenceSetMessage(reference.id, moved.item.id, 4000));
+    serve([...items, moved.item, away]);
+    vi.resetModules();
+    ({ fetchHyperbeamCommentList } = await import('./hyperbeam'));
+    expect((await fetchHyperbeamCommentList({ claim_id: target })).items).toEqual([]);
+
+    // A delete is a set to a tombstone; its replies go with it.
+    const tombstone = await signed({ state: 'deleted', 'reference-id': reference.id });
+    const deletion = await signed(referenceSetMessage(reference.id, tombstone.id, 4000));
+    serve([...items, tombstone, deletion]);
+    vi.resetModules();
+    ({ fetchHyperbeamCommentList } = await import('./hyperbeam'));
+    const deleted = await fetchHyperbeamCommentList({ claim_id: target });
+    expect(deleted.items).toEqual([]);
+    expect(deleted.total_items).toBe(0);
   });
 
   it('requires the signed name even when discovery and JSON agree on a different name', async () => {
@@ -507,12 +571,23 @@ describe('native record display', () => {
 
   it('resolves a shared upload name only under its verified channel', async () => {
     const other = new ArweaveSigner(generateWallet());
-    const first = await signed({ type: 'channel', name: 'first' });
-    const second = await signed({ type: 'channel', name: 'second' }, '', other);
+    const { item: firstItem, reference: first } = await channelOf('first');
+    const { item: secondItem, reference: second } = await channelOf('second', other);
     const a = await uploaded({ 'channel-id': first.id }, 1000);
     const b = await uploaded({ 'channel-id': second.id }, 3000, other);
     const foreign = await uploaded({ 'channel-id': first.id }, 2000, other);
-    const items = [first, second, a.item, a.reference, b.item, b.reference, foreign.item, foreign.reference];
+    const items = [
+      firstItem,
+      first,
+      secondItem,
+      second,
+      a.item,
+      a.reference,
+      b.item,
+      b.reference,
+      foreign.item,
+      foreign.reference,
+    ];
     serve(items);
     const { fetchHyperbeamResolve } = await import('./hyperbeam');
     const urls = [

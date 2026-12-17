@@ -22,7 +22,7 @@ const channelUri = `lbry://@subscription-smoke#${channelId}`;
 const relationshipCreatedAt = Date.now();
 
 const profileAName = `subscriber-a-${Date.now()}`;
-const profileA = await write({ type: 'channel', name: profileAName });
+const profileA = await stock.writeChannel(nodeBase, profileAName);
 const ownerA = await committer(profileA.id);
 const subscriptionRef = nativeSubscriptionRef(ownerA, channelRef);
 const rootVersion = randomUUID();
@@ -79,7 +79,7 @@ const refollow = await write(
 );
 const refollowVersion = unwrap(await read(refollow.id))['version-ref'];
 
-const profileB = await write({ type: 'channel', name: `subscriber-b-${Date.now()}` });
+const profileB = await stock.writeChannel(nodeBase, `subscriber-b-${Date.now()}`);
 const ownerB = await committer(profileB.id);
 assert.notEqual(ownerA, ownerB);
 const forged = await write(

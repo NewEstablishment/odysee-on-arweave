@@ -141,8 +141,7 @@ function ChannelPage(props: Props) {
     currentView = hideAboutTab ? CHANNEL_PAGE.VIEWS.DISCUSSION : CHANNEL_PAGE.VIEWS.ABOUT;
   }
 
-  const canEditProfile = channelIsMine && !claim.hyperbeam?.profile_historical;
-  const editing = currentView === CHANNEL_PAGE.VIEWS.EDIT && canEditProfile;
+  const editing = currentView === CHANNEL_PAGE.VIEWS.EDIT && channelIsMine;
   const { channelName } = parseURI(uri);
   const { permanent_url: permanentUrl } = claim;
   const claimId = claim.claim_id;
@@ -541,7 +540,7 @@ function ChannelPage(props: Props) {
               </Tooltip>
             </div>
             <div className="channel__edit">
-              {canEditProfile && (
+              {channelIsMine && (
                 <>
                   {pending ? (
                     <span>{__('Your changes will be live in a few minutes')}</span>

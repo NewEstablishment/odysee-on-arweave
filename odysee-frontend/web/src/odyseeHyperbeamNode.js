@@ -111,7 +111,11 @@ async function hyperbeamNodeImmutableResolve(uri) {
 
   let name = nativeChannel ? nativeChannel.name : claimNameFromUri(uri);
   if (name && immutableIdFromRouteToken(name)) name = null;
-  const result = storeResponsePayload(await hyperbeamNodeFetchImmutableJson(immutableId));
+  let result = storeResponsePayload(await hyperbeamNodeFetchImmutableJson(immutableId));
+  // A native channel's ID is a reference@1.0 init that names its first profile item.
+  if (nativeChannel && value(result, 'device') === 'reference@1.0') {
+    result = storeResponsePayload(await hyperbeamNodeFetchImmutableJson(value(result, 'reference-value')));
+  }
   const claim = immutableClaimFromHyperbeam(result, immutableId, name);
   if (!claim) return null;
 

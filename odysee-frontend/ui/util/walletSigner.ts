@@ -1,6 +1,7 @@
 import { Buffer } from 'buffer';
 import { HLS_TYPE } from './nativeHls.ts';
 import { NATIVE_UPLOAD_DESCRIPTION_TYPE } from './nativeUploads.ts';
+import { NATIVE_CHANNEL_TYPE } from './nativeChannels.ts';
 import type { DataItem } from 'warp-arbundles';
 import {
   GATEWAY_WALLET_PATH,
@@ -267,7 +268,7 @@ async function walletItem(message: Message | Blob, part?: VideoPart): Promise<It
   // Use the raw data field for profile bios, M3U8 and description text. Stock
   // verification re-encodes a renamed data field above 3072 bytes as a bundle.
   const rawBody =
-    message.schema === 'odysee-profile-revision@1.0' ||
+    message.type === NATIVE_CHANNEL_TYPE ||
     (dataKey === 'body' && [HLS_TYPE, NATIVE_UPLOAD_DESCRIPTION_TYPE].includes(message['content-type']));
   if (data.length && !rawBody) {
     if (data.length > 3072) throw new Error(`Wallet-signed ${dataKey} exceeds 3072 UTF-8 bytes.`);

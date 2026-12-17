@@ -1,4 +1,4 @@
-import { writeFixture, writeUploadFixture } from './stock-writes';
+import { writeChannelFixture, writeCommentFixture, writeFixture, writeUploadFixture } from './stock-writes';
 import { expect, test, waitForWrite } from './test';
 import { localManifestAssets } from './local-manifest-assets';
 
@@ -16,7 +16,7 @@ test('creator hides and restores foreign roots and replies without deleting immu
   await localManifestAssets(page.context(), manifest);
   await page.goto(`${manifest}/#/$/signup`);
   await page.locator('input[name="hyperbeam_name"]').fill(name);
-  const signup = waitForWrite(page, (tags) => tags.type === 'channel');
+  const signup = waitForWrite(page, (tags) => tags.device === 'reference@1.0');
   await page.getByRole('button', { name: 'Create account' }).click();
   const profile = (await signup).id;
   await expect(page).not.toHaveURL(/#\/\$\/signup/, { timeout: 20000 });
@@ -33,28 +33,13 @@ test('creator hides and restores foreign roots and replies without deleting immu
   const guest = await browser.newContext();
   await localManifestAssets(guest, manifest);
   try {
-    const foreignProfile = await write(foreign.request, { type: 'channel', name: `hide-author-${stamp}` });
-    const rootRef = `hide-root-${stamp}`;
-    const makeComment = (body, ref, parent) => ({
-      schema: 'odysee-comment@1.0',
-      type: 'comment',
-      'comment-ref': ref,
-      'version-ref': ref,
-      target: video,
-      parent: parent || video,
-      ...(parent ? { 'parent-id': parent } : {}),
-      state: 'active',
-      author: foreignProfile,
-      'profile-id': foreignProfile,
-      'profile-name': `hide-author-${stamp}`,
-      body,
-      'claim-id': video,
-      timestamp: Math.floor(Date.now() / 1000),
-    });
+    const { reference: foreignProfile } = await writeChannelFixture(foreign.request, origin, `hide-author-${stamp}`);
+    const makeComment = (body: string, parent?: string) =>
+      writeCommentFixture(foreign.request, origin, { target: video, parent_id: parent, author: foreignProfile, body });
     const rootText = `Foreign root ${stamp}`;
     const replyText = `Foreign reply ${stamp}`;
-    const root = await write(foreign.request, makeComment(rootText, rootRef, null));
-    await write(foreign.request, makeComment(replyText, `reply-${stamp}`, rootRef));
+    const { reference: rootRef, item: root } = await makeComment(rootText);
+    await makeComment(replyText, rootRef);
     const url = `${manifest}/#/$/id/${video}`;
     await page.goto(url);
     const rootRow = page

@@ -38,6 +38,12 @@ export function referenceSetMessage(referenceId: string, value: string, timestam
   return { device: REFERENCE_DEVICE, 'reference-id': referenceId, 'reference-value': value, timestamp };
 }
 
+// Stock reference@1.0 has no delete: a delete sets the reference to a
+// tombstone, which names the reference it ends so that it is never another's.
+export function referenceTombstone(referenceId: string): Record<string, any> {
+  return { state: 'deleted', 'reference-id': referenceId };
+}
+
 // Inputs must already have exact commitment verification.
 export function normalizeReferenceMessage(
   payload: Record<string, any>,

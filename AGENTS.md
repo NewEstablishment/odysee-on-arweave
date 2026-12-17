@@ -170,10 +170,10 @@ Never import counts on demand or contact the legacy view service.
 
 ## Native identity and writes
 
-Profile display-name, bio and avatar/banner edits use owner-signed generic
-metadata revisions while preserving the root profile ID and handle. See
-`decisions/native-profile-revisions.md`; keep authentication/Google linking
-separate and preserve exact historical snapshots.
+A native channel is a stock `reference@1.0` whose value is a signed profile
+item; the init's ID is the channel's ID and its signer owns the channel.
+Display-name, bio and avatar/banner edits write a new item with the same
+handle and set the reference. Keep authentication/Google linking separate.
 
 Upload revision ownership is clarified by
 `decisions/native-upload-projection.md`: generic immutable writes and verified
@@ -209,11 +209,13 @@ Uploads:
 
 Comments:
 
-- Write roots and replies as ordinary committed messages.
-- Discover them through one target-wide `query@1.0/only` request.
-- Hydrate and verify each exact immutable ID and derive ownership from its
-  committer.
-- Edits and author deletes are contiguous, same-owner append-only revisions.
+- Write each root or reply as a signed item and a stock `reference@1.0` init
+  naming it. The init's ID is the comment's ID. An edit writes a new item in
+  the same place and sets the reference; a delete sets it to a tombstone.
+- Discover the items through one target-wide `query@1.0/only` request, and
+  each item's comment through a `reference-value` query.
+- Hydrate and verify each exact immutable ID and derive ownership from the
+  reference's authority.
 - A claimed profile is displayable only when its profile message verifies
   under the same committer.
 - Do not silently fall back to Commentron or legacy APIs.
@@ -339,13 +341,12 @@ and hydration happens afterward. Indexing a message must not mutate it.
 
 ### Comments and moderation
 
-- New comments are signed native messages written through the generic ID path.
-- One target-wide `query@1.0/only` discovery request should find native comment
-  paths; product logic handles hydration, valid revision selection, hierarchy,
-  counts, sorting, moderation, historical merging, and pagination.
-- Edits are append-only revisions with `revision-of`, `previous-version`, and a
-  monotonic revision number. Accept only contiguous, same-owner, signature-valid
-  chains.
+- A comment is a signed item and a stock `reference@1.0` init naming it; the
+  init's ID is the comment's. Edits are new items and sets; deletes set a
+  tombstone.
+- One target-wide `query@1.0/only` discovery request finds the items; product
+  logic finds each comment's reference, selects its head with the device's
+  rules, and handles hierarchy, counts, sorting, moderation and pagination.
 - Channel-owner hide, pin, creator-heart, and creator-channel-block actions are
   append-only `odysee-comment-control@1.0` messages. Apply only the latest valid,
   authorized control state.
@@ -485,7 +486,7 @@ Frontend baseline:
 cd odysee-frontend
 pnpm run typecheck:tsc
 pnpm run check
-pnpm run test:native-comment-revisions
+pnpm run test:native-comments
 pnpm run test:native-message-verification
 pnpm run test:hyperbeam-session
 pnpm run test:native-comment-controls

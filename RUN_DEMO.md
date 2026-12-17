@@ -248,7 +248,7 @@ cd odysee-frontend
 pnpm run fmt:check
 pnpm run typecheck:tsc
 pnpm run check
-pnpm run test:native-comment-revisions
+pnpm run test:native-comments
 pnpm run test:native-message-verification
 pnpm run test:hyperbeam-session
 pnpm run test:native-comment-controls

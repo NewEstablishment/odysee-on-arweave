@@ -184,7 +184,11 @@ async function run(mode) {
     const account = await page.evaluate(() => JSON.parse(localStorage.getItem('hyperbeam-account')));
     assert.equal(account.name, name);
     assert.match(owner, /^[\w-]{43}$/);
-    await check(account.id, owner, { type: 'channel', name });
+    // The channel is a reference@1.0 init naming its first profile item.
+    const channel = await check(account.id, owner);
+    assert.equal(channel.device, 'reference@1.0');
+    await check(channel['reference-value'], owner, { type: 'channel', name });
+    await check(account.id, owner, { 'reference-value': channel['reference-value'] });
     const cookie = (await page.context().cookies()).some((c) => c.name.startsWith('secret-'));
     assert.equal(cookie, !external);
 
@@ -259,7 +263,8 @@ async function run(mode) {
           channelName: '@sample',
           uri: 'lbry://@sample#' + 'a'.repeat(40),
         });
-        const profile = await hb.fetchHyperbeamProfileSave(id, id, {
+        const current = await hb.fetchHyperbeamProfile(id);
+        const profile = await hb.fetchHyperbeamProfileSave(id, current.hyperbeam.item_id, {
           title: 'New title',
           description: 'bio✨'.repeat(1150),
           avatar_id: '',
@@ -273,11 +278,12 @@ async function run(mode) {
           upload: target,
           item: claim.hyperbeam.item_id,
           channel: claim.signing_channel?.claim_id,
-          comment: comment.hyperbeam_message_id,
+          comment: comment.comment_id,
+          commentItem: comment.hyperbeam_item_id,
           reaction: reaction.message_id,
           likes: reaction.my_reactions[target].like,
           following: following.length,
-          edit: profile.hyperbeam.profile_version,
+          edit: profile.hyperbeam.item_id,
           list: list.claim_id,
           snapshot: list.hyperbeam.message_id,
         };
@@ -332,17 +338,28 @@ async function run(mode) {
     );
     if (web) assert.notEqual(mediaOwner, owner);
     else assert.equal(mediaOwner, owner);
-    const comment = await check(result.comment, owner, { schema: 'odysee-comment@1.0', target: result.upload });
+    // A comment is a reference@1.0 init naming its item.
+    await check(result.comment, owner, { 'reference-value': result.commentItem });
+    const comment = await check(result.commentItem, owner, {
+      schema: 'odysee-comment@1.0',
+      'claim-id': result.upload,
+      author: account.id,
+    });
     assert.equal(comment.body, 'Wallet comment ✨');
     await check(result.reaction, owner, { schema: 'odysee-reaction@1.0', target: result.upload });
     const followSelector = { schema: 'odysee-subscription@1.0', 'profile-id': account.id };
     const follows = await read('~query@1.0/only', { ...followSelector, only: Object.keys(followSelector) });
     const follow = Object.values(follows)[0];
     await check(follow, owner, followSelector);
-    const profile = await check(result.edit, owner, {
-      schema: 'odysee-profile-revision@1.0',
-      'profile-id': account.id,
+    // A profile edit is a new channel item and a set on the channel.
+    const profile = await check(result.edit, owner, { type: 'channel', name });
+    const sets = await read('~query@1.0/only', {
+      'reference-value': result.edit,
+      only: ['reference-value'],
+      return: 'paths',
     });
+    const [profileSet] = Object.values(sets);
+    assert.equal((await check(profileSet, owner))['reference-id'], account.id);
     assert.equal(profile.title, 'New title');
     assert.equal(external ? profile.data : profile.description, 'bio✨'.repeat(1150));
     if (external) {
@@ -365,7 +382,9 @@ async function run(mode) {
     assert(pieces.length >= 3, 'Expected init and multiple media segments');
     assert.equal(hashes.length, pieces.length);
     const bundled = [
+      channel['reference-value'],
       account.id,
+      result.commentItem,
       result.comment,
       result.upload,
       result.item,
@@ -373,6 +392,7 @@ async function run(mode) {
       result.reaction,
       follow,
       result.edit,
+      profileSet,
       playlist,
       result.hls,
       result.list,

@@ -4,7 +4,7 @@ import Button from 'component/button';
 import { FormField } from 'component/common/form';
 import { fetchHyperbeamProfile, fetchHyperbeamProfileSave, hyperbeamStoreReadPath } from 'util/hyperbeam';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
-import { validProfileMetadata, type ProfileMetadata } from 'util/nativeProfileRevisions';
+import { validProfileMetadata, type ProfileMetadata } from 'util/nativeChannels';
 import { uploadProfileImage } from 'services/profileImageUpload';
 import { useAppDispatch, useAppSelector } from 'redux/hooks';
 import { selectClaimForUri } from 'redux/selectors/claims';
@@ -28,7 +28,7 @@ export default function NativeProfileEditor({ uri, onDone }: { uri: string; onDo
     let active = true;
     setProfile(null);
     setError('');
-    if (!id || claim?.hyperbeam?.profile_historical) return;
+    if (!id) return;
     fetchHyperbeamProfile(id)
       .then((loaded) => {
         if (!active) return;
@@ -45,13 +45,13 @@ export default function NativeProfileEditor({ uri, onDone }: { uri: string; onDo
     return () => {
       active = false;
     };
-  }, [id, reload, claim?.hyperbeam?.profile_historical]);
+  }, [id, reload]);
 
   async function save() {
     setBusy(true);
     setError('');
     try {
-      await fetchHyperbeamProfileSave(id, profile.hyperbeam.profile_version, metadata);
+      await fetchHyperbeamProfileSave(id, profile.hyperbeam.item_id, metadata);
       await dispatch(doResolveUri(uri, false));
       onDone?.();
     } catch (err) {

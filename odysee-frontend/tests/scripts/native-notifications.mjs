@@ -46,10 +46,9 @@ const enabled = {
   updated_at: now - 10000,
   message_id: id('e'),
 };
+// A comment's ID is its reference's.
 const parent = {
-  comment_id: '92c3bb5e-28b0-40ed-bc97-72ff5bbfd49c',
-  comment_ref: 'root-reference',
-  hyperbeam_message_id: id('m'),
+  comment_id: id('m'),
   hyperbeam_owner: viewer.owner,
   channel_id: viewer.id,
   claim_id: id('v'),
@@ -59,9 +58,7 @@ const parent = {
 };
 const reply = {
   ...parent,
-  comment_id: 'b8c58de8-e3c2-448f-949c-87b369b03218',
-  comment_ref: 'reply-reference',
-  hyperbeam_message_id: id('r'),
+  comment_id: id('r'),
   hyperbeam_owner: creator.owner,
   channel_id: creator.id,
   channel_url: `lbry://@creator#${creator.id}`,
@@ -94,7 +91,16 @@ function fixture() {
     indexJunk: [],
   };
   const readRecord = (messageId, payload, owner) => ({ messageId, payload, owner, committers: [owner] });
-  records.set(creator.id, readRecord(creator.id, { type: 'channel', name: 'creator' }, creator.owner));
+  // The creator's channel: a reference init naming its profile item.
+  records.set(id('h'), readRecord(id('h'), { type: 'channel', name: 'creator' }, creator.owner));
+  records.set(
+    creator.id,
+    readRecord(
+      creator.id,
+      { device: 'reference@1.0', 'reference-value': id('h'), timestamp: now - 30000 },
+      creator.owner
+    )
+  );
   const upload = {
     type: 'video',
     title: 'Video',
@@ -118,6 +124,13 @@ function fixture() {
     ownComments: async () => [parent],
     comments: async () => controls.comments,
     claim: async () => controls.claim,
+    channel: async (key) => {
+      const init = records.get(key);
+      const item = init && records.get(init.payload['reference-value']);
+      return item?.payload.type === 'channel' && item.owner === init.owner
+        ? { owner: init.owner, name: item.payload.name }
+        : null;
+    },
     channelUri: (channelId, name) => `lbry://@${name}#${channelId}`,
     query: async (selectors) => {
       if (controls.queryFailure) throw Error('Query unavailable');
@@ -197,20 +210,14 @@ test('bell opt-in uses the verified contiguous relationship and its current enab
   assert.equal(enabledNotificationSubscriptions([root, enabled], creator).length, 0, 'foreign relationship');
 });
 
-test('reply IDs survive edits; self, hidden, deleted, unrelated and cyclic threads do not notify', () => {
+test('reply IDs survive edits; self, hidden, unrelated and cyclic threads do not notify', () => {
   const project = (comments) => nativeReplyNotifications(comments, viewer, claim);
   assert.equal(project([parent, reply])[0].id, `reply:${reply.comment_id}`);
-  const edit = {
-    ...reply,
-    comment_id: id('x'),
-    hyperbeam_message_id: id('x'),
-    revision_of: reply.comment_id,
-    comment: 'Edited',
-  };
+  const edit = { ...reply, comment: 'Edited', updated_at: reply.timestamp + 1 };
   assert.equal(project([parent, edit])[0].id, `reply:${reply.comment_id}`);
   for (const patch of [
     { hidden: true },
-    { state: 'deleted' },
+    { removed: true },
     { blocked: true },
     { hyperbeam_owner: viewer.owner },
     { parent_id: id('z') },
@@ -220,7 +227,6 @@ test('reply IDs survive edits; self, hidden, deleted, unrelated and cyclic threa
   }
   assert.equal(project([{ ...parent, hidden: true }, reply]).length, 0);
   assert.equal(project([{ ...parent, parent_id: reply.comment_id }, reply]).length, 0);
-  assert.equal(project([parent, { ...reply, parent_id: parent.comment_ref }]).length, 1);
 });
 
 test('inbox joins sources and persists private monotonic receipts across reload, tabs and index lag', async () => {

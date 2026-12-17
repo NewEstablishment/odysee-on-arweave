@@ -22,21 +22,17 @@ import { rememberUploadVersion, serializeUploadWrite, uploadVersionHints } from 
 import { cachedNativeRead } from 'util/nativeReadCache';
 import { readNativeWriteBack } from 'util/nativeReadback';
 import {
-  NATIVE_PROFILE_SCHEMA,
-  normalizeProfileVersion,
-  profileRevisionMessage,
-  projectProfileVersion,
+  nativeChannelItem,
+  normalizeNativeChannel,
+  type NativeChannelProfile,
   type ProfileMetadata,
-  type ProfileVersion,
-} from 'util/nativeProfileRevisions';
+} from 'util/nativeChannels';
 import {
   NATIVE_UPLOAD_TYPES,
-  isNativeUploadTombstone,
   nativeUploadDescription,
   nativeUploadDescriptionItem,
   nativeUploadItem,
   nativeUploadLongDescription,
-  nativeUploadTombstone,
   normalizeNativeUpload,
   type NativeUpload,
   type NativeUploadMetadata,
@@ -45,19 +41,24 @@ import {
   nextReferenceTimestamp,
   normalizeReferenceMessage,
   referenceAuthority,
+  referenceInitMessage,
   referenceQueryPage,
   referenceSetMessage,
   referenceSetsQuery,
+  referenceTombstone,
   selectReferenceSet,
   type ReferenceCandidate,
   type ReferenceMessage,
 } from 'util/nativeReferences';
 import { buildURI, parseURI, regexInvalidURI } from 'util/lbryURI';
 import {
-  collapseNativeCommentRevisions,
-  isNextNativeCommentRevision,
-  nativeCommentBody,
-} from 'util/nativeCommentRevisions';
+  NATIVE_COMMENT_SCHEMA,
+  NATIVE_COMMENT_TYPE,
+  nativeCommentItem,
+  normalizeNativeComment,
+  sameNativeCommentPlace,
+  type NativeComment,
+} from 'util/nativeComments';
 import {
   isNativeMessageId,
   nativeMessageVersionRef,
@@ -229,37 +230,18 @@ const nativeNotificationInbox = createNativeNotificationInbox({
       'profile-id': profile,
     }),
   ownComments: (profile) =>
-    fetchNativeCommentCollection({ schema: 'odysee-comment@1.0', type: 'comment', author: profile }),
-  comments: async (target) => {
-    const versions = await fetchNativeCommentVersions({
-      schema: 'odysee-comment@1.0',
-      type: 'comment',
-      'claim-id': target,
-    });
-    const aliases = new Map<string, string>();
-    for (const version of versions) {
-      for (const alias of [
-        version.comment_id,
-        version.hyperbeam_message_id,
-        version.version_ref,
-        version.comment_ref,
-      ]) {
-        if (alias) aliases.set(alias, version.comment_id);
-      }
-    }
-    const projected = await projectNativeCommentCollection(collapseNativeCommentRevisions(versions));
-    return projected.items.map((comment) => ({
-      ...comment,
-      parent_id: aliases.get(comment.parent_id) || comment.parent_id,
-      channel_url:
-        comment.hyperbeam_profile_id && comment.channel_name
-          ? buildURI(
-              { channelName: comment.channel_name.replace(/^@/, ''), channelClaimId: comment.hyperbeam_profile_id },
-              true
-            )
-          : undefined,
-    }));
-  },
+    fetchNativeCommentCollection({ schema: NATIVE_COMMENT_SCHEMA, type: NATIVE_COMMENT_TYPE, author: profile }),
+  comments: async (target) =>
+    (
+      await projectNativeCommentCollection(
+        await fetchNativeCommentCollection({
+          schema: NATIVE_COMMENT_SCHEMA,
+          type: NATIVE_COMMENT_TYPE,
+          'claim-id': target,
+        })
+      )
+    ).items,
+  channel: fetchNativeChannel,
   claim: resolveImmutableClaimById,
   channelUri: (id, name) => buildURI({ channelName: name.replace(/^@/, ''), channelClaimId: id }, true),
   seal: async (plaintext) => {
@@ -548,19 +530,19 @@ export async function fetchHyperbeamCommentCreate(params: CommentCreateParams): 
   if (!(await activeHyperbeamAccountOwner())) {
     throw new Error('Sign up or log in with the HyperBEAM account before commenting');
   }
-  const message = nativeCommentMessage(params);
-  if (params.dry_run) {
-    return commentFromHyperbeam({
-      ...message,
-      message_id: 'dry-run',
-      'commitment-verification': 'not-written',
-    });
-  }
-  const commentId = await activeWalletSigner().write(message, 'comment');
+  const comment = nativeCommentFromParams(params);
+  const account = getHyperbeamAccount();
+  const author = { id: account.id, name: account.name };
+  const now = Math.floor(Date.now() / 1000);
+  if (params.dry_run) return commentFromHyperbeam('dry-run', comment, author, now);
+  // A comment is a reference to its item; the reference's ID is the comment's.
+  const signer = activeWalletSigner();
+  const itemId = await signer.write(nativeCommentItem(comment), 'comment');
+  const commentId = await signer.write(referenceInitMessage(itemId, Date.now()), 'comment reference');
   clearNativeCommentCaches();
-  const comment = await fetchNativeCommentVersionById(commentId);
-  if (!comment) throw new Error('HyperBEAM native comment failed commitment verification');
-  return comment;
+  const written = await fetchNativeComment(commentId);
+  if (written?.hyperbeam_item_id !== itemId) throw new Error('HyperBEAM native comment failed commitment verification');
+  return written;
 }
 
 export function hyperbeamPreferencesEnabled(): boolean {
@@ -756,24 +738,22 @@ export async function recoverHyperbeamAccountProfile(
   owner: string
 ): Promise<{ name: string; id: string } | null> {
   // The saved profile proves itself by its own id; only an unknown or stale
-  // profile falls back to discovering the wallet's channels through the index.
+  // profile falls back to discovering the wallet's channels: its channel
+  // items, then the references it signed that name them.
   if (saved && (await verifyHyperbeamAccountProfile(saved, owner))) return saved;
 
   const paths = await fetchHyperbeamQueryPaths({ type: 'channel' });
-  const profiles = (
-    await Promise.all(
-      paths.map(async (id) => {
-        const verified = await fetchVerifiedNativeMessage(id);
-        const name = value(verified?.payload || {}, 'name');
-        return verified?.owner === owner &&
-          value(verified.payload, 'type') === 'channel' &&
-          typeof name === 'string' &&
-          name.trim()
-          ? { id, name: name.trim() }
-          : null;
-      })
-    )
-  ).filter((profile): profile is { name: string; id: string } => Boolean(profile));
+  const items = await Promise.all(paths.map((id) => fetchVerifiedNativeMessage(id)));
+  const references = await Promise.all(
+    items
+      .filter((item) => item?.owner === owner && normalizeNativeChannel(item.payload))
+      .map((item) => fetchReferencesNaming(item.messageId))
+  );
+  const ids = [...new Set(references.flat().map((init) => init.id))];
+  const channels = await Promise.all(ids.map(fetchNativeChannel));
+  const profiles = channels
+    .filter((channel) => channel?.owner === owner)
+    .map((channel) => ({ id: channel.id, name: channel.name }));
   // Reads under verification swallow transport errors, so an empty result is
   // not a final answer: throw and let the caller keep its saved account.
   const profile =
@@ -788,150 +768,111 @@ export async function verifyHyperbeamAccountProfile(
   knownOwner?: string | null
 ): Promise<boolean> {
   if (!account || !isNativeMessageId(account.id) || !account.name) return false;
-  const [verified, cookieOwner] = await Promise.all([
-    fetchVerifiedNativeMessage(account.id),
+  const [channel, cookieOwner] = await Promise.all([
+    fetchNativeChannel(account.id),
     knownOwner || fetchNativePreferenceOwner(),
   ]);
-  return Boolean(
-    verified &&
-    cookieOwner &&
-    verified.owner === cookieOwner &&
-    value(verified.payload, 'type') === 'channel' &&
-    value(verified.payload, 'name') === account.name
-  );
+  return Boolean(channel && cookieOwner && channel.owner === cookieOwner && channel.name === account.name);
 }
+
+// ── Channels: stock reference@1.0 ───────────────────────────────────────────
+// A channel is a reference whose value is its current profile item
+// (`nativeChannels.ts`). Its ID is the channel's identity; its authority owns
+// the channel.
+
+type NativeChannel = NativeChannelProfile & { id: string; owner: string; item_id: string; timestamp: number };
 
 function profileWriteKey(id: string): string {
-  return `hyperbeam-profile-versions:${hyperbeamBaseUrl()}:${id}`;
+  return `hyperbeam-profile:${hyperbeamBaseUrl()}:${id}`;
 }
 
-async function readProfileVersion(id: string): Promise<ProfileVersion | null> {
-  const verified = await fetchVerifiedNativeMessage(id);
-  return verified ? normalizeProfileVersion(verified.payload, id, verified.owner) : null;
+// The channel a reference names now, or null when its head is not a channel
+// item signed by the reference's authority.
+async function fetchNativeChannel(id: string): Promise<NativeChannel | null> {
+  const init = await fetchReferenceMessage(id);
+  if (!init?.is_init) return null;
+  const current = await fetchReferenceItem(init);
+  return current && nativeChannelFromItem(init, current.item);
 }
 
-async function profileRoot(id: string): Promise<{ claim: any; root: ProfileVersion }> {
-  const evidence = await fetchVerifiedNativeMessage(id);
-  if (!evidence || value(evidence.payload, 'type') !== 'channel') throw new Error('Profile root could not be verified');
-  const claim = await resolveImmutableClaimById(id);
-  if (!claim || claim.value_type !== 'channel' || !claim.hyperbeam?.owner)
-    throw new Error('Profile could not be verified');
-  return {
-    claim,
-    root: {
-      id,
-      profile_id: id,
-      owner: claim.hyperbeam.owner,
-      previous_version: '',
-      revision: 0,
-      title: claim.value.title || claim.name,
-      description: claim.value.description || '',
-      avatar_id: '',
-      banner_id: '',
-    },
-  };
-}
-
-async function currentProfileVersion(root: ProfileVersion): Promise<ProfileVersion> {
-  const paths = await fetchHyperbeamQueryPaths({ schema: NATIVE_PROFILE_SCHEMA, 'profile-id': root.profile_id });
-  const candidates = await Promise.all(
-    [...new Set([...paths, ...uploadVersionHints(profileWriteKey(root.id))])].map(readProfileVersion)
-  );
-  return projectProfileVersion(
-    root,
-    candidates.filter((entry): entry is ProfileVersion => Boolean(entry))
+function nativeChannelFromItem(init: ReferenceMessage, item: VerifiedNativeMessage): NativeChannel | null {
+  const profile = normalizeNativeChannel(item.payload);
+  return (
+    profile && {
+      ...profile,
+      id: init.id,
+      owner: item.owner,
+      item_id: item.messageId,
+      timestamp: Number(init.timestamp ?? 0n),
+    }
   );
 }
 
-function overlayProfile(claim: any, version: ProfileVersion): any {
+// The fields `immutableClaimFromHyperbeam` reads for a channel, also as the
+// signing channel of an upload.
+function nativeChannelResult(channel: NativeChannel): Record<string, any> {
   const image = (id: string) => (id ? { url: `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(id)}` } : undefined);
   return {
+    type: 'channel',
+    name: channel.name,
+    timestamp: Math.floor(channel.timestamp / 1000),
+    value: compactParams({
+      title: channel.title,
+      description: channel.description,
+      thumbnail: image(channel.avatar_id),
+      cover: image(channel.banner_id),
+    }),
+  };
+}
+
+async function nativeChannelClaim(channel: NativeChannel): Promise<any | null> {
+  const claim = immutableClaimFromHyperbeam(nativeChannelResult(channel), channel.id);
+  if (!claim) return null;
+  const activeOwner = await activeHyperbeamAccountOwner();
+  return {
     ...claim,
-    value: {
-      ...claim.value,
-      title: version.title,
-      description: version.description,
-      ...(version.revision > 0 ? { thumbnail: image(version.avatar_id), cover: image(version.banner_id) } : {}),
-    },
+    is_my_output: Boolean(activeOwner && activeOwner === channel.owner),
     hyperbeam: {
       ...claim.hyperbeam,
-      profile_id: version.profile_id,
-      profile_version: version.id,
-      profile_revision: version.revision,
-      avatar_id: version.avatar_id,
-      banner_id: version.banner_id,
+      reference_id: channel.id,
+      item_id: channel.item_id,
+      owner: channel.owner,
+      committers: [channel.owner],
+      commitment_verification: 'verified',
+      avatar_id: channel.avatar_id,
+      banner_id: channel.banner_id,
     },
   };
 }
 
-// Friendly channel routes project metadata; direct immutable reads never advance.
 export async function fetchHyperbeamProfile(id: string): Promise<any> {
-  const { claim, root } = await profileRoot(id);
-  return overlayProfile(claim, await currentProfileVersion(root));
+  const channel = await fetchNativeChannel(id);
+  const claim = channel && (await nativeChannelClaim(channel));
+  if (!claim) throw new Error('Profile could not be verified');
+  return claim;
 }
 
+// An edit is a new profile item with the same handle, then a set.
 export async function fetchHyperbeamProfileSave(
   id: string,
   previousId: string,
   metadata: ProfileMetadata
 ): Promise<any> {
   return serializeUploadWrite(profileWriteKey(id), async () => {
-    const { claim, root } = await profileRoot(id);
+    const init = await fetchReferenceMessage(id);
     const owner = await activeHyperbeamAccountOwner();
-    if (!owner || root.owner !== owner) throw new Error('Only the profile owner can edit this profile');
-    const head = await currentProfileVersion(root);
-    if (head.id !== previousId) throw new Error('This profile changed. Reload the editor before saving.');
-    const messageId = await activeWalletSigner().write(profileRevisionMessage(head, metadata), 'profile revision');
-    const written = await readProfileVersion(messageId);
-    if (!written || projectProfileVersion(head, [written]).id !== messageId)
-      throw new Error('Profile save could not be verified');
-    rememberUploadVersion(profileWriteKey(id), messageId);
-    const selected = await currentProfileVersion(root);
-    if (
-      selected.revision !== written.revision ||
-      selected.title !== written.title ||
-      selected.description !== written.description ||
-      selected.avatar_id !== written.avatar_id ||
-      selected.banner_id !== written.banner_id
-    )
-      throw new Error('Conflicting profile update. Reload before retrying.');
-    return overlayProfile(claim, selected);
+    if (!init?.is_init || !owner || referenceAuthority(init) !== owner)
+      throw new Error('Only the profile owner can edit this profile');
+    const current = await fetchReferenceItem(init);
+    const channel = current && nativeChannelFromItem(init, current.item);
+    if (!channel) throw new Error('Profile could not be verified');
+    if (channel.item_id !== previousId) throw new Error('This profile changed. Reload the editor before saving.');
+    const itemId = await activeWalletSigner().write(nativeChannelItem(channel.name, metadata), 'profile');
+    await setNativeReference({ init, head: current.head }, itemId, 'profile edit');
+    const saved = await fetchNativeChannel(id);
+    if (saved?.item_id !== itemId) throw new Error('HyperBEAM did not confirm the profile edit.');
+    return nativeChannelClaim(saved);
   });
-}
-
-async function exactProfileRevision(id: string): Promise<any | null> {
-  const version = await readProfileVersion(id);
-  if (!version) return null;
-  const { claim, root } = await profileRoot(version.profile_id);
-  const chain = [version];
-  let ancestor = version;
-  const seen = new Set([id]);
-  while (ancestor.revision > 1) {
-    if (seen.has(ancestor.previous_version)) return null;
-    seen.add(ancestor.previous_version);
-    const previous = await readProfileVersion(ancestor.previous_version);
-    if (
-      !previous ||
-      previous.revision !== ancestor.revision - 1 ||
-      previous.owner !== root.owner ||
-      previous.profile_id !== root.id
-    )
-      return null;
-    chain.push(previous);
-    ancestor = previous;
-  }
-  if (projectProfileVersion(root, chain).id !== id) return null;
-  const exact = overlayProfile(claim, version);
-  return {
-    ...exact,
-    claim_id: id,
-    immutable_id: id,
-    is_my_output: false,
-    canonical_url: immutableUri(id),
-    permanent_url: immutableUri(id),
-    short_url: immutableUri(id),
-    hyperbeam: { ...exact.hyperbeam, immutable_id: id, profile_historical: true },
-  };
 }
 
 export async function fetchHyperbeamChannelListMine(
@@ -1352,19 +1293,10 @@ async function fetchNativePrivatePlaylistById(id: string): Promise<NativePlaylis
 }
 
 async function verifiedNativePlaylistProfile(playlist: NativePlaylist): Promise<{ name: string } | null> {
-  const verified = await fetchVerifiedNativeMessage(playlist.profile_id);
-  const name = value(verified?.payload || {}, 'name');
-  if (
-    !verified ||
-    verified.owner !== playlist.owner ||
-    value(verified.payload, 'type') !== 'channel' ||
-    typeof name !== 'string' ||
-    !name.trim() ||
-    (playlist.profile_name && playlist.profile_name !== name)
-  ) {
+  const channel = await fetchNativeChannel(playlist.profile_id);
+  if (!channel || channel.owner !== playlist.owner || (playlist.profile_name && playlist.profile_name !== channel.name))
     return null;
-  }
-  return { name };
+  return { name: channel.name };
 }
 
 function nativePlaylistMessage(
@@ -1626,19 +1558,14 @@ async function fetchNativeSubscriptionById(id: string): Promise<NativeSubscripti
 }
 
 async function verifiedNativeSubscriptionProfile(subscription: NativeSubscription): Promise<{ name: string } | null> {
-  const verified = await fetchVerifiedNativeMessage(subscription.profile_id);
-  const name = value(verified?.payload || {}, 'name');
+  const channel = await fetchNativeChannel(subscription.profile_id);
   if (
-    !verified ||
-    verified.owner !== subscription.owner ||
-    value(verified.payload, 'type') !== 'channel' ||
-    typeof name !== 'string' ||
-    !name.trim() ||
-    (subscription.profile_name && subscription.profile_name !== name)
-  ) {
+    !channel ||
+    channel.owner !== subscription.owner ||
+    (subscription.profile_name && subscription.profile_name !== channel.name)
+  )
     return null;
-  }
-  return { name };
+  return { name: channel.name };
 }
 
 function nativeSubscriptionTarget(params: NativeSubscriptionWriteParams): {
@@ -1945,47 +1872,31 @@ async function fetchNativeCommentSource(params: CommentListParams): Promise<Comm
   };
 }
 
+// The query finds comment items in any version. Each names its comment
+// through the references whose value it is; each comment shows its head.
 async function fetchNativeCommentCollection(selectors: Record<string, any>): Promise<Array<any>> {
-  const versions = await fetchNativeCommentVersions(selectors);
-  const collapsed = collapseNativeCommentRevisions(versions);
-  // A reply may name its parent by any id the parent is known under (the
-  // client comment-ref or a version's message id); canonicalize parent_id to
-  // the parent's comment_id so grouping, reply counts, and totals agree.
-  const canonicalByAlias = new Map<string, string>();
-  for (const version of versions) {
-    const canonical = version?.comment_id;
-    if (!canonical) continue;
-    for (const alias of [version.comment_id, version.comment_ref, version.hyperbeam_message_id, version.version_ref]) {
-      if (alias) canonicalByAlias.set(String(alias), String(canonical));
-    }
-  }
-  return collapsed.map((comment) => {
-    const parent = comment?.parent_id ? canonicalByAlias.get(String(comment.parent_id)) : undefined;
-    return parent && parent !== String(comment.parent_id) ? { ...comment, parent_id: parent } : comment;
-  });
-}
-
-async function fetchNativeCommentVersions(selectors: Record<string, any>): Promise<Array<any>> {
   const request = nativeQueryRequest(selectors);
   const key = stableJson(request);
   return cachedNativeQuery(nativeCommentQueryCache, key, async () => {
-    const paths = uniquePaths(queryPaths(await fetchPublicQueryJson(request)));
-    const comments = await resolveNativeCommentPaths(paths);
+    const items = uniquePaths(queryPaths(await fetchPublicQueryJson(request)));
+    const references = await resolveNativeCommentPaths(items, fetchReferencesNaming);
+    const ids = [...new Set(references.flat().map((init) => init.id))];
+    const comments = await resolveNativeCommentPaths(ids, fetchNativeComment);
     return comments.filter((comment) => nativeCommentMatchesSelectors(comment, selectors));
   });
 }
 
-async function resolveNativeCommentPaths(paths: Array<string>): Promise<Array<any>> {
-  const comments = Array.from({ length: paths.length });
+async function resolveNativeCommentPaths<T>(paths: Array<string>, load: (id: string) => Promise<T>): Promise<Array<T>> {
+  const results: Array<T> = Array.from({ length: paths.length });
   let cursor = 0;
   const workers = Array.from({ length: Math.min(paths.length, NATIVE_COMMENT_READ_CONCURRENCY) }, async () => {
     while (cursor < paths.length) {
       const index = cursor++;
-      comments[index] = await fetchNativeCommentVersionById(paths[index]);
+      results[index] = await load(paths[index]);
     }
   });
   await Promise.all(workers);
-  return comments.filter(Boolean);
+  return results.filter(Boolean);
 }
 
 function nativeCommentChildCounts(comments: Array<any>): Map<string, number> {
@@ -2010,12 +1921,8 @@ function nativeCommentMatchesSelectors(comment: any, selectors: Record<string, a
   const fields: Record<string, any> = {
     schema: comment?.schema,
     type: comment?.type,
-    'comment-ref': comment?.comment_ref,
     'claim-id': comment?.claim_id,
-    state: comment?.state,
-    author: comment?.hyperbeam_profile_id || comment?.channel_id,
-    parent: comment?.parent_id || 'root',
-    'revision-of': comment?.revision_of,
+    author: comment?.channel_id,
   };
   return Object.entries(selectors).every(([key, expected]) => fields[key] === expected);
 }
@@ -2040,16 +1947,16 @@ function paginateNativeComments(params: CommentListParams, native: CommentSource
 function nativeCommentSelectors(params: CommentListParams): Record<string, any> | null {
   if (params.claim_id) {
     return {
-      schema: 'odysee-comment@1.0',
-      type: 'comment',
+      schema: NATIVE_COMMENT_SCHEMA,
+      type: NATIVE_COMMENT_TYPE,
       'claim-id': params.claim_id,
     };
   }
 
   if (params.author_claim_id) {
     return {
-      schema: 'odysee-comment@1.0',
-      type: 'comment',
+      schema: NATIVE_COMMENT_SCHEMA,
+      type: NATIVE_COMMENT_TYPE,
       author: params.author_claim_id,
     };
   }
@@ -2057,77 +1964,26 @@ function nativeCommentSelectors(params: CommentListParams): Record<string, any> 
   return null;
 }
 
-function nativeCommentMessage(params: CommentCreateParams): Record<string, any> {
-  const comment = nativeCommentText(params.comment || params.body);
+function nativeCommentFromParams(params: CommentCreateParams): NativeComment {
+  const body = nativeCommentText(params.comment || params.body);
   const target = String(params.target || params.claim_id || '');
   if (!target) throw new Error('Native comment target is required');
   const profile = getHyperbeamAccount();
   if (!profile || !isNativeMessageId(profile.id) || !profile.name.trim()) {
     throw new Error('A valid HyperBEAM account is required to comment');
   }
-
-  return compactParams({
-    schema: 'odysee-comment@1.0',
-    type: 'comment',
-    'comment-ref': nativeMessageVersionRef(),
+  const amount = params.amount || params.support_amount;
+  return {
     target,
-    parent: params.parent_id || target,
-    state: 'active',
-    author: profile?.id,
-    body: comment,
-    'claim-id': target,
-    'parent-id': params.parent_id,
-    'profile-id': profile?.id,
-    'profile-name': profile?.name,
-    'version-ref': nativeMessageVersionRef(),
-    timestamp: Math.floor(Date.now() / 1000),
-    'support-amount': params.amount || params.support_amount,
-    'support-tx-id': params.support_tx_id,
+    parent_id: params.parent_id || undefined,
+    author: profile.id,
+    body,
+    support_amount: amount ? String(amount) : undefined,
+    support_tx_id: params.support_tx_id,
     sticker: params.sticker,
-    'mentioned-channels': params.mentioned_channels,
-    'is-protected': params.is_protected,
-    replies: 0,
-    'is-pinned': false,
-  });
-}
-
-function nativeCommentRevisionMessage(
-  root: any,
-  current: any,
-  params: CommentEditParams,
-  operation: 'edit' | 'delete' = 'edit'
-): Record<string, any> {
-  const comment = operation === 'delete' ? '' : nativeCommentText(params.comment || params.body);
-  const updatedAt = Math.floor(Date.now() / 1000);
-  return compactParams({
-    schema: 'odysee-comment@1.0',
-    type: 'comment',
-    'comment-ref': root.comment_ref || root.comment_id,
-    target: root.claim_id,
-    parent: root.parent_id || root.claim_id,
-    state: operation === 'delete' ? 'deleted' : 'active',
-    author: root.hyperbeam_profile_id,
-    body: comment,
-    'claim-id': root.claim_id,
-    'parent-id': root.parent_id,
-    'profile-id': root.hyperbeam_profile_id,
-    'profile-name': root.channel_name,
-    timestamp: root.timestamp,
-    'updated-at': updatedAt,
-    'revision-of': root.comment_id,
-    'previous-version': current.version_ref || current.hyperbeam_message_id || current.comment_id,
-    'version-ref': nativeMessageVersionRef(),
-    revision: toNumber(current.revision, 0) + 1,
-    'revision-timestamp': Date.now(),
-    operation,
-    'support-amount': root.support_amount,
-    'support-tx-id': root.support_tx_id,
-    sticker: root.sticker,
-    'mentioned-channels': root.mentioned_channels,
-    'is-protected': root.is_protected,
-    replies: root.replies,
-    'is-pinned': root.is_pinned,
-  });
+    mentioned_channels: params.mentioned_channels,
+    is_protected: params.is_protected,
+  };
 }
 
 function nativeCommentText(raw: any): string {
@@ -2139,7 +1995,7 @@ function nativeCommentText(raw: any): string {
 }
 
 async function fetchNativeCommentById(id: string): Promise<any | null> {
-  const comment = await fetchNativeCommentByIdRaw(id);
+  const comment = await fetchNativeComment(id);
   if (!comment) return null;
   const chain = [comment];
   const seen = new Set([comment.comment_id]);
@@ -2147,7 +2003,7 @@ async function fetchNativeCommentById(id: string): Promise<any | null> {
   while (parent) {
     if (seen.has(parent)) return null;
     seen.add(parent);
-    const ancestor = await fetchNativeCommentByIdRaw(parent);
+    const ancestor = await fetchNativeComment(parent);
     if (!ancestor || ancestor.claim_id !== comment.claim_id) return null;
     chain.push(ancestor);
     parent = ancestor.parent_id;
@@ -2158,80 +2014,48 @@ async function fetchNativeCommentById(id: string): Promise<any | null> {
   return { ...projected.items[0], replies: children.totalFilteredItems };
 }
 
-async function fetchNativeCommentByIdRaw(id: string): Promise<any | null> {
-  let direct = await fetchNativeCommentVersionById(id);
-  if (!direct) {
-    const byReference = await fetchNativeCommentCollection({
-      schema: 'odysee-comment@1.0',
-      type: 'comment',
-      'comment-ref': id,
-    });
-    direct = byReference.find((comment) => comment.comment_id === id) || null;
+type NativeCommentHead = {
+  init: ReferenceMessage;
+  head: ReferenceMessage;
+  item: VerifiedNativeMessage;
+  comment: NativeComment;
+};
+
+// The comment a reference names now, or null when it is deleted (its head is
+// a tombstone) or its head is not a comment item in the place of the first.
+async function fetchNativeCommentHead(init: ReferenceMessage): Promise<NativeCommentHead | null> {
+  const current = await fetchReferenceItem(init);
+  const comment = current && normalizeNativeComment(current.item.payload);
+  if (!comment) return null;
+  if (current.item.messageId !== init.reference_value) {
+    const first = init.reference_value ? await fetchVerifiedNativeMessage(init.reference_value) : null;
+    const original = first?.owner === current.authority && normalizeNativeComment(first.payload);
+    if (!original || !sameNativeCommentPlace(original, comment)) return null;
   }
-  if (!direct) return null;
-
-  const rootId = direct.revision_of || direct.comment_id;
-  const comments = await fetchNativeCommentCollection({
-    schema: 'odysee-comment@1.0',
-    type: 'comment',
-    'claim-id': direct.claim_id,
-  });
-  return comments.find((comment) => comment.comment_id === rootId) || direct;
+  return { init, head: current.head, item: current.item, comment };
 }
 
-async function fetchNativeCommentRoot(rootId: string): Promise<any | null> {
-  const direct = await fetchNativeCommentVersionById(rootId);
-  if (direct && !direct.revision_of) return direct;
-
-  const versions = await fetchNativeCommentVersions({
-    schema: 'odysee-comment@1.0',
-    type: 'comment',
-    'comment-ref': rootId,
-  });
-  return versions.find((comment) => comment.comment_id === rootId && !comment.revision_of) || null;
-}
-
-async function fetchNativeCommentVersionById(id: string): Promise<any | null> {
-  if (!isNativeMessageId(id)) return null;
-  const normalizedId = id.replace(/^\/+/, '');
-  const verified = await fetchVerifiedNativeMessage(normalizedId);
-  const payload = verified?.payload;
-  if (!payload || !verified) return null;
-  const profile = await verifiedNativeCommentProfile(payload, verified.owner);
-  const message = {
-    ...payload,
-    message_id: normalizedId,
-    'comment-id': value(payload, 'comment-id', 'comment_id') || normalizedId,
-  };
-  if (!isNativeComment(message)) return null;
-  const comment = commentFromHyperbeam(message, profile);
+// A comment by its ID (its reference's init) or a set's.
+async function fetchNativeComment(id: string): Promise<any | null> {
+  const init = await fetchReferenceInit(await fetchReferenceMessage(id));
+  const current = init && (await fetchNativeCommentHead(init));
+  if (!current) return null;
+  const { head, item, comment } = current;
+  const authority = item.owner;
+  // Only the author's own channel signs the comment.
+  const channel = await fetchNativeChannel(comment.author);
+  const author = channel?.owner === authority ? { id: channel.id, name: channel.name } : null;
+  const created = Math.floor(Number(init.timestamp ?? 0n) / 1000);
+  const updated = head.is_init ? undefined : Math.floor(Number(head.timestamp ?? 0n) / 1000);
   const activeOwner = await activeHyperbeamAccountOwner();
   return {
-    ...comment,
-    hyperbeam_owner: verified.owner,
-    hyperbeam_committers: verified.committers,
+    ...commentFromHyperbeam(init.id, comment, author, created, updated),
+    hyperbeam_item_id: item.messageId,
+    hyperbeam_owner: authority,
+    hyperbeam_committers: [authority],
     hyperbeam_commitment_verification: 'verified',
-    is_my_comment: Boolean(activeOwner && activeOwner === verified.owner),
+    is_my_comment: Boolean(activeOwner && activeOwner === authority),
   };
-}
-
-async function verifiedNativeCommentProfile(payload: any, owner: string): Promise<{ id: string; name: string } | null> {
-  const profileId = value(payload, 'profile-id', 'profile_id', 'author');
-  const profileName = value(payload, 'profile-name', 'profile_name');
-  if (!isNativeMessageId(profileId) || typeof profileName !== 'string' || !profileName.trim()) return null;
-
-  const verified = await fetchVerifiedNativeMessage(String(profileId));
-  const storedName = value(verified?.payload || {}, 'name');
-  if (
-    !verified ||
-    verified.owner !== owner ||
-    value(verified.payload, 'type') !== 'channel' ||
-    typeof storedName !== 'string' ||
-    storedName !== profileName
-  ) {
-    return null;
-  }
-  return { id: String(profileId), name: storedName };
 }
 
 async function activeHyperbeamAccountOwner(): Promise<string | null> {
@@ -2274,12 +2098,10 @@ async function projectNativeCommentCollection(
     const state = states.get(String(comment?.claim_id || ''));
     const controls = state?.controls || new Map<string, NativeCommentControl>();
     const projection = projectNativeCommentControlState(comment, state?.owner || null, controls);
-    const deleted = comment.state === 'deleted' || comment.operation === 'delete';
-    if (deleted || projection.removed || projection.hidden || projection.blocked) hasHiddenComments = true;
+    if (projection.removed || projection.hidden || projection.blocked) hasHiddenComments = true;
     return {
       ...comment,
       ...projection,
-      removed: deleted || projection.removed,
       native_owner_id: state?.owner || undefined,
     };
   });
@@ -2497,37 +2319,6 @@ function clearNativeCommentCaches() {
   nativeCommentTargetOwnerCache.clear();
 }
 
-function nativeCommentId(message: any): string | undefined {
-  const direct = value(message, 'comment-id', 'comment_id');
-  if (typeof direct === 'string' && direct) return direct;
-
-  const commitments = value(message, 'commitments');
-  if (isObject(commitments)) {
-    for (const [id, commitment] of Object.entries(commitments)) {
-      if (value(commitment, 'type') !== 'hmac-sha256') continue;
-      const signature = value(commitment, 'signature');
-      return normalizeMessageId(typeof signature === 'string' ? signature : id);
-    }
-  }
-
-  const signatureInput = String(value(message, 'signature-input') || '');
-  const hmacInput = signatureInput.split(/,\s+(?=[^=,\s]+=\()/).find((part) => part.includes('alg="hmac-sha256"'));
-  const label = hmacInput?.match(/^([^=]+)=/)?.[1];
-  if (!label) return undefined;
-
-  const signature = String(value(message, 'signature') || '');
-  const match = signature.match(new RegExp(`(?:^|,\\s*)${escapeRegExp(label)}=:([^:]+):`));
-  return match?.[1] ? normalizeMessageId(match[1]) : undefined;
-}
-
-function normalizeMessageId(id: string): string {
-  return id.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function escapeRegExp(source: string): string {
-  return source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 async function fetchNativeCommentAncestors(comment: any): Promise<Array<any>> {
   const ancestors = [];
   const seen = new Set<string>();
@@ -2542,19 +2333,6 @@ async function fetchNativeCommentAncestors(comment: any): Promise<Array<any>> {
   }
 
   return ancestors;
-}
-
-function isNativeComment(message: any): boolean {
-  return Boolean(
-    message &&
-    value(message, 'device') !== 'cacheviz@1.0' &&
-    String(value(message, 'method') || '').toUpperCase() !== 'GET' &&
-    message.type === 'comment' &&
-    message.schema === 'odysee-comment@1.0' &&
-    nativeCommentBody(message) !== undefined &&
-    typeof value(message, 'target', 'claim-id', 'claim_id') === 'string' &&
-    Boolean(nativeCommentId(message))
-  );
 }
 
 async function fetchPublicQueryJson(body: Record<string, any>): Promise<any> {
@@ -2760,30 +2538,36 @@ function positiveInteger(source: any, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+// The author's own comment, for an edit or a delete.
+async function fetchOwnNativeCommentHead(commentId: string): Promise<NativeCommentHead> {
+  const init = await fetchReferenceMessage(commentId);
+  if (!init?.is_init) throw new Error('HyperBEAM native comment is unavailable');
+  const owner = await activeHyperbeamAccountOwner();
+  if (!owner || referenceAuthority(init) !== owner) {
+    throw new Error('HyperBEAM native comment must be changed by its author');
+  }
+  const current = await fetchNativeCommentHead(init);
+  if (!current) throw new Error('HyperBEAM native comment is unavailable or deleted');
+  return current;
+}
+
+// An edit is a new item in the same place, then a set.
 export async function fetchHyperbeamCommentEdit(params: CommentEditParams): Promise<CommentEditResponse | null> {
-  const current = await fetchNativeCommentByIdRaw(params.comment_id);
-  if (!current) throw new Error('HyperBEAM native comment is unavailable');
-
-  const rootId = current.revision_of || current.comment_id;
-  const root = current.revision_of ? await fetchNativeCommentRoot(rootId) : current;
-  if (!root) throw new Error('HyperBEAM native comment root is unavailable');
-  if (current.state === 'deleted') throw new Error('A deleted native comment cannot be edited');
-  if ((await activeHyperbeamAccountOwner()) !== root.hyperbeam_owner) {
-    throw new Error('HyperBEAM native comment must be edited by its original cookie identity');
-  }
-
-  const message = nativeCommentRevisionMessage(root, current, params);
-  const revisionId = await activeWalletSigner().write(message, 'comment revision');
-  clearNativeCommentCaches();
-  const revision = await fetchNativeCommentVersionById(revisionId);
-  if (!revision || !isNextNativeCommentRevision(root, current, revision)) {
-    throw new Error('HyperBEAM native comment revision failed ownership or chain validation');
-  }
-  return revision;
+  return serializeUploadWrite(commentWriteKey(params.comment_id), async () => {
+    const current = await fetchOwnNativeCommentHead(params.comment_id);
+    const body = nativeCommentText(params.comment || params.body);
+    const signer = activeWalletSigner();
+    const itemId = await signer.write(nativeCommentItem({ ...current.comment, body }), 'comment edit');
+    await setNativeReference(current, itemId, 'comment edit');
+    clearNativeCommentCaches();
+    const edited = await fetchNativeComment(current.init.id);
+    if (edited?.hyperbeam_item_id !== itemId) throw new Error('HyperBEAM did not confirm the comment edit.');
+    return edited;
+  });
 }
 
 export async function fetchHyperbeamCommentPin(params: CommentPinParams): Promise<CommentPinResponse | null> {
-  const comment = await fetchNativeCommentByIdRaw(params.comment_id);
+  const comment = await fetchNativeComment(params.comment_id);
   if (!comment) throw new Error('HyperBEAM native comment is unavailable');
   const owner = await nativeCommentTargetOwner(comment.claim_id);
   const activeOwner = await activeHyperbeamAccountOwner();
@@ -2808,7 +2592,7 @@ export async function fetchHyperbeamCommentPin(params: CommentPinParams): Promis
 }
 
 export async function fetchHyperbeamCommentVisibility(commentId: string, hidden: boolean): Promise<void> {
-  const comment = await fetchNativeCommentByIdRaw(commentId);
+  const comment = await fetchNativeComment(commentId);
   if (!comment || comment.state === 'deleted') throw new Error('Native comment is unavailable');
   const owner = await nativeCommentTargetOwner(comment.claim_id);
   const actor = await activeHyperbeamAccountOwner();
@@ -2846,32 +2630,26 @@ export async function fetchHyperbeamHiddenComments(target: string, page = 1): Pr
   });
 }
 
+// Stock reference@1.0 has no delete: the comment is set to a tombstone.
 export async function fetchHyperbeamCommentAbandon(
   params: CommentAbandonParams
 ): Promise<CommentAbandonResponse | null> {
-  const current = await fetchNativeCommentByIdRaw(params.comment_id);
-  if (!current) throw new Error('HyperBEAM native comment is unavailable');
-  const rootId = current.revision_of || current.comment_id;
-  const root = current.revision_of ? await fetchNativeCommentRoot(rootId) : current;
-  if (!root) throw new Error('HyperBEAM native comment root is unavailable');
-  if (current.state === 'deleted') throw new Error('HyperBEAM native comment is already deleted');
-  if ((await activeHyperbeamAccountOwner()) !== root.hyperbeam_owner) {
-    throw new Error('HyperBEAM native comment must be deleted by its original cookie identity');
-  }
+  return serializeUploadWrite(commentWriteKey(params.comment_id), async () => {
+    const current = await fetchOwnNativeCommentHead(params.comment_id);
+    const tombstone = await activeWalletSigner().write(referenceTombstone(current.init.id), 'comment deletion');
+    await setNativeReference(current, tombstone, 'comment deletion');
+    clearNativeCommentCaches();
+    return { abandoned: true, claim_id: current.comment.target };
+  });
+}
 
-  const message = nativeCommentRevisionMessage(root, current, { comment_id: rootId }, 'delete');
-  const revisionId = await activeWalletSigner().write(message, 'comment deletion');
-  clearNativeCommentCaches();
-  const revision = await fetchNativeCommentVersionById(revisionId);
-  if (!revision || !isNextNativeCommentRevision(root, current, revision)) {
-    throw new Error('HyperBEAM native comment deletion failed ownership or chain validation');
-  }
-  return { abandoned: true, claim_id: root.claim_id };
+function commentWriteKey(commentId: string): string {
+  return `hyperbeam-comment:${hyperbeamBaseUrl()}:${commentId}`;
 }
 
 export async function fetchHyperbeamReactionReact(params: ReactionReactParams): Promise<ReactionReactResponse | null> {
   const ids = stringList(params.comment_ids);
-  const comments = await Promise.all(ids.map(fetchNativeCommentByIdRaw));
+  const comments = await Promise.all(ids.map(fetchNativeComment));
   const native = comments.filter(Boolean);
   if (!native.length) throw new Error('No native comments were found for this reaction');
 
@@ -2966,7 +2744,7 @@ export async function fetchHyperbeamModerationUnblock(params: ModerationBlockPar
 async function writeNativeModerationBlock(params: ModerationBlockParams, unblock: boolean): Promise<any> {
   const offendingCommentId = String(value(params, 'offending_comment_id', 'offending-comment-id') || '');
   if (!offendingCommentId) throw new Error('Native creator blocking requires an offending comment');
-  const comment = await fetchNativeCommentByIdRaw(offendingCommentId);
+  const comment = await fetchNativeComment(offendingCommentId);
   if (!comment) throw new Error('The offending native comment is unavailable');
 
   const owner = await nativeCommentTargetOwner(comment.claim_id);
@@ -3043,7 +2821,7 @@ async function nativeCreatorHeartReactions(
   ids: Array<string>,
   viewerOwner?: string
 ): Promise<(ReactionListResponse & { native_ids: Array<string> }) | null> {
-  const comments = (await Promise.all(ids.map(fetchNativeCommentByIdRaw))).filter(Boolean);
+  const comments = (await Promise.all(ids.map(fetchNativeComment))).filter(Boolean);
   if (!comments.length) return null;
   const projected = await projectNativeCommentCollection(comments);
   const myReactions: Record<string, any> = {};
@@ -3412,9 +3190,9 @@ function withClaimMediaMetadata(claim: any, mediaMetadata?: Record<string, any>)
   };
 }
 
-// ── Uploads: stock reference@1.0 ────────────────────────────────────────────
-// An upload is a reference whose value is its current item (`nativeUploads.ts`).
-// The page selects the head itself with the device's rules
+// ── References: stock reference@1.0 ─────────────────────────────────────────
+// Uploads, channels and comments are references whose value is their current
+// item. The page selects the head itself with the device's rules
 // (`nativeReferences.ts`), over the device's own discovery query.
 
 async function fetchReferenceMessage(id: string): Promise<ReferenceMessage | null> {
@@ -3463,6 +3241,29 @@ async function fetchReferenceHead(init: ReferenceMessage): Promise<ReferenceMess
   return (await selectReferenceSet(init, candidates, fetchReferenceMessage)) || init;
 }
 
+// The item the head names, or null when the reference's authority did not
+// sign it.
+async function fetchReferenceItem(
+  init: ReferenceMessage
+): Promise<{ authority: string; head: ReferenceMessage; item: VerifiedNativeMessage } | null> {
+  const authority = referenceAuthority(init);
+  const head = authority ? await fetchReferenceHead(init) : null;
+  if (!head?.reference_value) return null;
+  const item = await fetchVerifiedNativeMessage(head.reference_value);
+  return item?.owner === authority ? { authority, head, item } : null;
+}
+
+// The references whose init or a set names this item, by their init, once
+// each.
+async function fetchReferencesNaming(itemId: string): Promise<Array<ReferenceMessage>> {
+  const pointers = await fetchHyperbeamQueryPaths({ 'reference-value': itemId });
+  const inits = await Promise.all(pointers.map(async (id) => fetchReferenceInit(await fetchReferenceMessage(id))));
+  return inits.filter(
+    (init, index): init is ReferenceMessage =>
+      Boolean(init) && inits.findIndex((other) => other?.id === init.id) === index
+  );
+}
+
 type NativeUploadHead = {
   init: ReferenceMessage;
   head: ReferenceMessage;
@@ -3474,16 +3275,20 @@ type NativeUploadHead = {
 // The upload a reference names now, or null when its head is not an upload
 // item signed by the reference's authority (a tombstone, another kind).
 async function fetchNativeUploadHead(init: ReferenceMessage): Promise<NativeUploadHead | null> {
-  const authority = referenceAuthority(init);
-  const head = await fetchReferenceHead(init);
-  if (!authority || !head?.reference_value) return null;
-  const item = await fetchVerifiedNativeMessage(head.reference_value);
-  if (!item || item.owner !== authority || isNativeUploadTombstone(item.payload, init.id)) return null;
+  const current = await fetchReferenceItem(init);
+  return current && nativeUploadHead(init, current.head, current.item);
+}
+
+async function nativeUploadHead(
+  init: ReferenceMessage,
+  head: ReferenceMessage,
+  item: VerifiedNativeMessage
+): Promise<NativeUploadHead | null> {
   const upload = normalizeNativeUpload(item.payload);
   if (!upload) return null;
   const long = upload.description_id ? await fetchVerifiedNativeMessage(upload.description_id) : null;
   const description =
-    (long?.owner === authority && nativeUploadDescription(long.payload)) || upload.metadata.description;
+    (long?.owner === item.owner && nativeUploadDescription(long.payload)) || upload.metadata.description;
   return { init, head, item, upload, description };
 }
 
@@ -3492,9 +3297,9 @@ async function nativeUploadClaim(current: NativeUploadHead): Promise<any | null>
   const authority = referenceAuthority(init);
   const { source, metadata, content } = upload;
   const channelId = source.channel_id;
-  const channel = channelId ? await fetchVerifiedNativeMessage(channelId) : null;
-  // Only the uploader's own profile signs the upload.
-  const signingChannel = channel?.owner === authority ? nativeChannelFields(channel.payload) : null;
+  const channel = channelId ? await fetchNativeChannel(channelId) : null;
+  // Only the uploader's own channel signs the upload.
+  const signingChannel = channel?.owner === authority ? nativeChannelResult(channel) : null;
   const mediaUrl =
     'playlist' in content
       ? `${hyperbeamBaseUrl()}/${item.messageId}#sha256=${await sha256(new TextEncoder().encode(content.playlist).buffer)}`
@@ -3544,26 +3349,33 @@ async function nativeUploadClaim(current: NativeUploadHead): Promise<any | null>
   };
 }
 
-// An upload by any of its IDs: its reference's init or a set, or an item a
-// reference has named. Each shows the reference's head. Undefined when the
-// message is neither a reference nor an upload item.
-async function resolveNativeUpload(record: VerifiedNativeMessage): Promise<any | null | undefined> {
+// An upload or a channel by any of its IDs: its reference's init or a set,
+// or an item a reference has named. Each shows the reference's head.
+// Undefined when the message is neither a reference nor such an item.
+async function resolveNativeReference(record: VerifiedNativeMessage): Promise<any | null | undefined> {
   const reference = normalizeReferenceMessage(record.payload, record.messageId, record.owner);
   if (reference) {
     const init = await fetchReferenceInit(reference);
-    const current = init && (await fetchNativeUploadHead(init));
-    return current ? nativeUploadClaim(current) : null;
+    return init ? nativeReferenceClaim(init) : null;
   }
-  if (!normalizeNativeUpload(record.payload)) return undefined;
-  const pointers = await fetchHyperbeamQueryPaths({ 'reference-value': record.messageId });
-  const inits = (await Promise.all(pointers.map(async (id) => fetchReferenceInit(await fetchReferenceMessage(id)))))
-    .filter((init): init is ReferenceMessage => Boolean(init && referenceAuthority(init) === record.owner))
-    .filter((init, index, all) => all.findIndex((other) => other.id === init.id) === index);
+  if (!normalizeNativeUpload(record.payload) && !normalizeNativeChannel(record.payload)) return undefined;
+  const inits = (await fetchReferencesNaming(record.messageId)).filter(
+    (init) => referenceAuthority(init) === record.owner
+  );
   for (const init of inits) {
-    const current = await fetchNativeUploadHead(init);
-    if (current) return nativeUploadClaim(current);
+    const claim = await nativeReferenceClaim(init);
+    if (claim) return claim;
   }
   return null;
+}
+
+async function nativeReferenceClaim(init: ReferenceMessage): Promise<any | null> {
+  const current = await fetchReferenceItem(init);
+  if (!current) return null;
+  const channel = nativeChannelFromItem(init, current.item);
+  if (channel) return nativeChannelClaim(channel);
+  const upload = await nativeUploadHead(init, current.head, current.item);
+  return upload ? nativeUploadClaim(upload) : null;
 }
 
 // Upload items match these selectors in any version. `type` keeps out the
@@ -3601,7 +3413,11 @@ async function fetchOwnNativeUploadHead(claim: any): Promise<NativeUploadHead> {
 
 // Write the new value, then point the reference at it. Every write is signed
 // by the reference's authority. The head must read back as the new value.
-async function setNativeUploadReference(current: NativeUploadHead, value: string, label: string): Promise<any> {
+async function setNativeReference(
+  current: { init: ReferenceMessage; head: ReferenceMessage },
+  value: string,
+  label: string
+): Promise<any> {
   const signer = activeWalletSigner();
   const timestamp = nextReferenceTimestamp(current.head);
   await signer.write(referenceSetMessage(current.init.id, value, timestamp), label);
@@ -3625,7 +3441,7 @@ export async function fetchHyperbeamUploadUpdate(claim: any, metadata: NativeUpl
         ? upload.description_id
         : await signer.write(nativeUploadDescriptionItem(long), 'upload description');
     const itemId = await signer.write(nativeUploadItem(upload.source, upload.content, next, descriptionId), 'upload');
-    await setNativeUploadReference(current, itemId, 'upload edit');
+    await setNativeReference(current, itemId, 'upload edit');
     const updated = await resolveImmutableClaimById(current.init.id);
     if (updated?.hyperbeam?.item_id !== itemId) throw new Error('HyperBEAM did not confirm the upload edit.');
     return updated;
@@ -3637,8 +3453,8 @@ export async function fetchHyperbeamUploadDelete(claim: any): Promise<void> {
   const referenceId = String(claim?.hyperbeam?.reference_id || '');
   return serializeUploadWrite(uploadWriteKey(referenceId), async () => {
     const current = await fetchOwnNativeUploadHead(claim);
-    const tombstone = await activeWalletSigner().write(nativeUploadTombstone(current.init.id), 'upload deletion');
-    await setNativeUploadReference(current, tombstone, 'upload deletion');
+    const tombstone = await activeWalletSigner().write(referenceTombstone(current.init.id), 'upload deletion');
+    await setNativeReference(current, tombstone, 'upload deletion');
   });
 }
 
@@ -3765,60 +3581,32 @@ function stableJson(value: any): string {
     .join(',')}}`;
 }
 
-function commentFromHyperbeam(comment: any, profile?: { id: string; name: string } | null): any {
-  const target = value(comment, 'target', 'claim-id', 'claim_id');
-  const rawParentId = value(comment, 'parent-id', 'parent_id', 'parent');
-  const parentId = rawParentId === target ? undefined : rawParentId;
-  const commentRef = value(comment, 'comment-ref', 'comment_ref');
-  const revisionOf = value(comment, 'revision-of', 'revision_of');
-  const revision = value(comment, 'revision');
-  const revisionTimestamp = value(comment, 'revision-timestamp', 'revision_timestamp');
-  const operation = value(comment, 'operation');
-  const state = value(comment, 'state');
-  const body = nativeCommentBody(comment);
-  const mentions = value(comment, 'mentioned-channels', 'mentioned_channels');
-  const mentionedChannels = typeof mentions === 'string' ? parseJsonString(mentions) : mentions;
+function commentFromHyperbeam(
+  id: string,
+  comment: NativeComment,
+  channel: { id: string; name: string } | null,
+  timestamp: number,
+  updatedAt?: number
+): any {
   return compactParams({
-    ...comment.source,
-    schema: value(comment, 'schema'),
-    type: value(comment, 'type'),
-    comment_id: revisionOf || commentRef || value(comment, 'comment-id', 'comment_id', 'id'),
-    comment_ref: commentRef,
-    hyperbeam_message_id: value(comment, 'message_id', 'comment-id', 'comment_id', 'id'),
-    revision_of: revisionOf,
-    previous_version: value(comment, 'previous-version', 'previous_version'),
-    version_ref: value(comment, 'version-ref', 'version_ref'),
-    revision: revision === undefined || revision === null ? undefined : toNumber(revision, 0),
-    revision_timestamp:
-      revisionTimestamp === undefined || revisionTimestamp === null ? undefined : toNumber(revisionTimestamp, 0),
-    operation,
-    state,
-    // Normalize an omitted zero-length tombstone body back to the authored
-    // empty string. This keeps transport encoding details out of revision
-    // validation and projection.
-    comment: body,
-    claim_id: target,
-    parent_id: parentId === 'root' ? undefined : parentId,
-    channel_id: profile?.id,
-    channel_name: profile?.name,
-    channel_url: nativeChannelUri(profile?.name, profile?.id),
-    hyperbeam_profile_id: profile?.id,
-    timestamp: toNumber(value(comment, 'timestamp', 'created_at'), 0),
-    updated_at: value(comment, 'updated-at', 'updated_at'),
-    signature: value(comment, 'channel-signature'),
-    signing_ts: value(comment, 'signing-ts', 'signing_ts'),
-    signature_scope: value(comment, 'signature-scope', 'signature_scope'),
-    is_pinned: toBoolean(value(comment, 'is-pinned', 'is_pinned')),
+    schema: NATIVE_COMMENT_SCHEMA,
+    type: NATIVE_COMMENT_TYPE,
+    comment_id: id,
+    comment: comment.body,
+    claim_id: comment.target,
+    parent_id: comment.parent_id,
+    channel_id: channel?.id,
+    channel_name: channel?.name,
+    channel_url: nativeChannelUri(channel?.name, channel?.id),
+    hyperbeam_profile_id: channel?.id,
+    timestamp,
+    updated_at: updatedAt,
     replies: 0,
-    support_amount: value(comment, 'support-amount', 'support_amount'),
-    support_tx_id: value(comment, 'support-tx-id', 'support_tx_id'),
-    sticker: toBoolean(value(comment, 'sticker')),
-    mentioned_channels: Array.isArray(mentionedChannels) ? mentionedChannels : undefined,
-    is_protected: toBoolean(value(comment, 'is-protected', 'is_protected')),
-    removed: toBoolean(value(comment, 'removed')),
-    hidden: toBoolean(value(comment, 'hidden')),
-    blocked: toBoolean(value(comment, 'blocked')),
-    hyperbeam_signature_verification: value(comment, 'signature-verification'),
+    support_amount: comment.support_amount,
+    support_tx_id: comment.support_tx_id,
+    sticker: comment.sticker,
+    mentioned_channels: comment.mentioned_channels,
+    is_protected: comment.is_protected,
   });
 }
 
@@ -4123,10 +3911,6 @@ async function fetchHyperbeamImmutableResolve(uri: string): Promise<any | null> 
   return resolveImmutableClaimById(immutableId, name);
 }
 
-function nativeChannelFields({ type, name, schema }: Record<string, any>) {
-  return type === 'channel' && schema === undefined && typeof name === 'string' && name.trim() ? { type, name } : null;
-}
-
 // Any other signed item shows what its own ANS-110 tags say (Title,
 // Description, Type, Content-Type), and its data plays or shows by content
 // type. Odysee records with a schema are only shown in their own forms.
@@ -4156,20 +3940,11 @@ async function resolveImmutableClaimById(immutableId: string, name?: string): Pr
   if (legacy !== undefined) return legacy;
   const nativeRecord = isAoId(immutableId) ? await fetchVerifiedNativeMessage(immutableId) : null;
   if (!nativeRecord) return null;
-  const { payload } = nativeRecord;
-  const canonicalImmutableId = immutableId;
-  if (payload.schema === NATIVE_PROFILE_SCHEMA) return exactProfileRevision(canonicalImmutableId);
-  const upload = await resolveNativeUpload(nativeRecord);
-  if (upload !== undefined) return upload && (!name || upload.name === name) ? upload : null;
-  const result = nativeChannelFields(payload) || permawebItemFields(payload, immutableId);
+  const reference = await resolveNativeReference(nativeRecord);
+  if (reference !== undefined) return reference && (!name || reference.name === name) ? reference : null;
+  const result = permawebItemFields(nativeRecord.payload, immutableId);
   if (!result) return null;
-  let signingChannel = null;
-  const signingChannelId = result['channel-id'];
-  if (signingChannelId) {
-    const profile = await fetchVerifiedNativeMessage(String(signingChannelId));
-    if (profile?.owner === nativeRecord.owner) signingChannel = nativeChannelFields(profile.payload);
-  }
-  const claim = immutableClaimFromHyperbeam(result, canonicalImmutableId, signingChannel, signingChannelId);
+  const claim = immutableClaimFromHyperbeam(result, immutableId);
   if (!claim) return null;
 
   if (name && claim.name !== name) return null;

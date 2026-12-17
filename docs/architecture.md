@@ -162,11 +162,10 @@ find the transaction of the claim's current output.
 
 ## Writes
 
-Native profile metadata uses contiguous owner-signed full revisions rooted in
-the existing profile ID; friendly channel routes project current metadata and
-exact historical reads do not advance. See
-[profile revisions](../decisions/native-profile-revisions.md). This does not
-change authentication or Google-account linking.
+A native channel is a stock `reference@1.0` whose value is its signed profile
+item. A profile edit writes a new item and sets the reference; every ID of
+the channel shows its head. This does not change authentication or
+Google-account linking.
 
 The [wallet signer](../decisions/wallet-signers.md) owns write transport.
 
@@ -232,8 +231,9 @@ init or set, select its exact commitment and send the record as the explicit
 subject of `POST /~message@1.0/verify`. Calling `/verify` on the reference
 itself follows the reference to its current value.
 
-Comments, reactions, and subscriptions model changes as contiguous append-only
-revisions. Playlists separate identity from content: each save writes an
+Reactions and subscriptions model changes as contiguous append-only
+revisions. Uploads, channels and comments are stock `reference@1.0`s whose
+value is their current signed item. Playlists separate identity from content: each save writes an
 immutable full public `odysee-playlist@1.0` snapshot or private
 `odysee-private-playlist@1.0` ciphertext snapshot, while the pinned external
 `reference@1.0` device supplies the stable public identity. Its init commitment

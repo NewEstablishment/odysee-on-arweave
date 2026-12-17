@@ -1,6 +1,7 @@
 import * as stock from './stock-writes.mjs';
 import assert from 'node:assert/strict';
 import { nativePlaylistDeletionMessage, playlistDeletionSnapshot } from '../../ui/util/nativePlaylistDeletion.ts';
+import { referenceAuthority } from '../../ui/util/nativeReferences.ts';
 
 import {
   NATIVE_PLAYLIST_SCHEMA,
@@ -34,8 +35,8 @@ const committer = stock.committer.bind(null, nodeBase);
 const now = Date.now();
 const profileNameA = `playlist-a-${now}`;
 const profileNameB = `playlist-b-${now}`;
-const profileA = await write({ type: 'channel', name: profileNameA });
-const profileB = await write({ type: 'channel', name: profileNameB });
+const profileA = await stock.writeChannel(nodeBase, profileNameA);
+const profileB = await stock.writeChannel(nodeBase, profileNameB);
 const ownerA = await committer(profileA.id);
 const ownerB = await committer(profileB.id);
 assert.notEqual(ownerA, ownerB);
@@ -436,9 +437,13 @@ async function hydrateVerified(id) {
   });
   if (!playlist) return null;
 
-  const profilePayload = unwrap(await read(playlist.profile_id));
-  const profileOwner = await committer(playlist.profile_id);
+  // The profile is a channel: a reference@1.0 init naming its profile item.
+  const channel = await stock.referenceMessage(nodeBase, playlist.profile_id);
+  if (!channel?.is_init || !channel.reference_value) return null;
+  const profilePayload = unwrap(await read(channel.reference_value));
+  const profileOwner = await committer(channel.reference_value);
   if (
+    referenceAuthority(channel) !== playlist.owner ||
     profileOwner !== playlist.owner ||
     profilePayload.type !== 'channel' ||
     profilePayload.name !== playlist.profile_name
