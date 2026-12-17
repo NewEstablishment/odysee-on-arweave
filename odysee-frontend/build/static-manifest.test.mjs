@@ -3,7 +3,10 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { ArweaveSigner, DataItem } from 'warp-arbundles';
 
+import { STORE_ITEM_PATH } from '../ui/util/nativeWrite.mjs';
+import { generateWallet, walletAddress } from './arweave-manifest.mjs';
 import {
   MANIFEST_CONTENT_TYPE,
   MANIFEST_ID_REGEX,
@@ -13,13 +16,20 @@ import {
   validateStaticBuild,
 } from './static-manifest.mjs';
 
-function wallet() {
-  return new Response('{}', {
-    headers: [
-      ['set-cookie', 'secret-test=a; HttpOnly'],
-      ['set-cookie', 'wallet-test=b; HttpOnly'],
-    ],
-  });
+const jwk = generateWallet();
+
+// The node's answer to a store: the item's commitment, once its signature
+// verifies.
+async function stored(options) {
+  const item = new DataItem(Buffer.from(options.body));
+  assert.equal(new Headers(options.headers).get('content-type'), 'application/octet-stream');
+  assert(await ArweaveSigner.verify(item.owner, await item.getSignatureData(), item.rawSignature));
+  assert.equal(
+    Buffer.from(await crypto.subtle.digest('SHA-256', item.rawOwner)).toString('base64url'),
+    walletAddress(jwk)
+  );
+  const id = await item.id;
+  return { item, id, response: Response.json({ commitments: { [id]: { 'commitment-device': 'ans104@1.0' } } }) };
 }
 
 function testId(index) {
@@ -64,47 +74,31 @@ test('rejects a path segment that HyperBEAM reads as a private key', async (t) =
   await assert.rejects(validateStaticBuild(directory), /Unsafe manifest path: assets\/Privacypolicy-BrheJPIN\.js/);
 });
 
-test('publishes assets and the manifest through generic signed writes', async (t) => {
+test('publishes assets and the manifest as items the key signs', async (t) => {
   const directory = await temporaryBuild(t);
   const expectedIndex = await fs.readFile(path.join(directory, 'index.html'));
-  const requests = [];
-  const manifestId = testId(200);
-  let assetNumber = 0;
+  const items = [];
+  let manifestId;
 
   const fetchImpl = async (url, options = {}) => {
-    if (url.endsWith('/~secret@1.0/generate?persist=client')) return wallet();
     const target = new URL(url);
     if (!options.method || options.method === 'GET') {
       assert.equal(target.pathname, `/${manifestId}`);
       return new Response(expectedIndex, { headers: { 'content-type': 'text/html' } });
     }
-
-    const headers = new Headers(options.headers);
-    assert.equal(headers.get('cookie'), 'secret-test=a; wallet-test=b');
-    const file = options.body.get('payload');
-    const body = Buffer.from(await file.arrayBuffer());
-    const record = { type: file.type, body, url: `${target.pathname}${target.search}` };
-    requests.push(record);
     assert.equal(options.method, 'POST');
-    assert.equal(
-      record.url,
-      '/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store/id&committers=all'
-    );
-    assert.equal(headers.get('x-odysee-auth-token'), null);
-
-    if (file.type === MANIFEST_CONTENT_TYPE) {
-      return Response.json({ body: manifestId });
-    }
-
-    assetNumber += 1;
-    const id = testId(assetNumber);
-    return Response.json({ body: id });
+    assert.equal(`${target.pathname}${target.search}`, STORE_ITEM_PATH);
+    const { item, id, response } = await stored(options);
+    items.push(item);
+    if (item.tags[0].value === MANIFEST_CONTENT_TYPE) manifestId = id;
+    return response;
   };
 
   const progress = [];
   const result = await publishStaticManifest({
     directory,
     nodeUrl: 'http://manifest.test',
+    jwk,
     concurrency: 2,
     fetchImpl,
     onProgress: (entry) => progress.push(entry),
@@ -114,22 +108,21 @@ test('publishes assets and the manifest through generic signed writes', async (t
   assert.equal(result.fileCount, 3);
   assert.equal(progress.length, 3);
   assert(Object.values(result.manifest.paths).every(({ id }) => MANIFEST_ID_REGEX.test(id)));
-
-  const manifestRequest = requests.find((record) => record.type === MANIFEST_CONTENT_TYPE);
-  assert(manifestRequest);
-  const manifest = JSON.parse(manifestRequest.body.toString('utf8'));
+  const manifestItem = items.find((item) => item.tags[0].value === MANIFEST_CONTENT_TYPE);
+  const manifest = JSON.parse(manifestItem.rawData.toString('utf8'));
   assert.deepEqual(Object.keys(manifest.paths), ['assets/app.js', 'img/pixel.png', 'index.html']);
+  const png = items.find((item) => item.tags[0].value === 'image/png');
+  assert.equal(manifest.paths['img/pixel.png'].id, await png.id);
+  assert.deepEqual([...png.rawData], [1, 2, 3]);
 });
 
 test('retries transient write failures without losing manifest progress', async (t) => {
   const directory = await temporaryBuild(t);
   const expectedIndex = await fs.readFile(path.join(directory, 'index.html'));
-  const manifestId = testId(220);
   let attempts = 0;
-  let successfulWrites = 0;
+  let manifestId;
 
   const fetchImpl = async (url, options = {}) => {
-    if (url.endsWith('/~secret@1.0/generate?persist=client')) return wallet();
     if (!options.method || options.method === 'GET') {
       return new Response(expectedIndex, { headers: { 'content-type': 'text/html' } });
     }
@@ -137,17 +130,15 @@ test('retries transient write failures without losing manifest progress', async 
     attempts += 1;
     if (attempts === 1) throw new TypeError('fetch failed');
     if (attempts === 2) return new Response('busy', { status: 503 });
-
-    if (options.body.get('payload').type === MANIFEST_CONTENT_TYPE) {
-      return Response.json({ body: manifestId });
-    }
-    successfulWrites += 1;
-    return Response.json({ body: testId(successfulWrites) });
+    const { item, id, response } = await stored(options);
+    if (item.tags[0].value === MANIFEST_CONTENT_TYPE) manifestId = id;
+    return response;
   };
 
   const result = await publishStaticManifest({
     directory,
     nodeUrl: 'http://manifest.test',
+    jwk,
     concurrency: 1,
     fetchImpl,
   });
@@ -155,4 +146,13 @@ test('retries transient write failures without losing manifest progress', async 
   assert.equal(result.id, manifestId);
   assert.equal(result.fileCount, 3);
   assert.equal(attempts, 6);
+});
+
+test('refuses a store the node did not confirm', async (t) => {
+  const directory = await temporaryBuild(t);
+  const fetchImpl = async () => Response.json({ body: testId(1) });
+  await assert.rejects(
+    publishStaticManifest({ directory, nodeUrl: 'http://manifest.test', jwk, fetchImpl }),
+    /did not store the signed item/
+  );
 });

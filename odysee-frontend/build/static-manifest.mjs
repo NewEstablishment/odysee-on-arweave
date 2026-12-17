@@ -1,4 +1,5 @@
-import { GATEWAY_WALLET_PATH, BYTE_WRITE_PATH, bytePayload } from '../ui/util/nativeWrite.mjs';
+import { STORE_ITEM_PATH } from '../ui/util/nativeWrite.mjs';
+import { generateWallet, signDataItem } from './arweave-manifest.mjs';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -117,24 +118,27 @@ export function createPathManifest(fileIds) {
   };
 }
 
-async function storedIdFromResponse(response) {
+async function storedIdFromResponse(response, id) {
   if (!response.ok) throw new Error(`HyperBEAM write failed with ${response.status}`);
-  const { body } = await response.json();
-  if (!MANIFEST_ID_REGEX.test(body)) throw new Error('HyperBEAM write returned no stored message ID');
-  return body;
+  const stored = await response.json();
+  if (stored.commitments?.[id]?.['commitment-device'] !== 'ans104@1.0') {
+    throw new Error('HyperBEAM did not store the signed item');
+  }
+  return id;
 }
 
-async function writeStoredMessage(nodeUrl, body, contentType, headers, fetchImpl) {
-  const payload = bytePayload(new Blob([body], { type: contentType }));
+// Each file is an ANS-104 item the key signs, stored on the node by one POST.
+async function writeStoredMessage(nodeUrl, body, contentType, jwk, fetchImpl) {
+  const { id, raw } = await signDataItem(jwk, body, contentType);
   const maxAttempts = 4;
   let lastError;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      const response = await fetchImpl(`${nodeUrl}${BYTE_WRITE_PATH}`, {
+      const response = await fetchImpl(`${nodeUrl}${STORE_ITEM_PATH}`, {
         method: 'POST',
-        headers,
-        body: payload,
+        headers: { accept: 'application/json', 'content-type': 'application/octet-stream' },
+        body: raw,
         redirect: 'error',
         signal:
           typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
@@ -142,7 +146,7 @@ async function writeStoredMessage(nodeUrl, body, contentType, headers, fetchImpl
             : undefined,
       });
       const retryableStatus = [408, 425, 429].includes(response.status) || response.status >= 500;
-      if (!retryableStatus || attempt === maxAttempts) return storedIdFromResponse(response);
+      if (!retryableStatus || attempt === maxAttempts) return storedIdFromResponse(response, id);
       await response.body?.cancel();
       lastError = new Error(`HyperBEAM write temporarily returned ${response.status}`);
     } catch (error) {
@@ -165,9 +169,11 @@ async function verifyManifestIndex(nodeUrl, manifestId, expectedIndex, fetchImpl
     throw new Error('Published manifest index does not match the built index.html');
 }
 
+// Without a key, a new one signs this publication alone.
 export async function publishStaticManifest({
   directory,
   nodeUrl,
+  jwk = generateWallet(),
   concurrency = 1,
   verify = true,
   fetchImpl = globalThis.fetch,
@@ -179,17 +185,6 @@ export async function publishStaticManifest({
   if (!/^https?:\/\//.test(normalizedNodeUrl)) throw new Error('A valid HyperBEAM node URL is required');
 
   const files = await validateStaticBuild(directory);
-  const wallet = await fetchImpl(normalizedNodeUrl + GATEWAY_WALLET_PATH, {
-    headers: { accept: 'application/json' },
-    redirect: 'error',
-  });
-  if (!wallet.ok) throw new Error('Failed to generate the manifest wallet');
-  const cookie = wallet.headers
-    .getSetCookie()
-    .map((line) => line.split(';', 1)[0])
-    .join('; ');
-  if (!cookie) throw new Error('Missing manifest wallet cookie');
-  const headers = { accept: 'application/json', cookie };
   const workerCount = Math.max(1, Math.min(Number(concurrency) || 1, files.length));
   const fileIds = new Map();
   let nextIndex = 0;
@@ -199,7 +194,7 @@ export async function publishStaticManifest({
     while (nextIndex < files.length) {
       const file = files[nextIndex++];
       const body = await fs.readFile(file.absolutePath);
-      const id = await writeStoredMessage(normalizedNodeUrl, body, contentTypeForPath(file.path), headers, fetchImpl);
+      const id = await writeStoredMessage(normalizedNodeUrl, body, contentTypeForPath(file.path), jwk, fetchImpl);
       fileIds.set(file.path, id);
       completed += 1;
       onProgress({ completed, total: files.length, path: file.path, id });
@@ -213,7 +208,7 @@ export async function publishStaticManifest({
     normalizedNodeUrl,
     JSON.stringify(manifest),
     MANIFEST_CONTENT_TYPE,
-    headers,
+    jwk,
     fetchImpl
   );
 
@@ -241,8 +236,10 @@ async function main() {
   const args = process.argv.slice(2);
   if (args.includes('--help')) {
     process.stdout.write(
-      'Usage: pnpm publish:manifest [-- --dir web/dist/public --node http://127.0.0.1:10000 --concurrency 1 --no-verify]\n' +
-        'Environment: HYPERBEAM_BASE_URL or ODYSEE_HYPERBEAM_NODE_API.\n'
+      'Usage: pnpm publish:manifest [-- --dir web/dist/public --node http://127.0.0.1:10000 --wallet <jwk file>\n' +
+        '  --concurrency 1 --no-verify]\n' +
+        'Environment: HYPERBEAM_BASE_URL or ODYSEE_HYPERBEAM_NODE_API.\n' +
+        'Without --wallet, a new key signs the files and the manifest.\n'
     );
     return;
   }
@@ -254,11 +251,14 @@ async function main() {
     process.env.HYPERBEAM_BASE_URL || process.env.ODYSEE_HYPERBEAM_NODE_API || ''
   );
   const concurrency = Number(argumentValue(args, '--concurrency', '1'));
+  const walletPath = argumentValue(args, '--wallet', '');
+  const jwk = walletPath ? JSON.parse(await fs.readFile(path.resolve(walletPath), 'utf8')) : undefined;
   let lastReported = 0;
 
   const result = await publishStaticManifest({
     directory,
     nodeUrl,
+    jwk,
     concurrency,
     verify: !args.includes('--no-verify'),
     onProgress({ completed, total }) {
