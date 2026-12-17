@@ -95,15 +95,22 @@ function fixture() {
   };
   const readRecord = (messageId, payload, owner) => ({ messageId, payload, owner, committers: [owner] });
   records.set(creator.id, readRecord(creator.id, { type: 'channel', name: 'creator' }, creator.owner));
+  const upload = {
+    type: 'video',
+    title: 'Video',
+    name: 'video',
+    'media-type': 'video/mp4',
+    'channel-id': creator.id,
+    'data-id': id('d'),
+    'streaming-url': `/~cache@1.0/read/body?read=${id('d')}`,
+  };
+  records.set(id('u'), readRecord(id('u'), upload, creator.owner));
   records.set(
-    id('u'),
-    readRecord(
-      id('u'),
-      { schema: 'odysee-upload@1.0', 'channel-id': creator.id, timestamp: Math.floor(now / 1000), 'data-id': id('v') },
-      creator.owner
-    )
+    id('v'),
+    readRecord(id('v'), { device: 'reference@1.0', 'reference-value': id('u'), timestamp: now }, creator.owner)
   );
   indexed.add(id('u'));
+  indexed.add(id('v'));
   const ports = {
     account: () => identity?.id,
     identity: async () => identity,
@@ -227,7 +234,7 @@ test('inbox joins sources and persists private monotonic receipts across reload,
   f.controls.delayReceipts = true;
   await Promise.all([
     f.inbox.update([`reply:${reply.comment_id}`], 'read'),
-    f.inbox.update([`upload:${id('u')}`], 'seen'),
+    f.inbox.update([`upload:${id('v')}`], 'seen'),
   ]);
   assert.equal(
     (await f.inbox.list()).filter((item) => item.is_read).length,
@@ -251,22 +258,29 @@ test('inbox joins sources and persists private monotonic receipts across reload,
     true
   );
   f.controls.delayReceipts = false;
-  await reloaded.update([`upload:${id('u')}`], 'dismiss');
+  await reloaded.update([`upload:${id('v')}`], 'dismiss');
   assert.equal((await f.inbox.list()).length, 1, 'another tab dismissal joins without losing read state');
   assert.equal((await f.inbox.list())[0].is_read, true);
 });
 
 test('discovery cannot forge channel ownership, recipient or upload time', async () => {
   const f = fixture();
-  const record = f.records.get(id('u'));
+  const item = f.records.get(id('u'));
+  item.owner = viewer.owner;
+  assert.equal((await f.inbox.list()).length, 1);
+  item.owner = creator.owner;
+  const record = f.records.get(id('v'));
   record.owner = viewer.owner;
   assert.equal((await f.inbox.list()).length, 1);
   record.owner = creator.owner;
-  record.payload.timestamp = Math.floor((root.created_at - 1000) / 1000);
+  f.records.set(id('w'), { ...record, messageId: id('w'), payload: { ...record.payload, 'reference-id': id('v') } });
+  f.indexed.add(id('w'));
+  assert.equal((await f.inbox.list()).length, 2, 'an edit is not a new upload');
+  record.payload.timestamp = root.created_at - 1000;
   assert.equal((await f.inbox.list()).length, 1);
-  record.payload.timestamp = Math.floor((Date.now() + 60000) / 1000);
+  record.payload.timestamp = Date.now() + 60000;
   assert.equal((await f.inbox.list()).length, 1);
-  record.payload.timestamp = Math.floor(enabled.updated_at / 1000);
+  record.payload.timestamp = Math.floor(enabled.updated_at / 1000) * 1000;
   assert.equal((await f.inbox.list()).length, 2, 'upload and opt-in have second-granularity compatibility');
   f.controls.indexJunk = [id('u')];
   assert.equal((await f.inbox.list()).length, 2, 'a wrong-family receipt candidate is not decrypted');
@@ -380,7 +394,7 @@ test('account changes discard cached plaintext and reject an in-flight private w
     f.setIdentity(creator);
     return envelope;
   };
-  await assert.rejects(f.inbox.update([`upload:${id('u')}`], 'read'), /account changed/);
+  await assert.rejects(f.inbox.update([`upload:${id('v')}`], 'read'), /account changed/);
   assert.equal(f.writes.length, 1);
   f.setIdentity(null);
   await assert.rejects(f.inbox.list(), /Sign in/);

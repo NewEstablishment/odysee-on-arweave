@@ -214,6 +214,8 @@ export function canonicalNativePreferenceReference(
   );
 }
 
+// Candidates arrive in the device's discovery order (`dev_reference.erl`):
+// of equal timestamps the earliest wins.
 export function projectNativePreferenceReference(
   init: NativePreferenceReference,
   candidates: Array<NativePreferenceReference>
@@ -240,10 +242,7 @@ export function projectNativePreferenceReference(
     .sort((left, right) => left - right)
     .forEach((timestamp) => {
       if (timestamp <= head.timestamp) return;
-      const group = byTimestamp.get(timestamp) || [];
-      const values = new Set(group.map((candidate) => candidate.reference_value));
-      if (values.size !== 1) return;
-      const next = group.slice().sort((left, right) => left.message_id.localeCompare(right.message_id))[0];
+      const next = byTimestamp.get(timestamp)?.[0];
       if (next) head = next;
     });
   return head;

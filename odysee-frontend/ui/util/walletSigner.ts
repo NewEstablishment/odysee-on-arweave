@@ -1,5 +1,6 @@
 import { Buffer } from 'buffer';
 import { HLS_TYPE } from './nativeHls.ts';
+import { NATIVE_UPLOAD_DESCRIPTION_TYPE } from './nativeUploads.ts';
 import type { DataItem } from 'warp-arbundles';
 import {
   GATEWAY_WALLET_PATH,
@@ -238,22 +239,6 @@ export async function connectWallet(choice: WalletChoice): Promise<BrowserWallet
   return { ...choice, address };
 }
 
-function uploadTags(message: Message): Message {
-  const media = message['media-type'] || '';
-  const type = media.startsWith('video/')
-    ? 'video'
-    : media.startsWith('audio/')
-      ? 'music'
-      : media.startsWith('image/')
-        ? 'image'
-        : media.startsWith('text/markdown')
-          ? 'blog-post'
-          : 'social-post';
-  const title = message.title || message.name;
-  if (!title || Array.from(title).length > 150) throw new Error('Upload titles must be 1 to 150 characters.');
-  return { ...message, type, title };
-}
-
 async function walletItem(message: Message | Blob, part?: VideoPart): Promise<Item> {
   if (message instanceof Blob) {
     return {
@@ -264,7 +249,6 @@ async function walletItem(message: Message | Blob, part?: VideoPart): Promise<It
       ],
     };
   }
-  const fields = message.schema === 'odysee-upload@1.0' && !message['revision-of'] ? uploadTags(message) : message;
   const names: Record<string, string> = {
     title: 'Title',
     type: 'Type',
@@ -272,18 +256,19 @@ async function walletItem(message: Message | Blob, part?: VideoPart): Promise<It
     description: 'Description',
   };
   // Long descriptions and profile bios can exceed the ANS-104 tag budget.
-  const dataKey = !fields.body && fields.description?.length > 300 ? 'description' : 'body';
-  const tags = Object.entries(fields)
+  const dataKey = !message.body && message.description?.length > 300 ? 'description' : 'body';
+  const tags = Object.entries(message)
     .filter(([key, value]) => key !== dataKey && value != null)
     .map(([key, value]) => ({
       name: names[key] || key,
       value: String(value),
     }));
-  const data = new TextEncoder().encode(fields[dataKey] || '');
-  // Use the raw data field for profile bios and M3U8 text. Stock verification
-  // re-encodes a renamed data field above 3072 bytes as a bundle.
+  const data = new TextEncoder().encode(message[dataKey] || '');
+  // Use the raw data field for profile bios, M3U8 and description text. Stock
+  // verification re-encodes a renamed data field above 3072 bytes as a bundle.
   const rawBody =
-    fields.schema === 'odysee-profile-revision@1.0' || (dataKey === 'body' && fields['content-type'] === HLS_TYPE);
+    message.schema === 'odysee-profile-revision@1.0' ||
+    (dataKey === 'body' && [HLS_TYPE, NATIVE_UPLOAD_DESCRIPTION_TYPE].includes(message['content-type']));
   if (data.length && !rawBody) {
     if (data.length > 3072) throw new Error(`Wallet-signed ${dataKey} exceeds 3072 UTF-8 bytes.`);
     tags.push({ name: 'ao-data-key', value: dataKey });

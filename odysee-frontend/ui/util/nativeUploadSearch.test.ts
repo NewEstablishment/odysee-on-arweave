@@ -1,25 +1,20 @@
 import { afterEach, describe, expect, it, vi } from '@voidzero-dev/vite-plus-test';
 import {
-  nativeUploadRevisionMessage,
+  nativeUploadItem,
   nativeUploadSearchFields,
-  normalizeNativeUploadRevision,
-} from './nativeUploadRevisions';
+  normalizeNativeUpload,
+  nativeUploadTombstone,
+} from './nativeUploads';
 import { walletSigner } from './walletSigner';
 
-const rootMessage = {
-  schema: 'odysee-upload@1.0',
-  type: 'upload',
-  name: 'example',
-  'media-type': 'video/mp4',
-  'data-id': 'data',
-  ...nativeUploadSearchFields([], 'video/mp4'),
-};
-const root = normalizeNativeUploadRevision(rootMessage, 'root', 'owner');
-const mature = nativeUploadRevisionMessage(root, root, { tags: ['news', '  MaTuRe '] }, 'edit');
-const edited = normalizeNativeUploadRevision(mature, 'edit', 'owner');
-const clear = nativeUploadRevisionMessage(root, edited, { tags: [] }, 'edit');
-const cleared = normalizeNativeUploadRevision(clear, 'clear', 'owner');
-const deletion = nativeUploadRevisionMessage(root, cleared, {}, 'delete');
+const data = 'D'.repeat(43);
+const content = { data_id: data, streaming_url: `/~cache@1.0/read/body?read=${data}` };
+const rootMessage = nativeUploadItem({ name: 'example', media_type: 'video/mp4' }, content, { title: 'Example' });
+const root = normalizeNativeUpload(rootMessage);
+const mature = nativeUploadItem(root.source, root.content, { ...root.metadata, tags: ['news', '  MaTuRe '] });
+const edited = normalizeNativeUpload(mature);
+const clear = nativeUploadItem(root.source, root.content, { ...edited.metadata, tags: [] });
+const deletion = nativeUploadTombstone('R'.repeat(43));
 const bundlerPath = '/~meta@1.0/info/bundler-ans104';
 const bundler = 'http://127.0.0.1:19544';
 
@@ -30,13 +25,15 @@ describe('signed upload filters', () => {
     expect(nativeUploadSearchFields([' News ', ' NsFw '], 'AuDio/aac')).toEqual({ media: 'audio', nsfw: 1 });
     expect(nativeUploadSearchFields(['immature', 'nsfw-ish'], 'text/markdown')).toEqual({ media: 'text', nsfw: 0 });
     expect(nativeUploadSearchFields(undefined, 'image/png')).toEqual({ media: 'image', nsfw: 0 });
-    expect(nativeUploadRevisionMessage(root, edited, { title: 'Another title' }, 'edit').nsfw).toBe(1);
+    expect(nativeUploadItem(edited.source, edited.content, { ...edited.metadata, title: 'Another title' }).nsfw).toBe(
+      1
+    );
   });
 
   for (const [label, message, expected] of [
     ['root', rootMessage, { media: 'video', nsfw: 0 }],
-    ['mature edit', mature, { nsfw: 1 }],
-    ['clear', clear, { nsfw: 0 }],
+    ['mature edit', mature, { media: 'video', nsfw: 1 }],
+    ['clear', clear, { media: 'video', nsfw: 0 }],
     ['delete', deletion, {}],
   ] as const) {
     it('Gateway payload for ' + label, async () => {

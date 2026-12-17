@@ -29,16 +29,28 @@ import {
   type ProfileVersion,
 } from 'util/nativeProfileRevisions';
 import {
-  collapseNativeUploadRevisions,
-  isNextNativeUploadRevision,
-  latestNativeUploadRevision,
-  nativeUploadRevisionMessage,
-  nativeUploadTipMetadata,
-  normalizeNativeUploadRevision,
-  uniqueNativeUploadVersions,
+  NATIVE_UPLOAD_TYPES,
+  isNativeUploadTombstone,
+  nativeUploadDescription,
+  nativeUploadDescriptionItem,
+  nativeUploadItem,
+  nativeUploadLongDescription,
+  nativeUploadTombstone,
+  normalizeNativeUpload,
+  type NativeUpload,
   type NativeUploadMetadata,
-  type NativeUploadRevision,
-} from 'util/nativeUploadRevisions';
+} from 'util/nativeUploads';
+import {
+  nextReferenceTimestamp,
+  normalizeReferenceMessage,
+  referenceAuthority,
+  referenceQueryPage,
+  referenceSetMessage,
+  referenceSetsQuery,
+  selectReferenceSet,
+  type ReferenceCandidate,
+  type ReferenceMessage,
+} from 'util/nativeReferences';
 import { buildURI, parseURI, regexInvalidURI } from 'util/lbryURI';
 import {
   committedOutput,
@@ -59,7 +71,7 @@ import {
   verifyNativeMessage,
   type VerifiedNativeMessage,
 } from 'util/nativeMessageVerification';
-import { nativeHlsDigest } from 'util/nativeHls';
+import { sha256 } from 'util/nativeHls';
 import {
   NATIVE_REACTION_SCHEMA,
   NATIVE_REACTION_SIGNATURE_SCOPE,
@@ -169,7 +181,6 @@ const SECRET_DEVICE = '~secret@1.0';
 const LEGACY_UNSET_RELEASE_TIME = 2_147_483_647;
 const HYPERBEAM_AUTH_DEVICE_PROXY_BASE = '/$/api/hyperbeam-auth-device/v1';
 const HYPERBEAM_PUBLIC_DEVICE_PROXY_BASE = '/$/api/hyperbeam-public-device/v1';
-const NATIVE_UPLOAD_SCHEMA = 'odysee-upload@1.0';
 const storeReadCache = new Map<string, { expiresAt: number; promise: Promise<any | null> }>();
 const nativeCommentQueryCache = new Map<string, { expiresAt: number; promise: Promise<Array<any>> }>();
 const nativeCommentControlQueryCache = new Map<
@@ -373,23 +384,20 @@ function matchesUploadChannel(claim: any, parsed?: LbryUrlObj) {
   );
 }
 
-// Bridge a bare `lbry://<name>` to a native upload: the upload's index record
-// (`odysee-upload@1.0`) is the name -> record-id link, and the record-id
-// resolves through the immutable-id route.
+// Bridge a bare `lbry://<name>` to a native upload: every item of an upload
+// carries its name, and each item resolves to its reference's head.
 async function fetchUploadClaimByName(parsed?: LbryUrlObj): Promise<any | null> {
   if (parsed?.channelName && parsed.streamClaimId) return null;
   const name = parsed?.streamName || parsed?.claimName;
   if (!name) return null;
 
-  const request = nativeQueryRequest({ schema: NATIVE_UPLOAD_SCHEMA, name });
-  const recordIds = uniquePaths(queryPaths(await fetchPublicQueryJson(request)));
-  const tips = (await fetchNativeUploadTips(recordIds)).filter((tip) => tip.name === name && tip.state !== 'deleted');
-  const claims = (await Promise.all(tips.map((tip) => resolveNativeUploadTip(tip)))).filter(
-    (claim) => claim && matchesUploadChannel(claim, parsed)
+  const itemIds = await fetchNativeUploadItemIds({ name });
+  const claims = (await resolveNativeUploadItems(itemIds)).filter(
+    (claim) => claim.name === name && matchesUploadChannel(claim, parsed)
   );
   claims.sort((left, right) => {
     const timestampDelta = toNumber(right?.timestamp, 0) - toNumber(left?.timestamp, 0);
-    return timestampDelta || String(right?.immutable_id || '').localeCompare(String(left?.immutable_id || ''));
+    return timestampDelta || right.claim_id.localeCompare(left.claim_id);
   });
   return claims[0] || null;
 }
@@ -612,11 +620,11 @@ async function fetchNativePreferenceState(owner: string): Promise<NativePreferen
   });
   const init = canonicalNativePreferenceReference(references, owner);
   if (!init) return latestNativePreferenceState(null, locallyVerified || null);
-  const candidates = await fetchNativePreferenceReferenceCollection({
-    'reference-type': NATIVE_PREFERENCE_REFERENCE_TYPE,
-    'preference-owner': owner,
-    'reference-id': init.reference_id,
-  });
+  const candidates = (
+    await fetchReferenceSets(init.owner, init.reference_id, fetchNativePreferenceReferenceMessageById)
+  ).filter(
+    (candidate) => candidate.reference_type === NATIVE_PREFERENCE_REFERENCE_TYPE && candidate.preference_owner === owner
+  );
   const reference = projectNativePreferenceReference(init, candidates);
   const snapshot = await fetchNativePreferenceSnapshotById(reference.reference_value);
   if (!snapshot || snapshot.owner !== owner || snapshot.encrypted_for !== owner) return null;
@@ -1182,10 +1190,9 @@ async function fetchNativePlaylistForReference(
   if (!init.is_init) return null;
   // `device` stays out of the selectors (unindexed system key); the device is
   // verified per candidate during normalization.
-  const discovered = await fetchNativePlaylistReferenceCollection({
-    'reference-type': NATIVE_PLAYLIST_REFERENCE_TYPE,
-    'reference-id': init.reference_id,
-  });
+  const discovered = (
+    await fetchReferenceSets(init.owner, init.reference_id, fetchNativePlaylistReferenceMessageById)
+  ).filter((candidate) => candidate.reference_type === NATIVE_PLAYLIST_REFERENCE_TYPE);
   // Locator hints bridge query lag, but every hinted reference is reverified.
   const hinted = await Promise.all(
     uploadVersionHints(playlistWriteKey(init.reference_id)).map(fetchNativePlaylistReferenceMessageById)
@@ -3045,9 +3052,12 @@ export async function fetchHyperbeamSearch(params: ClaimSearchOptions): Promise<
 
   const request = hyperbeamClaimSearchRequest(options, now);
   const { ids: locators, cursor, continuation } = await fetchSearchPage(request, page, previous, fetchSearchLocators);
+  // Every version of an upload is a hit. Each shows its reference's head once.
   const items = (
     await Promise.all(locators.map((locator) => resolveImmutableClaimById(locator).catch(() => null)))
-  ).filter(Boolean) as Array<Claim>;
+  ).filter(
+    (claim, index, claims) => claim && claims.findIndex((other) => other?.claim_id === claim.claim_id) === index
+  ) as Array<Claim>;
   const hasNextPage = Boolean(cursor);
   const discoveredItems = (page - 1) * request.limit + locators.length;
   return {
@@ -3255,26 +3265,10 @@ async function fetchNativeChannelClaimSearch(
 ): Promise<ClaimSearchResponse> {
   const page = Math.max(1, toNumber(params.page, 1));
   const pageSize = Math.max(1, toNumber(params.page_size, 20));
-  const locatorSets = await Promise.all(
-    Array.from(new Set(channelIds)).map(async (channelId) =>
-      uniquePaths(
-        queryPaths(
-          await fetchPublicQueryJson(nativeQueryRequest({ schema: NATIVE_UPLOAD_SCHEMA, 'channel-id': channelId }))
-        )
-      )
-    )
+  const itemSets = await Promise.all(
+    Array.from(new Set(channelIds)).map((channelId) => fetchNativeUploadItemIds({ 'channel-id': channelId }))
   );
-  const tips = (await fetchNativeUploadTips(Array.from(new Set(locatorSets.flat())))).filter(
-    (tip) => tip.state !== 'deleted'
-  );
-  const claims = (
-    await Promise.all(
-      tips.map(async (tip) => {
-        return resolveNativeUploadTip(tip);
-      })
-    )
-  )
-    .filter((claim): claim is Claim => Boolean(claim && claim.value_type === 'stream'))
+  const claims = (await resolveNativeUploadItems(itemSets.flat()))
     .filter((claim) => channelIds.includes(claim.signing_channel?.claim_id))
     .filter((claim) => nativeClaimMatchesSearchFilters(claim, params));
   const sorted = sortClaimSearchItems(claims, params);
@@ -3479,125 +3473,239 @@ function sourceClaimQuery(params: ClaimSearchOptions): Record<string, any> {
   }
   return query;
 }
-// List the active cookie identity's native uploads as claims. The match-index
-// discovers every `odysee-upload@1.0' record on the node, so ownership is
-// verified from each exact commitment before pagination.
-// ── Upload revisions (edit/delete as signed messages) ─────────────────────
+// ── Uploads: stock reference@1.0 ────────────────────────────────────────────
+// An upload is a reference whose value is its current item (`nativeUploads.ts`).
+// The page selects the head itself with the device's rules
+// (`nativeReferences.ts`), over the device's own discovery query.
 
-async function fetchNativeUploadRevisionItem(id: string): Promise<NativeUploadRevision | null> {
-  const normalizedId = String(id || '').replace(/^\/+/, '');
-  if (!isNativeMessageId(normalizedId)) return null;
-  const verified = await fetchVerifiedNativeMessage(normalizedId);
-  if (!verified) return null;
-  return normalizeNativeUploadRevision(verified.payload, normalizedId, verified.owner);
+async function fetchReferenceMessage(id: string): Promise<ReferenceMessage | null> {
+  if (!isAoId(id)) return null;
+  const verified = await fetchVerifiedReference(id);
+  return verified ? normalizeReferenceMessage(verified.payload, verified.messageId, verified.owner) : null;
 }
 
-async function fetchNativeUploadTips(ids: Array<string>): Promise<Array<NativeUploadRevision>> {
-  const items = (await Promise.all(ids.map((id) => fetchNativeUploadRevisionItem(id).catch(() => null)))).filter(
-    (item): item is NativeUploadRevision => Boolean(item)
+async function fetchReferenceInit(message: ReferenceMessage | null): Promise<ReferenceMessage | null> {
+  if (!message || message.is_init) return message;
+  const init = await fetchReferenceMessage(message.reference_id);
+  return init?.is_init ? init : null;
+}
+
+async function fetchReferenceCandidates(authority: string, referenceId: string): Promise<Array<ReferenceCandidate>> {
+  const query = referenceSetsQuery(authority, referenceId);
+  const candidates: Array<ReferenceCandidate> = [];
+  let after: string | undefined;
+  do {
+    const page = referenceQueryPage(
+      await fetchPublicDeviceJson(`${QUERY_DEVICE}/graphql`, { query, variables: after ? { after } : {} })
+    );
+    candidates.push(...page.candidates);
+    after = page.next;
+  } while (after);
+  return candidates;
+}
+
+// Every set that the device's discovery reports, loaded, in its order.
+async function fetchReferenceSets<T>(
+  authority: string,
+  referenceId: string,
+  load: (id: string) => Promise<T | null>
+): Promise<Array<T>> {
+  const candidates = await fetchReferenceCandidates(authority, referenceId);
+  return (await Promise.all(candidates.map(({ id }) => load(id).catch(() => null)))).filter((item): item is T =>
+    Boolean(item)
   );
-  const roots = items.filter((item) => !item.revision_of);
-  const acknowledged = (
-    await Promise.all(
-      roots.flatMap((root) => uploadVersionHints(uploadWriteKey(root)).map(fetchNativeUploadRevisionItem))
-    )
-  ).filter((item): item is NativeUploadRevision => Boolean(item));
-  return collapseNativeUploadRevisions([...items, ...acknowledged]);
 }
 
-function uploadWriteKey(root: NativeUploadRevision): string {
-  return `hyperbeam-upload-versions:${hyperbeamBaseUrl()}:${root.hyperbeam_owner}:${root.record_id}`;
+// The newest valid set, else the init.
+async function fetchReferenceHead(init: ReferenceMessage): Promise<ReferenceMessage | null> {
+  const authority = referenceAuthority(init);
+  if (!authority) return null;
+  const candidates = await fetchReferenceCandidates(authority, init.id);
+  return (await selectReferenceSet(init, candidates, fetchReferenceMessage)) || init;
 }
 
-async function resolveNativeUploadTip(tip: NativeUploadRevision): Promise<any | null> {
-  if (tip.state === 'deleted') return null;
-  return resolveImmutableClaimById(String(tip.hyperbeam_message_id));
+type NativeUploadHead = {
+  init: ReferenceMessage;
+  head: ReferenceMessage;
+  item: VerifiedNativeMessage;
+  upload: NativeUpload;
+  description: string;
+};
+
+// The upload a reference names now, or null when its head is not an upload
+// item signed by the reference's authority (a tombstone, another kind).
+async function fetchNativeUploadHead(init: ReferenceMessage): Promise<NativeUploadHead | null> {
+  const authority = referenceAuthority(init);
+  const head = await fetchReferenceHead(init);
+  if (!authority || !head?.reference_value) return null;
+  const item = await fetchVerifiedNativeMessage(head.reference_value);
+  if (!item || item.owner !== authority || isNativeUploadTombstone(item.payload, init.id)) return null;
+  const upload = normalizeNativeUpload(item.payload);
+  if (!upload) return null;
+  const long = upload.description_id ? await fetchVerifiedNativeMessage(upload.description_id) : null;
+  const description =
+    (long?.owner === authority && nativeUploadDescription(long.payload)) || upload.metadata.description;
+  return { init, head, item, upload, description };
 }
 
-// Root claims stay the source of truth for identity and media; an edited
-// tip only contributes metadata on top of them.
-function overlayNativeUploadTip(claim: any, tip: NativeUploadRevision): any {
-  if (!claim) return claim;
-  const metadata = nativeUploadTipMetadata(tip);
-  return {
+async function nativeUploadClaim(current: NativeUploadHead): Promise<any | null> {
+  const { init, item, upload, description } = current;
+  const authority = referenceAuthority(init);
+  const { source, metadata, content } = upload;
+  const channelId = source.channel_id;
+  const channel = channelId ? await fetchVerifiedNativeMessage(channelId) : null;
+  // Only the uploader's own profile signs the upload.
+  const signingChannel = channel?.owner === authority ? nativeChannelFields(channel.payload) : null;
+  const mediaUrl =
+    'playlist' in content
+      ? `${hyperbeamBaseUrl()}/${item.messageId}#sha256=${await sha256(new TextEncoder().encode(content.playlist).buffer)}`
+      : `${hyperbeamBaseUrl()}${content.streaming_url}`;
+  const claim = immutableClaimFromHyperbeam(
+    {
+      type: upload.type,
+      name: source.name,
+      filename: source.filename,
+      'media-type': source.media_type,
+      'source-size': source.size,
+      'streaming-url': mediaUrl,
+      title: metadata.title,
+      description,
+      'thumbnail-url': metadata.thumbnail_url,
+      license: metadata.license,
+      'license-url': metadata.license_url,
+      'release-time': metadata.release_time,
+      'video-duration': source.video_duration,
+      'video-width': source.video_width,
+      'video-height': source.video_height,
+      'audio-duration': source.audio_duration,
+      timestamp: Math.floor(Number(init.timestamp ?? 0n) / 1000),
+    },
+    init.id,
+    signingChannel,
+    null,
+    signingChannel ? channelId : undefined
+  );
+  if (!claim) return null;
+  const activeOwner = await activeHyperbeamAccountOwner();
+  const dated = await withCompatibilityDate({
     ...claim,
-    value: {
-      ...claim.value,
-      ...(metadata.title !== undefined ? { title: metadata.title } : {}),
-      ...(metadata.description !== undefined ? { description: metadata.description } : {}),
-      ...(metadata.license !== undefined ? { license: metadata.license } : {}),
-      ...(metadata.license_url !== undefined ? { license_url: metadata.license_url } : {}),
-      ...(metadata.release_time !== undefined ? { release_time: metadata.release_time } : {}),
-      ...(metadata.thumbnail_url !== undefined
-        ? { thumbnail: { url: absoluteHyperbeamUrl(metadata.thumbnail_url) } }
-        : {}),
-      ...(metadata.tags !== undefined ? { tags: metadata.tags } : {}),
-      ...(metadata.languages !== undefined ? { languages: metadata.languages } : {}),
+    value: { ...claim.value, tags: metadata.tags, languages: metadata.languages },
+  });
+  return {
+    ...dated,
+    is_my_output: Boolean(activeOwner && activeOwner === authority),
+    hyperbeam: {
+      ...dated.hyperbeam,
+      reference_id: init.id,
+      item_id: item.messageId,
+      'data-id': 'playlist' in content ? item.messageId : content.data_id,
+      owner: authority,
+      committers: [authority],
+      commitment_verification: 'verified',
     },
   };
 }
 
-async function fetchNativeUploadChainForClaim(claim: any): Promise<{
-  root: NativeUploadRevision;
-  tip: NativeUploadRevision;
-}> {
-  const hyperbeam = claim?.hyperbeam || {};
-  const rootId = String(
-    hyperbeam['record-id'] || hyperbeam.record_id || hyperbeam.immutable_id || hyperbeam['immutable-id'] || ''
-  );
-  if (!isNativeMessageId(rootId)) throw new Error('HyperBEAM record ID not found for this claim.');
-  const root = await fetchNativeUploadRevisionItem(rootId);
-  if (!root || root.revision_of) throw new Error('This upload could not be verified.');
-  const owner = await activeHyperbeamAccountOwner();
-  if (!owner || root.hyperbeam_owner !== owner) throw new Error('Only the uploader can modify this upload.');
-
-  const ids = root.data_id
-    ? uniquePaths(
-        queryPaths(
-          await fetchPublicQueryJson(nativeQueryRequest({ schema: NATIVE_UPLOAD_SCHEMA, 'data-id': root.data_id }))
-        )
-      )
-    : [rootId];
-  const revisionIds = [...new Set([...ids, ...uploadVersionHints(uploadWriteKey(root))])];
-  const revisions = (await Promise.all(revisionIds.map((id) => fetchNativeUploadRevisionItem(id)))).filter(
-    (item): item is NativeUploadRevision => Boolean(item && item.revision_of === root.record_id)
-  );
-  const tip = latestNativeUploadRevision(root, revisions);
-  if (uniqueNativeUploadVersions(revisions.filter((item) => isNextNativeUploadRevision(root, tip, item))).length > 1) {
-    throw new Error('This upload has conflicting edits. Resolve the conflict before saving again.');
+// An upload by any of its IDs: its reference's init or a set, or an item a
+// reference has named. Each shows the reference's head. Undefined when the
+// message is neither a reference nor an upload item.
+async function resolveNativeUpload(record: VerifiedNativeMessage): Promise<any | null | undefined> {
+  const reference = normalizeReferenceMessage(record.payload, record.messageId, record.owner);
+  if (reference) {
+    const init = await fetchReferenceInit(reference);
+    const current = init && (await fetchNativeUploadHead(init));
+    return current ? nativeUploadClaim(current) : null;
   }
-  return { root, tip };
+  if (!normalizeNativeUpload(record.payload)) return undefined;
+  const pointers = await fetchHyperbeamQueryPaths({ 'reference-value': record.messageId });
+  const inits = (await Promise.all(pointers.map(async (id) => fetchReferenceInit(await fetchReferenceMessage(id)))))
+    .filter((init): init is ReferenceMessage => Boolean(init && referenceAuthority(init) === record.owner))
+    .filter((init, index, all) => all.findIndex((other) => other.id === init.id) === index);
+  for (const init of inits) {
+    const current = await fetchNativeUploadHead(init);
+    if (current) return nativeUploadClaim(current);
+  }
+  return null;
+}
+
+// Upload items match these selectors in any version. `type` keeps out the
+// other messages that carry them (video pieces, comments, profiles).
+async function fetchNativeUploadItemIds(selectors: Record<string, any>): Promise<Array<string>> {
+  const sets = await Promise.all(NATIVE_UPLOAD_TYPES.map((type) => fetchHyperbeamQueryPaths({ ...selectors, type })));
+  return Array.from(new Set(sets.flat()));
+}
+
+// The head of each upload that the items belong to, once per reference.
+async function resolveNativeUploadItems(ids: Array<string>): Promise<Array<Claim>> {
+  const claims = await Promise.all(ids.map((id) => resolveImmutableClaimById(id).catch(() => null)));
+  return claims.filter(
+    (claim, index): claim is Claim =>
+      claim?.value_type === 'stream' &&
+      Boolean(claim.hyperbeam?.reference_id) &&
+      claims.findIndex((other) => other?.claim_id === claim.claim_id) === index
+  );
+}
+
+function uploadWriteKey(referenceId: string): string {
+  return `hyperbeam-upload:${hyperbeamBaseUrl()}:${referenceId}`;
+}
+
+async function fetchOwnNativeUploadHead(claim: any): Promise<NativeUploadHead> {
+  const referenceId = String(claim?.hyperbeam?.reference_id || '');
+  const init = await fetchReferenceMessage(referenceId);
+  if (!init?.is_init) throw new Error('HyperBEAM reference not found for this upload.');
+  const owner = await activeHyperbeamAccountOwner();
+  if (!owner || referenceAuthority(init) !== owner) throw new Error('Only the uploader can modify this upload.');
+  const current = await fetchNativeUploadHead(init);
+  if (!current) throw new Error('This upload could not be verified.');
+  return current;
+}
+
+// Write the new value, then point the reference at it. Every write is signed
+// by the reference's authority. The head must read back as the new value.
+async function setNativeUploadReference(current: NativeUploadHead, value: string, label: string): Promise<any> {
+  const signer = activeWalletSigner();
+  const timestamp = nextReferenceTimestamp(current.head);
+  await signer.write(referenceSetMessage(current.init.id, value, timestamp), label);
+  const head = await fetchReferenceHead(current.init);
+  if (head?.reference_value !== value) throw new Error(`HyperBEAM did not confirm the ${label}.`);
 }
 
 export async function fetchHyperbeamUploadUpdate(claim: any, metadata: NativeUploadMetadata): Promise<any> {
-  const initial = await fetchNativeUploadChainForClaim(claim);
-  return serializeUploadWrite(uploadWriteKey(initial.root), async () => {
-    const { root, tip } = await fetchNativeUploadChainForClaim(claim);
-    const message = nativeUploadRevisionMessage(root, tip, metadata, 'edit');
-    const messageId = await activeWalletSigner().write(message, 'upload revision');
-    const written = await fetchNativeUploadRevisionItem(messageId);
-    if (!written || !isNextNativeUploadRevision(root, tip, written)) {
-      throw new Error('HyperBEAM upload revision failed commitment or ownership verification');
-    }
-    rememberUploadVersion(uploadWriteKey(root), messageId);
-    return resolveNativeUploadTip(written);
+  const referenceId = String(claim?.hyperbeam?.reference_id || '');
+  return serializeUploadWrite(uploadWriteKey(referenceId), async () => {
+    const current = await fetchOwnNativeUploadHead(claim);
+    const { upload } = current;
+    // Omitted metadata keeps its value. Empty strings and lists clear it.
+    const next: Record<string, any> = { ...upload.metadata, description: current.description };
+    for (const [key, field] of Object.entries(metadata)) if (field !== undefined) next[key] = field;
+    const signer = activeWalletSigner();
+    const long = nativeUploadLongDescription(next.description);
+    const descriptionId = !long
+      ? undefined
+      : long === current.description && upload.description_id
+        ? upload.description_id
+        : await signer.write(nativeUploadDescriptionItem(long), 'upload description');
+    const itemId = await signer.write(nativeUploadItem(upload.source, upload.content, next, descriptionId), 'upload');
+    await setNativeUploadReference(current, itemId, 'upload edit');
+    const updated = await resolveImmutableClaimById(current.init.id);
+    if (updated?.hyperbeam?.item_id !== itemId) throw new Error('HyperBEAM did not confirm the upload edit.');
+    return updated;
   });
 }
 
+// Stock reference@1.0 has no delete: the reference is set to a tombstone.
 export async function fetchHyperbeamUploadDelete(claim: any): Promise<void> {
-  const initial = await fetchNativeUploadChainForClaim(claim);
-  return serializeUploadWrite(uploadWriteKey(initial.root), async () => {
-    const { root, tip } = await fetchNativeUploadChainForClaim(claim);
-    const message = nativeUploadRevisionMessage(root, tip, {}, 'delete');
-    const messageId = await activeWalletSigner().write(message, 'upload deletion');
-    const written = await fetchNativeUploadRevisionItem(messageId);
-    if (!written || !isNextNativeUploadRevision(root, tip, written)) {
-      throw new Error('HyperBEAM upload deletion failed commitment or ownership verification');
-    }
-    rememberUploadVersion(uploadWriteKey(root), messageId);
+  const referenceId = String(claim?.hyperbeam?.reference_id || '');
+  return serializeUploadWrite(uploadWriteKey(referenceId), async () => {
+    const current = await fetchOwnNativeUploadHead(claim);
+    const tombstone = await activeWalletSigner().write(nativeUploadTombstone(current.init.id), 'upload deletion');
+    await setNativeUploadReference(current, tombstone, 'upload deletion');
   });
 }
 
+// List the active identity's uploads: items naming its profile, verified
+// and resolved to their heads before pagination.
 export async function fetchHyperbeamUploads(params: any): Promise<any | null> {
   const page = toNumber(params?.page, 1);
   const pageSize = toNumber(params?.page_size, 20);
@@ -3610,21 +3718,12 @@ export async function fetchHyperbeamUploads(params: any): Promise<any | null> {
   const owner = await activeHyperbeamAccountOwner();
   if (!owner || !account) return { items: [], page, page_size: pageSize, total_items: 0, total_pages: 0 };
 
-  // Select by the account's channel id instead of scanning every upload on
-  // the node; attribution is mandatory at publish, so own uploads always
-  // carry it. Ownership is still verified per claim below.
-  const request = nativeQueryRequest({ schema: NATIVE_UPLOAD_SCHEMA, 'channel-id': account.id });
-  const recordIds = uniquePaths(queryPaths(await fetchPublicQueryJson(request)));
-  const tips = (await fetchNativeUploadTips(recordIds)).filter(
-    (tip) => tip.channel_id === account.id && tip.state !== 'deleted'
+  const claims = (await resolveNativeUploadItems(await fetchNativeUploadItemIds({ 'channel-id': account.id }))).filter(
+    (claim: any) =>
+      claim.signing_channel?.claim_id === account.id &&
+      claim.is_my_output === true &&
+      verifiedNativeOwnerMatches(claim.hyperbeam?.owner, owner)
   );
-  const claims = (
-    await Promise.all(
-      tips.map(async (tip) => {
-        return resolveNativeUploadTip(tip);
-      })
-    )
-  ).filter((claim) => claim?.is_my_output === true && verifiedNativeOwnerMatches(claim?.hyperbeam?.owner, owner));
 
   const start = (page - 1) * pageSize;
   return {
@@ -4181,57 +4280,11 @@ async function fetchHyperbeamImmutableResolve(uri: string, immutableSigningChann
     name = parsed.streamName || parsed.claimName;
   } catch {}
   if (name && immutableIdFromRouteToken(String(name))) name = undefined;
-  // Friendly name#root links are logical upload routes. immutable_<ID>
-  // routes and playlist item IDs always read that exact version.
-  if (name && isNativeMessageId(immutableId)) {
-    const root = await fetchNativeUploadRevisionItem(immutableId);
-    if (root && !root.revision_of && root.name === name) {
-      const paths = await fetchHyperbeamQueryPaths({ schema: NATIVE_UPLOAD_SCHEMA, 'data-id': root.data_id });
-      const items = (
-        await Promise.all(
-          [...new Set([...paths, ...uploadVersionHints(uploadWriteKey(root))])].map(fetchNativeUploadRevisionItem)
-        )
-      ).filter((item): item is NativeUploadRevision => Boolean(item));
-      return resolveNativeUploadTip(latestNativeUploadRevision(root, items));
-    }
-  }
   return resolveImmutableClaimById(immutableId, name, immutableSigningChannelId);
 }
 
 function nativeChannelFields({ type, name, schema }: Record<string, any>) {
   return type === 'channel' && schema === undefined && typeof name === 'string' && name.trim() ? { type, name } : null;
-}
-
-// Only pass upload fields to the claim mapper. Its legacy input can carry
-// nested claims, JSON bodies, separate identities and channel attestations.
-function nativeUploadFields(payload: Record<string, any>) {
-  const keys = [
-    'schema',
-    'type',
-    'name',
-    'filename',
-    'content-type',
-    'media-type',
-    'source-size',
-    'data-id',
-    'streaming-url',
-    'title',
-    'description',
-    'tags',
-    'languages',
-    'thumbnail-url',
-    'license',
-    'license-url',
-    'release-time',
-    'video-duration',
-    'video-width',
-    'video-height',
-    'audio-duration',
-    'channel-id',
-    'channel-name',
-    'timestamp',
-  ];
-  return Object.fromEntries(keys.filter((key) => key in payload).map((key) => [key, payload[key]]));
 }
 
 // Read a record by its immutable/store id and build a claim. Shared by the
@@ -4260,60 +4313,9 @@ async function resolveImmutableClaimById(
   const targetId = !nativeRecord && repostTargetId(payload);
   if (targetId) return resolveLegacyRepost(payload, targetId, name);
   if (nativeRecord && payload.schema === NATIVE_PROFILE_SCHEMA) return exactProfileRevision(canonicalImmutableId);
-  let version: NativeUploadRevision | null = null;
-  // A revision is an exact snapshot. Verify its ancestry, but never query a
-  // later head to replace an exact ID (including an old playlist item).
-  if (nativeRecord && payload.schema === NATIVE_UPLOAD_SCHEMA) {
-    version = normalizeNativeUploadRevision(payload, canonicalImmutableId, nativeRecord.owner);
-    if (!version || typeof payload.name !== 'string' || !payload.name.trim() || !isAoId(payload['data-id']))
-      return null;
-    if (version.revision_of) {
-      const root = await fetchNativeUploadRevisionItem(version.revision_of);
-      if (!root || root.revision_of || root.hyperbeam_owner !== version.hyperbeam_owner) return null;
-      const revisions = [version];
-      let ancestor = version;
-      const visited = new Set<string>();
-      while (Number(ancestor.revision) > 1) {
-        const previous = String(ancestor.previous_version || '');
-        if (!previous || visited.has(previous)) return null;
-        visited.add(previous);
-        // New revisions link exact IDs. Legacy UUID predecessors use exact
-        // query only to locate their independently verified message.
-        const ids = isNativeMessageId(previous)
-          ? [previous]
-          : await fetchHyperbeamQueryPaths({ schema: NATIVE_UPLOAD_SCHEMA, 'version-ref': previous });
-        const candidates = uniqueNativeUploadVersions(
-          (await Promise.all(ids.map(fetchNativeUploadRevisionItem))).filter((item): item is NativeUploadRevision =>
-            Boolean(item && isNextNativeUploadRevision(root, item, ancestor))
-          )
-        );
-        if (candidates.length !== 1) return null;
-        ancestor = candidates[0];
-        revisions.push(ancestor);
-      }
-      const tip = latestNativeUploadRevision(root, revisions);
-      if (
-        tip.hyperbeam_message_id !== canonicalImmutableId ||
-        tip.version_ref !== version.version_ref ||
-        tip.revision !== version.revision ||
-        tip.state === 'deleted'
-      )
-        return null;
-      const original = await resolveImmutableClaimById(String(root.record_id));
-      if (!original) return null;
-      const logicalUri = `lbry://${root.name}#${root.record_id}`;
-      return {
-        ...overlayNativeUploadTip(original, tip),
-        immutable_id: canonicalImmutableId,
-        canonical_url: logicalUri,
-        permanent_url: logicalUri,
-        short_url: logicalUri,
-        hyperbeam: { ...original.hyperbeam, 'record-id': root.record_id, immutable_id: canonicalImmutableId },
-      };
-    }
-    if (version.operation || version.previous_version || version.revision || version.state !== 'active') return null;
-    result = nativeUploadFields(payload);
-  } else if (nativeRecord) {
+  if (nativeRecord) {
+    const upload = await resolveNativeUpload(nativeRecord);
+    if (upload !== undefined) return upload && (!name || upload.name === name) ? upload : null;
     result = nativeChannelFields(payload);
     if (!result) return null;
   }
@@ -4346,13 +4348,12 @@ async function resolveImmutableClaimById(
     if (repost && !repostedClaim) return null;
     return legacyClaim(claim, canonicalImmutableId, channel, repostedClaim);
   }
-  const revisedClaim = version ? await withCompatibilityDate(overlayNativeUploadTip(claim, version)) : claim;
   const activeOwner = await activeHyperbeamAccountOwner();
   return {
-    ...revisedClaim,
+    ...claim,
     is_my_output: Boolean(activeOwner && activeOwner === nativeRecord.owner),
     hyperbeam: {
-      ...revisedClaim.hyperbeam,
+      ...claim.hyperbeam,
       owner: nativeRecord.owner,
       committers: nativeRecord.committers,
       commitment_verification: 'verified',
@@ -4606,20 +4607,10 @@ function immutableClaimFromHyperbeam(
     // file name in that case.
     mediaTypeFromFileName(value(payload, 'filename', 'file-name', 'file_name')) ||
     (device === 'lbry-stream@1.0' && sdHash ? 'video/mp4' : undefined);
-  const dataId = value(payload, 'data-id');
   const streamingUrl = value(payload, 'streaming_url', 'streaming-url', 'download_url', 'download-url');
-  let explicitMediaUrl;
-  if (value(payload, 'schema') === NATIVE_UPLOAD_SCHEMA && dataId) {
-    const digest = nativeHlsDigest(streamingUrl);
-    const field = streamingUrl === '/' + hyperbeamStoreReadPath(dataId, 'data') ? 'data' : 'body';
-    // Only the signed data ID can select the playlist. Resolve the pieces
-    // through the local cache even if the page is on a named host.
-    explicitMediaUrl = digest
-      ? `${hyperbeamBaseUrl()}/${dataId}#sha256=${digest}`
-      : `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(dataId, field)}`;
-  } else {
-    explicitMediaUrl = absoluteHyperbeamUrl(streamingUrl || value(payloadSource, 'url') || value(valueSource, 'url'));
-  }
+  const explicitMediaUrl = absoluteHyperbeamUrl(
+    streamingUrl || value(payloadSource, 'url') || value(valueSource, 'url')
+  );
   const directMediaUrl =
     isAoId(storeId) && isMediaContentType(mediaType) ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(storeId)}` : '';
   // A legacy claim cannot override its outpoint with a supplied URL.

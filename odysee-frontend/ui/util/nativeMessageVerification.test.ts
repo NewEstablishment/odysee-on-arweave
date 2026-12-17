@@ -6,6 +6,8 @@ import { uploadHls } from '../services/hlsUpload';
 import { lbryOutpointCommitmentId } from './lbryCommitment';
 import { flatMessage } from './nativeWrite.mjs';
 import { verifyNativeMessage } from './nativeMessageVerification';
+import { NATIVE_UPLOAD_TYPES, nativeUploadItem, normalizeNativeUpload } from './nativeUploads';
+import { referenceInitMessage, referenceSetMessage } from './nativeReferences';
 import { walletSigner } from './walletSigner';
 
 // Original ANS-104 responses from the local test nodes.
@@ -149,7 +151,12 @@ describe('native message writes', () => {
 
   it('signs one playlist topic for News and news with a browser wallet', async () => {
     const file = readFileSync(new URL('../../tests/fixtures/native/frame.mp4', import.meta.url));
-    const { message } = await uploadHls(new Blob([file]), { tags: ['News', 'news'] }, async () => piece);
+    const { playlist } = await uploadHls(new Blob([file]), async () => piece);
+    const message = nativeUploadItem(
+      { name: 'clip', media_type: 'video/mp4' },
+      { playlist },
+      { title: 'Clip', tags: ['News', 'news'] }
+    );
     vi.stubGlobal('window', {
       arweaveWallet: {
         connect: vi.fn(),
@@ -168,9 +175,17 @@ describe('native message writes', () => {
       const id = await new DataItem(bytes).id;
       return Response.json({ id, commitments: { [id]: { 'commitment-device': 'ans104@1.0' } } }, { headers: { id } });
     });
-    const id = await browser.write(message, 'playlist');
-    expect.soft(new DataItem(bytes).tags.filter(({ name }) => /^topic:/i.test(name))).toHaveLength(1);
-    expect(await verify(bytes, id)).toMatchObject({ payload: { 'topic:news': 'News' } });
+    const id = await browser.write(message, 'upload');
+    const tags = new DataItem(bytes).tags;
+    expect.soft(tags.filter(({ name }) => /^topic:/i.test(name))).toHaveLength(1);
+    expect.soft(tags.filter(({ name }) => ['Title', 'Type', 'Content-Type'].includes(name))).toEqual([
+      { name: 'Content-Type', value: 'application/vnd.apple.mpegurl' },
+      { name: 'Title', value: 'Clip' },
+      { name: 'Type', value: 'video' },
+    ]);
+    const verified = await verify(bytes, id);
+    expect(verified).toMatchObject({ payload: { 'topic:news': 'News', data: playlist } });
+    expect(normalizeNativeUpload(verified.payload)).toMatchObject({ content: { playlist } });
   });
 });
 
@@ -188,10 +203,7 @@ describe('native record display', () => {
     });
     vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
       const { pathname, searchParams } = new URL(url);
-      if (pathname === '/~query@1.0/only') {
-        const { schema } = JSON.parse(options.body as string);
-        return Response.json(schema === 'odysee-upload@1.0' ? [upload] : [record.id]);
-      }
+      if (pathname === '/~query@1.0/only') return Response.json([record.id]);
       const id = searchParams.get('read');
       if (!id || ![upload, record.id, profile].includes(id)) return new Response(null, { status: 404 });
       return new Headers(options.headers).get('accept') === 'application/ans104'
@@ -205,14 +217,59 @@ describe('native record display', () => {
     vi.resetModules();
   });
 
-  function serve(items: Array<typeof record>, ids: string[] | null = items.map((item) => item.id), owner?: string) {
+  type Signed = { id: string; bytes: Uint8Array; owner?: string; fields?: Record<string, string> };
+
+  // A signed item whose tags answer the mocked match index and GraphQL.
+  async function signed(message: Record<string, any>, data: Uint8Array | string = '', key = signer) {
+    const fields = Object.fromEntries(Object.entries(message).map(([name, value]) => [name, String(value)]));
+    const item = await sign(fields, data, key);
+    const tags = Object.fromEntries(Object.entries(fields).map(([name, value]) => [name.toLowerCase(), value]));
+    return { ...item, owner: (await verify(item.bytes, item.id)).owner, fields: tags };
+  }
+
+  // An upload: a file item and a reference init by the same signer.
+  async function uploaded(fields: Record<string, string>, timestamp?: number, key = signer) {
+    const item = await signed(
+      {
+        Title: 'Movie',
+        Type: 'video',
+        name: 'movie',
+        'media-type': 'video/mp4',
+        'data-id': piece,
+        'streaming-url': `/~cache@1.0/read/body?read=${piece}`,
+        ...fields,
+      },
+      '',
+      key
+    );
+    const init = referenceInitMessage(item.id, timestamp ?? 0);
+    if (timestamp === undefined) delete init.timestamp;
+    return { item, reference: await signed(init, '', key) };
+  }
+
+  // Discovery answers with the given IDs, or `ids` filtered by selectors.
+  function serve(items: Array<Signed>, ids: string[] | null = items.map((item) => item.id), owner?: string) {
     vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
       const { pathname, searchParams } = new URL(url, window.location.origin);
       if (pathname.endsWith('/~search-index@1.0/query')) return Response.json({ ids });
       if (pathname === '/~query@1.0/only') {
-        const { schema } = JSON.parse(options.body as string);
-        if (schema === 'odysee-upload@1.0' && !ids) return new Response(null, { status: 503 });
-        return Response.json(schema === 'odysee-upload@1.0' ? ids : []);
+        const { only, ...selectors } = JSON.parse(options.body as string);
+        // An unavailable index fails upload discovery only.
+        if (!ids)
+          return NATIVE_UPLOAD_TYPES.includes(selectors.type) ? new Response(null, { status: 503 }) : Response.json([]);
+        const match = (item?: Signed) => only.every((key: string) => item?.fields?.[key] === selectors[key]);
+        return Response.json(ids.filter((id) => match(items.find((item) => item.id === id))));
+      }
+      if (pathname === '/~query@1.0/graphql') {
+        const { query } = JSON.parse(options.body as string);
+        const [, authority, reference] = query.match(/owners: \["([\w-]+)"\].*values: \["([\w-]+)"\]/);
+        const edges = items
+          .filter((item) => item.owner === authority && item.fields?.['reference-id'] === reference)
+          .map((item) => ({
+            node: { id: item.id, block: null, tags: [{ name: 'timestamp', value: item.fields.timestamp }] },
+            cursor: item.id,
+          }));
+        return Response.json({ data: { transactions: { pageInfo: { hasNextPage: false }, edges } } });
       }
       if (pathname.endsWith('/commit/committers')) return Response.json({ 1: owner });
       if (url.includes('claim-meta')) return Response.json({ timestamp: 1234 });
@@ -225,117 +282,119 @@ describe('native record display', () => {
     const fields = { 'claim-id': upload };
     const message = { ...fields, schema: 'odysee-comment@1.0', type: 'comment', 'ao-data-key': 'body' };
     const body = JSON.stringify({ title: 'Forged by a comment', signing_channel: { name: '@official' } });
+    const listed = await uploaded({});
+    const comment = await signed(message, 'Just a comment');
+    const other = new ArweaveSigner(generateWallet());
     const wrong = await Promise.all([
-      sign(message, 'Just a comment'),
-      sign(message, body),
-      sign({ ...fields, title: 'Forged by a bare record' }),
-      sign({ ...fields, schema: 'odysee-reaction@1.0', type: 'reaction', title: 'Forged by a reaction' }),
-      sign({ schema: 'odysee-upload@1.0', type: 'comment', name: 'wrong', 'data-id': piece }),
-      sign({ schema: 'odysee-upload@1.0', type: 'upload', name: 'missing-data' }),
-      sign({ schema: 'odysee-comment@1.0', type: 'channel', name: 'wrong' }),
+      comment,
+      signed(message, body),
+      signed({ ...fields, title: 'Forged by a bare record' }),
+      signed({ ...fields, schema: 'odysee-reaction@1.0', type: 'reaction', title: 'Forged by a reaction' }),
+      signed({ Type: 'video', Title: 'No media', name: 'no-media', 'media-type': 'video/mp4' }),
+      signed({ schema: 'odysee-comment@1.0', type: 'channel', name: 'wrong' }),
+      signed(referenceInitMessage(comment.id, 1)),
+      signed(referenceInitMessage(listed.item.id, 1), '', other),
+      uploaded({ name: 'unreferenced' }).then(({ item }) => item),
     ]);
-    serve([...wrong, { id: upload, bytes: fixture(upload) }, { id: profile, bytes: fixture(profile) }]);
+    const items = [...wrong, listed.item, listed.reference, { id: profile, bytes: fixture(profile) }];
+    serve(
+      items,
+      items.map((item) => item.id)
+    );
     const { fetchHyperbeamResolve, fetchHyperbeamSearch } = await import('./hyperbeam');
     const urls = wrong.map(({ id }) => 'lbry://immutable_' + id);
     const result = await fetchHyperbeamResolve({ urls });
     for (const uri of urls) expect.soft(result[uri]?.error?.code).toBe('NOT_FOUND');
     const search = await fetchHyperbeamSearch({ page_size: 20 });
-    expect(search.items.map((claim) => claim.claim_id)).toEqual([upload, profile]);
+    expect(search.items.map((claim) => claim.claim_id)).toEqual([listed.reference.id, profile]);
   });
 
-  it('keeps the signed root identity through edits and ignores embedded claim fields', async () => {
+  it('shows the reference head for every ID of an upload and ignores embedded claim fields', async () => {
     const body = JSON.stringify({ title: 'Injected', signing_channel: { name: '@official' } });
-    const channel = await sign({ type: 'channel', name: 'author', claim_id: profile, 'ao-data-key': 'body' }, body);
-    const fields = {
-      schema: 'odysee-upload@1.0',
-      name: 'movie',
-      'channel-id': channel.id,
-      'data-id': piece,
-      timestamp: '10',
-    };
-    const root = await sign(
-      { ...fields, Type: 'video', title: 'Original', 'claim-id': upload, 'ao-data-key': 'body' },
-      body
+    const channel = await signed({ type: 'channel', name: 'author', claim_id: profile, 'ao-data-key': 'body' }, body);
+    const injected = { 'claim-id': upload, claim_id: 'a'.repeat(40), value_type: 'channel', 'signing-channel': 'x' };
+    const { item, reference } = await uploaded(
+      { ...injected, Title: 'Original', 'channel-id': channel.id, Topic: 'one' },
+      1000
     );
-    const edit = await sign({
-      ...fields,
-      type: 'upload',
-      title: 'Edited',
-      'revision-of': root.id,
-      'previous-version': root.id,
-      'version-ref': 'revision',
-      revision: '1',
-      operation: 'edit',
-      state: 'active',
-    });
-    const broken = await sign({ ...fields, type: 'upload', 'revision-of': root.id });
-    serve([root, edit, channel, broken]);
+    const edit = await signed({ ...item.fields, title: 'Edited', 'channel-id': channel.id });
+    const set = await signed(referenceSetMessage(reference.id, edit.id, 2000));
+    const foreign = await signed(
+      referenceSetMessage(reference.id, item.id, 3000),
+      '',
+      new ArweaveSigner(generateWallet())
+    );
+    const unreferenced = await signed({ ...item.fields, title: 'Never published' });
+    serve([channel, item, reference, edit, set, foreign, unreferenced]);
     const { fetchHyperbeamResolve } = await import('./hyperbeam');
-    const urls = [root, edit, channel, broken].map(({ id }) => 'lbry://immutable_' + id);
+    const ids = [reference, item, edit, set, channel, unreferenced].map(({ id }) => id);
+    const urls = ids.map((id) => 'lbry://immutable_' + id);
     const result = await fetchHyperbeamResolve({ urls });
-    expect(result[urls[0]]).toMatchObject({
-      claim_id: root.id,
-      value: { title: 'Original' },
-      signing_channel: { claim_id: channel.id, name: '@author' },
-    });
-    expect(result[urls[1]]).toMatchObject({ claim_id: root.id, immutable_id: edit.id, value: { title: 'Edited' } });
-    expect(result[urls[2]]).toMatchObject({ claim_id: channel.id, value_type: 'channel', name: '@author' });
-    expect(result[urls[3]]).toMatchObject({ error: { code: 'NOT_FOUND' } });
+    for (const url of urls.slice(0, 4)) {
+      expect.soft(result[url]).toMatchObject({
+        claim_id: reference.id,
+        immutable_id: reference.id,
+        canonical_url: 'lbry://immutable_' + reference.id,
+        value_type: 'stream',
+        value: { title: 'Edited' },
+        signing_channel: { claim_id: channel.id, name: '@author' },
+        hyperbeam: { reference_id: reference.id, item_id: edit.id, commitment_verification: 'verified' },
+      });
+    }
+    expect(result[urls[4]]).toMatchObject({ claim_id: channel.id, value_type: 'channel', name: '@author' });
+    expect(result[urls[5]]).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 
-  it('dates an upload without a release time from its signed timestamp alone', async () => {
-    const root = await sign({
-      type: 'upload',
-      schema: 'odysee-upload@1.0',
-      name: 'movie',
-      'data-id': piece,
-      timestamp: '123',
-    });
-    serve([root]);
+  it('dates an upload without a release time from its signed reference alone', async () => {
+    const { item, reference } = await uploaded({}, 123_000);
+    serve([item, reference]);
     const { fetchHyperbeamResolve } = await import('./hyperbeam');
-    const uri = 'lbry://immutable_' + root.id;
+    const uri = 'lbry://immutable_' + reference.id;
     const requests = vi.spyOn(globalThis, 'fetch');
     const result = await fetchHyperbeamResolve({ urls: [uri] });
     expect(result[uri].meta.creation_timestamp).toBe(123);
-    expect(requests).toHaveBeenCalledTimes(1);
+    expect(requests.mock.calls.map(([url]) => (url as string).replace(window.location.origin, ''))).toEqual([
+      '/~cache@1.0/read?read=' + reference.id,
+      '/~query@1.0/graphql',
+      '/~cache@1.0/read?read=' + item.id,
+    ]);
   });
 
   it('ignores claim IDs and unsigned dates supplied for a native upload', async () => {
-    const root = await sign({
-      type: 'upload',
-      schema: 'odysee-upload@1.0',
-      name: 'movie',
-      'data-id': piece,
+    const { item, reference } = await uploaded({
       'claim-id': upload,
       claim_id: 'a'.repeat(40),
       value_type: 'channel',
       signing_channel: 'unverified',
     });
-    serve([root]);
+    serve([item, reference]);
     const { fetchHyperbeamSearch } = await import('./hyperbeam');
     const [claim] = (await fetchHyperbeamSearch({})).items;
-    expect(claim).toMatchObject({ claim_id: root.id, value_type: 'stream', timestamp: 0 });
+    expect(claim).toMatchObject({ claim_id: reference.id, value_type: 'stream', timestamp: 0 });
     expect(claim.signing_channel).toBeUndefined();
 
     const { claimsReducer } = await import('../redux/reducers/claims');
     const { RESOLVE_URIS_SUCCESS } = await import('constants/action_types');
     const resolve = (stream: any) => ({ type: RESOLVE_URIS_SUCCESS, data: { resolveInfo: { movie: { stream } } } });
     const previous = claimsReducer(undefined, resolve({ ...claim, value: { audio: { duration: 123 } } }));
-    expect(claimsReducer(previous, resolve(claim)).byId[root.id].value.audio).toBeUndefined();
+    expect(claimsReducer(previous, resolve(claim)).byId[reference.id].value.audio).toBeUndefined();
   });
 
   it('counts only uploads signed by this channel owner for this channel', async () => {
-    const channel = await sign({ type: 'channel', name: 'creator' });
-    const owner = (await verify(channel.bytes, channel.id)).owner;
-    const fields = { schema: 'odysee-upload@1.0', type: 'upload', name: 'movie', 'data-id': piece };
-    const own = await sign({ ...fields, 'channel-id': channel.id });
-    const other = await sign({ ...fields, 'channel-id': profile });
-    const foreign = await sign({ ...fields, 'channel-id': channel.id }, '', new ArweaveSigner(generateWallet()));
+    const channel = await signed({ type: 'channel', name: 'creator' });
+    const own = await uploaded({ 'channel-id': channel.id });
+    const other = await uploaded({ 'channel-id': profile });
+    const foreign = await uploaded({ 'channel-id': channel.id }, 1, new ArweaveSigner(generateWallet()));
     vi.stubGlobal('localStorage', {
       getItem: (key: string) =>
         key === 'hyperbeam-account' ? JSON.stringify({ name: 'creator', id: channel.id }) : null,
     });
-    serve([channel, own, other, foreign], [own.id, other.id, foreign.id, own.id], owner);
+    const items = [channel, own.item, own.reference, other.item, other.reference, foreign.item, foreign.reference];
+    serve(
+      items,
+      [own.item.id, other.item.id, foreign.item.id, own.item.id, ...items.map(({ id }) => id)],
+      channel.owner
+    );
     const { fetchHyperbeamChannelListMine } = await import('./hyperbeam');
     const list = await fetchHyperbeamChannelListMine();
     expect.soft(list.items[0].meta.claims_in_channel).toBe(1);
@@ -344,12 +403,12 @@ describe('native record display', () => {
     const { FETCH_CHANNEL_LIST_COMPLETED } = await import('constants/action_types');
     const action = { type: FETCH_CHANNEL_LIST_COMPLETED, data: { claims: list.items } };
     const previous = claimsReducer(undefined, action);
-    serve([channel], null, owner);
+    serve([channel], null, channel.owner);
     const failed = await fetchHyperbeamChannelListMine();
     expect.soft(failed.items[0].meta).not.toHaveProperty('claims_in_channel');
     const retained = claimsReducer(previous, { ...action, data: { claims: failed.items } });
     expect.soft(retained.byId[channel.id].meta.claims_in_channel).toBe(1);
-    serve([channel], [], owner);
+    serve([channel], [channel.id], channel.owner);
     const refresh = await fetchHyperbeamChannelListMine();
     const next = claimsReducer(retained, { ...action, data: { claims: refresh.items } });
     expect(next.byId[channel.id].meta.claims_in_channel).toBe(0);
@@ -396,6 +455,16 @@ describe('native record display', () => {
   });
 
   it('requires the signed name even when discovery and JSON agree on a different name', async () => {
+    const { item, reference } = await uploaded({ name: 'clip-mxm49uoh', Title: 'Candidate mxm49uoh' });
+    const items = [item, reference];
+    serve(items);
+    // Discovery answers every selector with the upload.
+    const discover = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) =>
+      new URL(url).pathname === '/~query@1.0/only' && JSON.parse(options.body as string).name
+        ? Response.json(JSON.parse(options.body as string).type === 'video' ? [item.id] : [])
+        : discover(url, options)
+    );
     const { fetchHyperbeamResolve } = await import('./hyperbeam');
     const urls = ['lbry://clip-mxm49uoh', 'lbry://wrong-name'];
     const claims = await fetchHyperbeamResolve({ urls });
@@ -406,13 +475,13 @@ describe('native record display', () => {
 
   it('resolves a shared upload name only under its verified channel', async () => {
     const other = new ArweaveSigner(generateWallet());
-    const first = await sign({ type: 'channel', name: 'first' });
-    const second = await sign({ type: 'channel', name: 'second' }, '', other);
-    const fields = { schema: 'odysee-upload@1.0', type: 'upload', name: 'movie', 'data-id': piece };
-    const a = await sign({ ...fields, 'channel-id': first.id, timestamp: '1' });
-    const b = await sign({ ...fields, 'channel-id': second.id, timestamp: '3' }, '', other);
-    const foreign = await sign({ ...fields, 'channel-id': first.id, timestamp: '2' }, '', other);
-    serve([first, second, a, b, foreign], [a.id, foreign.id, b.id]);
+    const first = await signed({ type: 'channel', name: 'first' });
+    const second = await signed({ type: 'channel', name: 'second' }, '', other);
+    const a = await uploaded({ 'channel-id': first.id }, 1000);
+    const b = await uploaded({ 'channel-id': second.id }, 3000, other);
+    const foreign = await uploaded({ 'channel-id': first.id }, 2000, other);
+    const items = [first, second, a.item, a.reference, b.item, b.reference, foreign.item, foreign.reference];
+    serve(items);
     const { fetchHyperbeamResolve } = await import('./hyperbeam');
     const urls = [
       `lbry://@first#${first.id}/movie`,
@@ -420,15 +489,15 @@ describe('native record display', () => {
       'lbry://@first/movie',
       'lbry://movie',
       `lbry://@first#${second.id}/movie`,
-      `lbry://@first#${first.id}/movie#${b.id}`,
-      `lbry://@first#${first.id}/movie#${foreign.id}`,
+      `lbry://@first#${first.id}/movie#${b.reference.id}`,
+      `lbry://@first#${first.id}/movie#${foreign.reference.id}`,
     ];
     const result = await fetchHyperbeamResolve({ urls });
     expect(urls.map((url) => result[url].claim_id || result[url].error.code)).toEqual([
-      a.id,
-      b.id,
-      a.id,
-      b.id,
+      a.reference.id,
+      b.reference.id,
+      a.reference.id,
+      b.reference.id,
       'NOT_FOUND',
       'NOT_FOUND',
       'NOT_FOUND',
@@ -675,10 +744,10 @@ describe('native record display', () => {
       const uri = 'lbry://immutable_' + upload;
       const result = await fetchHyperbeamResolve({ urls: [uri] });
       expect(requests[0]).toBe('application/ans104');
-      if (signed) {
-        expect(result[uri].value.title).toBe('Candidate mxm49uoh');
-        expect(requests).toEqual(['application/ans104']);
-      } else expect(result[uri]).toMatchObject({ error: { code: 'NOT_FOUND' } });
+      // The signed bytes decide. Here they are a retired record kind, not an
+      // upload, and the relabelled output is never read.
+      if (signed) expect(requests).toEqual(['application/ans104']);
+      expect(result[uri]).toMatchObject({ error: { code: 'NOT_FOUND' } });
     }
   );
 });
