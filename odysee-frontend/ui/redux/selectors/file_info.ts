@@ -2,7 +2,7 @@ import { legacyClaimUrl } from 'util/hyperbeam-playback';
 import { createSelector } from 'reselect';
 import { EMPTY_OBJECT } from 'redux/selectors/empty';
 import {
-  selectClaimOutpointForUri,
+  selectClaimLocatorForUri,
   selectIsFetchingClaimListMine,
   selectMyClaims,
   makeSelectContentTypeForUri,
@@ -12,7 +12,7 @@ import {
 } from 'redux/selectors/claims';
 import { selectActiveLivestreamForChannel } from 'redux/selectors/livestream';
 import { buildURI } from 'util/lbryURI';
-import { getChannelFromClaim, getClaimOutpoint } from 'util/claim';
+import { getChannelFromClaim, getClaimLocator } from 'util/claim';
 import Lbry from 'lbry';
 import { PAGE_SIZE } from 'constants/claim';
 export const selectState = (state) => state.fileInfo || EMPTY_OBJECT;
@@ -25,7 +25,7 @@ export const selectIsFetchingFileListDownloadedOrPublished = createSelector(
   (isFetchingFileList, isFetchingClaimListMine) => isFetchingFileList || isFetchingClaimListMine
 );
 export const selectFileInfoForUri = (state, uri) => {
-  const outpoint = selectClaimOutpointForUri(state, uri);
+  const outpoint = selectClaimLocatorForUri(state, uri);
   if (!outpoint) return outpoint;
   return selectFileInfosByOutpoint(state)[outpoint];
 };
@@ -40,7 +40,7 @@ export const makeSelectDownloadingForUri = (uri) =>
     return byOutpoint[fileInfo.outpoint];
   });
 export const selectOutpointFetchingForUri = (state, uri) => {
-  const outpoint = selectClaimOutpointForUri(state, uri);
+  const outpoint = selectClaimLocatorForUri(state, uri);
   if (!outpoint) return false;
   return selectFetchingOutpoints(state).includes(outpoint);
 };
@@ -51,7 +51,7 @@ export const makeSelectLoadingForUri = (uri) =>
       return false;
     }
 
-    const outpoint = getClaimOutpoint(claim);
+    const outpoint = getClaimLocator(claim);
     if (!outpoint) return false;
 
     const isFetching = fetchingByOutpoint[outpoint];

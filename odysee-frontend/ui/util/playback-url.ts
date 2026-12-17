@@ -57,7 +57,7 @@ export function isHyperbeamPlaybackUrl(src: string | null | undefined): boolean 
     const baseUrl = typeof window !== 'undefined' ? window.location.href : undefined;
     const url = new URL(src, baseUrl);
     return (
-      /\/lbry\/[0-9a-f]{64}:\d+$/.test(url.pathname) ||
+      /\/lbry\/[\w-]{43}\/outputs\/\d+$/.test(url.pathname) ||
       url.pathname.startsWith('/$/api/hyperbeam-upload/v1/read/') ||
       isConfiguredHyperbeamNodeUrl(url)
     );

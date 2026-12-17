@@ -17,7 +17,7 @@ const laterSave = playlist({
   id: id('b'),
   owner,
   createdAt: 110,
-  items: [id('2'), `${'a'.repeat(64)}:2`],
+  items: [id('2'), `${id('t')}/outputs/2`],
   title: 'Later saved snapshot',
 });
 
@@ -68,7 +68,9 @@ assert.equal(
 );
 
 assert.equal(validNativePlaylistItem(id('i')), true);
-assert.equal(validNativePlaylistItem(`${'b'.repeat(64)}:0`), true);
+assert.equal(validNativePlaylistItem(`${id('t')}/outputs/0`), true, 'a legacy claim is named by its path');
+assert.equal(validNativePlaylistItem(`${'b'.repeat(64)}:0`), false, 'hex outpoints are not playlist locators');
+assert.equal(validNativePlaylistItem(`${id('t')}/outputs/01`), false);
 assert.equal(validNativePlaylistItem('c'.repeat(40)), false, 'mutable legacy claim IDs are not playlist locators');
 assert.equal(
   normalizeNativePlaylist({

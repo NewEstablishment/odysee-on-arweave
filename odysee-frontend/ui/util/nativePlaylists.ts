@@ -8,6 +8,7 @@ import {
   normalizeMessageId,
   optionalString,
 } from './nativeMessageFields.ts';
+import { claimPathParts } from './hyperbeam-route.ts';
 
 export const NATIVE_PLAYLIST_SCHEMA = 'odysee-playlist@1.0';
 export const NATIVE_PLAYLIST_TYPE = 'playlist';
@@ -113,8 +114,9 @@ export function immutableNativePlaylists(playlists: Array<NativePlaylist>): Arra
 // The collection boundary lists immutable snapshots without a mutable head.
 export const activeNativePlaylists = immutableNativePlaylists;
 
+// An item is a native ID or a legacy claim's path in its transaction.
 export function validNativePlaylistItem(item: string): boolean {
-  return isNativeMessageId(item) || /^[0-9a-fA-F]{64}:\d+$/.test(item);
+  return isNativeMessageId(item) || Boolean(claimPathParts(item));
 }
 
 export function nativePlaylistItemsJson(items: Array<string>): string {

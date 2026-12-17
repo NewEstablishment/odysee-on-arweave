@@ -7,7 +7,7 @@ const home = new URL(process.argv[2]);
 assert.equal(home.hostname, '127.0.0.1');
 home.hash = '/Dubstar---Stars-(AI-scaled-HD-Rip):d899f19412fe63880cbf073d70d5e777351b6342';
 const target = '78800e9e84b359438cf5117f5d6998ea2f18d333';
-const outpoint = '70c038427139a1b9a9b7cf2f8c39f4a059c52ad1a2aff977fa2014c1fbd7fe4d:0';
+const claimPath = 'cMA4QnE5obmpt88vjDn0oFnFKtGir_l3-iAUwfvX_k0/outputs/0';
 
 for (const status of [200, 404, 451]) {
   const browser = await chromium.launch({
@@ -48,7 +48,7 @@ for (const status of [200, 404, 451]) {
         'ef6ef055b4319e33cd5275d6ba39d7db5e4cadb4',
       ]);
       const player = page.locator('video:visible').first();
-      await expect(player).toHaveAttribute('src', new RegExp(outpoint));
+      await expect(player).toHaveAttribute('src', new RegExp('/lbry/' + claimPath));
       await player.evaluate((video) => video.play());
       await expect.poll(() => player.evaluate((video) => video.currentTime), { timeout: 45000 }).toBeGreaterThan(1);
     }

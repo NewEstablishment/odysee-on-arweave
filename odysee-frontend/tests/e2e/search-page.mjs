@@ -5,7 +5,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
 import { chromium } from 'playwright';
-import { txIdFromTxid, txidFromTxId } from '../../ui/util/lbryClaim.ts';
+import { txIdFromTxid } from '../../ui/util/lbryClaim.ts';
 import { readSigningChannel, readTransaction, transactionClaims } from '../../ui/util/lbryUnits.ts';
 
 const [manifest, ...only] = process.argv.slice(2);
@@ -18,7 +18,10 @@ mkdirSync(out, { recursive: true });
 const card = '.claim-preview__wrapper[data-hyperbeam-claim-txid]:visible';
 const tag = 'linux';
 const text = 'bitcoin price';
-const legacy = '6b63ac30e740324581a588142e32029a2f269cb8e54adf54b26f992a9ff864a7:0';
+// The export names a legacy claim by its hex outpoint; the page by its path in
+// its transaction.
+const exported = '6b63ac30e740324581a588142e32029a2f269cb8e54adf54b26f992a9ff864a7:0';
+const legacy = txIdFromTxid(exported.split(':')[0]) + '/outputs/0';
 const channelId = 'fb364ef587872515f545a5b4b3182b58073f230f';
 const timeout = 60000;
 const values = (field) => [].concat(field || []);
@@ -35,7 +38,7 @@ let subject;
 for (const file of readdirSync(real).filter((f) => /^odysee_claims-\d+\.json$/.test(f))) {
   for (const row of JSON.parse(readFileSync(path.join(real, file))).results) {
     if (row.source_system !== 'legacy-chainquery') continue;
-    if (row.immutable_id === legacy) subject = row.claim_id;
+    if (row.immutable_id === exported) subject = row.claim_id;
     const id = row.channel_claim_id;
     if (!id) continue;
     owners.set(txIdFromTxid(row.immutable_id.split(':')[0]), id);
@@ -55,7 +58,7 @@ async function tiles(page, scope = 'main') {
       channel: d.hyperbeamSigningChannelId,
     }))
   );
-  return shown.map(({ txid, channel }) => ({ id: txIdFromTxid(txid), channel }));
+  return shown.map(({ txid, channel }) => ({ id: txid, channel }));
 }
 
 async function search(page, action, matches) {
@@ -206,10 +209,8 @@ async function related(page) {
     (body) => body.mode === 'any' && body.limit === 20
   );
   assert.deepEqual(values(not(body)['claim-id']), [subject]);
-  assert(!ids.includes(txIdFromTxid(legacy.split(':')[0])));
-  const player = page
-    .locator('video[src*="' + legacy + '"]:visible, video[src*="' + encodeURIComponent(legacy) + '"]:visible')
-    .first();
+  assert(!ids.includes(legacy.split('/')[0]));
+  const player = page.locator('video[src*="/lbry/' + legacy + '"]:visible').first();
   await player.waitFor();
   if (await player.evaluate((v) => v.paused)) {
     const play = page.locator('.media-button--play:visible').first();
@@ -241,7 +242,7 @@ async function latest(page) {
   assert.equal(body.sort, 'newest');
   assert(body.until <= Math.floor(Date.now() / 1000));
   assert.equal(owners.get(ids[0]) || (await liveOwner(ids[0])), channelId);
-  await page.waitForURL((url) => url.hash.startsWith('#/$/id/' + txidFromTxId(ids[0]) + ':'));
+  await page.waitForURL((url) => url.hash.startsWith('#/$/id/' + ids[0] + '/outputs/'));
   return { channel: channelId, hits: ids.length, first: ids[0] };
 }
 

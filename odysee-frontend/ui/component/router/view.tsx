@@ -554,8 +554,10 @@ function AutoplayClearWrapper({ uri }: { uri: string }) {
   return <ClaimPage uri={uri} />;
 }
 
+// The rest of the path is the locator: an ID, or a claim's path in its
+// transaction.
 function ImmutableClaimRoute() {
-  const { immutableId } = useParams();
+  const { '*': immutableId } = useParams();
   const uri = hyperbeamImmutableUri(immutableId);
   return uri ? <AutoplayClearWrapper uri={uri} /> : <FourOhFourPage />;
 }
@@ -984,7 +986,7 @@ function AppRouter(props: Props) {
           path={`/$/${PAGES.LIVE_NOW}/:channelName`}
           element={renderLegacyPage(ClaimPage, { uri, liveContentPath: true })}
         />
-        <Route path={`${HYPERBEAM_IMMUTABLE_WEB_PREFIX}:immutableId`} element={<ImmutableClaimRoute />} />
+        <Route path={`${HYPERBEAM_IMMUTABLE_WEB_PREFIX}*`} element={<ImmutableClaimRoute />} />
 
         {homepageData === undefined ? (
           <Route

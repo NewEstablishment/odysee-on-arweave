@@ -4,7 +4,7 @@ import Lbry from 'lbry';
 import {
   selectClaimForUri,
   selectClaimIsMine,
-  selectClaimOutpointForUri,
+  selectClaimLocatorForUri,
   selectIsFiatRequiredForUri,
   selectIsLivestreamClaimForUri,
   selectProtectedContentTagForUri,
@@ -116,8 +116,7 @@ export function doDeleteFileAndMaybeGoBack(
     const state = getState();
     const playingUri = selectPlayingUri(state);
     const { outpoint } = makeSelectFileInfoForUri(uri)(state) || '';
-    const { nout, txid } = selectClaimForUri(state, uri);
-    const claimOutpoint = `${txid}:${nout}`;
+    const locator = selectClaimLocatorForUri(state, uri);
     const actions = [];
 
     if (!abandonClaim) {
@@ -126,7 +125,7 @@ export function doDeleteFileAndMaybeGoBack(
 
     actions.push(
       doDeleteFile(
-        outpoint || claimOutpoint,
+        outpoint || locator,
         deleteFromComputer,
         abandonClaim,
         (abandonState) => {
@@ -168,7 +167,7 @@ export const doFileGetForUri = (uri: string, opt?: FileGetOptions | null, onSucc
       return;
     }
 
-    const outpoint = selectClaimOutpointForUri(state, uri);
+    const outpoint = selectClaimLocatorForUri(state, uri);
     const keyFromOpt = opt && (opt as any).uriAccessKey;
     const cachedKey: UriAccessKey | null | undefined = state.content.uriAccessKeys[uri];
     let accessKey: UriAccessKey | null | undefined = keyFromOpt || cachedKey || null;

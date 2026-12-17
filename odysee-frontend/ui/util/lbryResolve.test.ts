@@ -52,6 +52,11 @@ function serve() {
   });
 }
 
+// A claim is named by its path in its transaction: `<TxID>/outputs/<nout>`.
+function claimUri(txid: string) {
+  return `lbry://immutable_${txIdFromTxid(txid)}.outputs.0`;
+}
+
 async function resolve(...urls: Array<string>) {
   const { fetchHyperbeamResolve } = await import('./hyperbeam');
   return fetchHyperbeamResolve({ urls });
@@ -72,23 +77,25 @@ afterEach(() => {
 });
 
 describe('legacy claims read by ID', () => {
-  it('reads an output by its outpoint and attaches the channel that signed it', async () => {
-    const uri = `lbry://out_${stream.txid}_0`;
+  it('reads an output by its path and attaches the channel that signed it', async () => {
+    const uri = claimUri(stream.txid);
     const claim = (await resolve(uri))[uri];
     expect(claim).toMatchObject({
       claim_id: stream['claim-id'],
       name: stream['claim-name'],
-      txid: stream.txid,
+      txid: txIdFromTxid(stream.txid),
       nout: 0,
       value_type: 'stream',
       is_channel_signature_valid: true,
       canonical_url: `lbry://${channel['claim-name']}#${channel['claim-id']}/${stream['claim-name']}#${stream['claim-id']}`,
       permanent_url: `lbry://${stream['claim-name']}#${stream['claim-id']}`,
-      immutable_id: `${stream.txid}:0`,
+      immutable_id: `${txIdFromTxid(stream.txid)}/outputs/0`,
       value: { title: stream.value.title, source: { sd_hash: stream['sd-hash'] } },
       signing_channel: { claim_id: channel['claim-id'], name: channel['claim-name'], value: { title: 'Veritasium' } },
     });
-    expect(claim.streaming_url).toBe(`${node}/lbry/${stream.txid}:0?node=${encodeURIComponent(node)}`);
+    expect(claim.streaming_url).toBe(
+      `${node}/lbry/${txIdFromTxid(stream.txid)}/outputs/0?node=${encodeURIComponent(node)}`
+    );
     // Only reads by ID: the transaction, then the channel through the claim table.
     expect(requests.map(({ path, read }) => `${path}?${read}`)).toEqual([
       `/~cache@1.0/read/raw?${txIdFromTxid(stream.txid)}`,
@@ -102,7 +109,7 @@ describe('legacy claims read by ID', () => {
     ['is another node', `http://127.0.0.1:19761/${'M'.repeat(43)}/`, false],
   ])('reads a unit by plain ID only on a node that %s', async (_, page, plain) => {
     vi.stubGlobal('location', new URL(page));
-    const uri = `lbry://out_${stream.txid}_0`;
+    const uri = claimUri(stream.txid);
     expect((await resolve(uri))[uri].is_channel_signature_valid).toBe(true);
     const txId = txIdFromTxid(stream.txid);
     expect(requests.map(({ path, read }) => (read ? `${path}?${read}` : path))).toEqual([
@@ -132,7 +139,7 @@ describe('legacy claims read by ID', () => {
   it('keeps an unsigned stream without a channel', async () => {
     const unsigned = fixture('current-unsigned');
     add(unsigned);
-    const uri = `lbry://out_${unsigned.txid}_0`;
+    const uri = claimUri(unsigned.txid);
     const claim = (await resolve(uri))[uri];
     expect(claim.claim_id).toBe(unsigned['claim-id']);
     expect(claim.signing_channel).toBeUndefined();
@@ -143,7 +150,7 @@ describe('legacy claims read by ID', () => {
     if (mode === 'missing') store.table.delete(channel['claim-id']);
     else
       store.table.set(channel['claim-id'], base64UrlToBytes(fixture('mixed')['channel-evidence']['raw-transaction']));
-    const uri = `lbry://out_${stream.txid}_0`;
+    const uri = claimUri(stream.txid);
     const claim = (await resolve(uri))[uri];
     expect(claim.claim_id).toBe(stream['claim-id']);
     expect(claim.signing_channel).toBeUndefined();
@@ -158,7 +165,7 @@ describe('legacy claims read by ID', () => {
     bytes[at + 40] ^= 1;
     const changed = await parseTransaction(bytes);
     store.units.set(changed.id, bytes);
-    const uri = `lbry://out_${changed.txid}_0`;
+    const uri = claimUri(changed.txid);
     const claim = (await resolve(uri))[uri];
     expect(claim.claim_id).toBe(changed.outputs[0].claimId);
     expect(claim.signing_channel).toBeUndefined();
@@ -183,7 +190,7 @@ describe('legacy claims read by ID', () => {
       const output = fixture(name);
       add(output);
       add(output['channel-evidence']);
-      const uri = `lbry://out_${output.txid}_0`;
+      const uri = claimUri(output.txid);
       const claim = (await resolve(uri))[uri];
       expect(claim.name).toBe(output['claim-name']);
       expect(claim.is_channel_signature_valid).toBe(true);
@@ -195,7 +202,7 @@ describe('legacy claims read by ID', () => {
     const repost = fixture('repost');
     add(repost);
     add(repost['channel-evidence']);
-    const uri = `lbry://out_${repost.txid}_0`;
+    const uri = claimUri(repost.txid);
     expect((await resolve(uri))[uri].error?.code).toBe('NOT_FOUND');
     expect(requests.some(({ read }) => read === '~lbry@1.0/claims/78800e9e84b359438cf5117f5d6998ea2f18d333')).toBe(
       true
@@ -204,7 +211,7 @@ describe('legacy claims read by ID', () => {
 
   it('shows the node restriction for a transaction', async () => {
     store.restricted = txIdFromTxid(stream.txid);
-    const uri = `lbry://out_${stream.txid}_0`;
+    const uri = claimUri(stream.txid);
     expect((await resolve(uri))[uri].hyperbeam?.content_restriction).toMatchObject({
       status: 451,
       message: 'Restricted by this node',

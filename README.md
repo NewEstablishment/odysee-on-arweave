@@ -96,8 +96,8 @@ the default relative paths remain private to that run.
 | Object | Identity |
 | --- | --- |
 | Native message | Its committed HyperBEAM message ID. |
-| Legacy claim output | Immutable `<txid>:<nout>` outpoint. |
-| Legacy transaction | Display-order 64-character transaction ID. |
+| Legacy claim output | Its path in its transaction: `<TxID>/outputs/<nout>`. |
+| Legacy transaction | Its TxID: base64url of the display-order transaction hash. |
 | Legacy blob or descriptor | 96-character SHA-384 hash. |
 | Legacy claim ID | Mutable locator for the current claim state. |
 | Name or URI | Mutable lookup input, never immutable identity. |
@@ -121,7 +121,7 @@ its ID. [LBRY units](docs/lbry-units.md) gives the messages, their IDs, the
 node's stores and the reads.
 
 The manifest [playback worker](decisions/legacy-playback.md) checks the
-raw transaction against the selected outpoint, reads the descriptor hash
+raw transaction against the selected claim path, reads the descriptor hash
 from that output and verifies the descriptor and each encrypted blob before
 decryption. Only the worker handles video byte ranges. Legacy playback and
 downloads require a secure context (HTTPS or loopback) and service workers.
@@ -305,7 +305,7 @@ writes, `query@1.0/only` discovery, and exact commitment hydration; it does not
 call the LBRY `collection_*` API.
 
 - Every message contains a complete ordered snapshot of immutable native IDs
-  and/or legacy `<txid>:<nout>` outpoints.
+  and/or legacy claim paths `<TxID>/outputs/<nout>`.
 - Every create or save writes a new full snapshot and a
   strictly newer same-owner reference set while keeping the share URL stable.
   Earlier snapshots remain immutable and exactly addressable.

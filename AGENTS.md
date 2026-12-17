@@ -77,8 +77,9 @@ Static manifest browser
    open private payloads, but it must not own storage or revision behavior.
 4. **One LBRY commitment device.** `lbry@1.0` verifies every evidence kind.
    Do not restore the old family of per-kind codec devices.
-5. **Immutable reads are exact.** An immutable ID or outpoint must return that
-   object, never a mutable current replacement.
+5. **Immutable reads are exact.** An immutable ID, or a path under one such as
+   a legacy claim's `<TxID>/outputs/<nout>`, must return that object, never a
+   mutable current replacement.
 6. **Names are locators.** URI and claim-ID resolution may change; the resolved
    evidence has an immutable identity.
 7. **Discovery returns locators.** Query/search results are hydrated separately
@@ -235,7 +236,8 @@ Playlists:
 - Public playlists are generic `odysee-playlist@1.0` messages. Private
   playlists are generic `odysee-private-playlist@1.0` ciphertext messages.
   Neither is an LBRY collection claim or custom playlist write device.
-- Store ordered immutable native IDs or legacy outpoints only. Resolve local
+- Store ordered immutable native IDs or legacy claim paths
+  (`<TxID>/outputs/<nout>`) only. Resolve local
   browser URIs before save; never persist mutable claim IDs as item identity.
 - The pinned external `reference@1.0` init commitment supplies the stable
   public playlist ID. Every later save writes a new immutable full snapshot and a
@@ -366,7 +368,8 @@ and hydration happens afterward. Indexing a message must not mutate it.
 - Public playlists are immutable `odysee-playlist@1.0` snapshots written through
   the generic committed-message path, not LBRY collection claims or a custom
   device.
-- Playlist items are ordered immutable native IDs or legacy outpoints. Resolve
+- Playlist items are ordered immutable native IDs or legacy claim paths
+  (`<TxID>/outputs/<nout>`). Resolve
   browser URIs before saving and reject mutable claim IDs as stored identity.
 - Creating or saving a user playlist commits a new immutable snapshot
   automatically. The canonical `reference@1.0` init ID stays stable and later

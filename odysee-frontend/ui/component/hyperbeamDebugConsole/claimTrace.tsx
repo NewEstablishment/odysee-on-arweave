@@ -6,7 +6,7 @@ import { sanitizeHyperbeamDebugValue, sanitizeHyperbeamDebugUrl, type HyperbeamD
 import Lbry from 'lbry';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import { hyperbeamReadUrl } from 'util/hyperbeamRead';
-import { txIdFromTxid } from 'util/lbryClaim';
+import { claimPathParts } from 'util/hyperbeam-route';
 import { getHyperbeamAccount } from 'util/hyperbeamAccount';
 
 type TraceStatus = 'pending' | 'running' | 'ok' | 'warn' | 'failed' | 'skipped';
@@ -154,7 +154,8 @@ export default function ClaimTrace({
 
     const nodeBase = hyperbeamNodeBase();
 
-    const txId = txIdFromTxid(selectedClaim.txid || '');
+    // A legacy claim's `txid` is its transaction's ID.
+    const txId = /^[\w-]{43}$/.test(selectedClaim.txid || '') ? selectedClaim.txid : undefined;
     if (nodeBase && !nativeUpload && txId && !cachedSourceObservation(events, txId)) {
       enqueue(`tx:${selectedClaim.txid}`, hyperbeamReadUrl(nodeBase, txId, 'raw'));
     }
@@ -618,7 +619,7 @@ function ClaimGroup({
           onClick={() => onSelect(claim)}
           title={[
             claim.claimId ? `claim ${claim.claimId}` : undefined,
-            claim.txid && claim.nout !== undefined ? `outpoint ${claim.txid}:${claim.nout}` : undefined,
+            claim.txid && claim.nout !== undefined ? `path ${claim.txid}/outputs/${claim.nout}` : undefined,
             claim.sdHash ? `sd ${claim.sdHash}` : undefined,
             `provenance ${claim.provenance}`,
             claim.isOwnChannel ? 'own channel' : undefined,
@@ -813,7 +814,7 @@ function collectClaim(value: any, claims: Map<string, DiscoveredClaim>, source: 
   if (!claimId && !txid && !sdHash) return;
   if (!isResolvedPageClaim(valueType)) return;
 
-  const traceTarget = txid && nout !== undefined ? `${txid}:${nout}` : claimId || urls[0];
+  const traceTarget = stringField(value, ['immutable_id']) || claimId || urls[0];
   if (!traceTarget) return;
 
   const aliases = claimAliases({ claimId, txid, nout, sdHash, urls, traceTarget });
@@ -902,7 +903,7 @@ function dedupeClaims(claims: Array<DiscoveredClaim>) {
 
 function canonicalClaimKey(claim: DiscoveredClaim) {
   if (claim.claimId) return `claim:${claim.claimId}`;
-  if (claim.txid && claim.nout !== undefined) return `outpoint:${claim.txid}:${claim.nout}`;
+  if (claim.txid && claim.nout !== undefined) return `path:${claim.txid}/outputs/${claim.nout}`;
   if (claim.sdHash) return `sd:${claim.sdHash}`;
   return normalizeComparable(claim.traceTarget) || claim.key;
 }
@@ -934,7 +935,7 @@ function claimAliases({
 }) {
   return [
     claimId ? `claim:${claimId}` : undefined,
-    txid && nout !== undefined ? `outpoint:${txid}:${nout}` : undefined,
+    txid && nout !== undefined ? `path:${txid}/outputs/${nout}` : undefined,
     txid ? `tx:${txid}` : undefined,
     sdHash ? `sd:${sdHash}` : undefined,
     ...urls.map((url) => {
@@ -1044,8 +1045,7 @@ function renderedPageClaims(): Array<DiscoveredClaim> {
       const stableId = claimId || immutableId || storePath;
       if (!stableId || !isResolvedPageClaim(valueType)) return;
 
-      const traceTarget =
-        txid && nout !== undefined && nout !== '' ? `${txid}:${nout}` : immutableId || claimId || storePath || uri;
+      const traceTarget = immutableId || claimId || storePath || uri;
       const key = `claim:${stableId}`;
       if (claims.has(key)) return;
 
@@ -1151,7 +1151,7 @@ function claimFromLoadedState(value: any, order: number, myChannelIds: Set<strin
 
   if (!claimId || !isResolvedPageClaim(valueType)) return null;
 
-  const traceTarget = txid && nout !== undefined ? `${txid}:${nout}` : claimId || urls[0];
+  const traceTarget = stringField(value, ['immutable_id']) || claimId || urls[0];
   if (!traceTarget) return null;
 
   const title = stringField(value, ['value.title', 'title', 'name', 'canonical_url', 'permanent_url']) || traceTarget;
@@ -1304,7 +1304,7 @@ function claimIdNeedles(claimId: string) {
 
 function claimIdLabel(claim: DiscoveredClaim) {
   if (claim.claimId) return claim.claimId.slice(0, 10);
-  if (claim.txid && claim.nout !== undefined) return `${claim.txid.slice(0, 8)}:${claim.nout}`;
+  if (claim.txid && claim.nout !== undefined) return `${claim.txid.slice(0, 8)}/outputs/${claim.nout}`;
   if (claim.sdHash) return claim.sdHash.slice(0, 10);
   return claim.traceTarget.slice(0, 14);
 }
@@ -1325,7 +1325,7 @@ function isHyperbeamUploadTraceClaim(claim: DiscoveredClaim | undefined) {
   if (!claim) return false;
 
   const summary = claim.summary || {};
-  const immutableId = stringField(summary, ['immutable_id', 'outpoint']);
+  const immutableId = stringField(summary, ['immutable_id']);
   const uploadId = stringField(summary, ['hyperbeam.upload_id', 'hyperbeam.upload-id']);
   const claimId = claim.claimId || stringField(summary, ['claim_id', 'claim-id']);
   const traceTarget = claim.traceTarget;
@@ -1335,23 +1335,17 @@ function isHyperbeamUploadTraceClaim(claim: DiscoveredClaim | undefined) {
     uploadId ||
     isNativeUploadId(claimId) ||
     isNativeUploadId(traceTarget) ||
-    (immutableId &&
-      !isLegacyOutpoint(immutableId) &&
-      (!claimId || claimId === immutableId || !isLegacyClaimId(claimId)))
+    (immutableId && !claimPathParts(immutableId) && (!claimId || claimId === immutableId || !isLegacyClaimId(claimId)))
   );
 }
 
 function isNativeUploadId(value: any) {
   const id = String(value || '');
-  return Boolean(id && !id.startsWith('lbry://') && !isLegacyClaimId(id) && !isLegacyOutpoint(id));
+  return Boolean(id && !id.startsWith('lbry://') && !isLegacyClaimId(id) && !claimPathParts(id));
 }
 
 function isLegacyClaimId(value: any) {
   return /^[0-9a-f]{40}$/i.test(String(value || ''));
-}
-
-function isLegacyOutpoint(value: any) {
-  return /^[0-9a-f]{64}:\d+$/i.test(String(value || ''));
 }
 
 function initialSteps(
@@ -1366,7 +1360,7 @@ function initialSteps(
   const isChannelClaim = selectedClaim?.valueType === 'channel';
   const nativeUpload = isHyperbeamUploadTraceClaim(selectedClaim);
   const outputLabel = isChannelClaim ? 'channel output' : 'claim output';
-  const txSource = cachedSourceObservation(events, txid && txIdFromTxid(txid));
+  const txSource = cachedSourceObservation(events, nativeUpload ? undefined : txid);
   const descriptorSource = cachedSourceObservation(events, hashedUnitId(sdHash));
   const descriptorSteps: Array<TraceStep> = nativeUpload
     ? [
@@ -1458,7 +1452,7 @@ function initialSteps(
       label: 'Resolve claim locator',
       kind: 'locator',
       status: txid || selectedClaim?.claimId ? 'ok' : target ? 'pending' : 'skipped',
-      detail: txid ? `${txid}${nout !== undefined ? `:${nout}` : ''}` : selectedClaim?.claimId,
+      detail: txid ? `${txid}${nout !== undefined ? `/outputs/${nout}` : ''}` : selectedClaim?.claimId,
       response: selectedClaim?.summary,
     },
     {
@@ -1467,7 +1461,7 @@ function initialSteps(
       kind: 'locator',
       status: txid ? 'ok' : target ? 'pending' : 'skipped',
       detail: txid
-        ? `txid ${txid.slice(0, 12)}${nout !== undefined ? `:${nout}` : ''}${sdHash ? ` · sd ${sdHash.slice(0, 12)}` : ''}`
+        ? `tx ${txid.slice(0, 12)}${nout !== undefined ? `/outputs/${nout}` : ''}${sdHash ? ` · sd ${sdHash.slice(0, 12)}` : ''}`
         : undefined,
       response: sanitizeHyperbeamDebugValue({ claim_id: selectedClaim?.claimId, txid, nout, sd_hash: sdHash }),
     },
@@ -1755,7 +1749,7 @@ function derivedClaimOutputStep(
   if (!txid || nout === undefined) {
     return {
       status: 'skipped',
-      detail: 'no txid:nout available',
+      detail: 'no claim path available',
     };
   }
 
@@ -1791,7 +1785,7 @@ function derivedClaimOutputCommitmentStep(
   if (!txid || nout === undefined) {
     return {
       status: 'skipped',
-      detail: 'no txid:nout available',
+      detail: 'no claim path available',
     };
   }
 
@@ -1901,12 +1895,8 @@ function commitmentObservationStep(
 
 function parseTarget(target: string) {
   const clean = target.trim();
-  const outpoint = clean.match(/^([0-9a-f]{64}):(\d+)$/i);
-  if (outpoint) {
-    return { kind: 'source', txid: outpoint[1].toLowerCase(), nout: outpoint[2], detail: 'explicit txid:nout' };
-  }
-  const txid = clean.match(/^[0-9a-f]{64}$/i);
-  if (txid) return { kind: 'source', txid: clean.toLowerCase(), detail: 'explicit txid' };
+  const point = claimPathParts(clean);
+  if (point) return { kind: 'source', txid: point.id, nout: String(point.nout), detail: 'explicit claim path' };
   const claimId = clean.match(/^[0-9a-f]{40}$/i);
   if (claimId) return { kind: 'locator', detail: 'claim id locator' };
   return { kind: 'locator', detail: 'URL/name locator' };

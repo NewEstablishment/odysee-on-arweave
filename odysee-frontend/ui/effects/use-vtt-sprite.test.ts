@@ -3,7 +3,7 @@ import { shouldGenerateVttSprite } from './use-vtt-sprite';
 
 describe('shouldGenerateVttSprite', () => {
   it('does not create a competing hidden player for HyperBEAM media', () => {
-    expect(shouldGenerateVttSprite(`https://example.test/lbry/${'a'.repeat(64)}:0`, 730, false)).toBe(false);
+    expect(shouldGenerateVttSprite(`https://example.test/lbry/${'a'.repeat(43)}/outputs/0`, 730, false)).toBe(false);
   });
 
   it('retains generated scrub previews for ordinary media sources', () => {

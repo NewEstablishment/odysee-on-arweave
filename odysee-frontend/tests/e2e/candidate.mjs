@@ -686,10 +686,12 @@ try {
         ...el.dataset,
         href: el.querySelector('a:has(.claim-preview__title)')?.href,
       }));
-      const outpoint = data.hyperbeamClaimTxid + ':' + data.hyperbeamClaimNout;
-      assert.match(outpoint, /^[0-9a-f]{64}:\d+$/);
+      // A legacy claim is named by its path in its transaction.
+      const locator = data.hyperbeamImmutableId;
+      assert.equal(locator, data.hyperbeamClaimTxid + '/outputs/' + data.hyperbeamClaimNout);
+      assert.match(locator, /^[\w-]{43}\/outputs\/\d+$/);
       assert.equal(new URL(data.href).origin, base.origin);
-      legacy = evidence.legacy = { href: data.href, title: data.hyperbeamClaimTitle, outpoint };
+      legacy = evidence.legacy = { href: data.href, title: data.hyperbeamClaimTitle, locator };
       await screenshot('09-keyword');
     });
     await attempt('upload title', async () => {
@@ -744,16 +746,59 @@ try {
 
   await step('legacy-play', async (evidence) => {
     // Also exercise playback if the keyword search failed.
-    const outpoint = legacy?.outpoint || '6b63ac30e740324581a588142e32029a2f269cb8e54adf54b26f992a9ff864a7:0';
-    evidence.route = legacy?.href ? 'search' : 'direct-outpoint';
-    await page.goto(legacy?.href || home + '#/$/id/' + outpoint, { waitUntil: 'domcontentloaded' });
-    await play(evidence, outpoint);
+    const locator = legacy?.locator || 'a2OsMOdAMkWBpYgULjICmi8mnLjlSt9Usm-ZKp_4ZKc/outputs/0';
+    evidence.route = legacy?.href ? 'search' : 'direct-path';
+    await page.goto(legacy?.href || home + '#/$/id/' + locator, { waitUntil: 'domcontentloaded' });
+    await play(evidence, locator);
     const src = evidence.after.src;
-    assert.equal(new URL(src).pathname, base.pathname.replace(/\/*$/, '/') + 'lbry/' + outpoint);
+    assert.equal(new URL(src).pathname, base.pathname.replace(/\/*$/, '/') + 'lbry/' + locator);
     assert(
       current.media.some((r) => r.url === src && r.worker && r.bytes > 0),
       'Expected worker media'
     );
+  });
+
+  await step('playlist', async (evidence) => {
+    // A playlist names a legacy claim by its path in its transaction and an
+    // upload by its ID, and keeps both across a reload.
+    assert(legacy && upload, 'Needs a legacy claim from search and an upload');
+    const name = 'Playlist ' + stamp;
+    const add = page.getByTitle('Add this video to a playlist', { exact: true }).first();
+    await page.goto('about:blank');
+    await goto('$/id/' + legacy.locator);
+    await visible(page.locator('.card__title, h1').filter({ hasText: legacy.title }));
+    evidence.claimPage = page.url();
+    await add.click();
+    await button('New Playlist').click();
+    await page.locator('input[name="new_collection"]').fill(name);
+    await page.locator('label[for="new_collection_public"]').click();
+    await expect(page.locator('#new_collection_public')).toBeChecked();
+    await page.getByTitle('Confirm', { exact: true }).click();
+    const first = await stored('odysee-playlist@1.0');
+    assert.deepEqual(JSON.parse(first.data['items-json']), [legacy.locator]);
+    const reference = await referenceTo(first.id);
+    await nativePage();
+    await add.click();
+    await page.locator('.collection-select__item', { hasText: name }).locator('label').click();
+    const second = await committed(
+      (write) => write.kind === 'odysee-playlist@1.0' && write.id !== first.id,
+      'second playlist snapshot'
+    );
+    const items = JSON.parse(second.data['items-json']);
+    assert.equal(items.length, 2);
+    assert.equal(items[0], legacy.locator);
+    assert([upload.id, upload.item.id].includes(items[1]), 'Unexpected upload locator ' + items[1]);
+    assert.equal((await setOf(reference.id)).data['reference-value'], second.id);
+    evidence.items = items;
+    evidence.playlist = reference.id;
+    await button('Done').click();
+    await goto('$/playlist/' + reference.id);
+    await reload();
+    const tile = (attribute, value) =>
+      page.locator('.claim-preview__wrapper[' + attribute + '="' + value + '"]:visible').first();
+    await visible(tile('data-hyperbeam-immutable-id', legacy.locator));
+    await visible(tile('data-hyperbeam-claim-id', upload.id));
+    evidence.reloaded = await page.locator('.claim-preview__wrapper:visible').count();
   });
 
   await step('views', async (evidence) => {
@@ -866,7 +911,7 @@ try {
     steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),
   };
   save('report.json', report);
-  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 12;
+  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 13;
   console.log(report.passed + '/' + expected + ' passed', report.hosts);
   if (report.passed !== expected) process.exitCode = 1;
 }

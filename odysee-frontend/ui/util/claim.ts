@@ -1,5 +1,6 @@
 import { MATURE_TAGS, MEMBERS_ONLY_CONTENT_TAG, SCHEDULED_TAGS, VISIBILITY_TAGS } from 'constants/tags';
 import * as SETTINGS from 'constants/settings';
+import { claimPathParts } from 'util/hyperbeam-route';
 import { parseURI } from 'util/lbryURI';
 const matureTagMap = MATURE_TAGS.reduce((acc, tag) => ({ ...acc, [tag]: true }), {});
 export const isClaimNsfw = (claim: Claim): boolean => {
@@ -49,21 +50,17 @@ export function isHyperbeamUploadClaim(claim: Claim | null | undefined) {
 
   const hyperbeam = (claim as any).hyperbeam;
   const uploadId = hyperbeam?.upload_id || hyperbeam?.uploadId;
-  // Legacy claims warmed into the hyperbeam store carry an outpoint
-  // immutable id but keep their 40-hex claim id.
+  // Legacy claims are named by their path in their transaction but keep
+  // their 40-hex claim id.
   const immutableId =
-    (claim as any).immutable_id ||
-    (claim as any).immutableId ||
-    (claim as any).outpoint ||
-    hyperbeam?.immutable_id ||
-    hyperbeam?.immutableId;
+    (claim as any).immutable_id || (claim as any).immutableId || hyperbeam?.immutable_id || hyperbeam?.immutableId;
   const claimId = (claim as any).claim_id || (claim as any)['claim-id'];
 
   return Boolean(
     (claim as any).hyperbeam_upload ||
     uploadId ||
     (immutableId &&
-      !isLegacyOutpoint(immutableId) &&
+      !claimPathParts(immutableId) &&
       !isLegacyClaimId(immutableId) &&
       (!claimId || claimId === immutableId || !isLegacyClaimId(claimId)))
   );
@@ -73,9 +70,6 @@ function isLegacyClaimId(value: any) {
   return /^[0-9a-f]{40}$/i.test(String(value || ''));
 }
 
-function isLegacyOutpoint(value: any) {
-  return /^[0-9a-f]{64}:\d+$/i.test(String(value || ''));
-}
 export function filterClaims(claims: Array<Claim>, query: string | null | undefined): Array<Claim> {
   if (query) {
     const queryMatchRegExp = new RegExp(query, 'i');
@@ -240,16 +234,16 @@ export const isClaimShort = (claim: Claim | null | undefined): boolean => {
 };
 export const getClaimMeta = (claim: Claim | null | undefined) => claim && claim.meta;
 export const getClaimRepostedAmount = (claim: Claim | null | undefined) => getClaimMeta(claim)?.reposted;
-export function getClaimOutpoint(claim: Claim | null | undefined) {
+// The immutable locator of a claim: a native ID, or a legacy claim's path in
+// its transaction.
+export function getClaimLocator(claim: Claim | null | undefined) {
   if (!claim) return claim;
 
   const hyperbeam = (claim as any).hyperbeam;
-  const immutableId =
+  return (
     (hyperbeam && (hyperbeam.upload_id || hyperbeam.immutable_id)) ||
     (claim as any).immutable_id ||
     (claim as any).immutableId ||
-    (claim as any).outpoint;
-
-  if (immutableId) return immutableId;
-  return claim.txid ? `${claim.txid}:${claim.nout || 0}` : null;
+    null
+  );
 }

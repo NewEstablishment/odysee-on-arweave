@@ -1,8 +1,7 @@
-import { txIdFromTxid } from 'util/lbryClaim';
 import { SORT_BY } from 'constants/comment';
 import { hyperbeamNodeOrigin } from 'util/hyperbeamNode';
-import { resolveHyperbeamPayloadOutpoint } from 'util/hyperbeamOutpoint';
 import { legacyPlaybackUrl } from 'util/hyperbeam-playback';
+import { claimPath, claimPathParts, hyperbeamImmutableIdFromToken, hyperbeamImmutableUri } from 'util/hyperbeam-route';
 import { hyperbeamStoreReadPath } from 'util/hyperbeamRead';
 export { hyperbeamStoreReadPath } from 'util/hyperbeamRead';
 import { LbryReadError, readClaim, readSigningChannel, readTransaction, transactionClaims } from 'util/lbryUnits';
@@ -273,8 +272,8 @@ export async function fetchHyperbeamResolve(params: any): Promise<any | null> {
   if (!urls.length) return null;
   const immutableMediaMetadata = isObject(params?.immutable_media_metadata) ? params.immutable_media_metadata : {};
 
-  // Every uri resolves through reads by ID: immutable-id routes
-  // (out_<txid>_<nout> / 43-char ids) read that unit, claim IDs read the
+  // Every uri resolves through reads by ID: immutable routes (an ID, or a
+  // claim's path in its transaction) read that unit, claim IDs read the
   // claim table, and names are found through the search index.
   const entries = await Promise.all(
     urls.map(
@@ -411,18 +410,19 @@ async function legacyClaimById(claimId: string): Promise<any | null> {
   }
 }
 
-// An outpoint names one output. A 43-character ID is an LBRY unit only if
-// its bytes are a transaction with that TxID; undefined means it is not one.
+// A claim's path names one output of its transaction. A 43-character ID is
+// an LBRY unit only if its bytes are a transaction with that TxID; undefined
+// means it is not one.
 async function resolveLbryUnit(id: string, name?: string): Promise<any | null | undefined> {
-  const point = outpointParts(id);
-  const txId = point ? txIdFromTxid(point.txid.toLowerCase()) : isAoId(id) ? id : null;
+  const point = claimPathParts(id);
+  const txId = point ? point.id : isAoId(id) ? id : null;
   if (!txId) return undefined;
   let tx;
   try {
     tx = await readTransaction(hyperbeamBaseUrl(), txId);
   } catch (error) {
     const restriction = readRestriction(error);
-    if (restriction) return contentRestrictionClaim(immutableUri(id) || `lbry://immutable_${id}`, restriction, id);
+    if (restriction) return contentRestrictionClaim(hyperbeamImmutableUri(id), restriction, id);
     if (point) throw error;
   }
   if (!tx) return point ? null : undefined;
@@ -448,7 +448,7 @@ async function lbryClaimWithChannel(claim: LbryClaim): Promise<any | null> {
   if (target?.kind !== 'stream') return null;
   const targetChannel = await readSigningChannel(node, target);
   const stream = lbryClaimToSdk(target, targetChannel ? lbryClaimToSdk(targetChannel) : undefined);
-  const uri = immutableUri(stream.immutable_id);
+  const uri = hyperbeamImmutableUri(stream.immutable_id);
   return lbryClaimToSdk(claim, signer, { ...stream, canonical_url: uri, permanent_url: uri });
 }
 
@@ -470,8 +470,6 @@ function lbryClaimToSdk(claim: LbryClaim, channel?: any, repost?: any) {
       claim_id: id,
       claim_op: claim['claim-op'],
       name,
-      txid: claim.txid,
-      nout: claim.nout,
       value_type: claim.kind,
       canonical_url: channel ? `lbry://${channel.name}#${channel.claim_id}/${name}#${id}` : permanent,
       permanent_url: permanent,
@@ -481,7 +479,7 @@ function lbryClaimToSdk(claim: LbryClaim, channel?: any, repost?: any) {
       is_channel_signature_valid: claim.signed ? Boolean(channel) : undefined,
       value: claim.value,
     },
-    `${claim.txid}:${claim.nout}`,
+    claimPath(claim.id, claim.nout),
     channel,
     repost
   );
@@ -489,14 +487,13 @@ function lbryClaimToSdk(claim: LbryClaim, channel?: any, repost?: any) {
 
 export async function fetchHyperbeamGet(params: any): Promise<any | null> {
   const uri = params?.uri || params?.url;
-  const id = params?.id || params?.outpoint || params?.immutable_id || params?.immutableId;
+  const id = params?.id || params?.immutable_id || params?.immutableId;
   if (!uri && !id) return null;
 
-  const claim = uri ? await resolveStoreClaimForUri(uri) : isOutpointId(id) && (await resolveImmutableClaimById(id));
+  const claim = uri ? await resolveStoreClaimForUri(uri) : claimPathParts(id) && (await resolveImmutableClaimById(id));
   if (!claim) return null;
-  const outpoint = claimOutpoint(claim.txid, claim.nout);
-  if (isOutpointId(id) && outpoint !== id) return null;
-  if (isOutpointId(outpoint)) return playbackPayloadFromStoreStream(claim);
+  if (claimPathParts(id) && claim.immutable_id !== id) return null;
+  if (claimPathParts(claim.immutable_id)) return playbackPayloadFromStoreStream(claim);
   return isClaimId(claim.claim_id) ? null : playbackPayloadFromUploadClaim(claim);
 }
 
@@ -3173,7 +3170,7 @@ function withClaimMediaMetadata(claim: any, mediaMetadata?: Record<string, any>)
   if (
     !claim ||
     !mediaMetadata ||
-    isOutpointId(claim.outpoint) ||
+    claimPathParts(claim.immutable_id) ||
     claim.hyperbeam?.commitment_verification === 'verified'
   )
     return claim;
@@ -3507,7 +3504,7 @@ async function fetchStoreClaimByAnyId(id: string): Promise<Array<Claim>> {
     const claim = await legacyClaimById(id).catch(() => null);
     return claim ? [claim] : [];
   }
-  if (!isOutpointId(id) && !isStandaloneImmutableId(id)) return [];
+  if (!claimPathParts(id) && !isStandaloneImmutableId(id)) return [];
   const claim = await resolveImmutableClaimById(id).catch(() => null);
   return claim ? [claim] : [];
 }
@@ -3689,8 +3686,6 @@ function sdkClaimFromHyperbeam(result: any, requestedClaimId?: string): any {
   const claimId = nativeUpload && requestedClaimId ? requestedClaimId : value(claim, 'claim_id', 'claim-id');
   if (!claim || !claimId) return claim;
   const txid = value(claim, 'txid', 'tx-id');
-  const nout = value(claim, 'nout', 'n-out');
-  const outpoint = nativeUpload ? null : claimOutpoint(txid, nout);
   const hyperbeam = value(claim, 'hyperbeam') || {};
   const mediaId = value(hyperbeam, 'media_id', 'media-id', 'mediaId') || value(claim, 'claim_id', 'claim-id');
   const valueType = value(claim, 'value_type', 'value-type') || claim.value_type;
@@ -3711,12 +3706,6 @@ function sdkClaimFromHyperbeam(result: any, requestedClaimId?: string): any {
               value(hyperbeam, 'read_path', 'read-path') ||
               (mediaId ? `/${hyperbeamStoreReadPath(mediaId)}` : undefined),
           },
-        }
-      : {}),
-    ...(outpoint
-      ? {
-          outpoint,
-          immutable_id: outpoint,
         }
       : {}),
     name: value(claim, 'name', 'claim-name') || claim.name,
@@ -3771,12 +3760,6 @@ function normalizeHyperbeamClaimMeta(meta: any = {}): any {
   };
 }
 
-function claimOutpoint(txid: any, nout: any): string | null {
-  if (!txid && txid !== 0) return null;
-  if (nout === undefined || nout === null || nout === '') return null;
-  return `${txid}:${nout}`;
-}
-
 // Only copy display fields from legacy SDK objects. The player, playlists
 // and Redux all use the returned locators, including those on nested claims.
 function legacyClaim(claim: any, checkedId?: string | null, signingChannel?: any, repost?: any) {
@@ -3784,7 +3767,7 @@ function legacyClaim(claim: any, checkedId?: string | null, signingChannel?: any
   const { name, claim_id: id } = claim;
   if (id !== undefined && id !== checkedId && (typeof id !== 'string' || !isClaimId(id))) return null;
   if (name != null && (typeof name !== 'string' || regexInvalidURI.test(name.replace(/^@/, '')))) return null;
-  const immutable = immutableUri(checkedId);
+  const immutable = hyperbeamImmutableUri(checkedId);
   const fallback = name && isClaimId(id) ? claimUrl(name, id.toLowerCase()) : immutable;
   function component(part: string, record: any) {
     const match = part.match(/^([^#:]+)([#:])([a-f0-9]{1,40})$/);
@@ -3802,9 +3785,8 @@ function legacyClaim(claim: any, checkedId?: string | null, signingChannel?: any
     if (!own || (parts[1] && !channel)) return fallback;
     return 'lbry://' + (channel ? channel + '/' : '') + own;
   }
-  const point = checkedId ? outpointParts(claimOutpoint(claim.txid, claim.nout)) : null;
-  const outpoint = point && claimOutpoint(point.txid, point.nout);
-  const mediaUrl = outpoint && claim.value_type !== 'channel' ? hyperbeamMediaUrl(outpoint) : undefined;
+  const point = claimPathParts(checkedId);
+  const mediaUrl = point && claim.value_type !== 'channel' ? hyperbeamMediaUrl(checkedId) : undefined;
   const claimValue = claim.value && { ...claim.value };
   if (claimValue?.source) claimValue.source = { ...claimValue.source, url: mediaUrl };
   if (claimValue?.release_time === LEGACY_UNSET_RELEASE_TIME) delete claimValue.release_time;
@@ -3832,8 +3814,8 @@ function legacyClaim(claim: any, checkedId?: string | null, signingChannel?: any
     short_url: link('short'),
     immutable_id: checkedId,
     hyperbeam: checkedId ? { immutable_id: checkedId, 'immutable-id': checkedId } : undefined,
-    ...point,
-    outpoint,
+    txid: point?.id,
+    nout: point?.nout,
     streaming_url: mediaUrl,
     download_url: mediaUrl,
     value: claimValue,
@@ -3846,9 +3828,8 @@ function playbackPayloadFromStoreStream(payload: any): any | null {
   const source = isObject(value(claimValue, 'source')) ? value(claimValue, 'source') : {};
   const txid = value(payload, 'txid');
   const nout = value(payload, 'nout');
-  const outpoint = claimOutpoint(txid, nout);
   const sdHash = value(payload, 'sd-hash', 'sd_hash') || value(source, 'sd_hash', 'sd-hash');
-  const mediaUrl = hyperbeamMediaUrl(outpoint);
+  const mediaUrl = hyperbeamMediaUrl(value(payload, 'immutable_id'));
   if (!mediaUrl) return null;
 
   return compactParams({
@@ -3904,14 +3885,14 @@ async function fetchHyperbeamImmutableResolve(uri: string): Promise<any | null> 
   const immutableId = immutableRouteIdFromUri(uri);
   if (!immutableId) return null;
 
-  // A token route (lbry://out_.../immutable_...) has no real claim name to
-  // compare against; only enforce the name when the uri carries one.
+  // A token route (lbry://immutable_...) has no real claim name to compare
+  // against; only enforce the name when the uri carries one.
   let name;
   try {
     const parsed = parseURI(uri);
     name = parsed.streamName || parsed.claimName;
   } catch {}
-  if (name && immutableIdFromRouteToken(String(name))) name = undefined;
+  if (name && hyperbeamImmutableIdFromToken(String(name))) name = undefined;
   return resolveImmutableClaimById(immutableId, name);
 }
 
@@ -4040,7 +4021,6 @@ function immutableClaimFromHyperbeam(
   const payload = storePayload(result);
   if (!payload) return null;
 
-  const immutableOutpoint = outpointParts(immutableId);
   const channelPayload = storePayload(channelResult);
   const channelSourceClaim = channelPayload ? sdkClaimFromHyperbeam(channelPayload) || channelPayload : null;
   const channelClaim0 = channelPayload
@@ -4051,12 +4031,12 @@ function immutableClaimFromHyperbeam(
     : null;
   const channelImmutableId =
     (isStandaloneImmutableId(immutableSigningChannelId) ? immutableSigningChannelId : null) ||
-    value(channelClaim0, 'immutable_id', 'immutable-id', 'outpoint');
+    value(channelClaim0, 'immutable_id', 'immutable-id');
   const channelName = channelClaim0 && channelClaimName(value(channelClaim0, 'name', 'claim-name', 'claim_name'));
   // A stream's signing channel also updates the channel page in Redux.
   const channelUrl = isClaimId(channelClaim0?.claim_id)
     ? channelClaim0.permanent_url
-    : nativeChannelUri(channelName, channelImmutableId) || immutableUri(channelImmutableId);
+    : nativeChannelUri(channelName, channelImmutableId) || hyperbeamImmutableUri(channelImmutableId);
   const channelClaim =
     channelClaim0 && channelImmutableId
       ? {
@@ -4102,19 +4082,11 @@ function immutableClaimFromHyperbeam(
     value(payload, 'claim_id', 'claim-id') ||
     value(claim, 'claim_id', 'claim-id') ||
     claimIdFromSignatureInput(value(payload, 'signature-input'));
-  const { txid, nout } = resolveHyperbeamPayloadOutpoint(
-    value(payload, 'txid'),
-    value(payload, 'nout'),
-    immutableOutpoint
-  );
   const device = value(payload, 'device');
   const isNativeChannelProfile = value(payload, 'type') === 'channel';
-  const outpoint =
-    typeof txid === 'string' && (typeof nout === 'number' || typeof nout === 'string') ? `${txid}:${nout}` : null;
-  const storeId = immutableId || outpoint || value(payload, 'id') || sourceClaimId;
+  const storeId = immutableId || value(payload, 'id') || sourceClaimId;
   if (!storeId) return null;
   const frontendClaimId = sourceClaimId || String(storeId);
-  const routeClaimId = webSafeImmutableId(storeId);
 
   const rawName = value(payload, 'claim-name', 'claim_name', 'name') || value(claim, 'name');
   const name = isNativeChannelProfile
@@ -4144,20 +4116,20 @@ function immutableClaimFromHyperbeam(
   const directMediaUrl =
     isAoId(storeId) && isMediaContentType(mediaType) ? `${hyperbeamBaseUrl()}/${hyperbeamStoreReadPath(storeId)}` : '';
   const mediaUrl = explicitMediaUrl || directMediaUrl;
-  const immutableCanonicalUrl = immutableUri(storeId);
+  const immutableCanonicalUrl = hyperbeamImmutableUri(storeId);
   const nativeChannelCanonicalUrl = isNativeChannelProfile ? nativeChannelUri(name, storeId) : undefined;
   const canonicalUrl =
     nativeChannelCanonicalUrl ||
     immutableCanonicalUrl ||
     value(claim, 'canonical_url', 'canonical-url') ||
     value(payload, 'canonical_url', 'canonical-url') ||
-    claimUrl(name, routeClaimId);
+    claimUrl(name, storeId);
   const permanentUrl =
     nativeChannelCanonicalUrl ||
     immutableCanonicalUrl ||
     value(claim, 'permanent_url', 'permanent-url') ||
     value(payload, 'permanent_url', 'permanent-url') ||
-    claimUrl(name, routeClaimId);
+    claimUrl(name, storeId);
   const valueType =
     value(claim, 'value_type', 'value-type') ||
     value(payload, 'value_type', 'value-type') ||
@@ -4177,8 +4149,8 @@ function immutableClaimFromHyperbeam(
     claim_op: value(claim, 'claim_op', 'claim-op') || 'create',
     claim_sequence: toNumber(value(claim, 'claim_sequence', 'claim-sequence'), 1),
     immutable_id: String(storeId),
-    txid: txid || (isNativeMessageId(storeId) ? String(storeId) : undefined),
-    nout: nout ?? (isNativeMessageId(storeId) ? 0 : undefined),
+    txid: isNativeMessageId(storeId) ? String(storeId) : undefined,
+    nout: isNativeMessageId(storeId) ? 0 : undefined,
     name,
     normalized_name: name.toLowerCase(),
     type: 'claim',
@@ -4231,8 +4203,6 @@ function immutableClaimFromHyperbeam(
       'immutable-id': String(storeId),
       'store-path': `/${hyperbeamStoreReadPath(String(storeId))}`,
       'source-claim-id': sourceClaimId,
-      txid,
-      nout,
       device,
       native_type: value(payload, 'type'),
     }),
@@ -4357,10 +4327,6 @@ function claimUrl(name: string, claimId: any): string {
   return `lbry://${name}${suffix}`;
 }
 
-function isOutpointId(id: any): boolean {
-  return /^[0-9a-f]{64}:[0-9]+$/i.test(String(id || ''));
-}
-
 function isStandaloneImmutableId(id: any): boolean {
   return /^[0-9A-Za-z_-]{41,128}$/.test(String(id || ''));
 }
@@ -4374,29 +4340,11 @@ function claimIdFromSignatureInput(input: any): string | undefined {
   return match?.[1];
 }
 
-function outpointParts(id: any): { txid: string; nout: number } | null {
-  const match = String(id || '').match(/^([0-9a-f]{64}):([0-9]+)$/i);
-  return match ? { txid: match[1], nout: Number(match[2]) } : null;
-}
-
-function webSafeImmutableId(id: any): string {
-  const value = String(id || '');
-  const outpoint = value.match(/^([0-9a-f]{64}):([0-9]+)$/i);
-  return outpoint ? `out_${outpoint[1]}_${outpoint[2]}` : value;
-}
-
-function immutableUri(id: any): string | undefined {
-  const text = String(id || '');
-  const outpoint = text.match(/^([0-9a-f]{64}):([0-9]+)$/i);
-  if (outpoint) return `lbry://out_${outpoint[1]}_${outpoint[2]}`;
-  return isStandaloneImmutableId(text) ? `lbry://immutable_${text}` : undefined;
-}
-
 function immutableRouteIdFromUri(uri: string): string | null {
   // The /$/id/ web routes put the immutable token in name position
-  // (lbry://out_<txid>_<nout>, lbry://immutable_<id>); accept those before
-  // parseURI, which only models the token as a claim-id modifier.
-  const nameToken = immutableIdFromRouteToken(
+  // (lbry://immutable_<locator>); accept it before parseURI, which only
+  // models an ID as a claim-id modifier.
+  const nameToken = hyperbeamImmutableIdFromToken(
     String(uri)
       .replace(/^lbry:\/\//, '')
       .split('/')
@@ -4416,18 +4364,7 @@ function immutableRouteIdFromUri(uri: string): string | null {
     const name = parsed.streamName || (parsed.channelName ? undefined : parsed.claimName);
     return isStandaloneImmutableId(name) ? String(name) : null;
   }
-
-  const outpoint = modifier.match(/^out_([0-9a-f]{64})_([0-9]+)$/i);
-  if (outpoint) return `${outpoint[1]}:${outpoint[2]}`;
   return isStandaloneImmutableId(modifier) ? String(modifier) : null;
-}
-
-function immutableIdFromRouteToken(token: string): string | null {
-  const outpoint = token.match(/^out_([0-9a-f]{64})_([0-9]+)$/i);
-  if (outpoint) return `${outpoint[1]}:${outpoint[2]}`;
-  const immutable = token.match(/^immutable_([0-9A-Za-z_-]{41,128})$/);
-  if (immutable) return immutable[1];
-  return null;
 }
 
 function isRouteClaimModifier(claimId: string) {
@@ -4485,8 +4422,8 @@ function thumbnailObject(thumbnail: any, mediaUrl: string, mediaType: any): any 
   return isObject(value) ? value : undefined;
 }
 
-function hyperbeamMediaUrl(outpoint: string | null): string {
-  return legacyPlaybackUrl(hyperbeamBaseUrl(), outpoint);
+function hyperbeamMediaUrl(locator: string): string {
+  return legacyPlaybackUrl(hyperbeamBaseUrl(), locator);
 }
 
 function timeoutSignal(ms: number): AbortSignal | undefined {
