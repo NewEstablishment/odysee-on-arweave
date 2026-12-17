@@ -1,5 +1,6 @@
 // node tests/e2e/candidate.mjs <local manifest URL> [--video | --upload-search | --legacy-only]
-// For a separate static host, append ?hb-node=<local node origin> to its page URL to use Wander.
+// For a separate static host, local or https (such as arweave.net), append
+// ?hb-node=<local node origin> to its page URL to use Wander.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -23,11 +24,11 @@ const base = new URL(process.argv[2]);
 const node = new URL(base.searchParams.get('hb-node') || base.origin);
 for (const url of [base, node]) {
   assert(
-    url.protocol === 'http:' &&
-      (url.hostname === '127.0.0.1' || /(^|\.)localhost$/.test(url.hostname)) &&
+    ((url.protocol === 'http:' && (url.hostname === '127.0.0.1' || /(^|\.)localhost$/.test(url.hostname))) ||
+      (url === base && url.protocol === 'https:')) &&
       !url.username &&
       !url.password,
-    'Pass a local candidate URL'
+    'Pass a local candidate URL, or an https static host with ?hb-node=<local node origin>'
   );
 }
 const { origin } = node;
@@ -35,6 +36,12 @@ const legacyOnly = process.argv.includes('--legacy-only');
 const bundler = legacyOnly ? null : await checkBundler(origin);
 const submitted = new Map();
 const home = base.origin + base.pathname + base.search;
+// The page is where its address lands: arweave.net redirects a manifest to
+// its own sandbox subdomain, with the same path.
+const site = await fetch(home, { signal: AbortSignal.timeout(20000) }).then((response) => {
+  response.body?.cancel();
+  return new URL(response.url);
+});
 const stamp = Date.now().toString(36);
 const handle = 'viewer-' + stamp;
 // The upload's title until upload-edit changes it.
@@ -52,7 +59,12 @@ const launchOptions = {
   args: process.platform === 'darwin' ? ['--single-process', '--no-zygote', '--disable-gpu'] : [],
 };
 const browser = await chromium.launch(launchOptions);
-const contextOptions = { viewport: { width: 1440, height: 990 }, locale: 'en-US' };
+// Chromium denies an https page's fetches to a loopback node without this.
+const contextOptions = {
+  viewport: { width: 1440, height: 990 },
+  locale: 'en-US',
+  permissions: ['local-network-access'],
+};
 const context = await browser.newContext(contextOptions);
 const page = await context.newPage();
 const wallet = base.origin !== origin ? await injectWallet(page, 'wander') : null;
@@ -163,14 +175,15 @@ async function handlePausedRequest({ requestId, request, resourceType }) {
     const { hostname, pathname } = new URL(url);
     const read =
       ['GET', 'HEAD', 'OPTIONS'].includes(method) || (method === 'POST' && pathname === '/~search-index@1.0/query');
-    return hostname === base.hostname && read
+    return [base.hostname, site.hostname, node.hostname].includes(hostname) && read
       ? cdp.send('Fetch.continueRequest', { requestId })
       : cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' });
   }
   const target = new URL(url).origin;
   if (
     target !== origin &&
-    (!['GET', 'HEAD', 'OPTIONS'].includes(method) || (resourceType === 'Document' && target !== base.origin))
+    (!['GET', 'HEAD', 'OPTIONS'].includes(method) ||
+      (resourceType === 'Document' && ![base.origin, site.origin].includes(target)))
   )
     return cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' });
   if (url === bundler.url && method === 'POST')
@@ -485,7 +498,7 @@ async function play(evidence, expected) {
     )
     .toBeGreaterThan(1);
   const { src, buffered } = evidence.after;
-  assert.equal(new URL(src).origin, base.origin);
+  assert.equal(new URL(src).origin, site.origin);
   if (native) {
     const reads = current.network.filter((r) => readId(new URL(r.url)) === expected);
     assert(
@@ -514,7 +527,7 @@ try {
       .catch(() => {});
     await delay(1500);
     evidence.hosts = hosts(current.network);
-    assert.deepEqual(evidence.hosts, [...new Set([base.host, node.host])].sort());
+    assert.deepEqual(evidence.hosts, [...new Set([base.host, site.host, node.host])].sort());
   });
 
   await step('homepage', async (evidence) => {
@@ -929,7 +942,7 @@ try {
       assert.equal(locator, data.hyperbeamClaimTxid + '/outputs/' + data.hyperbeamClaimNout);
       assert.match(locator, /^[\w-]{43}\/outputs\/\d+$/);
       assert.match(data.hyperbeamClaimId, /^[0-9a-f]{40}$/);
-      assert.equal(new URL(data.href).origin, base.origin);
+      assert.equal(new URL(data.href).origin, site.origin);
       legacy = evidence.legacy = {
         href: data.href,
         title: data.hyperbeamClaimTitle,
@@ -995,7 +1008,7 @@ try {
     await page.goto(legacy?.href || home + '#/$/id/' + locator, { waitUntil: 'domcontentloaded' });
     await play(evidence, locator);
     const src = evidence.after.src;
-    assert.equal(new URL(src).pathname, base.pathname.replace(/\/*$/, '/') + 'lbry/' + locator);
+    assert.equal(new URL(src).pathname, site.pathname.replace(/\/*$/, '/') + 'lbry/' + locator);
     assert(
       current.media.some((r) => r.url === src && r.worker && r.bytes > 0),
       'Expected worker media'
