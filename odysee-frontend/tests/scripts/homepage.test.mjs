@@ -119,12 +119,19 @@ const fixture = `
         ["~lbry@1.0/claims/${channelClaim}"] = channel,
         ["~lbry@1.0/claims/${videoClaim}"] = video
     }
-    local result = { paths = {}, listings = {} }
+    local result = { paths = {}, listings = {}, uploads = {} }
     ao = { resolve = function(req)
         result.paths[req.path] = true
         if req.path == "/~search-index@1.0/query" then
             local where = req.where and read_json(req.where) or {}
             if where["claim-name"] then return "ok", { ids = { transaction_id(channel) } } end
+            if where.type then
+                table.insert(result.uploads, {
+                    where = where, ["not"] = read_json(req["not"]),
+                    sort = req.sort, since = req.since, ["until"] = req["until"]
+                })
+                return "ok", { ids = {} }
+            end
             table.insert(result.listings, {
                 where = where, ["not"] = read_json(req["not"]),
                 sort = req.sort, since = req.since, ["until"] = req["until"]
@@ -209,6 +216,19 @@ test('category and featured listings exclude mature, unlisted and private stream
     for (const tag of ['mature', 'nsfw', 'c:unlisted', 'c:private']) assert.ok(tags.includes(tag), tag);
     for (const tag of ['c:scheduled:hide', 'c:members-only']) assert.ok(!tags.includes(tag), tag);
   }
+});
+
+test('a row asks for native uploads before the hour, without mature, unlisted or private topics', () => {
+  const { uploads } = getSelection();
+  const topic = (tag) => 'topic:' + encodeURIComponent(tag).toLowerCase();
+  assert.ok(uploads.length > 0);
+  for (const listing of uploads) {
+    assert.deepEqual(listing.where.type, ['video', 'music', 'image', 'blog-post']);
+    for (const tag of ['mature', 'nsfw', 'c:unlisted', 'c:private']) assert.equal(listing.not[topic(tag)], tag);
+    for (const tag of ['c:scheduled:hide', 'c:members-only']) assert.equal(listing.not[topic(tag)], undefined);
+    assert.equal(listing.sort, 'newest');
+  }
+  assert.ok(uploads.some(({ since, until }) => since === 2 - 30 * 86400 && until === 2));
 });
 
 test("listings ask for streams, and a featured channel's for its claim ID", () => {

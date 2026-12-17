@@ -174,6 +174,83 @@ homepage_listings() ->
         binary:split(maps:get(<<"statuses">>, Found), <<" ">>, [global])
     ).
 
+%% @doc A row takes the page's uploads (`nativeUploads.ts'), each named by its
+%% reference: of the items that match the row's tags, languages and channels,
+%% those that are their reference's head. An edit that drops the tag, a
+%% deleted upload, another language and a row of LBRY channels give none.
+homepage_uploads_test_() -> {timeout, 30, fun homepage_uploads/0}.
+homepage_uploads() ->
+    Opts = candidate(),
+    Now = os:system_time(second),
+    Item =
+        fun(Channel, Tags) ->
+            write(
+                maps:merge(
+                    #{
+                        <<"type">> => <<"video">>, <<"title">> => <<"Clip">>,
+                        <<"media-type">> => <<"video/mp4">>, <<"channel-id">> => Channel,
+                        <<"languages">> => <<"[\"en\"]">>, <<"release-time">> => Now - 60,
+                        <<"video-duration">> => 38, <<"video-width">> => 320, <<"video-height">> => 180
+                    },
+                    maps:from_list([{<<"topic:", Tag/binary>>, Tag} || Tag <- Tags])
+                ),
+                Opts
+            )
+        end,
+    Reference =
+        fun(Fields) ->
+            write(maps:merge(#{<<"device">> => <<"reference@1.0">>, <<"timestamp">> => 1}, Fields), Opts)
+        end,
+    Set =
+        fun(Ref, Value) ->
+            Reference(#{<<"reference-id">> => Ref, <<"reference-value">> => Value, <<"timestamp">> => 2})
+        end,
+    Shown = Reference(#{<<"reference-value">> => Item(<<"channel-a">>, [<<"gaming">>])}),
+    Edited = Reference(#{<<"reference-value">> => Item(<<"channel-b">>, [<<"gaming">>])}),
+    Set(Edited, Item(<<"channel-b">>, [])),
+    Deleted = Reference(#{<<"reference-value">> => Item(<<"channel-c">>, [<<"gaming">>])}),
+    Set(Deleted, write(#{<<"state">> => <<"deleted">>, <<"reference-id">> => Deleted}, Opts)),
+    {ok, Script} = file:read_file("odysee-frontend/homepage/homepage.lua"),
+    Lua = #{
+        <<"device">> => <<"lua@5.3a">>,
+        <<"module">> => #{
+            <<"content-type">> => <<"application/lua">>,
+            <<"body">> => <<Script/binary, (homepage_uploads_lua())/binary>>
+        }
+    },
+    {ok, Found} = hb_ao:resolve(Lua, #{<<"path">> => <<"uploads">>, <<"now">> => Now + 60}, Opts),
+    ?assertMatch(
+        #{
+            <<"tagged">> := Shown, <<"language">> := <<>>, <<"channels">> := <<>>,
+            <<"all">> := <<_/binary>>
+        },
+        Found
+    ),
+    ?assertEqual(lists:sort([Shown, Edited]), binary:split(maps:get(<<"all">>, Found), <<" ">>)).
+
+%% @doc Appended to the script: the uploads of each row.
+homepage_uploads_lua() ->
+    <<"
+function uploads(base, req)
+    local function row(category)
+        local state = {
+            now = req.now,
+            since = req.now - 30 * 86400,
+            selection = { units = {}, channels = {}, uploads = {} }
+        }
+        local ids = {}
+        for _, upload in ipairs(collect_uploads(category, state, 12, 1)) do table.insert(ids, upload.id) end
+        return table.concat(ids, ' ')
+    end
+    return {
+        tagged = row({ tags = { 'gaming' }, searchLanguages = { 'en' } }),
+        language = row({ searchLanguages = { 'fr' } }),
+        channels = row({ channelIds = { '5398cff749ced5cfdea824dfbff0387ded22261b' } }),
+        all = row({ searchLanguages = { 'en' } })
+    }
+end
+">>.
+
 %% @doc Appended to the script, so that it calls the script's own filters and
 %% search. Each listing gives its IDs, and each search its status.
 homepage_listings_lua() ->

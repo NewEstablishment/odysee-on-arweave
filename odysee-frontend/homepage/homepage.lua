@@ -9,7 +9,9 @@
 -- The rows come from the node's generic API only: listings from the search
 -- index (`~search-index@1.0/query') and units read by ID (`~cache@1.0/read').
 -- A legacy claim's unit is its LBRY transaction, whose ID is its txid; a claim
--- ID is read through the claim table, a link to its current transaction.
+-- ID is read through the claim table, a link to its current transaction. A
+-- native upload is a `reference@1.0' whose value is an upload item; a row
+-- names the reference.
 --
 local SNAPSHOT_SCHEMA = "odysee-homepage@1.0"
 local SNAPSHOT_TYPE = "homepage-snapshot"
@@ -27,6 +29,13 @@ local STREAM_TYPE_KEY = "stream_type"
 -- The kinds of stream a row can show; channels, reposts and collections have
 -- no stream type.
 local STREAM_TYPES = { "video", "audio", "image", "document" }
+-- The keys of an upload item (`ui/util/nativeUploads.ts') that the listings
+-- filter on: its kind, of those a row can show, and its channel. Each tag is a
+-- `Topic:<tag>' key, which the node reads in lower case.
+local UPLOAD_TYPE_KEY = "type"
+local UPLOAD_TYPES = { "video", "music", "image", "blog-post" }
+local UPLOAD_CHANNEL_KEY = "channel-id"
+local REFERENCE_DEVICE = "reference@1.0"
 -- Odysee's shorts: at most three minutes long, and at most 0.8 as wide as high.
 local SHORTS_DURATION = 180
 local SHORTS_ASPECT_RATIO = 0.8
@@ -240,12 +249,13 @@ local function unit(units, id)
 end
 
 -- One page of the search index's listing of the units that hold every value
--- in `where' and none in `exclude', each a map of key to accepted values. A
--- dated listing is newest first, of units released before `before' and, when
--- given, after `since'.
+-- in `where', one in each map in `any' and none in `exclude', each a map of
+-- key to accepted values. A dated listing is newest first, of units released
+-- before `before' and, when given, after `since'.
 local function search(listing, cursor)
     local request = { path = "/~search-index@1.0/query", limit = SEARCH_PAGE_SIZE }
     if next(listing.where) ~= nil then request.where = encode_json(listing.where) end
+    if listing.any ~= nil then request.any = encode_json(listing.any) end
     if next(listing.exclude) ~= nil then request["not"] = encode_json(listing.exclude) end
     if listing.before ~= nil then
         request.sort = "newest"
@@ -478,6 +488,187 @@ local function fill(state, listing, target, pages)
     end
 end
 
+-- The keys and values an upload item holds for these tags: each key is
+-- `topic:' and the tag as `encodeURIComponent' writes it, with `.' as `%2E',
+-- in lower case.
+local function topic_filter(tags)
+    local filter = {}
+    for _, tag in ipairs(tags) do
+        local encoded = string.gsub(tostring(tag), "[^%w%-_!~%*'%(%)]", function(character)
+            return string.format("%%%02X", string.byte(character))
+        end)
+        filter["topic:" .. string.lower(encoded)] = tostring(tag)
+    end
+    return filter
+end
+
+-- The IDs of a list that are not LBRY claim IDs: native channels.
+local function native_ids(ids)
+    local result = {}
+    for _, id in ipairs(array(ids)) do
+        if string.match(tostring(id), "^%x+$") == nil then table.insert(result, tostring(id)) end
+    end
+    return result
+end
+
+local function upload_tags(item)
+    local tags = {}
+    for key, tag in pairs(item) do
+        if type(key) == "string" and string.match(string.lower(key), "^topic:") then table.insert(tags, tag) end
+    end
+    return tags
+end
+
+-- The item's languages are a list, which a signed item holds as JSON text.
+-- (The stock Lua device has no `string.gmatch'.)
+local function has_language(item, languages)
+    local accepted = {}
+    for _, language in ipairs(languages) do accepted[string.lower(tostring(language))] = true end
+    local value = item.languages
+    local text = type(value) == "table" and table.concat(array(value), ",") or tostring(value or "")
+    local found = false
+    string.gsub(text, "[%w%-_]+", function(language)
+        if accepted[string.lower(language)] then found = true end
+    end)
+    return found
+end
+
+-- An upload item released after `since' and before `now', as for a stream.
+local function is_upload_eligible(item, now, since, languages)
+    if has_excluded_tag({ tags = upload_tags(item) }) then return false end
+    local video = { duration = item["video-duration"], width = item["video-width"], height = item["video-height"] }
+    if is_short({ video = video }) then return false end
+    if languages ~= nil and not has_language(item, languages) then return false end
+    local release_time = tonumber(item["release-time"])
+    return release_time ~= nil and release_time <= now and release_time > since
+end
+
+local function is_reference(message)
+    return type(message) == "table" and message.device == REFERENCE_DEVICE
+end
+
+local function signer(message)
+    local signers = array(ao.signers(message))
+    if #signers ~= 1 then return nil end
+    return signers[1]
+end
+
+-- The value a reference names as of `now', by the rules that the page follows
+-- (`ui/util/nativeReferences.ts'): the newest set its signer wrote, else the
+-- init's, with that signer.
+local function reference_head(selection, reference_id, now)
+    local init = unit(selection.units, reference_id)
+    if not is_reference(init) or init["reference-id"] ~= nil then return nil end
+    local authority = signer(init)
+    if authority == nil then return nil end
+    local value, newest = init["reference-value"], 0
+    local ids = search({ where = { ["reference-id"] = { reference_id } }, exclude = {}, before = now })
+    -- Oldest first, so that of equal timestamps the first wins.
+    for index = #ids, 1, -1 do
+        local set = unit(selection.units, ids[index])
+        local timestamp = is_reference(set) and tonumber(set.timestamp) or nil
+        if timestamp ~= nil and timestamp > newest and set["reference-id"] == reference_id and
+            signer(set) == authority then
+            value, newest = set["reference-value"], timestamp
+        end
+    end
+    return value, authority
+end
+
+-- The reference whose head is this upload item, by the item's signer: the
+-- init that names it, or the init of a set that names it.
+local function upload_reference(selection, item_id, item, now)
+    local known = selection.uploads[item_id]
+    if known ~= nil then return known or nil end
+    local owner = signer(item)
+    local result = nil
+    local ids = search({ where = { ["reference-value"] = { item_id } }, exclude = {}, before = now })
+    for _, id in ipairs(ids) do
+        local pointer = unit(selection.units, id)
+        local reference_id = is_reference(pointer) and (pointer["reference-id"] or id) or nil
+        local value, authority = nil, nil
+        if reference_id ~= nil then value, authority = reference_head(selection, reference_id, now) end
+        if value == item_id and authority ~= nil and authority == owner then
+            result = reference_id
+            break
+        end
+    end
+    selection.uploads[item_id] = result or false
+    return result
+end
+
+-- The newest native uploads that a category's row could show, at most one per
+-- channel, newest first by release time. A row of LBRY channels has none.
+local function collect_uploads(category, state, target, pages)
+    local channels = native_ids(category.channelIds)
+    if listed(category.channelIds) and #channels == 0 then return {} end
+    local where = { [UPLOAD_TYPE_KEY] = UPLOAD_TYPES }
+    local exclude = topic_filter(EXCLUDED_TAG_LIST)
+    local excluded_channels = native_ids(category.excludedChannelIds)
+    if #channels > 0 then where[UPLOAD_CHANNEL_KEY] = channels end
+    if #excluded_channels > 0 then exclude[UPLOAD_CHANNEL_KEY] = excluded_channels end
+    local listing = { where = where, exclude = exclude, since = state.since, before = state.now }
+    if listed(category.tags) then listing.any = { topic_filter(category.tags) } end
+    local languages = listed(category.searchLanguages) and category.searchLanguages or nil
+    local uploads = {}
+    local seen_channels = {}
+    local cursor = nil
+    for _ = 1, pages do
+        local ids
+        ids, cursor = search(listing, cursor)
+        for _, id in ipairs(ids) do
+            local item = unit(state.selection.units, id)
+            local channel = item and item[UPLOAD_CHANNEL_KEY]
+            if type(channel) == "string" and not seen_channels[channel] and
+                is_upload_eligible(item, state.now, state.since, languages) then
+                local reference_id = upload_reference(state.selection, id, item, state.now)
+                if reference_id ~= nil then
+                    seen_channels[channel] = true
+                    table.insert(uploads, {
+                        id = reference_id, channel = channel, released = tonumber(item["release-time"])
+                    })
+                end
+            end
+            if #uploads >= target then break end
+        end
+        if #uploads >= target or cursor == nil then break end
+    end
+    table.sort(uploads, function(left, right)
+        if left.released ~= right.released then return left.released > right.released end
+        return left.id < right.id
+    end)
+    return uploads
+end
+
+-- The row's streams and the uploads in one list, newest first by release
+-- time, each in its own order, up to the row's size. A stream that no longer
+-- fits leaves the row.
+local function merge_uploads(state, uploads, target)
+    if #uploads == 0 then return end
+    local ids = {}
+    local next_upload = 1
+    local function add_uploads(released_after)
+        while uploads[next_upload] ~= nil and #ids < target and
+            (released_after == nil or uploads[next_upload].released > released_after) do
+            table.insert(ids, uploads[next_upload].id)
+            state.channels[uploads[next_upload].id] = uploads[next_upload].channel
+            next_upload = next_upload + 1
+        end
+    end
+    for _, id in ipairs(state.ids) do
+        add_uploads(tonumber(media_output(unit(state.selection.units, id)).value.release_time))
+        if #ids < target then
+            table.insert(ids, id)
+        else
+            state.seen[id] = nil
+            state.channels[id] = nil
+            state.media_metadata[id] = nil
+        end
+    end
+    add_uploads(nil)
+    state.ids = ids
+end
+
 local function collect_category(category, now, pool_size, selection)
     local page_size = positive(category.pageSize, DEFAULT_PAGE_SIZE)
     local target = math.max(page_size, pool_size)
@@ -512,6 +703,7 @@ local function collect_category(category, now, pool_size, selection)
         listing.since = state.since
         fill(state, listing, target, pages)
     end
+    merge_uploads(state, collect_uploads(category, state, target, pages), target)
 
     local pinned_claim_ids = array(category.pinnedClaimIds)
     if #pinned_claim_ids > 0 then insert_pinned(state, pinned_claim_ids) end
@@ -865,7 +1057,7 @@ function homepage(base, req)
     local pool_size = positive(base["category-pool-size"], DEFAULT_POOL_SIZE)
     local homepage = { categories = {} }
     -- Units and channels read once for every row of this hour.
-    local selection = { units = {}, channels = {} }
+    local selection = { units = {}, channels = {}, uploads = {} }
     local failures = {}
     for _, entry in ipairs(ordered_categories(source.categories)) do
         local category_id = entry.id
