@@ -34,13 +34,7 @@ const CATEGORY_FILTER_KEYS = FILTERS.map((filter) => filter.key).filter(
 ) as Array<FilterKey>;
 const MODELED_GRAPH_DEVICES = new Set(['~cache@1.0']);
 const GRAPH_NATIVE_DEVICES = new Set<string>(['~search-index@1.0', '~query@1.0']);
-const GRAPH_PRODUCT_DEVICE_ROWS = [
-  '~odysee-comment@1.0',
-  '~odysee-claim@1.0',
-  '~odysee-account@1.0',
-  '~odysee-stream@1.0',
-  '~odysee-upload@1.0',
-] as const;
+const GRAPH_PRODUCT_DEVICE_ROWS = ['~odysee-comment@1.0', '~odysee-account@1.0', '~odysee-upload@1.0'] as const;
 const GRAPH_NATIVE_DEVICE_ROWS = ['~query@1.0', '~search-index@1.0'] as const;
 const GRAPH_DEVICE_ROWS = [...GRAPH_PRODUCT_DEVICE_ROWS, ...GRAPH_NATIVE_DEVICE_ROWS] as const;
 const GRAPH_STORE_ROWS = ['cache@1.0', 'hb_store_odysee'] as const;

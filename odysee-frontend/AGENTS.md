@@ -120,11 +120,14 @@ For page-written records, including references, request `application/ans104`.
 Verify the signature, requested ID and owner in `nativeMessageVerification.ts`.
 Both signers encode structured fields as JSON text in the item. Use signed
 fields only and reject any record containing an unresolved AO link.
-Mutable names and claim IDs are locators only. Locate historical records
-with `~odysee-store@1.0`, then fetch the exact output and proof with a bundled
-`GET /~odysee-store@1.0/outpoint?outpoint-id=<ID>`. Replay the committed fields
-through `lbry@1.0/verify-outpoint`. See
-[the verification boundary](../decisions/legacy-exact-id.md).
+Legacy LBRY data is read by ID: a transaction by its TxID, a claim's current
+transaction through `~cache@1.0/read?read=~lbry@1.0/claims/<claim-id>`,
+descriptors and blobs by the SHA-256 of their SHA-384. `ui/util/hyperbeamRead.ts`
+picks the form: `GET /<ID>` on the node serving the page under
+`/<ManifestID>/`, `~cache@1.0/read` anywhere else. Names resolve through exact `~search-index@1.0` filters; the URI's
+claim ID decides. `ui/util/lbryUnits.ts` checks the TxID, decodes the claim
+and verifies its channel signature against the channel's own transaction.
+Other permaweb items show their own ANS-110 tags.
 
 - Preserve immutable IDs through Redux and navigation.
 - Normalize exact native profile messages into SDK-compatible channel claims at
@@ -133,7 +136,7 @@ through `lbry@1.0/verify-outpoint`. See
 - A bare native `lbry://<name>` resolves by querying the
   `odysee-upload@1.0` index message and hydrating its immutable record ID.
 - Legacy playback and downloads require control by `web/src/legacy-playback.ts`.
-  Keep whole-object reads in `ui/util/lbryReads.ts` and verify the selected
+  Keep whole-object reads in `ui/util/lbryUnits.ts` and verify the selected
   output, descriptor and each blob before releasing plaintext. Only the
   worker handles ranges. See [legacy playback](../decisions/legacy-playback.md).
   Native uploads keep their immutable data IDs.

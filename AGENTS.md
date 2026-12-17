@@ -60,11 +60,14 @@ Static manifest browser
 
 1. **Upstream HyperBEAM is a dependency.** Keep product code in this
    application. Use the pinned upstream runtime unchanged.
-2. **Historical reads use the node's stores.** Legacy transactions,
-   descriptors and blobs are read by ID; `odysee-store@1.0` serves them behind
-   `hb_store_device` (see [LBRY units](docs/lbry-units.md)). Keep the stock
-   store stack for native messages and Arweave IDs.
-   Legacy playback reads whole objects through `odysee-frontend/ui/util/lbryReads.ts`.
+2. **Historical reads are reads by ID.** Legacy transactions, descriptors and
+   blobs are read by ID through the node's stores; `odysee-store@1.0` serves
+   them behind `hb_store_device` (see [LBRY units](docs/lbry-units.md)). The
+   page reads an LBRY transaction by its TxID, a claim's current transaction
+   through the claim table (`~lbry@1.0/claims/<claim-id>`), and names through
+   `~search-index@1.0`, and checks every unit from its bytes in
+   `odysee-frontend/ui/util/lbryUnits.ts`. Keep the stock store stack for
+   native messages and Arweave IDs.
    The [manifest worker](decisions/legacy-playback.md) verifies the transaction,
    descriptor and blobs before serving plaintext slices to the player.
 3. **Writes are generic committed messages.** Do not add application upload,

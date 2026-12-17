@@ -5,7 +5,8 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect } from '@playwright/test';
 import { chromium } from 'playwright';
-import { lbryOutpointCommitmentId, verifyLbryOutpoint } from '../../ui/util/lbryCommitment.ts';
+import { txIdFromTxid, txidFromTxId } from '../../ui/util/lbryClaim.ts';
+import { readSigningChannel, readTransaction, transactionClaims } from '../../ui/util/lbryUnits.ts';
 
 const [manifest, ...only] = process.argv.slice(2);
 const { origin, pathname } = new URL(manifest);
@@ -36,7 +37,7 @@ for (const file of readdirSync(real).filter((f) => /^odysee_claims-\d+\.json$/.t
     if (row.immutable_id === legacy) subject = row.claim_id;
     const id = row.channel_claim_id;
     if (!id) continue;
-    owners.set(row.immutable_id, id);
+    owners.set(txIdFromTxid(row.immutable_id.split(':')[0]), id);
     if (!/^@[\w-]+$/.test(row.channel_name) || row.nsfw || row.media_type !== 'video' || row.fee) continue;
     if (!row.release_time || row.release_time > now || row.tags.some((t) => t.startsWith('c:'))) continue;
     const channel = channels.get(id) || { id, name: row.channel_name, count: 0 };
@@ -47,12 +48,13 @@ for (const file of readdirSync(real).filter((f) => /^odysee_claims-\d+\.json$/.t
 const active = [...channels.values()].sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
 
 async function tiles(page, scope = 'main') {
-  return page.locator(scope + ' ' + card).evaluateAll((elements) =>
+  const shown = await page.locator(scope + ' ' + card).evaluateAll((elements) =>
     elements.map(({ dataset: d }) => ({
-      id: d.hyperbeamClaimTxid + ':' + d.hyperbeamClaimNout,
+      txid: d.hyperbeamClaimTxid,
       channel: d.hyperbeamSigningChannelId,
     }))
   );
+  return shown.map(({ txid, channel }) => ({ id: txIdFromTxid(txid), channel }));
 }
 
 async function search(page, action, matches) {
@@ -71,22 +73,14 @@ async function search(page, action, matches) {
   return { body, ids, cursor };
 }
 
-// The homepage can warm valid outpoints newer than the frozen export.
-// Verify each such outpoint against the node before counting its owner.
-async function liveOwner(page, locator) {
-  const [txid, nout] = locator.split(':');
-  const id = await lbryOutpointCommitmentId(txid, Number(nout));
-  assert(id);
-  const headers = { accept: 'application/json', 'accept-bundle': 'true' };
-  const response = await page.request.get(origin + '/~odysee-store@1.0/outpoint?outpoint-id=' + id, { headers });
-  assert.equal(response.status(), 200);
-  const { output, proof } = await response.json();
-  const claim = await verifyLbryOutpoint({ ...output, commitments: { [id]: proof } }, id, async (data) => {
-    const replay = await page.request.post(origin + '/~lbry@1.0/verify-outpoint', { data, headers });
-    return replay.ok() && String((await replay.json()).body) === 'true';
-  });
-  assert(claim?.['signing-channel-id'], locator);
-  return claim['signing-channel-id'];
+// The homepage can warm transactions newer than the frozen export. Check
+// each such transaction and its channel's signature before counting its owner.
+async function liveOwner(txId) {
+  const tx = await readTransaction(origin, txId);
+  const [claim] = tx ? await transactionClaims(tx) : [];
+  const channel = claim && (await readSigningChannel(origin, claim));
+  assert(channel, txId);
+  return channel['claim-id'];
 }
 
 async function following(page, count) {
@@ -111,7 +105,7 @@ async function following(page, count) {
   assert.deepEqual(new Set(values(where(body).channel)), followed);
   const live = new Map();
   for (const id of ids) {
-    if (!owners.has(id)) live.set(id, await liveOwner(page, id));
+    if (!owners.has(id)) live.set(id, await liveOwner(id));
   }
   const owner = (id) => owners.get(id) || live.get(id);
   const outside = ids.filter((id) => !followed.has(owner(id))).length;
@@ -211,7 +205,7 @@ async function related(page) {
     (body) => body.mode === 'any' && body.limit === 20
   );
   assert.deepEqual(values(where(body)['not-claim-id']), [subject]);
-  assert(!ids.includes(legacy));
+  assert(!ids.includes(txIdFromTxid(legacy.split(':')[0])));
   const player = page
     .locator('video[src*="' + legacy + '"]:visible, video[src*="' + encodeURIComponent(legacy) + '"]:visible')
     .first();
@@ -245,10 +239,8 @@ async function latest(page) {
   );
   assert.equal(body.sort, 'newest');
   assert(where(body).until <= Math.floor(Date.now() / 1000));
-  assert.equal(owners.get(ids[0]) || (await liveOwner(page, ids[0])), channelId);
-  const [txid, nout] = ids[0].split(':');
-  const commitment = await lbryOutpointCommitmentId(txid, Number(nout));
-  await page.waitForURL((url) => url.hash.startsWith('#/$/id/' + commitment));
+  assert.equal(owners.get(ids[0]) || (await liveOwner(ids[0])), channelId);
+  await page.waitForURL((url) => url.hash.startsWith('#/$/id/' + txidFromTxId(ids[0]) + ':'));
   return { channel: channelId, hits: ids.length, first: ids[0] };
 }
 

@@ -1,20 +1,7 @@
-import Hex from 'crypto-js/enc-hex.js';
-import ripemd160 from 'crypto-js/ripemd160.js';
 import { compressedSecp256k1PublicKey, verifySecp256k1Signature } from './hyperbeamSecp256k1.ts';
-import {
-  base64UrlToBytes,
-  bytesToHex,
-  claimEnvelope,
-  claimOutput,
-  hexToBytes,
-  protoFields,
-  protoLengthField,
-  transactionId,
-} from './lbryClaim.ts';
+import { bytesToHex, claimEnvelope, protoFields, protoLengthField, type LbryTransaction } from './lbryClaim.ts';
 
 const text = new TextDecoder('utf-8', { fatal: true });
-type Output = ReturnType<typeof claimOutput>;
-type Evidence = Record<string, any>;
 
 // V1 language numbers start at 1, with English first.
 const languages = (
@@ -29,6 +16,27 @@ const languages = (
   'wa wo xh yi yo za zh zu'
 ).split(' ');
 
+// Everything here is derived from the transaction bytes alone. A claim
+// names its signing channel; only `signedBy` attributes it to one.
+export type LbryClaim = {
+  txid: string;
+  nout: number;
+  id: string;
+  'claim-id': string;
+  'claim-name': string;
+  'claim-op': 'create' | 'update';
+  amount: bigint;
+  kind: 'stream' | 'channel' | 'repost' | 'collection';
+  value: Record<string, any>;
+  'sd-hash'?: string;
+  'public-key'?: string;
+  'repost-target'?: string;
+  signed?: { channelId: string; signature: Uint8Array; digest: Uint8Array };
+};
+
+type Output = LbryTransaction['outputs'][number];
+type Decoded = Pick<LbryClaim, 'kind' | 'value' | 'sd-hash' | 'public-key' | 'repost-target' | 'signed'>;
+
 async function sha256(...parts: Uint8Array[]) {
   const bytes = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
   let offset = 0;
@@ -37,33 +45,6 @@ async function sha256(...parts: Uint8Array[]) {
     offset += part.length;
   }
   return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-}
-
-async function identity(record: Evidence, output: Output) {
-  const { txid, nout, claim } = record;
-  const index = new Uint8Array(4);
-  new DataView(index.buffer).setUint32(0, nout);
-  const point = await sha256(hexToBytes(txid).reverse(), index);
-  const hash = output.update || hexToBytes(ripemd160(Hex.parse(bytesToHex(point))).toString());
-  const id = bytesToHex(hash.slice().reverse());
-  const name = text.decode(output.name);
-  const op = output.update ? 'update' : 'create';
-  if (
-    id !== record['claim-id'] ||
-    name !== record['claim-name'] ||
-    op !== record['claim-op'] ||
-    bytesToHex(base64UrlToBytes(claim)) !== bytesToHex(output.claim)
-  )
-    throw new Error('Wrong LBRY claim');
-  return {
-    txid,
-    nout,
-    'raw-transaction': record['raw-transaction'],
-    claim,
-    'claim-id': id,
-    'claim-name': name,
-    'claim-op': op,
-  };
 }
 
 function fields(message: Uint8Array) {
@@ -78,6 +59,14 @@ function fields(message: Uint8Array) {
 function streamType(mediaType?: string) {
   const type = mediaType?.split('/')[0];
   return type && (['video', 'audio', 'image'].includes(type) ? type : 'document');
+}
+
+// Some certificates wrap the SEC1 point in a secp256k1 SubjectPublicKeyInfo.
+function channelKey(key: Uint8Array) {
+  const point = bytesToHex(key)
+    .replace(/^3056301006072a8648ce3d020106052b8104000a034200(?=04.{128}$)/, '')
+    .replace(/^3036301006072a8648ce3d020106052b8104000a032200(?=0[23].{64}$)/, '');
+  return compressedSecp256k1PublicKey(point);
 }
 
 function streamValue(stream: Uint8Array) {
@@ -105,66 +94,9 @@ function streamValue(stream: Uint8Array) {
   };
 }
 
-async function channelEvidence(record: Evidence, output: Output) {
-  const channel = await identity(record, output);
-  const claim = output.claim;
-  let key: Uint8Array;
-  if (claim[0] === 8) {
-    const envelope = fields(claim);
-    const cert = fields(envelope.bytes(4));
-    if (
-      claim[1] !== 1 ||
-      claim[2] !== 16 ||
-      claim[3] !== 2 ||
-      envelope.entries.length !== 3 ||
-      cert.integer(1) !== 1 ||
-      cert.integer(2) !== 3
-    ) {
-      throw new Error('Invalid v1 certificate');
-    }
-    key = cert.bytes(4);
-  } else if (claim[0] === 0) {
-    const message = claimEnvelope(claim).message;
-    if (currentKind(message) !== 2) throw new Error('Expected a channel');
-    key = protoLengthField(protoLengthField(message, 2), 1);
-  } else {
-    throw new Error('Invalid LBRY channel');
-  }
-  // Some certificates wrap the SEC1 point in a secp256k1 SubjectPublicKeyInfo.
-  const point = bytesToHex(key)
-    .replace(/^3056301006072a8648ce3d020106052b8104000a034200(?=04.{128}$)/, '')
-    .replace(/^3036301006072a8648ce3d020106052b8104000a032200(?=0[23].{64}$)/, '');
-  const publicKey = compressedSecp256k1PublicKey(point);
-  const id = channel['claim-id'];
-  if (record['channel-id'] !== id || record['public-key'] !== publicKey) throw new Error('Wrong LBRY channel');
-  return { ...channel, 'channel-id': id, 'public-key': publicKey };
-}
-
-async function signingCertificate(record: Evidence, id: string) {
-  const evidence = record['channel-evidence'];
-  const raw = base64UrlToBytes(evidence?.['raw-transaction']);
-  if (!raw || (await transactionId(raw)) !== evidence.txid || id !== record['signing-channel-id']) {
-    throw new Error('Missing or incorrect LBRY channel evidence');
-  }
-  const output = claimOutput(raw, evidence.nout);
-  const channel = await channelEvidence(evidence, output);
-  if (id !== channel['channel-id']) throw new Error('Wrong signing channel');
-  return channel;
-}
-
-function signedChannel(channel: Evidence, signature: Uint8Array, digest: Uint8Array) {
-  if (!verifySecp256k1Signature(bytesToHex(signature), bytesToHex(digest), channel['public-key']).verified) {
-    throw new Error('Invalid LBRY signature');
-  }
-  return { 'signing-channel-id': channel['channel-id'], 'channel-evidence': channel };
-}
-
-async function publisher(record: Evidence, output: Output, end: number) {
+async function publisher(output: Output, end: number): Promise<Pick<LbryClaim, 'signed'>> {
   const { claim, payment } = output;
-  if (end === claim.length) {
-    if (record['channel-evidence'] || record['signing-channel-id']) throw new Error('Unsigned v1 stream');
-    return {};
-  }
+  if (end === claim.length) return {};
   const tail = fields(claim.subarray(end));
   if (tail.entries.length !== 1) throw new Error('Invalid v1 publisher');
   const signer = fields(tail.bytes(5));
@@ -185,8 +117,24 @@ async function publisher(record: Evidence, output: Output, end: number) {
   const address = new Uint8Array([85, ...payment.subarray(3, 23)]);
   const checksum = (await sha256(await sha256(address))).subarray(0, 4);
   const digest = await sha256(address, checksum, claim.subarray(0, end), id);
-  const channel = await signingCertificate(record, bytesToHex(id));
-  return signedChannel(channel, signature, digest);
+  return { signed: { channelId: bytesToHex(id), signature, digest } };
+}
+
+async function v1Claim(output: Output): Promise<Decoded> {
+  const { claim } = output;
+  const envelope = fields(claim);
+  if (claim[1] !== 1 || claim[2] !== 16) throw new Error('Invalid v1 claim');
+  if (claim[3] === 2) {
+    const cert = fields(envelope.bytes(4));
+    if (envelope.entries.length !== 3 || cert.integer(1) !== 1 || cert.integer(2) !== 3) {
+      throw new Error('Invalid v1 certificate');
+    }
+    return { kind: 'channel', 'public-key': channelKey(cert.bytes(4)), value: {} };
+  }
+  const stream = envelope.entries[2];
+  if (claim[3] !== 1 || stream?.number !== 3) throw new Error('Invalid v1 claim');
+  const value = streamValue(stream.bytes);
+  return { kind: 'stream', value, 'sd-hash': value.source.sd_hash, ...(await publisher(output, stream.end)) };
 }
 
 function currentKind(message: Uint8Array) {
@@ -195,52 +143,63 @@ function currentKind(message: Uint8Array) {
   return kinds[0].number;
 }
 
-async function currentClaim(record: Evidence, output: Output) {
-  const { claim, firstInput } = output;
+function imageUrl(image?: Uint8Array) {
+  const source = image && fields(image);
+  return source?.string(5) || source?.string(1);
+}
+
+async function currentClaim(tx: LbryTransaction, output: Output): Promise<Decoded> {
+  const { claim } = output;
   const { message, signedChannelId } = claimEnvelope(claim);
   const kind = currentKind(message);
-  if (kind === 2) throw new Error('Missing channel proof');
-  // Only streams carry a projected publisher ID. A repost or collection
-  // names its publisher in the signature envelope.
-  if (kind !== 1 && signedChannelId) record = { ...record, 'signing-channel-id': signedChannelId };
-  // V2 homepage entries can carry a separate channel locator. Preserve the
-  // fields needed for the second replay, without attributing the stream.
-  let publisher: Evidence = {};
-  if (!signedChannelId) {
-    if (record['channel-evidence'] || record['signing-channel-id']) throw new Error('Unsigned LBRY stream');
-  } else if (!record['channel-evidence']) {
-    if (record['signing-channel-id'] !== signedChannelId) throw new Error('Missing LBRY publisher');
-    publisher = { 'signing-channel-id': signedChannelId };
-  } else {
-    const channel = await signingCertificate(record, signedChannelId);
-
-    // V2 signs the first input outpoint and the channel hash in wire order.
-    const digest = await sha256(firstInput, claim.subarray(1, 21), message);
-    publisher = signedChannel(channel, claim.subarray(21, 85), digest);
-  }
   const data = fields(message);
-  const image = data.bytes(10) && fields(data.bytes(10));
-  const thumbnail = image?.string(5) || image?.string(1);
+  const thumbnail = imageUrl(data.bytes(10));
   const tags = data.entries.filter((entry) => entry.number === 11).map((entry) => text.decode(entry.bytes));
-  const checked = { ...(await identity(record, output)), ...publisher };
   const value = {
     title: data.string(8),
     description: data.string(9),
     thumbnail: thumbnail && { url: thumbnail },
     tags: tags.length ? tags : undefined,
   };
-  if (kind !== 1) return { ...checked, value };
+  if (kind === 2) {
+    const cover = imageUrl(fields(data.bytes(2)).bytes(4));
+    const key = protoLengthField(data.bytes(2), 1);
+    return { kind: 'channel', 'public-key': channelKey(key), value: { ...value, cover: cover && { url: cover } } };
+  }
+
+  // V2 signs the first input outpoint and the channel hash in wire order.
+  const firstInput = tx.inputs[0]?.outpoint;
+  if (signedChannelId && !firstInput) throw new Error('Missing LBRY first input');
+  const signed = signedChannelId && {
+    channelId: signedChannelId,
+    signature: claim.subarray(21, 85),
+    digest: await sha256(firstInput, claim.subarray(1, 21), message),
+  };
+  if (kind === 4) {
+    // Claim.repost (4) -> ClaimReference.claim_hash (1), in wire byte order.
+    const hash = protoLengthField(data.bytes(4), 1);
+    if (hash?.length !== 20) throw new Error('Invalid repost target');
+    return { kind: 'repost', 'repost-target': bytesToHex(hash.slice().reverse()), value, signed };
+  }
+  if (kind === 3) {
+    // Claim.collection (3) -> ClaimList.claim_references (2) -> claim_hash (1).
+    const claims = fields(data.bytes(3))
+      .entries.filter((entry) => entry.number === 2)
+      .map((entry) => bytesToHex(protoLengthField(entry.bytes, 1).slice().reverse()));
+    return { kind: 'collection', value: { ...value, claims }, signed };
+  }
 
   const media = fields(data.bytes(1));
   const source = fields(media.bytes(1));
   const hash = source.bytes(6);
-  if (hash?.length !== 48 || bytesToHex(hash) !== record['sd-hash']) throw new Error('Wrong LBRY descriptor hash');
+  if (hash?.length !== 48) throw new Error('Invalid LBRY descriptor hash');
   const video = media.bytes(11) && fields(media.bytes(11));
   const audio = media.bytes(12) && fields(media.bytes(12));
   const mediaType = source.string(4);
   return {
-    ...checked,
+    kind: 'stream',
     'sd-hash': bytesToHex(hash),
+    signed,
     value: {
       ...value,
       license: media.string(3),
@@ -260,20 +219,36 @@ async function currentClaim(record: Evidence, output: Output) {
   };
 }
 
-export async function verifyClaimOutput(record: Evidence, raw: Uint8Array, evidence: string) {
-  const output = claimOutput(raw, record.nout);
+// Decode the claim at one output of a parsed transaction. Throws for an
+// output that is not a claim or whose claim does not parse.
+export async function decodeClaim(tx: LbryTransaction, nout: number): Promise<LbryClaim> {
+  const output = tx.outputs[nout];
+  if (!output || (output.op !== 'create' && output.op !== 'update')) throw new Error('Expected a claim or update');
   const { claim } = output;
-  if (evidence === 'channel') return channelEvidence(record, output);
-  if (claim[0] === 0 || (claim[0] === 1 && claim.length > 85)) return currentClaim(record, output);
-  if (claim[0] !== 8) throw new Error('Unknown LBRY claim format');
-  const stream = fields(claim).entries[2];
-  if (claim[1] !== 1 || claim[2] !== 16 || claim[3] !== 1 || stream.number !== 3) throw new Error('Invalid v1 claim');
-  const value = streamValue(stream.bytes);
-  if (record['sd-hash'] !== value.source.sd_hash) throw new Error('Wrong LBRY descriptor hash');
+  let decoded: Decoded;
+  if (claim[0] === 8) decoded = await v1Claim(output);
+  else if (claim[0] === 0 || (claim[0] === 1 && claim.length > 85)) decoded = await currentClaim(tx, output);
+  else throw new Error('Unknown LBRY claim format');
   return {
-    ...(await identity(record, output)),
-    ...(await publisher(record, output, stream.end)),
-    'sd-hash': value.source.sd_hash,
-    value,
+    txid: tx.txid,
+    nout,
+    id: tx.id,
+    'claim-id': output.claimId,
+    'claim-name': text.decode(output.name),
+    'claim-op': output.op,
+    amount: output.amount,
+    ...decoded,
   };
+}
+
+// The claim names this channel and its signature verifies under the
+// channel's own key.
+export function signedBy(claim: LbryClaim, channel: LbryClaim): boolean {
+  const { signed } = claim;
+  return Boolean(
+    signed &&
+    channel.kind === 'channel' &&
+    channel['claim-id'] === signed.channelId &&
+    verifySecp256k1Signature(bytesToHex(signed.signature), bytesToHex(signed.digest), channel['public-key']).verified
+  );
 }

@@ -435,12 +435,6 @@ function requestBodyKey(url: string, init?: RequestInit) {
     const body = JSON.parse(init.body);
     const device = hyperbeamDevice(url);
     if (device === '~search-index@1.0') return `search:${limitDebugString(stableDebugString(body), 180)}`;
-    if (device === '~odysee-claim@1.0') {
-      if (body.uri) return `uri:${limitDebugString(body.uri, 120)}`;
-      if (body.urls) return `urls:${limitDebugString(String(body.urls), 120)}`;
-      if (body.uris) return `uris:${limitDebugString(String(body.uris), 120)}`;
-      return `search:${limitDebugString(stableDebugString(body), 180)}`;
-    }
     if (body.claim_id || body.claim_ids)
       return `claim:${limitDebugString(String(body.claim_id || body.claim_ids), 120)}`;
     if (body.comment_ids) return `comments:${limitDebugString(String(body.comment_ids), 120)}`;
@@ -583,6 +577,7 @@ function nativeSourceParts(url: string) {
       return {
         kind: 'cache',
         value:
+          parsed.searchParams.get('read') ||
           parsed.searchParams.get('id') ||
           parsed.searchParams.get('path') ||
           parsed.searchParams.get('key') ||
@@ -590,32 +585,6 @@ function nativeSourceParts(url: string) {
       };
     }
     if (isLegacyPlaybackUrl(url)) return { kind: 'media', value: path.split('/').pop() };
-    if (path.endsWith('/~odysee-claim@1.0/transaction')) {
-      return {
-        kind: 'transaction',
-        value: parsed.searchParams.get('txid') || parsed.searchParams.get('id') || undefined,
-      };
-    }
-    if (path.endsWith('/~odysee-claim-output@1.0/fetch')) {
-      const txid = parsed.searchParams.get('txid');
-      const nout = parsed.searchParams.get('nout');
-      return {
-        kind: 'claim-output',
-        value: txid && nout !== null ? `${txid}:${nout}` : txid || undefined,
-      };
-    }
-    if (path.endsWith('/~odysee-stream-descriptor@1.0/fetch')) {
-      return {
-        kind: 'stream-descriptor',
-        value: parsed.searchParams.get('sd-hash') || parsed.searchParams.get('sd_hash') || undefined,
-      };
-    }
-    if (path.endsWith('/~odysee-blob@1.0/fetch')) {
-      return {
-        kind: 'blob',
-        value: parsed.searchParams.get('blob-hash') || parsed.searchParams.get('blob_hash') || undefined,
-      };
-    }
   } catch (_error) {
     return undefined;
   }

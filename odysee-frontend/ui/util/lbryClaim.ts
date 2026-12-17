@@ -1,3 +1,6 @@
+import Hex from 'crypto-js/enc-hex.js';
+import ripemd160 from 'crypto-js/ripemd160.js';
+
 export function* protoFields(message: Uint8Array) {
   let offset = 0;
   while (offset < message.length) {
@@ -93,6 +96,25 @@ export function bytesToHex(value: Uint8Array | Array<number>): string {
     .join('');
 }
 
+export function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+// A legacy unit's ID is the base64url of its display-order txid bytes.
+export function txIdFromTxid(txid: string): string | null {
+  const bytes = /^[0-9a-f]{64}$/i.test(txid) ? hexToBytes(txid) : null;
+  return bytes && bytesToBase64Url(bytes);
+}
+
+export function txidFromTxId(id: string): string | null {
+  const bytes = base64UrlToBytes(id);
+  return bytes?.length === 32 && bytesToBase64Url(bytes) === id ? bytesToHex(bytes) : null;
+}
+
 // LBRY transactions use Bitcoin CompactSize for counts and script sizes.
 // Push lengths inside a script use a different encoding.
 function reader(bytes: Uint8Array) {
@@ -124,72 +146,98 @@ function reader(bytes: Uint8Array) {
   return { take, uint, count, push, remaining: () => bytes.subarray(offset) };
 }
 
-export function claimOutput(transaction: Uint8Array, nout: number) {
-  const tx = reader(transaction);
-  tx.take(4); // version
-  let firstInput: Uint8Array | undefined;
-  for (let inputs = tx.count(); inputs > 0; inputs--) {
+const OP_CLAIM_NAME = 0xb5;
+const OP_SUPPORT_CLAIM = 0xb6;
+const OP_UPDATE_CLAIM = 0xb7;
+const OP_2DROP = 0x6d;
+const OP_DROP = 0x75;
+
+export type LbryOutput = {
+  nout: number;
+  amount: bigint;
+  script: Uint8Array;
+  op?: 'create' | 'update' | 'support';
+  name?: Uint8Array;
+  claimId?: string;
+  claim?: Uint8Array;
+  data?: Uint8Array;
+  payment?: Uint8Array;
+};
+
+export type LbryTransaction = {
+  raw: Uint8Array;
+  txid: string;
+  id: string;
+  version: number;
+  inputs: Array<{ outpoint: Uint8Array; script: Uint8Array; sequence: number }>;
+  outputs: Array<LbryOutput>;
+  lockTime: number;
+};
+
+async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>));
+}
+
+// A create's claim ID is the HASH160 of its outpoint in wire order: the
+// transaction hash, then the output index as 32 big-endian bits.
+async function createdClaimId(hash: Uint8Array, nout: number): Promise<string> {
+  const point = new Uint8Array(36);
+  point.set(hash);
+  new DataView(point.buffer).setUint32(32, nout);
+  const digest = ripemd160(Hex.parse(bytesToHex(await sha256(point)))).toString();
+  return bytesToHex(hexToBytes(digest).reverse());
+}
+
+// Claim names, updates and supports prefix the payment script. A script
+// that does not parse as one is an ordinary output, as on the node.
+async function claimScript(output: LbryOutput, hash: Uint8Array): Promise<LbryOutput> {
+  try {
+    const script = reader(output.script);
+    const op = script.uint();
+    if (op !== OP_CLAIM_NAME && op !== OP_SUPPORT_CLAIM && op !== OP_UPDATE_CLAIM) return output;
+    const name = script.push();
+    const target = op === OP_CLAIM_NAME ? undefined : script.push();
+    if (target && target.length !== 20) return output;
+    // A support may omit its data: <name> <claim hash> OP_2DROP OP_DROP.
+    const value = op === OP_SUPPORT_CLAIM && script.remaining()[0] === OP_2DROP ? undefined : script.push();
+    const last = value && op !== OP_CLAIM_NAME ? OP_2DROP : OP_DROP;
+    if (script.uint() !== OP_2DROP || script.uint() !== last) return output;
+    if (op !== OP_SUPPORT_CLAIM && !value.length) return output;
+    const claimId = target ? bytesToHex(target.slice().reverse()) : await createdClaimId(hash, output.nout);
+    const fields = { name, claimId, payment: script.remaining() };
+    if (op === OP_SUPPORT_CLAIM) return { ...output, ...fields, op: 'support', ...(value && { data: value }) };
+    return { ...output, ...fields, op: target ? 'update' : 'create', claim: value };
+  } catch {
+    return output;
+  }
+}
+
+export async function parseTransaction(raw: Uint8Array): Promise<LbryTransaction> {
+  const tx = reader(raw);
+  const version = new DataView(raw.buffer, raw.byteOffset, raw.byteLength).getInt32(0, true);
+  tx.take(4);
+  const inputs = [];
+  for (let count = tx.count(); count > 0; count--) {
     const outpoint = tx.take(36);
-    firstInput ??= outpoint;
-    tx.take(tx.count());
-    tx.take(4); // sequence
+    const script = tx.take(tx.count());
+    inputs.push({ outpoint, script, sequence: tx.uint(4) });
   }
-  const outputs = tx.count();
-  if (!Number.isInteger(nout) || nout < 0 || nout >= outputs) throw new Error('Missing LBRY output');
-  let script: Uint8Array;
-  for (let i = 0; i <= nout; i++) {
-    tx.take(8); // amount
-    script = tx.take(tx.count());
+  const hash = await sha256(await sha256(raw));
+  const outputs = [];
+  for (let nout = 0, count = tx.count(); nout < count; nout++) {
+    const amount = new DataView(tx.take(8).slice().buffer).getBigUint64(0, true);
+    outputs.push(await claimScript({ nout, amount, script: tx.take(tx.count()) }, hash));
   }
-  const output = reader(script);
-  const op = output.uint();
-  if (op !== 0xb5 && op !== 0xb7) throw new Error('Expected a claim or update');
-  const name = output.push();
-  const update = op === 0xb7 ? output.push() : undefined;
-  if (update && update.length !== 20) throw new Error('Invalid update claim ID');
-  const claim = output.push();
-  if (output.uint() !== 0x6d || output.uint() !== (op === 0xb5 ? 0x75 : 0x6d)) {
-    throw new Error('Invalid LBRY claim script');
-  }
-  return { claim, name, update, payment: output.remaining(), firstInput };
+  const lockTime = tx.uint(4);
+  if (tx.remaining().length) throw new Error('Trailing LBRY transaction bytes');
+  const txid = bytesToHex(hash.slice().reverse());
+  return { raw, txid, id: txIdFromTxid(txid), version, inputs, outputs, lockTime };
 }
 
-export function repostTargetId(record: Record<string, any>): string | undefined {
-  if (typeof record.claim !== 'string') return;
-  const transaction = base64UrlToBytes(record['raw-transaction']);
-  if (!transaction) return;
-  const { claim } = claimOutput(transaction, record.nout);
-  // Without a claim envelope, field 4 is a certificate.
-  if (claim[0] !== 0 && claim[0] !== 1) return;
-  // Claim.repost (4) -> ClaimReference.claim_hash (1), in wire byte order.
-  const repost = protoLengthField(claimEnvelope(claim).message, 4);
-  if (!repost) return;
-  const hash = protoLengthField(repost, 1);
-  if (hash?.length !== 20) throw new Error('Invalid repost target');
-  return bytesToHex(hash.reverse());
-}
-
-export async function transactionId(raw: Uint8Array<ArrayBuffer>): Promise<string> {
-  const hash = await crypto.subtle.digest('SHA-256', await crypto.subtle.digest('SHA-256', raw));
-  return bytesToHex(new Uint8Array(hash).reverse());
-}
-
-export async function verifiedStreamSource(outpoint: string, record: Record<string, unknown>) {
-  const raw = base64UrlToBytes(record['raw-transaction']);
-  const { txid, nout } = record;
-  if (!raw || typeof txid !== 'string' || typeof nout !== 'number' || outpoint !== `${txid}:${nout}`) {
-    throw new Error('Wrong LBRY outpoint');
-  }
-  if ((await transactionId(raw)) !== txid) throw new Error('Wrong LBRY transaction');
-
-  // V1 has no envelope byte. Claim.stream -> Stream.source -> descriptor
-  // is 3 -> 3 -> 3 in v1 and 1 -> 1 -> 6 in v2.
-  const { claim } = claimOutput(raw, nout);
-  const v1 = claim[0] === 8 && claim[1] === 1 && claim[2] === 16 && claim[3] === 1;
-  const stream = protoLengthField(claimEnvelope(claim).message, v1 ? 3 : 1);
-  const source = stream && protoLengthField(stream, v1 ? 3 : 1);
-  const sd = source && protoLengthField(source, v1 ? 3 : 6);
-  if (sd?.length !== 48 || bytesToHex(sd) !== record['sd-hash']) throw new Error('Wrong LBRY descriptor hash');
-  const mediaType = new TextDecoder().decode(protoLengthField(source, 4));
-  return { sdHash: bytesToHex(sd), mediaType };
+// The unit's ID names its bytes: the double SHA-256 of the raw transaction.
+export async function verifiedTransaction(id: string, raw: Uint8Array | null): Promise<LbryTransaction> {
+  if (!raw?.length) throw new Error('Missing LBRY transaction');
+  const tx = await parseTransaction(raw);
+  if (tx.id !== id) throw new Error('Wrong LBRY transaction');
+  return tx;
 }

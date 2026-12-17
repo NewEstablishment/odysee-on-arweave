@@ -151,11 +151,10 @@ export const doSearch =
     const now = previous?.now ?? Math.floor(Date.now() / 1000);
     dispatch({ type: ACTIONS.SEARCH_START, data: { query, previous } });
 
-    const searchOutpoints = new Map<string, string>();
     Promise.resolve()
       .then(() => {
         const request = hyperbeamSearchRequest(text, searchOptions, now);
-        return fetchSearchIds(cursor ? { ...request, cursor } : request, searchOutpoints);
+        return fetchSearchIds(cursor ? { ...request, cursor } : request);
       })
       .then(async ({ ids, cursor: nextCursor }) => {
         const candidates = uniqueUris(ids.map((id) => hyperbeamImmutableUri(id)));
@@ -180,7 +179,7 @@ export const doSearch =
         publish(remaining, true);
         await Promise.all(
           candidates.map(async (uri) => {
-            const resolved = await dispatch(doResolveUri(uri, false, true, { searchOutpoints }));
+            const resolved = await dispatch(doResolveUri(uri, false, true));
             if (!resolved?.[uri]?.error) return;
             remaining = remaining.filter((hit) => hit !== uri);
             publish(remaining, true);

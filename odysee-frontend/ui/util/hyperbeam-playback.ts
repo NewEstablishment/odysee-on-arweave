@@ -1,5 +1,4 @@
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
-import { allowHyperbeamCompatibilityReads } from 'util/hyperbeamMode';
 import { manifestAssetPath } from 'util/manifest-prefix';
 
 export function legacyPlaybackUrl(node: string, outpoint: string) {
@@ -12,9 +11,7 @@ export function legacyPlaybackUrl(node: string, outpoint: string) {
 // Ignore cached file URLs and URLs supplied by a historical claim.
 export function legacyClaimUrl(claim?: Claim) {
   if (!/^[0-9a-f]{64}$/i.test(claim?.txid) && !/^[0-9a-f]{40}$/i.test(claim?.claim_id)) return undefined;
-  return allowHyperbeamCompatibilityReads()
-    ? legacyPlaybackUrl(hyperbeamNodeBase(), `${claim.txid}:${claim.nout}`)
-    : '';
+  return legacyPlaybackUrl(hyperbeamNodeBase(), `${claim.txid}:${claim.nout}`);
 }
 
 export function isLegacyPlaybackUrl(source?: string) {

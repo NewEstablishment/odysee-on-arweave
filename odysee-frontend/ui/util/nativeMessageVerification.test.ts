@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from '@voidzero-dev/v
 import { ArweaveSigner, createData, DataItem } from 'warp-arbundles';
 import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
 import { uploadHls } from '../services/hlsUpload';
-import { lbryOutpointCommitmentId } from './lbryCommitment';
 import { flatMessage } from './nativeWrite.mjs';
 import { verifyNativeMessage } from './nativeMessageVerification';
 import { walletSigner } from './walletSigner';
@@ -215,7 +214,6 @@ describe('native record display', () => {
         return Response.json(schema === 'odysee-upload@1.0' ? ids : []);
       }
       if (pathname.endsWith('/commit/committers')) return Response.json({ 1: owner });
-      if (url.includes('claim-meta')) return Response.json({ timestamp: 1234 });
       const item = items.find((entry) => entry.id === searchParams.get('read'));
       return item ? new Response(new Uint8Array(item.bytes)) : new Response(null, { status: 404 });
     });
@@ -238,9 +236,14 @@ describe('native record display', () => {
     const { fetchHyperbeamResolve, fetchHyperbeamSearch } = await import('./hyperbeam');
     const urls = wrong.map(({ id }) => 'lbry://immutable_' + id);
     const result = await fetchHyperbeamResolve({ urls });
-    for (const uri of urls) expect.soft(result[uri]?.error?.code).toBe('NOT_FOUND');
+    // A bare record is any other permaweb item: shown by its own ID and tags,
+    // never as the upload it names or under a channel.
+    const bare = wrong[2].id;
+    expect(result[urls[2]]).toMatchObject({ claim_id: bare, value: { title: 'Forged by a bare record' } });
+    expect(result[urls[2]].signing_channel).toBeUndefined();
+    for (const uri of urls.filter((_, index) => index !== 2)) expect.soft(result[uri]?.error?.code).toBe('NOT_FOUND');
     const search = await fetchHyperbeamSearch({ page_size: 20 });
-    expect(search.items.map((claim) => claim.claim_id)).toEqual([upload, profile]);
+    expect(search.items.map((claim) => claim.claim_id)).toEqual([bare, upload, profile]);
   });
 
   it('keeps the signed root identity through edits and ignores embedded claim fields', async () => {
@@ -297,7 +300,11 @@ describe('native record display', () => {
     const requests = vi.spyOn(globalThis, 'fetch');
     const result = await fetchHyperbeamResolve({ urls: [uri] });
     expect(result[uri].meta.creation_timestamp).toBe(123);
-    expect(requests).toHaveBeenCalledTimes(1);
+    // Its own bytes only: the LBRY transaction check, then the signed item.
+    expect(requests.mock.calls.map(([url]) => new URL(url as string).searchParams.get('read'))).toEqual([
+      root.id,
+      root.id,
+    ]);
   });
 
   it('ignores claim IDs and unsigned dates supplied for a native upload', async () => {
@@ -435,250 +442,26 @@ describe('native record display', () => {
     ]);
   });
 
-  function currentStream(name = 'current') {
-    return JSON.parse(readFileSync(new URL(`../../tests/fixtures/lbry/${name}.json`, import.meta.url), 'utf8'));
-  }
-
-  async function resolveLegacy(
-    fields: Record<string, any>,
-    source = currentStream(),
-    detached = false,
-    byOutpoint = false
-  ) {
-    const stream = { ...source, ...fields };
-    const channel = stream['channel-evidence'];
-    const id = await lbryOutpointCommitmentId(stream.txid, stream.nout);
-    const locator = detached && (await lbryOutpointCommitmentId(channel.txid, channel.nout));
-    if (detached) delete stream['channel-evidence'];
-    const uri = byOutpoint ? `lbry://out_${stream.txid}_${stream.nout}` : 'lbry://immutable_' + id;
-    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
-      if (url.endsWith('/verify-outpoint')) return Response.json({ body: true });
-      if (new Headers(options.headers).get('accept') === 'application/ans104')
-        return new Response(null, { status: 404 });
-      const params = new URL(url).searchParams;
-      const key = params.get('outpoint-id') || params.get('read');
-      const output = key === locator ? channel : stream;
-      if (!output || output.missing) return new Response(null, { status: 404 });
-      if (!params.has('outpoint-id')) return Response.json(output);
-      const proof = {
-        'commitment-device': 'lbry@1.0',
-        'native-id-type': 'outpoint',
-        'native-id': output.txid + output.nout.toString(16).padStart(8, '0'),
-        evidence: output === channel ? 'channel' : 'claim',
-        committed: Object.keys(output),
-      };
-      return Response.json({ output, proof });
-    });
-    const { fetchHyperbeamResolve } = await import('./hyperbeam');
-    const claims = await fetchHyperbeamResolve({ urls: [uri], immutable_signing_channel_ids: { [uri]: locator } });
-    return claims[uri];
-  }
-
-  it('omits the unset release time of a legacy stream', async () => {
-    const output = currentStream('unset-release');
-    expect(output.value.release_time).toBe(2_147_483_647);
-    const claim = await resolveLegacy({}, output);
-    expect(claim.claim_id).toBe(output['claim-id']);
-    expect(claim.value).not.toHaveProperty('release_time');
-  });
-
-  it.each(['valid', 'absent', 'renamed', 'wrong'])('checks separate signing channel evidence (%s)', async (mode) => {
-    const stream = currentStream();
-    const channel = stream['channel-evidence'];
-    if (mode === 'absent') channel.missing = true;
-    if (mode === 'renamed') channel['claim-name'] = '@changed';
-    if (mode === 'wrong') stream['signing-channel-id'] = channel['claim-id'] = 'a'.repeat(40);
-    const claim = await resolveLegacy({}, stream, true);
-    if (mode === 'valid') expect(claim.signing_channel.name).toBe(channel['claim-name']);
-    else expect(claim.error?.code).toBe('NOT_FOUND');
-  });
-
-  it('keeps the resolved channel transaction when its stream arrives later', async () => {
-    const stream = await resolveLegacy({}, currentStream(), true);
-    const { claim_id, immutable_id } = stream.signing_channel;
-    const uri = 'lbry://immutable_' + immutable_id;
-    const { fetchHyperbeamResolve } = await import('./hyperbeam');
-    const channel = (await fetchHyperbeamResolve({ urls: [uri] }))[uri];
-    const { claimsReducer } = await import('../redux/reducers/claims');
-    const { RESOLVE_URIS_SUCCESS } = await import('constants/action_types');
-    const resolve = (resolveInfo: any) => ({ type: RESOLVE_URIS_SUCCESS, data: { resolveInfo } });
-    const first = claimsReducer(undefined, resolve({ [uri]: { channel } }));
-    const next = claimsReducer(first, resolve({ [stream.permanent_url]: { stream } }));
-    const { txid, nout, outpoint, claim_op, amount, height, claim_sequence, address } = channel;
-    expect(outpoint).toBe(`${txid}:${nout}`);
-    const transaction = { txid, nout, outpoint, claim_op, amount, height, claim_sequence, address };
-    expect(next.byId[claim_id]).toMatchObject(transaction);
-    const batch = resolve({ [uri]: { channel }, [stream.permanent_url]: { stream } });
-    expect(claimsReducer(undefined, batch).byId[claim_id]).toMatchObject(transaction);
-    const another = { ...stream.signing_channel, immutable_id: upload };
-    expect(claimsReducer(first, resolve({ [uri]: { channel: another } })).byId[claim_id].txid).toBeUndefined();
-  });
-
-  it('rejects a legacy output using a native claim ID', async () => {
-    expect(await resolveLegacy({ 'claim-id': upload })).toMatchObject({ error: { code: 'NOT_FOUND' } });
-  });
-
-  it.each([{ signing_channel: { claim_id: profile } }, { reposted_claim: { signing_channel: { claim_id: profile } } }])(
-    'discards nested native IDs in %o',
-    async (fields) => {
-      const claim = await resolveLegacy(fields);
-      expect(claim.signing_channel.claim_id).toBe(currentStream()['signing-channel-id']);
-      expect(claim.reposted_claim).toBeUndefined();
-    }
-  );
-
-  it('keeps a legacy video when the name limit falls inside an emoji', async () => {
-    const output = currentStream('emoji');
-    const claim = await resolveLegacy({}, output, false, true);
-    expect(claim.name).toBe(output['claim-name'].replace('--', '-').slice(0, -2));
-  });
-
-  it('rejects a missing legacy claim ID even with a nested commitment', async () => {
-    const commitments = {
-      [upload]: { 'commitment-device': 'lbry@1.0', 'native-id-type': 'outpoint', evidence: 'claim' },
-    };
-    const output = currentStream();
-    delete output['claim-id'];
-    const claim = await resolveLegacy({ data: { txid: output.txid, nout: 0, commitments } }, output, false, true);
-    expect(claim.error.code).toBe('NOT_FOUND');
-  });
-
-  it('ignores verification markers supplied in legacy JSON', async () => {
-    const hyperbeam = { commitment_verification: 'verified' };
-    const claim = await resolveLegacy({
-      hyperbeam,
-      signing_channel: { claim_id: 'b'.repeat(40), hyperbeam },
-    });
-    expect(claim.claim_id).toBe(currentStream()['claim-id']);
-    expect.soft(claim.hyperbeam.commitment_verification).toBeUndefined();
-    expect(claim.signing_channel.hyperbeam?.commitment_verification).toBeUndefined();
-  });
-
-  it.each(['upload_id', 'upload-id'])('keeps a legacy %s out of the playlist and file cache', async (key) => {
-    const claim = await resolveLegacy({
-      hyperbeam: { [key]: upload },
-    });
-    const { selectUrlsForCollectionId } = await import('../redux/selectors/collections');
-    const { selectFileInfoForUri } = await import('../redux/selectors/file_info');
-    const uri = claim.permanent_url;
-    const state = {
-      claims: { byId: { [claim.claim_id]: claim }, claimsByUri: { [uri]: claim.claim_id } },
-      collections: { builtin: { list: { items: [upload] } }, resolvedIds: ['list'] },
-      fileInfo: {
-        byOutpoint: { [upload]: { streaming_url: 'another' }, [claim.immutable_id]: { streaming_url: 'own' } },
-      },
-    };
-    expect.soft(selectUrlsForCollectionId(state as any, 'list')).toEqual([]);
-    expect.soft(selectFileInfoForUri(state, uri)).toEqual({ streaming_url: 'own' });
-    expect(claim.hyperbeam[key]).toBeUndefined();
-  });
-
-  it('drops a second repost and a repost inside a channel', async () => {
-    const nested = { reposted_claim: { claim_id: upload, permanent_url: 'lbry://immutable_' + upload } };
-    const claim = await resolveLegacy({
-      signing_channel: { claim_id: upload, ...nested },
-      reposted_claim: { claim_id: 'c'.repeat(40), name: 'copy', ...nested },
-    });
-    expect(claim.signing_channel.claim_id).toBe(currentStream()['signing-channel-id']);
-    expect(claim.signing_channel.reposted_claim).toBeUndefined();
-    expect(claim.reposted_claim).toBeUndefined();
-  });
-
-  it('installs the embedded channel outpoint commitment as its immutable ID', async () => {
-    const claim = await resolveLegacy({}, currentStream('embedded'));
-    expect(claim.signing_channel.immutable_id).toBe('aUrA8SZ1JXRXNI6f5_G9-dw3lfAxaFpTqEG9FPm0puE');
-  });
-
-  it('rejects a path as a claim name in the claim-ID batch', async () => {
-    const id = currentStream()['claim-id'];
-    await resolveLegacy({ 'claim-id': id, 'claim-name': '@archive#b/movie' });
-    const { fetchHyperbeamResolveClaimIds } = await import('./hyperbeam');
-    expect((await fetchHyperbeamResolveClaimIds({ claim_ids: [id] })).items).toEqual([]);
-  });
-
-  it('keeps native links out of legacy claims and the URI map', async () => {
-    const immutable = 'lbry://immutable_' + upload;
-    const friendly = 'lbry://@creator#' + profile + '/movie';
-    const urls = { 'permanent-url': immutable, 'canonical-url': friendly, 'short-url': immutable };
-    const channel = { ...currentStream()['channel-evidence'], ...urls };
-    const nested = {
-      claim_id: 'c'.repeat(40),
-      name: 'copy',
-      permanent_url: immutable,
-      canonical_url: friendly,
-      hyperbeam: { immutable_id: upload },
-    };
-    const stream = await resolveLegacy({
-      'channel-evidence': channel,
-      reposted_claim: { ...nested, signing_channel: { ...nested, name: '@source' } },
-      ...urls,
-    });
-    const { fetchHyperbeamResolve } = await import('./hyperbeam');
-    const uri = 'lbry://' + currentStream()['claim-name'];
-    const mutable = (await fetchHyperbeamResolve({ urls: [uri] }))[uri];
-    const { claimsReducer } = await import('../redux/reducers/claims');
-    const { RESOLVE_URIS_SUCCESS } = await import('constants/action_types');
-    for (const claim of [stream, mutable]) {
-      expect(claim.signing_channel.claim_id).toBe(channel['claim-id']);
-      const resolveInfo = { [uri]: { stream: claim } };
-      const state = claimsReducer(undefined, { type: RESOLVE_URIS_SUCCESS, data: { resolveInfo } });
-      expect.soft(state.claimsByUri[immutable]).toBeUndefined();
-      expect.soft(state.claimsByUri[friendly]).toBeUndefined();
-      expect(state.claimsByUri[uri]).toBe(claim.claim_id);
-      for (const entry of [claim, claim.signing_channel, claim.reposted_claim, claim.reposted_claim?.signing_channel]) {
-        if (!entry) continue;
-        expect.soft([entry.canonical_url, entry.permanent_url, entry.short_url]).not.toContain(immutable);
-        expect.soft([entry.canonical_url, entry.permanent_url, entry.short_url]).not.toContain(friendly);
-        expect.soft(entry.hyperbeam?.immutable_id).not.toBe(upload);
-      }
-    }
-  });
-
-  it.each([
-    ['fb', '1a'],
-    ['FB', '1a'],
-    ['fb', '1A'],
-    ['cc', '1a'],
-    ['fb', '2'],
-  ])('builds its own links for projected prefixes %s/%s', async (prefix, streamPrefix) => {
-    const output = currentStream();
-    const channel = output['channel-evidence'];
-    const url = `lbry://${channel['claim-name']}#${prefix}/${output['claim-name']}#${streamPrefix}`;
-    const stream = await resolveLegacy({ 'short-url': url });
-    const id = await lbryOutpointCommitmentId(output.txid, output.nout);
-    expect(stream.short_url).toBe('lbry://immutable_' + id);
-    expect(stream.permanent_url).toBe('lbry://immutable_' + id);
-  });
-
   it.each([false, true])(
-    'ignores a relabelled upload without a transaction (signed bytes available %s)',
+    'ignores a relabelled upload that is not its transaction (signed bytes available %s)',
     async (signed) => {
-      const proof = {
-        'commitment-device': 'lbry@1.0',
-        'native-id-type': 'outpoint',
-        'native-id': '0'.repeat(72),
-        evidence: 'claim',
-        committed: ['name', 'title'],
-      };
-      const output = { name: 'clip-mxm49uoh', title: 'Forged title' };
+      const forged = new TextEncoder().encode(JSON.stringify({ name: 'clip-mxm49uoh', title: 'Forged title' }));
       const requests: string[] = [];
       vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
-        if (url.includes('/outpoint?')) return Response.json({ output, proof });
-        if (new URL(url).searchParams.get('read') !== upload) return new Response(null, { status: 404 });
+        const { pathname, searchParams } = new URL(url);
+        if (searchParams.get('read') !== upload) return new Response(null, { status: 404 });
         const accept = new Headers(options.headers).get('accept');
-        requests.push(accept);
+        requests.push(accept || pathname);
         if (accept === 'application/ans104')
           return signed ? new Response(fixture(upload)) : new Response(null, { status: 404 });
-        return Response.json({ ...output, commitments: { [upload]: proof } });
+        return new Response(forged);
       });
       const { fetchHyperbeamResolve } = await import('./hyperbeam');
       const uri = 'lbry://immutable_' + upload;
       const result = await fetchHyperbeamResolve({ urls: [uri] });
-      expect(requests[0]).toBe('application/ans104');
-      if (signed) {
-        expect(result[uri].value.title).toBe('Candidate mxm49uoh');
-        expect(requests).toEqual(['application/ans104']);
-      } else expect(result[uri]).toMatchObject({ error: { code: 'NOT_FOUND' } });
+      expect(requests).toEqual(['/~cache@1.0/read/raw', 'application/ans104']);
+      if (signed) expect(result[uri].value.title).toBe('Candidate mxm49uoh');
+      else expect(result[uri]).toMatchObject({ error: { code: 'NOT_FOUND' } });
     }
   );
 });

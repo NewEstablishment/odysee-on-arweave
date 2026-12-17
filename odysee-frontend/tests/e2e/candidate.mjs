@@ -148,7 +148,7 @@ async function handlePausedRequest({ requestId, request, resourceType }) {
   if (legacyOnly) {
     const { hostname, pathname } = new URL(url);
     const read =
-      ['GET', 'HEAD', 'OPTIONS'].includes(method) || (method === 'POST' && pathname === '/~lbry@1.0/verify-outpoint');
+      ['GET', 'HEAD', 'OPTIONS'].includes(method) || (method === 'POST' && pathname === '/~search-index@1.0/query');
     return hostname === base.hostname && read
       ? cdp.send('Fetch.continueRequest', { requestId })
       : cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' });
