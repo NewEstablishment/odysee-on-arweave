@@ -4,53 +4,42 @@ Every native feature (uploads, comments, reactions, subscriptions,
 playlists) is built from generic committed messages written with
 `POST /~message@1.0/commit` and discovered with `~query@1.0`. There are
 no app devices (see `decisions/store-first-no-app-devices.md`) and no
-mutable state: change is modeled as append-only revision chains, projected
-client-side by `ui/util/revisionedMessage.ts`.
+mutable state: each state is a signed item, and what changes is a stock
+`reference@1.0` that names the current item. A change writes a new item and
+a `set`; the page selects the head with the device's own rules
+(`ui/util/nativeReferences.ts`).
 
 ## Envelope fields
 
-Written kebab-case on the wire; readers accept kebab and snake aliases
-forever (committed messages are immutable, historical shapes never go away).
+Written kebab-case on the wire.
 
 | Field | Meaning |
 |---|---|
 | `schema` | The family tag, e.g. `odysee-reaction@1.0`. The query selector. |
-| `type` | Legacy duplicate of the family (1:1 with `schema`). Readers accept it; new code should not branch on it. |
-| `signature-scope` | The signing domain, e.g. `native-reaction-v1`. Pins what the commitment covers. |
-| `<feature>-ref` | The chain identity revisions point at. Referent DIFFERS per family, see below. |
-| `version-ref` | This message's own version identity (random, or derived per family). |
-| `revision` | 0 on a root, `previous + 1` on a revision. |
-| `revision-of` | On revisions: the chain ref of the root. Absent on roots. |
-| `previous-version` | On revisions: the predecessor's `version-ref` (or id where a family predates `version-ref`). |
-| `state` / `operation` | The per-family state machine, e.g. `set/active`, `remove/removed`, `follow/unfollow`, `edit/delete`. |
-| `event-timestamp` (or `created-at`/`updated-at`) | Event time; ordering is time, then `revision`, then message id. |
+| `type` | The kind of item within the family, e.g. `reaction`, `follows`, `comment-controls`. |
+| `signature-scope` | The signing domain, where a family has one, e.g. `native-playlist-v1`. |
 
-## Chain rules (enforced by the kernel)
+## References
 
-- A root has `revision = 0`, no `revision-of`, no `previous-version`.
-- A revision names its root (`revision-of`), its predecessor
-  (`previous-version`), increments `revision` by one, and preserves the
-  root's owner and the family's immutable fields.
-- At most one legal successor may exist per step. A fork (two competing
-  successors from the same owner) stops the chain at the last unforked
-  item: a forged branch can never take over a chain.
-- An owner signing two different semantics under one version identity is an
-  equivocation. The blast radius is the family's `equivocation` policy:
-  `drop-version` (reactions), `poison-ref` (subscriptions), `none`
-  (comments). These differ historically; unifying them is a pending,
-  deliberate decision.
+An init (`device: reference@1.0`, `reference-value`, `timestamp`) names the
+first item; its ID is the stable identity and its signer the only authority.
+A `set` (`reference-id`, `reference-value`, `timestamp`) signed by that
+authority moves the head; the newest timestamp wins, ties go to the earliest
+in discovery order. Removal is a set to a tombstone or to an item that says
+"none". Where the page finds a reference by what it is about rather than by
+its ID, the init also carries `reference-type` and the family's keys, which
+`~query@1.0/only` matches.
 
-## Per-family chain refs (the divergence to be aware of)
-
-| Family | Chain ref (`revision-of` referent) |
+| Family | Reference |
 |---|---|
-| `odysee-reaction@1.0` | `reaction-ref`, random per (owner, target) |
-| `odysee-subscription@1.0` | `subscription-ref` = `<owner>.<channel-ref>`, deterministic |
-| `odysee-playlist@1.0` | none: immutable snapshots, every save is a new message |
-| `odysee-private-playlist@1.0` | none: owner-bound encrypted immutable snapshots, every save is a new message |
-| uploads | none: an ANS-110 item per version, named by a stock `reference@1.0` init; an edit sets the reference to a new item, a delete to a tombstone |
-| channels | none: a `type: channel` profile item per version, named by a stock `reference@1.0` init; an edit sets the reference to a new item |
-| `odysee-comment@1.0` | none: a comment item per version, named by a stock `reference@1.0` init; an edit sets the reference to a new item, a delete to a tombstone |
+| `odysee-reaction@1.0` | One per reactor, target and subject; init keys `reference-type: odysee-reaction`, `target`, `subject`; a clear is a set to a `reaction: none` item |
+| `odysee-subscription@1.0` | One per account, its value the follow list (JSON body); init keys `reference-type: odysee-follows`, `profile-id` |
+| `odysee-comment-control@1.0` | One per content owner and content for the `hidden`, `pinned` and `hearted` lists (`type: comment-controls`; init keys `reference-type: odysee-comment-controls`, `target`), and one per owner for channel blocks (`type: comment-blocks`; init keys `reference-type: odysee-comment-blocks`, `content-owner`) |
+| `odysee-playlist@1.0` | One per playlist; init keys `reference-type: odysee-playlist`, `profile-id`; every save is a new snapshot and a set |
+| `odysee-private-playlist@1.0` | The same playlist reference, its snapshots owner-bound ciphertext |
+| uploads | An ANS-110 item per version, named by a reference whose init ID is the upload's; an edit sets it to a new item, a delete to a tombstone |
+| channels | A `type: channel` profile item per version, named by a reference whose init ID is the channel's |
+| `odysee-comment@1.0` | A comment item per version, named by a reference whose init ID is the comment's; a delete sets a tombstone |
 
 ## Identity and verification
 

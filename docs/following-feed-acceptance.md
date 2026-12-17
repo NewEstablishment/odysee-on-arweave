@@ -2,7 +2,7 @@
 
 ## Contract
 
-Follow relationships remain owner-verified `odysee-subscription@1.0` events.
+Follows remain the owner-verified `odysee-subscription@1.0` follow list.
 Following supplies native profile IDs and full legacy channel claim IDs together
 to one generic `search-index@1.0/query` request. The index applies channel selectors,
 ordering, limit and cursor. Exact immutable hydration preserves that order.

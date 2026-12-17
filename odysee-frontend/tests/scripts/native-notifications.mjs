@@ -15,36 +15,13 @@ const id = (letter) => letter.repeat(43);
 const viewer = { id: id('p'), owner: id('o') };
 const creator = { id: id('c'), owner: id('a') };
 const now = Date.now() - 5000;
-const root = {
-  schema: 'odysee-subscription@1.0',
-  type: 'subscription',
-  owner: viewer.owner,
-  profile_id: viewer.id,
-  signature_scope: 'native-subscription-v1',
-  subscription_ref: `${viewer.owner}.native:${creator.id}`,
-  channel_ref: `native:${creator.id}`,
-  channel_name: 'creator',
-  channel_uri: `lbry://@creator#${creator.id}`,
-  notifications_disabled: true,
-  state: 'active',
-  operation: 'follow',
-  origin: 'native',
-  revision: 0,
-  version_ref: 'initial-version-0001',
-  created_at: now - 20000,
-  updated_at: now - 20000,
-  message_id: id('s'),
-};
-const enabled = {
-  ...root,
-  revision: 1,
-  version_ref: 'enabled-version-0001',
-  previous_version: root.version_ref,
-  revision_of: root.subscription_ref,
+// The viewer's follow of the creator, with the bell on since `enabled_at`.
+const follow = {
+  channel_id: creator.id,
+  uri: `lbry://@creator#${creator.id}`,
+  name: 'creator',
   notifications_disabled: false,
-  operation: 'update',
-  updated_at: now - 10000,
-  message_id: id('e'),
+  enabled_at: now - 10000,
 };
 // A comment's ID is its reference's.
 const parent = {
@@ -82,7 +59,7 @@ function fixture() {
   ]);
   const writes = [];
   const controls = {
-    subscriptions: [root, enabled],
+    follows: [follow],
     comments: [parent, reply],
     queryFailure: false,
     delayReceipts: false,
@@ -120,7 +97,7 @@ function fixture() {
   const ports = {
     account: () => identity?.id,
     identity: async () => identity,
-    subscriptions: async () => controls.subscriptions,
+    follows: async () => controls.follows,
     ownComments: async () => [parent],
     comments: async () => controls.comments,
     claim: async () => controls.claim,
@@ -183,31 +160,12 @@ function fixture() {
   };
 }
 
-test('bell opt-in uses the verified contiguous relationship and its current enabled interval', () => {
-  assert.equal(enabledNotificationSubscriptions([root], viewer).length, 0);
-  assert.equal(enabledNotificationSubscriptions([enabled, root], viewer)[0].enabled_at, enabled.updated_at);
-  const metadata = {
-    ...enabled,
-    revision: 2,
-    version_ref: 'metadata-version',
-    previous_version: enabled.version_ref,
-    updated_at: now - 5000,
-    message_id: id('t'),
-  };
-  assert.equal(enabledNotificationSubscriptions([metadata, enabled, root], viewer)[0].enabled_at, enabled.updated_at);
-  const off = { ...metadata, notifications_disabled: true };
-  assert.equal(enabledNotificationSubscriptions([root, enabled, off], viewer).length, 0);
-  const on = {
-    ...enabled,
-    revision: 3,
-    previous_version: off.version_ref,
-    version_ref: 'enabled-again-0001',
-    updated_at: now,
-    message_id: id('n'),
-  };
-  assert.equal(enabledNotificationSubscriptions([root, enabled, off, on], viewer)[0].enabled_at, now);
-  assert.equal(enabledNotificationSubscriptions([enabled], viewer).length, 0, 'gapped revision');
-  assert.equal(enabledNotificationSubscriptions([root, enabled], creator).length, 0, 'foreign relationship');
+test('bell opt-in takes native channels followed with the bell on, since it went on', () => {
+  assert.deepEqual(enabledNotificationSubscriptions([follow]), [follow]);
+  assert.equal(enabledNotificationSubscriptions([{ ...follow, notifications_disabled: true }]).length, 0);
+  assert.equal(enabledNotificationSubscriptions([{ ...follow, enabled_at: undefined }]).length, 0);
+  const legacy = 'abcdef0123456789abcdef0123456789abcdef01';
+  assert.equal(enabledNotificationSubscriptions([{ ...follow, channel_id: legacy }]).length, 0, 'legacy channel');
 });
 
 test('reply IDs survive edits; self, hidden, unrelated and cyclic threads do not notify', () => {
@@ -217,7 +175,6 @@ test('reply IDs survive edits; self, hidden, unrelated and cyclic threads do not
   assert.equal(project([parent, edit])[0].id, `reply:${reply.comment_id}`);
   for (const patch of [
     { hidden: true },
-    { removed: true },
     { blocked: true },
     { hyperbeam_owner: viewer.owner },
     { parent_id: id('z') },
@@ -282,11 +239,11 @@ test('discovery cannot forge channel ownership, recipient or upload time', async
   f.records.set(id('w'), { ...record, messageId: id('w'), payload: { ...record.payload, 'reference-id': id('v') } });
   f.indexed.add(id('w'));
   assert.equal((await f.inbox.list()).length, 2, 'an edit is not a new upload');
-  record.payload.timestamp = root.created_at - 1000;
+  record.payload.timestamp = follow.enabled_at - 1000;
   assert.equal((await f.inbox.list()).length, 1);
   record.payload.timestamp = Date.now() + 60000;
   assert.equal((await f.inbox.list()).length, 1);
-  record.payload.timestamp = Math.floor(enabled.updated_at / 1000) * 1000;
+  record.payload.timestamp = Math.floor(follow.enabled_at / 1000) * 1000;
   assert.equal((await f.inbox.list()).length, 2, 'upload and opt-in have second-granularity compatibility');
   f.controls.indexJunk = [id('u')];
   assert.equal((await f.inbox.list()).length, 2, 'a wrong-family receipt candidate is not decrypted');

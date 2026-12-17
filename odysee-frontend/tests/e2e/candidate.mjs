@@ -61,7 +61,7 @@ const uploadSearch = process.argv.includes('--upload-search');
 const received = new Map();
 let playlist, pieces;
 const digest = (bytes) => createHash('sha256').update(bytes).digest('base64url');
-let current, account, upload, legacy;
+let current, account, upload, legacy, commentId;
 const idPattern = /^[\w-]{43}$/;
 const hosts = (events) => [...new Set(events.map((e) => new URL(e.url).host).filter(Boolean))].sort();
 const writes = () => steps.flatMap((s) => s.writes);
@@ -362,6 +362,23 @@ async function setOf(reference) {
   return committed((write) => write.reference && json(write)['reference-id'] === reference, 'set of ' + reference);
 }
 
+async function setTo(reference, item) {
+  return committed(
+    (write) => write.reference && json(write)['reference-id'] === reference && json(write)['reference-value'] === item,
+    'set of ' + reference + ' to ' + item
+  );
+}
+
+// The newest committed item of a kind that matches, other than those seen.
+async function latest(kind, match, label, seen = []) {
+  const find = () =>
+    current.writes.findLast((w) => w.file && w.kind === kind && !seen.includes(w.id) && match(json(w)));
+  await expect.poll(find, { timeout: 20000, message: 'Missing committed ' + label }).toBeTruthy();
+  const write = find();
+  assert(!write.error, write.error);
+  return { ...write, data: json(write) };
+}
+
 async function nativePage() {
   assert(upload, 'No uploaded record available');
   await goto('$/id/' + upload.id);
@@ -615,6 +632,8 @@ try {
   await step('comment-reaction', async (evidence) => {
     await nativePage();
     const like = page.locator('.ratio-wrapper .button-like').first();
+    const dislike = page.locator('.ratio-wrapper .button-dislike').first();
+    const reacted = (reaction) => latest('odysee-reaction@1.0', (data) => data.reaction === reaction, reaction);
     const posted = page.locator('li.comment').getByText(comment, { exact: true }).first();
     await attempt('comment', async () => {
       await page.locator('textarea#create__comment').first().fill(comment);
@@ -624,14 +643,21 @@ try {
       assert.equal(saved.data.author, account.id);
       assert.equal(saved.data.body, comment);
       await visible(posted);
-      evidence.comment = (await referenceTo(saved.id)).id;
+      evidence.comment = commentId = (await referenceTo(saved.id)).id;
     });
+    // A reaction is a reference@1.0 init naming the first reaction item and
+    // carrying its target; each change is a new item and a set.
     await attempt('like', async () => {
       await like.click();
-      const saved = await stored('odysee-reaction@1.0');
+      const saved = await reacted('like');
       assert.equal(saved.data.target, upload.id);
-      assert.equal(saved.data.reaction, 'like');
+      assert.equal(saved.data.subject, 'content');
+      const reference = await referenceTo(saved.id);
+      assert.equal(reference.data['reference-type'], 'odysee-reaction');
+      assert.equal(reference.data.target, upload.id);
+      assert.equal(reference.data.subject, 'content');
       await expect(like).toHaveClass(/button--fire/);
+      evidence.reaction = reference.id;
       evidence.like = saved.id;
     });
     await reload();
@@ -647,6 +673,67 @@ try {
       await expect(like.locator('.digit-stack')).toHaveAttribute('style', /translateY\(-10%\)/);
       evidence.likeAfterReload = 1;
     });
+    await attempt('dislike then clear', async () => {
+      await dislike.click();
+      const disliked = await reacted('dislike');
+      evidence.dislike = (await setTo(evidence.reaction, disliked.id)).id;
+      await expect(dislike).toHaveClass(/button--slime/);
+      await expect(like).not.toHaveClass(/button--fire/);
+      await dislike.click();
+      const cleared = await reacted('none');
+      evidence.clear = (await setTo(evidence.reaction, cleared.id)).id;
+      await expect(dislike).not.toHaveClass(/button--slime/);
+      await reload();
+      await expect(like.locator('.digit-stack')).toHaveAttribute('style', /translateY\(0%\)/, { timeout: 20000 });
+      await expect(dislike.locator('.digit-stack')).toHaveAttribute('style', /translateY\(0%\)/);
+      await expect(like).not.toHaveClass(/button--fire/);
+      await expect(dislike).not.toHaveClass(/button--slime/);
+      evidence.clearedAfterReload = true;
+    });
+  });
+
+  await step('comment-controls', async (evidence) => {
+    // The owner's hide, pin and heart on the video are one reference@1.0 init
+    // carrying the video; each change is a new list and a set.
+    assert(commentId, 'No native comment available');
+    await nativePage();
+    const row = () =>
+      page
+        .locator('li.comment')
+        .filter({ has: page.getByText(comment, { exact: true }) })
+        .first();
+    const menu = async (name) => {
+      await row().locator('.comment__menu .menu__button').first().click();
+      await page.getByRole('menuitem', { name, exact: true }).click();
+    };
+    const controls = (match, label) =>
+      latest('odysee-comment-control@1.0', (data) => data.type === 'comment-controls' && match(lists(data)), label);
+    const lists = (data) => JSON.parse(data.data ?? data.body);
+    await visible(row());
+    await menu('Pin');
+    const pinned = await controls((list) => list.pinned.includes(commentId), 'pin');
+    const reference = await referenceTo(pinned.id);
+    assert.equal(reference.data['reference-type'], 'odysee-comment-controls');
+    assert.equal(reference.data.target, upload.id);
+    evidence.controls = reference.id;
+    evidence.pin = pinned.id;
+    await row().locator('.comment__action--creator-like').click();
+    const hearted = await controls((list) => list.hearted.includes(commentId), 'heart');
+    evidence.heart = (await setTo(reference.id, hearted.id)).id;
+    await reload();
+    await visible(row());
+    await expect(row().locator('.comment__pin')).toBeVisible({ timeout: 20000 });
+    await expect(row().locator('.comment__creator-like')).toBeVisible();
+    await screenshot('08-comment-pinned', row());
+    await menu('Hide comment');
+    const hidden = await controls((list) => list.hidden.includes(commentId), 'hide');
+    evidence.hide = (await setTo(reference.id, hidden.id)).id;
+    await expect(page.getByText(comment, { exact: true })).toHaveCount(0, { timeout: 20000 });
+    await reload();
+    await button('Hidden comments').click();
+    const review = page.getByRole('region', { name: 'Hidden comments', exact: true });
+    await visible(review.getByText(comment, { exact: true }));
+    evidence.hiddenAfterReload = true;
   });
 
   await step('follow', async (evidence) => {
@@ -655,12 +742,33 @@ try {
     const follow = page.locator('.channel__quick-actions').getByTitle('Follow this channel', { exact: true });
     await visible(follow);
     await delay(2000); // The featured stream hydrates its signing channel after the header mounts.
+    // The account's follows are one reference@1.0 init carrying its channel;
+    // each follow, bell change and unfollow is a new list and a set.
+    const actions = page.locator('.channel__quick-actions');
+    const entry = (data) => JSON.parse(data.data ?? data.body).find((item) => item['channel-id'] === id);
+    const listed = (match, label, seen) => latest('odysee-subscription@1.0', (data) => match(entry(data)), label, seen);
     await follow.click();
-    const saved = await stored('odysee-subscription@1.0');
-    assert.equal(saved.data['channel-ref'], 'lbry:' + id);
-    assert.equal(saved.data.operation, 'follow');
-    evidence.channel = saved.data['channel-ref'];
-    await screenshot('08-channel');
+    const first = await listed((item) => item?.['notifications-disabled'] === true, 'follow');
+    const reference = await referenceTo(first.id);
+    assert.equal(reference.data['reference-type'], 'odysee-follows');
+    assert.equal(reference.data['profile-id'], account.id);
+    evidence.follows = reference.id;
+    evidence.follow = first.id;
+    await actions.getByRole('button', { name: 'Turn on notifications', exact: true }).click();
+    const bell = await listed((item) => item?.['notifications-disabled'] === false && item['enabled-at'] > 0, 'bell');
+    evidence.bell = (await setTo(reference.id, bell.id)).id;
+    await actions.getByTitle('Unfollow this channel', { exact: true }).click();
+    await button('Unfollow').click();
+    const unfollowed = await listed((item) => !item, 'unfollow');
+    evidence.unfollow = (await setTo(reference.id, unfollowed.id)).id;
+    await visible(follow);
+    await follow.click();
+    const refollowed = await listed((item) => item?.['notifications-disabled'] === true, 'refollow', [first.id]);
+    evidence.refollow = (await setTo(reference.id, refollowed.id)).id;
+    await reload();
+    await visible(actions.getByTitle('Unfollow this channel', { exact: true }));
+    evidence.channel = id;
+    await screenshot('09-channel');
     await goto('$/following/manage');
     await visible(page.getByText('Followed Channels', { exact: true }));
     await reload();
@@ -692,7 +800,7 @@ try {
       assert.match(locator, /^[\w-]{43}\/outputs\/\d+$/);
       assert.equal(new URL(data.href).origin, base.origin);
       legacy = evidence.legacy = { href: data.href, title: data.hyperbeamClaimTitle, locator };
-      await screenshot('09-keyword');
+      await screenshot('10-keyword');
     });
     await attempt('upload title', async () => {
       const deadline = Date.now() + 30000;
@@ -844,7 +952,7 @@ try {
     await attempt('initial count', async () => {
       evidence.initial = await read();
     });
-    await screenshot('11-before');
+    await screenshot('12-before');
     await page.waitForFunction(
       ({ src, time }) =>
         [...document.querySelectorAll('video')].some(
@@ -857,7 +965,7 @@ try {
       .locator('video[src^="blob:"]:visible')
       .first()
       .evaluate((v) => v.currentTime);
-    await screenshot('11-watched');
+    await screenshot('12-watched');
     const url = origin + '/~views@1.0/view-count';
     await attempt('aggregate', async () => {
       const aggregate = await fetch(url, {
@@ -938,7 +1046,7 @@ try {
     steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),
   };
   save('report.json', report);
-  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 14;
+  const expected = legacyOnly ? 1 : videoOnly ? 3 : uploadSearch ? 6 : 15;
   console.log(report.passed + '/' + expected + ' passed', report.hosts);
   if (report.passed !== expected) process.exitCode = 1;
 }

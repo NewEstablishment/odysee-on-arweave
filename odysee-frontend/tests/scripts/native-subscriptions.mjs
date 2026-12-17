@@ -1,175 +1,84 @@
 import assert from 'node:assert/strict';
 
 import {
-  NATIVE_SUBSCRIPTION_SCHEMA,
-  NATIVE_SUBSCRIPTION_SIGNATURE_SCOPE,
-  NATIVE_SUBSCRIPTION_TYPE,
-  activeNativeSubscriptions,
-  collapseNativeSubscriptionStates,
-  isNextNativeSubscriptionRevision,
-  nativeSubscriptionChannelRef,
+  NATIVE_SUBSCRIPTION_REFERENCE_TYPE,
+  nativeSubscriptionChannelId,
+  nativeSubscriptionItem,
   nativeSubscriptionNotificationsDisabled,
-  nativeSubscriptionRef,
-  normalizeNativeSubscription,
+  nativeSubscriptionReferenceKeys,
+  normalizeNativeSubscriptions,
+  sameNativeFollows,
+  withNativeFollow,
+  withoutNativeFollow,
 } from '../../ui/util/nativeSubscriptions.ts';
+import { normalizeReferenceMessage, referenceInitMessage } from '../../ui/util/nativeReferences.ts';
 
+const id = (letter) => letter.repeat(43);
+const profile = id('p');
 const owner = id('o');
-const attacker = id('a');
-const profileId = id('p');
-const channelId = 'b'.repeat(40);
-const channelRef = nativeSubscriptionChannelRef(channelId);
-const subscriptionRef = nativeSubscriptionRef(owner, channelRef);
-const root = subscription({ id: id('r'), owner, version: 'version-root-0001', updatedAt: 100 });
-const notificationUpdate = subscription({
-  id: id('n'),
-  owner,
-  version: 'version-update-01',
-  revision: 1,
-  previous: root.version_ref,
-  notificationsDisabled: false,
-  operation: 'update',
-  updatedAt: 110,
-});
-const unfollow = subscription({
-  id: id('u'),
-  owner,
-  version: 'version-remove-01',
-  revision: 2,
-  previous: notificationUpdate.version_ref,
-  notificationsDisabled: false,
-  operation: 'unfollow',
-  state: 'removed',
-  updatedAt: 120,
-});
-const refollow = subscription({
-  id: id('f'),
-  owner,
-  version: 'version-refollow-1',
-  revision: 3,
-  previous: unfollow.version_ref,
-  notificationsDisabled: true,
-  operation: 'follow',
-  updatedAt: 130,
-});
-const foreignRevision = subscription({
-  id: id('x'),
-  owner: attacker,
-  ref: subscriptionRef,
-  version: 'version-foreign-01',
-  revision: 1,
-  previous: root.version_ref,
-  operation: 'update',
-  updatedAt: 115,
-  allowInvalid: true,
-});
+const native = id('n');
+const legacy = 'ABCDEF0123456789abcdef0123456789abcdef01';
 
-assert.equal(isNextNativeSubscriptionRevision(root, root, notificationUpdate), true);
-assert.equal(foreignRevision, null, 'a foreign committer cannot revise another owner relationship');
+// One reference per account; its init carries the account so that
+// `~query@1.0` finds it.
+const keys = nativeSubscriptionReferenceKeys(profile);
+assert.deepEqual(keys, { 'reference-type': NATIVE_SUBSCRIPTION_REFERENCE_TYPE, 'profile-id': profile });
+const init = normalizeReferenceMessage(referenceInitMessage(id('i'), 100, keys), id('r'), owner);
+assert.equal(init.payload['profile-id'], profile);
+
+// Follow with the bell, unfollow, re-follow without it.
+const channel = {
+  channel_id: nativeSubscriptionChannelId(native),
+  uri: `lbry://@creator#${native}`,
+  name: '@creator',
+  notifications_disabled: false,
+};
+const followed = withNativeFollow([], channel, 1000);
+assert.deepEqual(followed, [{ ...channel, enabled_at: 1000 }]);
+assert.deepEqual(withNativeFollow(followed, channel, 2000), followed, 'the bell keeps its time while it stays on');
+assert.ok(sameNativeFollows(withNativeFollow(followed, channel, 2000), followed));
+const muted = withNativeFollow(followed, { ...channel, notifications_disabled: true }, 3000);
+assert.deepEqual(muted, [{ ...channel, notifications_disabled: true }]);
+assert.equal(withNativeFollow(muted, channel, 4000)[0].enabled_at, 4000, 'turning the bell back on restarts it');
+const unfollowed = withoutNativeFollow(followed, native);
+assert.deepEqual(unfollowed, []);
+const refollowed = withNativeFollow(unfollowed, { ...channel, notifications_disabled: true }, 5000);
+assert.deepEqual(refollowed, [{ ...channel, notifications_disabled: true }]);
+
+// The list round-trips through its signed item as the verifier reads it.
+const legacyFollow = {
+  channel_id: nativeSubscriptionChannelId(legacy),
+  uri: `lbry://@legacy#${legacy}`,
+  name: '@legacy',
+  notifications_disabled: true,
+};
+assert.equal(legacyFollow.channel_id, legacy.toLowerCase());
+const list = [...followed, legacyFollow];
+const item = nativeSubscriptionItem(profile, list);
+assert.equal(item['content-type'], 'text/plain; charset=utf-8');
+const verified = { ...item, data: item.body, body: undefined };
+assert.deepEqual(normalizeNativeSubscriptions(verified, profile), [followed[0], legacyFollow]);
+assert.equal(normalizeNativeSubscriptions(verified, id('q')), null, 'another account’s list is not this one');
+const withEntry = (entry) => ({ ...item, body: JSON.stringify([entry]) });
+const entry = JSON.parse(item.body)[0];
+assert.equal(normalizeNativeSubscriptions(withEntry({ ...entry, 'channel-id': 'short' }), profile), null);
+assert.equal(normalizeNativeSubscriptions(withEntry({ ...entry, uri: 'https://x.example' }), profile), null);
+assert.equal(normalizeNativeSubscriptions(withEntry({ ...entry, 'notifications-disabled': 'no' }), profile), null);
+assert.equal(normalizeNativeSubscriptions(withEntry({ ...entry, 'enabled-at': -1 }), profile), null);
+assert.equal(normalizeNativeSubscriptions({ ...item, body: '{' }, profile), null);
 assert.deepEqual(
-  collapseNativeSubscriptionStates([refollow, unfollow, notificationUpdate, root]),
-  [refollow],
-  'unfollow and re-follow remain one contiguous relationship chain'
+  normalizeNativeSubscriptions(withEntry({ ...entry, 'notifications-disabled': true }), profile)[0].enabled_at,
+  undefined,
+  'a muted follow has no bell time'
 );
-assert.deepEqual(activeNativeSubscriptions([unfollow, notificationUpdate, root]), []);
-assert.deepEqual(activeNativeSubscriptions([refollow, unfollow, notificationUpdate, root]), [refollow]);
-
-const fork = subscription({
-  id: id('k'),
-  owner,
-  version: 'version-fork-0001',
-  revision: 1,
-  previous: root.version_ref,
-  operation: 'update',
-  updatedAt: 111,
-});
 assert.deepEqual(
-  collapseNativeSubscriptionStates([fork, notificationUpdate, root]),
-  [root],
-  'ambiguous same-owner revisions fail closed at the last unambiguous state'
+  normalizeNativeSubscriptions({ ...item, body: JSON.stringify([entry, { ...entry, name: '@dupe' }]) }, profile),
+  [followed[0]],
+  'one entry per channel'
 );
 
-const duplicateRoot = { ...root, message_id: id('d') };
-assert.deepEqual(collapseNativeSubscriptionStates([duplicateRoot, root]), [duplicateRoot]);
-assert.deepEqual(
-  collapseNativeSubscriptionStates([{ ...root, channel_name: '@forged', message_id: id('c') }, root]),
-  [],
-  'conflicting physical representations of one semantic version fail closed'
-);
+assert.throws(() => nativeSubscriptionChannelId('creator'), /stable native profile ID or full legacy channel/);
+assert.equal(nativeSubscriptionNotificationsDisabled(undefined), true);
+assert.equal(nativeSubscriptionNotificationsDisabled(false), false);
 
-const imported = subscription({
-  id: id('i'),
-  owner,
-  ref: nativeSubscriptionRef(owner, `native:${id('t')}`),
-  channelRef: `native:${id('t')}`,
-  channelUri: `lbry://@imported#${id('t')}`,
-  version: 'version-import-001',
-  origin: 'legacy-import',
-  importedAt: 90,
-  updatedAt: 100,
-});
-assert.equal(imported.origin, 'legacy-import');
-assert.equal(
-  normalizeNativeSubscription({ ...imported, 'imported-at': undefined, imported_at: undefined }),
-  null,
-  'legacy imports require explicit provenance time'
-);
-assert.equal(
-  normalizeNativeSubscription({ ...root, 'channel-uri': 'https://example.com', channel_uri: undefined }),
-  null,
-  'only canonical lbry channel URIs are accepted for UI hydration'
-);
-assert.throws(() => nativeSubscriptionChannelRef('short-id'), /stable native profile ID/);
-assert.equal(nativeSubscriptionNotificationsDisabled(undefined), true, 'omitted preferences default notifications off');
-assert.equal(nativeSubscriptionNotificationsDisabled(true), true);
-assert.equal(nativeSubscriptionNotificationsDisabled(false), false, 'an explicit bell opt-in must be preserved');
-
-console.log('native subscription projection tests passed');
-
-function subscription({
-  id: messageId,
-  owner: messageOwner,
-  ref = subscriptionRef,
-  channelRef: targetRef = channelRef,
-  channelUri = `lbry://@channel#${channelId}`,
-  version,
-  revision = 0,
-  previous,
-  notificationsDisabled = true,
-  operation = revision ? 'update' : 'follow',
-  state = 'active',
-  origin = 'native',
-  importedAt,
-  updatedAt,
-  allowInvalid = false,
-}) {
-  const normalized = normalizeNativeSubscription({
-    schema: NATIVE_SUBSCRIPTION_SCHEMA,
-    type: NATIVE_SUBSCRIPTION_TYPE,
-    'subscription-ref': ref,
-    'channel-ref': targetRef,
-    'channel-uri': channelUri,
-    'channel-name': '@channel',
-    'profile-id': profileId,
-    'profile-name': 'Follower',
-    'notifications-disabled': notificationsDisabled,
-    state,
-    operation,
-    'source-system': origin,
-    'imported-at': importedAt,
-    revision,
-    'version-ref': version,
-    'revision-of': revision ? ref : undefined,
-    'previous-version': previous,
-    'created-at': 100,
-    'updated-at': updatedAt,
-    'signature-scope': NATIVE_SUBSCRIPTION_SIGNATURE_SCOPE,
-    message_id: messageId,
-    'hyperbeam-owner': messageOwner,
-  });
-  if (!allowInvalid) assert.ok(normalized);
-  return normalized;
-}
-
-function id(character) {
-  return character.repeat(43);
-}
+console.log('native subscription tests passed');

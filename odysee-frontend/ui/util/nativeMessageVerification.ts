@@ -154,16 +154,6 @@ export function verifiedNativeOwnerMatches(recordOwner: unknown, activeOwner: un
   return Boolean(activeOwner && recordOwner === activeOwner);
 }
 
-export function nativeMessageVersionRef(): string {
-  const cryptoObject = typeof crypto !== 'undefined' ? crypto : undefined;
-  if (cryptoObject?.randomUUID) return cryptoObject.randomUUID();
-  if (cryptoObject?.getRandomValues) {
-    const bytes = cryptoObject.getRandomValues(new Uint8Array(24));
-    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  }
-  throw new Error('Secure randomness is unavailable for the native message reference.');
-}
-
 // HyperBEAM names an Arweave committer by its DID label, `uri-did-ar-<L><B>`:
 // the address in lowercase, then 9 base36 characters whose 43 high bits mark
 // each capital (or a `_` written as `-`). Any other form is returned as is.

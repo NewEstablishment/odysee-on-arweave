@@ -13,12 +13,7 @@ export type HyperbeamDebugEvent = {
 
 const EVENT_NAME = 'odysee-hyperbeam-debug';
 const MAX_BUFFERED_EVENTS = 320;
-const AUTH_REQUIRED_DEVICE_PATHS = new Set([
-  '/~seal@1.0/owner',
-  '/~seal@1.0/seal',
-  '/~seal@1.0/open',
-  '/~odysee-file-reaction@1.0/list',
-]);
+const AUTH_REQUIRED_DEVICE_PATHS = new Set(['/~seal@1.0/owner', '/~seal@1.0/seal', '/~seal@1.0/open']);
 let installed = false;
 let resourceDebugInstalled = false;
 let fetchDebugCallId = 0;
