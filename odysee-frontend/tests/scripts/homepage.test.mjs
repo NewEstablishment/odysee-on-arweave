@@ -95,35 +95,67 @@ const visibility = {
   'c:members-only': true,
 };
 
-// Run the program with the node's Lua interpreter. The source ignores not_tags
-// and the exact read is clean, so selection must check the returned candidate.
+// Run the program with the node's Lua interpreter against a node that answers
+// only the generic search and reads by ID. The index ignores `not` and the
+// reads are clean, so selection must check each transaction it reads.
+const channelClaim = 'c'.repeat(40);
+const videoClaim = 'd'.repeat(40);
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest();
+const txId = (raw) => Buffer.from(sha256(sha256(raw))).reverse().toString('base64url');
 const fixture = `
-    local banner = { txid = string.rep("a", 64), nout = 0, claim_id = "channel", value_type = "channel" }
-    local video = {
-        txid = string.rep("b", 64), nout = 0, value_type = "stream", signing_channel = banner,
-        sd_hash = "hash", value = { tags = {}, thumbnail = "image", release_time = 1,
-            source = { sd_hash = "hash", media_type = "video/mp4" } }
+    local channel = { raw = "channel transaction", outputs = { ["0"] = {
+        ["claim-id"] = "${channelClaim}", ["claim-name"] = "@channel", ["public-key"] = "02" } } }
+    local output = { ["claim-id"] = "${videoClaim}", ["claim-name"] = "video",
+        ["signing-channel-id"] = "${channelClaim}",
+        value = { tags = {}, thumbnail = { url = "image" }, release_time = 1,
+            source = { sd_hash = "hash", media_type = "video/mp4" } } }
+    local video = { raw = "video transaction", outputs = { ["0"] = output } }
+    local units = {
+        [transaction_id(channel)] = channel,
+        [transaction_id(video)] = video,
+        ["~lbry@1.0/claims/${channelClaim}"] = channel,
+        ["~lbry@1.0/claims/${videoClaim}"] = video
     }
-    local candidate = copy(video)
-    candidate.claim_id = "video"
-    local result = { queries = {} }
+    local result = { paths = {}, listings = {} }
     ao = { resolve = function(req)
-        if req.device == "json@1.0" then return "ok", { items = { candidate } } end
-        local query = string.match(req.read, "^odysee/source%-claims/(.+)")
-        if query then
-            table.insert(result.queries, query)
-            return "ok", { body = "claims" }
+        result.paths[req.path] = true
+        if req.path == "/~search-index@1.0/query" then
+            local where = req.where and read_json(req.where) or {}
+            if where["claim-name"] then return "ok", { ids = { transaction_id(channel) } } end
+            table.insert(result.listings, { where = where, ["not"] = read_json(req["not"]) })
+            return "ok", { ids = { transaction_id(video) } }
         end
-        if string.find(req.read, "odysee/claim/") or string.find(req.read, banner.txid) then return "ok", banner end
-        return "ok", video
+        if req.path == "/~cache@1.0/read" and units[req.read] then return "ok", units[req.read] end
+        return "error", "not found"
     end }
+    local function choose(url)
+        local selection = { units = {}, channels = {} }
+        local row = collect_category({ pageSize = 1, pinnedClaimIds = { "${videoClaim}" } }, 2, 1, selection)
+        local featured = materialize_featured({ { url = url or "https://example.org/@channel:c" } }, 2, selection)
+        return row, featured
+    end
     for _, tag in ipairs(read_json('${JSON.stringify(Object.keys(visibility))}')) do
-        candidate.value.tags = { tag }
-        local verified = { media = {}, channel = {} }
-        local row = collect_category({ pageSize = 1, pinnedClaimIds = { "video" } }, 2, 1, verified)
-        local featured = materialize_featured({ { url = "https://example.org/@channel" } }, 2, verified)
+        output.value.tags = { tag }
+        local row, featured = choose()
         result[tag] = { category = row ~= nil, featured = #featured > 0 }
     end
+    output.value.tags = {}
+    local row, featured = choose()
+    result.row = row
+    result.featured = featured
+    local _, elsewhere = choose("https://example.org/@channel:d")
+    result.otherPrefix = #elsewhere
+    output.value.video = { duration = 30, width = 1080, height = 1920 }
+    result.portraitShort = choose() ~= nil
+    output.value.video = { duration = 30, width = 1920, height = 1080 }
+    result.landscapeShort = choose() ~= nil
+    output.value.video = nil
+    output.value.release_time = 3
+    result.unreleased = choose() ~= nil
+    local where, exclude = category_filters({
+        channelIds = { "e" }, excludedChannelIds = { "f" }, tags = { "gaming" }, searchLanguages = { "en" }
+    })
+    result.filters = { where = where, ["not"] = exclude }
     return encode_json(result)
 `;
 const run =
@@ -153,12 +185,48 @@ function getSelection() {
   }
 }
 
-test('category, pinned and featured requests exclude mature, unlisted and private streams', () => {
-  for (const query of getSelection().queries) {
-    const tags = JSON.parse(decodeURIComponent(query)).not_tags.split(',');
+test('reads only through the generic search and by ID', () => {
+  assert.deepEqual(Object.keys(getSelection().paths).sort(), ['/~cache@1.0/read', '/~search-index@1.0/query']);
+});
+
+test('category and featured listings exclude mature, unlisted and private streams', () => {
+  const { listings } = getSelection();
+  assert.ok(listings.length > 0);
+  for (const listing of listings) {
+    const tags = listing.not.tags;
     for (const tag of ['mature', 'nsfw', 'c:unlisted', 'c:private']) assert.ok(tags.includes(tag), tag);
     for (const tag of ['c:scheduled:hide', 'c:members-only']) assert.ok(!tags.includes(tag), tag);
   }
+});
+
+test("a featured channel's listing filters on its claim ID", () => {
+  assert.ok(getSelection().listings.some(({ where }) => where['signing-channel-id']?.[0] === channelClaim));
+});
+
+test('rows name transactions and their channels by transaction ID', () => {
+  const { row, featured } = getSelection();
+  assert.deepEqual(row.immutableIds, [txId('video transaction')]);
+  assert.deepEqual(row.immutableSigningChannelIds, { [txId('video transaction')]: txId('channel transaction') });
+  assert.equal(featured[0].immutableId, txId('channel transaction'));
+  assert.deepEqual(featured[0].immutableIds, [txId('video transaction')]);
+});
+
+test('a featured address with another claim ID prefix finds no channel', () => {
+  assert.equal(getSelection().otherPrefix, 0);
+});
+
+test('portrait shorts and unreleased streams are left out', () => {
+  const selection = getSelection();
+  assert.equal(selection.portraitShort, false);
+  assert.equal(selection.landscapeShort, true);
+  assert.equal(selection.unreleased, false);
+});
+
+test("a category's channels, tags and languages become exact filters", () => {
+  const { where, not } = getSelection().filters;
+  assert.deepEqual(where, { languages: ['en'], 'signing-channel-id': ['e'], tags: ['gaming'] });
+  assert.deepEqual(not['signing-channel-id'], ['f']);
+  assert.ok(not.tags.includes('c:unlisted'));
 });
 
 for (const [tag, visible] of Object.entries(visibility)) {

@@ -6,13 +6,26 @@
 -- them the node adds the HTTP headers to the request, and every browser's
 -- headers would then be another request, executed and stored on its own.
 --
+-- The rows come from the node's generic API only: listings from the search
+-- index (`~search-index@1.0/query') and units read by ID (`~cache@1.0/read').
+-- A legacy claim's unit is its LBRY transaction, whose ID is its txid; a claim
+-- ID is read through the claim table, a link to its current transaction.
+--
 local SNAPSHOT_SCHEMA = "odysee-homepage@1.0"
 local SNAPSHOT_TYPE = "homepage-snapshot"
 local DEFAULT_PAGE_SIZE = 12
 local DEFAULT_POOL_SIZE = 36
 local SEARCH_PAGE_SIZE = 36
 local MAX_SEARCH_PAGES = 15
-local STORE_READ_ATTEMPTS = 1
+local CLAIM_TABLE = "~lbry@1.0/claims/"
+-- The keys of a claim output that the listings filter on.
+local CHANNEL_KEY = "signing-channel-id"
+local NAME_KEY = "claim-name"
+local TAG_KEY = "tags"
+local LANGUAGE_KEY = "languages"
+-- Odysee's shorts: at most three minutes long, and at most 0.8 as wide as high.
+local SHORTS_DURATION = 180
+local SHORTS_ASPECT_RATIO = 0.8
 local EXCLUDED_TAG_LIST = {
     "porn", "porno", "nsfw", "mature", "xxx", "sex", "creampie", "blowjob",
     "handjob", "boobs", "big boobs", "big dick", "pussy", "cumshot", "anal",
@@ -49,35 +62,6 @@ local function positive(value, fallback)
     local number = tonumber(value)
     if number == nil or number < 1 then return fallback end
     return math.floor(number)
-end
-
-local function same_text(left, right)
-    return left ~= nil and right ~= nil and tostring(left) == tostring(right)
-end
-
-local function outpoint(item)
-    if type(item) ~= "table" or item.txid == nil or item.nout == nil then return nil end
-    local nout = tonumber(item.nout)
-    if nout == nil or nout < 0 or nout ~= math.floor(nout) then return nil end
-    local nout_text = string.gsub(tostring(nout), "%.0$", "")
-    return tostring(item.txid) .. ":" .. nout_text
-end
-
-local function channel(item)
-    if type(item) ~= "table" then return nil end
-    local signing = item.signing_channel or item["signing-channel"]
-    if type(signing) ~= "table" then return nil end
-    return signing
-end
-
-local function decode_json(body)
-    if type(body) ~= "string" then return nil end
-    local status, decoded = ao.resolve(
-        { device = "json@1.0", body = body },
-        { path = "deserialize", bundle = true }
-    )
-    if status ~= "ok" then return nil end
-    return decoded
 end
 
 local function encode_json(value)
@@ -145,149 +129,6 @@ local function encode_json(value)
     end
 
     return encode(value, {})
-end
-
-local function percent_encode(value)
-    return string.gsub(tostring(value), "([^%w%-_%.~])", function(character)
-        return string.format("%%%02X", string.byte(character))
-    end)
-end
-
-local function store_read(path)
-    local native = #path == 43 and string.match(path, "^[%w_-]+$")
-    local device = native and "/~cache@1.0/read" or "/~odysee-store@1.0/read"
-    for _ = 1, STORE_READ_ATTEMPTS do
-        local status, result = ao.resolve({
-            path = device,
-            read = path,
-            ["cache-control"] = { "no-store", "no-cache" }
-        })
-        if status == "ok" and type(result) == "table" then return result end
-    end
-    return nil
-end
-
-local function resolve_field(message, key)
-    if type(message) ~= "table" then return nil end
-    if message[key] ~= nil then return message[key] end
-    local linked = message[key .. "+link"]
-    if type(linked) == "string" then
-        local loaded = store_read(linked)
-        if loaded ~= nil then return loaded end
-    end
-    local status, value = ao.resolve(message, key)
-    if status ~= "ok" then return nil end
-    return value
-end
-
-local function display_claim(item)
-    if type(item) ~= "table" then return nil end
-    local reposted = item.reposted_claim or item["reposted-claim"]
-    if type(reposted) == "table" then return reposted end
-    return item
-end
-
-local function is_repost(item)
-    if type(item) ~= "table" then return false end
-    local value_type = item.value_type or item["value-type"]
-    return value_type == "repost" or
-        type(item.reposted_claim or item["reposted-claim"]) == "table"
-end
-
-local function has_usable_thumbnail(item)
-    local displayed = display_claim(item)
-    local value = resolve_field(displayed, "value")
-    if type(value) ~= "table" then return false end
-    local thumbnail = resolve_field(value, "thumbnail")
-    local url = type(thumbnail) == "table" and (thumbnail.url or thumbnail["url"]) or thumbnail
-    return type(url) == "string" and string.match(url, "%S") ~= nil
-end
-
-local function has_supported_media(item)
-    local displayed = display_claim(item)
-    local value = resolve_field(displayed, "value")
-    if type(value) ~= "table" then return false end
-    local source = resolve_field(value, "source")
-    if type(source) ~= "table" then return false end
-    local sd_hash = source.sd_hash or source["sd-hash"]
-    local media_type = source.media_type or source["media-type"]
-    local stream_type = value.stream_type or value["stream-type"]
-    if type(sd_hash) ~= "string" or sd_hash == "" or type(media_type) ~= "string" then return false end
-    media_type = string.lower(media_type)
-    return string.match(media_type, "^video/") ~= nil or
-        string.match(media_type, "^audio/") ~= nil or
-        string.match(media_type, "^image/") ~= nil or
-        (stream_type == "document" and string.match(media_type, "^text/markdown") ~= nil)
-end
-
-local function has_excluded_tag(item)
-    local displayed = display_claim(item)
-    local value = resolve_field(displayed, "value")
-    local tags = type(value) == "table" and resolve_field(value, "tags") or nil
-    for _, raw_tag in ipairs(array(tags)) do
-        local tag = string.lower(tostring(raw_tag))
-        tag = string.gsub(tag, "^%s+", "")
-        tag = string.gsub(tag, "%s+$", "")
-        if EXCLUDED_TAGS[tag] then return true end
-    end
-    return false
-end
-
-local function effective_release_time(item)
-    local displayed = display_claim(item)
-    local value = resolve_field(displayed, "value")
-    local release_time = type(value) == "table" and
-        (value.release_time or value["release-time"]) or nil
-    if release_time == nil and type(displayed) == "table" then
-        release_time = displayed.release_time or displayed["release-time"] or displayed.timestamp
-    end
-    return tonumber(release_time)
-end
-
-local function is_homepage_eligible(item, now)
-    if is_repost(item) then return false end
-    if has_excluded_tag(item) then return false end
-    if not has_supported_media(item) then return false end
-    if not has_usable_thumbnail(item) then return false end
-    local release_time = effective_release_time(item)
-    return release_time == nil or release_time <= now
-end
-
-local function source_search(query)
-    local normalized = copy(query)
-    for _, key in ipairs({
-        "channel_ids", "claim_ids", "not_channel_ids", "claim_type",
-        "any_tags", "not_tags", "order_by", "any_languages"
-    }) do
-        if type(normalized[key]) == "table" then
-            local values = {}
-            for _, item in ipairs(array(normalized[key])) do table.insert(values, tostring(item)) end
-            normalized[key] = table.concat(values, ",")
-        end
-    end
-    local encoded = encode_json(normalized)
-    if encoded == nil then return {} end
-    local response = store_read("odysee/source-claims/" .. percent_encode(encoded))
-    if response == nil then return {} end
-    local decoded = decode_json(resolve_field(response, "body"))
-    local items = resolve_field(decoded, "items")
-    if type(items) ~= "table" then return {} end
-    return array(items)
-end
-
-local function is_materializable_media(item)
-    if type(item) ~= "table" then return false end
-    local value_type = item.value_type or item["value-type"]
-    if value_type ~= "stream" then return false end
-    return has_supported_media(item)
-end
-
-local function is_channel(item)
-    if type(item) ~= "table" then return false end
-    local value_type = item.value_type or item["value-type"]
-    if value_type ~= nil then return value_type == "channel" end
-    local name = item["claim-name"] or item.name
-    return type(name) == "string" and string.sub(name, 1, 1) == "@"
 end
 
 local SHA256_K = {
@@ -368,110 +209,144 @@ local function base64url(bytes)
     return table.concat(result)
 end
 
--- The ID of the `lbry@1.0' outpoint commitment on claim-output evidence, as
--- `lib_lbry_commitment:commitment_id/1' derives it: the SHA-256 of the txid
--- bytes followed by the output index as 32 big-endian bits. Lua is given only
--- the signed commitments of a message, and native commitments have no
--- committer, so the ID cannot be read from the evidence.
-local function outpoint_id(txid, nout)
-    if type(txid) ~= "string" or #txid ~= 64 or string.match(txid, "^%x+$") == nil then return nil end
-    local bytes = string.gsub(string.lower(txid), "%x%x", function(pair)
-        return string.char(tonumber(pair, 16))
-    end)
-    for shift = 24, 0, -8 do bytes = bytes .. string.char((nout >> shift) & 0xff) end
-    return base64url(sha256(bytes))
+-- The ID of an LBRY transaction: its txid in display order, base64url. The
+-- txid is the double SHA-256 of the transaction's bytes, so the ID is derived
+-- from the unit, as `lbry@1.0' derives it; Lua is not given that commitment.
+local function transaction_id(transaction)
+    local raw = type(transaction) == "table" and transaction.raw or nil
+    if type(raw) ~= "string" or raw == "" then return nil end
+    return base64url(string.reverse(sha256(sha256(raw))))
 end
 
--- A channel or video can appear in several rows. Share its verified outpoint
--- only within this selection. Never reuse a failed read or a different kind.
-local function exact_outpoint(item, expected_type, verified)
-    local locator = outpoint(item)
-    if locator == nil then return nil end
-    if expected_type == "media" and not is_materializable_media(item) then return nil end
-    if expected_type == "channel" and not is_channel(item) then return nil end
-    local known = verified[expected_type][locator]
-    if known ~= nil then return known end
-    local response = store_read(
-        "odysee/claim-output/" .. tostring(item.txid) .. "/" .. string.match(locator, ":(%d+)$")
-    )
-    if response == nil then return nil end
-    if expected_type == "media" and (item.value_type or item["value-type"]) == "stream" then
-        local sd_hash = response["sd-hash"] or response.sd_hash
-        if type(sd_hash) ~= "string" or sd_hash == "" then return nil end
+-- Read a unit by its ID, or by a path that the node's stores resolve to one.
+local function read(id)
+    local status, result = ao.resolve({
+        path = "/~cache@1.0/read",
+        read = id,
+        ["cache-control"] = { "no-store", "no-cache" }
+    })
+    if status == "ok" and type(result) == "table" then return result end
+    return nil
+end
+
+-- A unit read once per selection. A failed read is not tried again.
+local function unit(units, id)
+    if units[id] == nil then units[id] = read(id) or false end
+    return units[id] or nil
+end
+
+-- One page of the search index's listing of the units that hold every value
+-- in `where' and none in `exclude', each a map of key to accepted values.
+local function search(where, exclude, cursor)
+    local request = { path = "/~search-index@1.0/query", limit = SEARCH_PAGE_SIZE }
+    if next(where) ~= nil then request.where = encode_json(where) end
+    if next(exclude) ~= nil then request["not"] = encode_json(exclude) end
+    if cursor ~= nil then request.cursor = cursor end
+    local status, result = ao.resolve(request)
+    if status ~= "ok" or type(result) ~= "table" then return {}, nil end
+    local next_cursor = result.cursor
+    if type(next_cursor) ~= "string" or next_cursor == "" then next_cursor = nil end
+    return array(result.ids), next_cursor
+end
+
+local function claim_outputs(transaction)
+    local result = {}
+    if type(transaction) ~= "table" then return result end
+    for _, output in ipairs(array(transaction.outputs)) do
+        if type(output) == "table" and type(output["claim-id"]) == "string" then
+            table.insert(result, output)
+        end
     end
-    if expected_type == "channel" and not is_channel(response) then return nil end
-    local id = outpoint_id(tostring(item.txid), math.floor(tonumber(string.match(locator, ":(%d+)$"))))
-    verified[expected_type][locator] = id
-    return id
+    return result
 end
 
-local function exact_id(id)
-    if type(id) ~= "string" or id == "" then return nil end
-    local response = store_read(id)
-    if response == nil then return nil end
-    return id
-end
-
-local function exact_homepage_id(id, now)
-    if type(id) ~= "string" or id == "" then return nil end
-    local response = store_read(id)
-    if response == nil or not is_homepage_eligible(response, now) then return nil end
-    return id
-end
-
-local function category_query(category, now, page, page_size, relaxed)
-    local order = category.order
-    local order_by = { "trending_group", "trending_mixed" }
-    if order == "new" then order_by = { "release_time" } end
-    if order == "top" then order_by = { "effective_amount" } end
-
-    local claim_types = { "stream" }
-    local days = positive(category.daysOfContent, 30)
-    if relaxed then days = math.max(days * 4, 365) end
-    local query = {
-        claim_type = claim_types,
-        order_by = order_by,
-        page = page,
-        page_size = page_size,
-        exclude_shorts = true,
-        not_tags = EXCLUDED_TAG_LIST
-    }
-
-    if type(category.channelIds) == "table" and #category.channelIds > 0 then
-        query.channel_ids = category.channelIds
+local function claim_output(transaction, claim_id)
+    for _, output in ipairs(claim_outputs(transaction)) do
+        if output["claim-id"] == claim_id then return output end
     end
-    if type(category.excludedChannelIds) == "table" and #category.excludedChannelIds > 0 then
-        query.not_channel_ids = category.excludedChannelIds
-    end
-    if type(category.tags) == "table" and #category.tags > 0 then query.any_tags = category.tags end
-    if type(category.searchLanguages) == "table" and #category.searchLanguages > 0 then
-        query.any_languages = category.searchLanguages
-    end
-    if category.duration ~= nil then query.duration = category.duration end
-    query.timestamp = ">" .. tostring(now - days * 86400)
-    query.release_time = "<" .. tostring(now)
-    query.limit_claims_per_channel = 1
-    return query
+    return nil
 end
 
-local function remove_id(ids, id)
-    for index = #ids, 1, -1 do
-        if ids[index] == id then table.remove(ids, index) end
-    end
+-- Only a channel's claim carries a public key.
+local function is_channel(output)
+    return type(output) == "table" and type(output["public-key"]) == "string"
 end
 
-local function source_claim_id(item)
-    if type(item) ~= "table" then return nil end
-    local id = item.claim_id or item["claim-id"]
-    if type(id) ~= "string" then return nil end
+local function signing_channel_id(output)
+    local id = type(output) == "table" and output[CHANNEL_KEY] or nil
+    if type(id) ~= "string" or string.match(id, "^%x+$") == nil then return nil end
     return string.lower(id)
 end
 
-local function media_metadata(item)
-    if type(item) ~= "table" or type(item.value) ~= "table" then return nil end
+local function has_supported_media(value)
+    local source = value.source
+    if type(source) ~= "table" then return false end
+    local sd_hash = source.sd_hash
+    local media_type = source.media_type
+    if type(sd_hash) ~= "string" or sd_hash == "" or type(media_type) ~= "string" then return false end
+    media_type = string.lower(media_type)
+    return string.match(media_type, "^video/") ~= nil or
+        string.match(media_type, "^audio/") ~= nil or
+        string.match(media_type, "^image/") ~= nil or
+        (value.stream_type == "document" and string.match(media_type, "^text/markdown") ~= nil)
+end
+
+local function has_usable_thumbnail(value)
+    local thumbnail = value.thumbnail
+    local url = type(thumbnail) == "table" and thumbnail.url or thumbnail
+    return type(url) == "string" and string.match(url, "%S") ~= nil
+end
+
+local function has_excluded_tag(value)
+    for _, raw_tag in ipairs(array(value.tags)) do
+        local tag = string.lower(tostring(raw_tag))
+        tag = string.gsub(tag, "^%s+", "")
+        tag = string.gsub(tag, "%s+$", "")
+        if EXCLUDED_TAGS[tag] then return true end
+    end
+    return false
+end
+
+local function is_short(value)
+    local video = value.video
+    if type(video) ~= "table" then return false end
+    local duration = tonumber(video.duration)
+    local width = tonumber(video.width)
+    local height = tonumber(video.height)
+    if duration == nil or duration <= 0 or duration > SHORTS_DURATION then return false end
+    return width ~= nil and height ~= nil and height > 0 and width / height <= SHORTS_ASPECT_RATIO
+end
+
+-- A stream released before `now' and, when `since' is given, after it. A
+-- transaction carries no time of its own, so only the release time can date it.
+local function is_homepage_eligible(output, now, since)
+    local value = type(output) == "table" and output.value or nil
+    if type(value) ~= "table" then return false end
+    if has_excluded_tag(value) then return false end
+    if not has_supported_media(value) then return false end
+    if not has_usable_thumbnail(value) then return false end
+    if is_short(value) then return false end
+    local release_time = tonumber(value.release_time)
+    if release_time == nil then return since == nil end
+    return release_time <= now and (since == nil or release_time > since)
+end
+
+-- The one stream output of a transaction that the home page could show.
+local function media_output(transaction)
+    local found = nil
+    for _, output in ipairs(claim_outputs(transaction)) do
+        if type(output.value) == "table" and type(output.value.source) == "table" then
+            if found ~= nil then return nil end
+            found = output
+        end
+    end
+    return found
+end
+
+local function media_metadata(output)
     local metadata = {}
     for _, kind in ipairs({ "audio", "video" }) do
-        local media = item.value[kind]
+        local media = output.value[kind]
         local duration = type(media) == "table" and tonumber(media.duration) or nil
         if duration ~= nil and duration > 0 then
             metadata[kind] = { duration = duration }
@@ -481,146 +356,149 @@ local function media_metadata(item)
     return metadata
 end
 
-local function append_candidate(state, item, replace_channel, explicitly_configured)
-    if not is_homepage_eligible(item, state.now) then return nil end
-    local source_locator = outpoint(item)
-    if source_locator == nil then return nil end
-    if state.seen[source_locator] ~= nil then return state.seen[source_locator] end
-    local signing = channel(item)
-    if signing == nil then return nil end
-    local signing_claim_id = source_claim_id(signing)
-    if state.allowed_channels ~= nil and explicitly_configured ~= true and
-        (signing_claim_id == nil or state.allowed_channels[signing_claim_id] ~= true) then
+-- The ID of a channel's current transaction, read through the claim table.
+-- The transaction must carry the channel's claim.
+local function channel_id(selection, claim_id)
+    local known = selection.channels[claim_id]
+    if known ~= nil then return known or nil end
+    local transaction = unit(selection.units, CLAIM_TABLE .. claim_id)
+    local id = nil
+    if is_channel(claim_output(transaction, claim_id)) then id = transaction_id(transaction) end
+    selection.channels[claim_id] = id or false
+    return id
+end
+
+local function remove_id(ids, id)
+    for index = #ids, 1, -1 do
+        if ids[index] == id then table.remove(ids, index) end
+    end
+end
+
+-- Add one transaction to a row, at most one per channel unless the row is
+-- one channel's. A configured (pinned) stream replaces the channel's earlier
+-- one and may come from a channel outside the row's list.
+local function append_candidate(state, id, transaction, replace_channel, explicitly_configured)
+    if state.seen[id] then return id end
+    local output = media_output(transaction)
+    if not is_homepage_eligible(output, state.now, explicitly_configured and nil or state.since) then
         return nil
     end
-    local signing_source_locator = nil
-    local signing_id = nil
-    if signing ~= nil then
-        signing_source_locator = outpoint(signing)
-        if signing_source_locator == nil then return nil end
+    local signing_claim_id = signing_channel_id(output)
+    if signing_claim_id == nil then return nil end
+    if state.allowed_channels ~= nil and explicitly_configured ~= true and
+        state.allowed_channels[signing_claim_id] ~= true then
+        return nil
     end
-    local existing_channel_media = signing_source_locator ~= nil and
-        state.seen_channels[signing_source_locator] or nil
+    local existing_channel_media = not state.one_channel and state.seen_channels[signing_claim_id] or nil
     if existing_channel_media ~= nil and replace_channel ~= true then return nil end
+    local signing_id = channel_id(state.selection, signing_claim_id)
+    if signing_id == nil then return nil end
 
-    local exact_media = exact_outpoint(item, "media", state.verified)
-    if exact_media == nil then return nil end
-    if exact_homepage_id(exact_media, state.now) == nil then return nil end
-    if signing ~= nil then
-        signing_id = exact_outpoint(signing, "channel", state.verified)
-        if signing_id == nil then return nil end
-        if exact_id(signing_id) == nil then return nil end
-    end
-
-    if existing_channel_media ~= nil and existing_channel_media ~= exact_media then
+    if existing_channel_media ~= nil and existing_channel_media ~= id then
         remove_id(state.ids, existing_channel_media)
-        local previous_source = state.source_by_media[existing_channel_media]
-        if previous_source ~= nil then state.seen[previous_source] = nil end
-        state.source_by_media[existing_channel_media] = nil
+        state.seen[existing_channel_media] = nil
         state.channels[existing_channel_media] = nil
         state.media_metadata[existing_channel_media] = nil
     end
-    state.seen[source_locator] = exact_media
-    state.source_by_media[exact_media] = source_locator
-    table.insert(state.ids, exact_media)
-    if signing_id ~= nil then
-        state.channels[exact_media] = signing_id
-        state.seen_channels[signing_source_locator] = exact_media
-    end
-    local metadata = media_metadata(item)
-    if metadata ~= nil then state.media_metadata[exact_media] = metadata end
-    return exact_media
+    state.seen[id] = true
+    table.insert(state.ids, id)
+    state.channels[id] = signing_id
+    state.seen_channels[signing_claim_id] = id
+    state.media_metadata[id] = media_metadata(output)
+    return id
 end
 
-local function insert_pinned(state, pinned_claim_ids, pinned_items)
-    if #pinned_claim_ids == 0 then return end
-    local by_claim_id = {}
-    for _, item in ipairs(pinned_items) do
-        local id = source_claim_id(item)
-        if type(id) == "string" then by_claim_id[id] = item end
-    end
-
-    local pinned_locators = {}
+local function insert_pinned(state, pinned_claim_ids)
+    local pinned = {}
     local pinned_channels = {}
-    for _, id in ipairs(pinned_claim_ids) do
-        local item = by_claim_id[string.lower(tostring(id))]
-        if item ~= nil then
-            local signing_source_locator = outpoint(channel(item))
-            if signing_source_locator == nil or not pinned_channels[signing_source_locator] then
-                local immutable_id = append_candidate(state, item, true, true)
-                if immutable_id ~= nil then
-                    table.insert(pinned_locators, immutable_id)
-                    if signing_source_locator ~= nil then
-                        pinned_channels[signing_source_locator] = true
-                    end
-                end
+    for _, raw_id in ipairs(pinned_claim_ids) do
+        local claim_id = string.lower(tostring(raw_id))
+        local transaction = unit(state.selection.units, CLAIM_TABLE .. claim_id)
+        local output = media_output(transaction)
+        local id = transaction_id(transaction)
+        local signing_claim_id = signing_channel_id(output)
+        if id ~= nil and output ~= nil and output["claim-id"] == claim_id and
+            (signing_claim_id == nil or not pinned_channels[signing_claim_id]) then
+            if append_candidate(state, id, transaction, true, true) ~= nil then
+                table.insert(pinned, id)
+                pinned_channels[signing_claim_id] = true
             end
         end
     end
 
-    for _, locator in ipairs(pinned_locators) do
-        remove_id(state.ids, locator)
-    end
+    for _, id in ipairs(pinned) do remove_id(state.ids, id) end
     local position = math.min(3, #state.ids + 1)
-    for index = #pinned_locators, 1, -1 do
-        table.insert(state.ids, position, pinned_locators[index])
+    for index = #pinned, 1, -1 do
+        table.insert(state.ids, position, pinned[index])
     end
 end
 
-local function collect_category(category, now, pool_size, verified)
+local function listed(value)
+    return type(value) == "table" and #value > 0
+end
+
+-- The listing behind a category: the plan's channels, tags and languages as
+-- exact values of the keys a claim output carries, never an excluded tag.
+local function category_filters(category)
+    local where = {}
+    local exclude = { [TAG_KEY] = EXCLUDED_TAG_LIST }
+    if listed(category.channelIds) then where[CHANNEL_KEY] = category.channelIds end
+    if listed(category.excludedChannelIds) then exclude[CHANNEL_KEY] = category.excludedChannelIds end
+    if listed(category.tags) then where[TAG_KEY] = category.tags end
+    if listed(category.searchLanguages) then where[LANGUAGE_KEY] = category.searchLanguages end
+    return where, exclude
+end
+
+-- Walk the listing until the row is full or the pages run out.
+local function fill(state, where, exclude, target, pages)
+    local cursor = nil
+    for _ = 1, pages do
+        local ids
+        ids, cursor = search(where, exclude, cursor)
+        for _, id in ipairs(ids) do
+            if not state.seen[id] then
+                local transaction = unit(state.selection.units, id)
+                if transaction ~= nil then append_candidate(state, id, transaction) end
+            end
+            if #state.ids >= target then return end
+        end
+        if cursor == nil then return end
+    end
+end
+
+local function collect_category(category, now, pool_size, selection)
     local page_size = positive(category.pageSize, DEFAULT_PAGE_SIZE)
     local target = math.max(page_size, pool_size)
     local allowed_channels = nil
-    if type(category.channelIds) == "table" and #category.channelIds > 0 then
+    if listed(category.channelIds) then
         allowed_channels = {}
         for _, id in ipairs(category.channelIds) do
             allowed_channels[string.lower(tostring(id))] = true
         end
     end
+    local days = positive(category.daysOfContent, 30)
     local state = {
         now = now,
+        since = now - days * 86400,
         allowed_channels = allowed_channels,
         ids = {},
         channels = {},
         seen = {},
         seen_channels = {},
-        source_by_media = {},
         media_metadata = {},
-        verified = verified
+        selection = selection
     }
     local pages = math.min(MAX_SEARCH_PAGES, math.max(1, math.ceil((target * 3) / SEARCH_PAGE_SIZE)))
+    local where, exclude = category_filters(category)
 
-    for page = 1, pages do
-        local items = source_search(category_query(category, now, page, SEARCH_PAGE_SIZE, false))
-        for _, item in ipairs(items) do
-            append_candidate(state, item)
-            if #state.ids >= target then break end
-        end
-        if #state.ids >= target then break end
-    end
-
+    fill(state, where, exclude, target, pages)
     if #state.ids < page_size then
-        for page = 1, pages do
-            local items = source_search(category_query(category, now, page, SEARCH_PAGE_SIZE, true))
-            for _, item in ipairs(items) do
-                append_candidate(state, item)
-                if #state.ids >= target then break end
-            end
-            if #state.ids >= target then break end
-        end
+        state.since = now - math.max(days * 4, 365) * 86400
+        fill(state, where, exclude, target, pages)
     end
 
     local pinned_claim_ids = array(category.pinnedClaimIds)
-    if #pinned_claim_ids > 0 then
-        local pinned_items = source_search({
-            claim_ids = pinned_claim_ids,
-            not_tags = EXCLUDED_TAG_LIST,
-            page = 1,
-            page_size = #pinned_claim_ids,
-            no_totals = true
-        })
-        insert_pinned(state, pinned_claim_ids, pinned_items)
-    end
+    if #pinned_claim_ids > 0 then insert_pinned(state, pinned_claim_ids) end
 
     if #state.ids < page_size then return nil end
     local visible = {}
@@ -667,87 +545,84 @@ local function ordered_categories(categories)
     return result
 end
 
-local function claim_uri(url)
+-- The channel name and claim ID prefix of an Odysee channel address, such as
+-- `https://odysee.com/@TechHut:1'.
+local function channel_address(url)
     if type(url) ~= "string" then return nil end
     local path = string.match(url, "^https?://[^/]+/(.+)$")
     if path == nil then return nil end
     path = string.gsub(path, "[?#].*$", "")
-    path = string.gsub(path, ":", "#", 1)
-    if path == "" then return nil end
-    return "lbry://" .. path
+    local name, prefix = string.match(path, "^(@[^:#/]+)[:#]?(%x*)$")
+    if name == nil then return nil end
+    return name, string.lower(prefix)
 end
 
-local function source_resolve(uri)
-    return store_read("odysee/claim/" .. percent_encode(uri))
+-- The transaction of the channel that the name and claim ID prefix name,
+-- found by the exact name in the search index.
+local function find_channel(selection, name, prefix)
+    local cursor = nil
+    for _ = 1, MAX_SEARCH_PAGES do
+        local ids
+        ids, cursor = search({ [NAME_KEY] = { name } }, {}, cursor)
+        for _, id in ipairs(ids) do
+            for _, output in ipairs(claim_outputs(unit(selection.units, id))) do
+                local claim_id = output["claim-id"]
+                if output[NAME_KEY] == name and is_channel(output) and
+                    string.sub(claim_id, 1, #prefix) == prefix then
+                    return claim_id
+                end
+            end
+        end
+        if cursor == nil then return nil end
+    end
+    return nil
 end
 
-local function materialize_featured(items, now, verified)
+local function materialize_featured(items, now, selection)
     local result = {}
     local failures = {}
     for _, featured in ipairs(array(items)) do
-        local uri = claim_uri(featured.url)
-        local banner = uri ~= nil and source_resolve(uri) or nil
-        local banner_id = exact_outpoint(banner, "channel", verified)
-        if banner_id ~= nil and exact_id(banner_id) == nil then banner_id = nil end
-        local banner_locator = outpoint(banner)
-        local channel_id = type(banner) == "table" and (banner["claim-id"] or banner.claim_id) or nil
-        if banner_id ~= nil and channel_id ~= nil then
-            local candidates = source_search({
-                channel_ids = { tostring(channel_id) }, claim_type = { "stream" },
-                not_tags = EXCLUDED_TAG_LIST,
-                order_by = { "release_time" }, page = 1, page_size = 12,
-                release_time = "<" .. tostring(now), exclude_shorts = true
-            })
-            local media = {}
-            local channels = {}
-            local candidate_failures = { media = 0, channel = 0, mismatch = 0, first = nil }
-            for _, item in ipairs(candidates) do
-                local signing = channel(item)
-                local signing_id = signing and exact_outpoint(signing, "channel", verified) or nil
-                if signing_id ~= nil and exact_id(signing_id) == nil then signing_id = nil end
-                local signing_locator = outpoint(signing)
-                local id = is_homepage_eligible(item, now) and exact_outpoint(item, "media", verified) or nil
-                if id ~= nil and exact_homepage_id(id, now) == nil then id = nil end
-                if id ~= nil and signing_id ~= nil and same_text(signing_locator, banner_locator) then
-                    table.insert(media, id)
-                    channels[id] = signing_id
-                elseif id == nil then
-                    candidate_failures.media = candidate_failures.media + 1
-                elseif signing_id == nil then
-                    candidate_failures.channel = candidate_failures.channel + 1
-                else
-                    candidate_failures.mismatch = candidate_failures.mismatch + 1
-                    if candidate_failures.first == nil then
-                        candidate_failures.first =
-                            tostring(signing_locator) .. " != " .. tostring(banner_locator)
-                    end
+        local name, prefix = channel_address(featured.url)
+        local claim_id = name ~= nil and find_channel(selection, name, prefix) or nil
+        local banner_id = claim_id ~= nil and channel_id(selection, claim_id) or nil
+        if banner_id ~= nil then
+            local state = {
+                now = now,
+                one_channel = true,
+                allowed_channels = { [claim_id] = true },
+                ids = {},
+                channels = {},
+                seen = {},
+                seen_channels = {},
+                media_metadata = {},
+                selection = selection
+            }
+            local cursor = nil
+            for _ = 1, MAX_SEARCH_PAGES do
+                local ids
+                ids, cursor = search({ [CHANNEL_KEY] = { claim_id } }, { [TAG_KEY] = EXCLUDED_TAG_LIST }, cursor)
+                for _, id in ipairs(ids) do
+                    local transaction = unit(selection.units, id)
+                    if transaction ~= nil then append_candidate(state, id, transaction) end
+                    if #state.ids >= 3 then break end
                 end
-                if #media >= 3 then break end
+                if #state.ids >= 3 or cursor == nil then break end
             end
-            if #media > 0 then
+            if #state.ids > 0 then
                 local entry = copy(featured)
                 entry.immutableId = banner_id
-                entry.immutableIds = media
-                entry.immutableSigningChannelIds = channels
+                entry.immutableIds = state.ids
+                entry.immutableSigningChannelIds = state.channels
                 table.insert(result, entry)
             else
-                table.insert(
-                    failures,
-                    tostring(uri) .. ": no exact media (candidates=" .. tostring(#candidates) ..
-                        ", media=" .. tostring(candidate_failures.media) ..
-                        ", channel=" .. tostring(candidate_failures.channel) ..
-                        ", mismatch=" .. tostring(candidate_failures.mismatch) ..
-                        ", first=" .. tostring(candidate_failures.first) .. ")"
-                )
+                table.insert(failures, name .. ": no media")
             end
-        elseif uri == nil then
-            table.insert(failures, tostring(featured.url) .. ": invalid URI")
-        elseif banner == nil then
-            table.insert(failures, tostring(uri) .. ": resolve failed")
-        elseif banner_id == nil then
-            table.insert(failures, tostring(uri) .. ": exact channel failed")
+        elseif name == nil then
+            table.insert(failures, tostring(featured.url) .. ": invalid channel address")
+        elseif claim_id == nil then
+            table.insert(failures, name .. ": channel not found")
         else
-            table.insert(failures, tostring(uri) .. ": claim ID missing")
+            table.insert(failures, name .. ": channel transaction not read")
         end
     end
     return result, failures
@@ -895,7 +770,8 @@ end
 
 local function load_plan(plan_id)
     if type(plan_id) ~= "string" then return nil end
-    local body = resolve_field(store_read(plan_id), "data")
+    local message = read(plan_id)
+    local body = type(message) == "table" and message.data or nil
     if type(body) ~= "string" then return nil end
     local read, plan = pcall(read_json, body)
     if not read or type(plan) ~= "table" then return nil end
@@ -968,20 +844,21 @@ function homepage(base, req)
     local now = hour * 3600
     local pool_size = positive(base["category-pool-size"], DEFAULT_POOL_SIZE)
     local homepage = { categories = {} }
-    local verified = { media = {}, channel = {} }
+    -- Units and channels read once for every row of this hour.
+    local selection = { units = {}, channels = {} }
     local failures = {}
     for _, entry in ipairs(ordered_categories(source.categories)) do
         local category_id = entry.id
         local category = entry.category
-        local selection = collect_category(category, now, pool_size, verified)
-        if selection ~= nil then
-            homepage.categories[category_id] = category_delta(category, selection)
+        local selected = collect_category(category, now, pool_size, selection)
+        if selected ~= nil then
+            homepage.categories[category_id] = category_delta(category, selected)
         elseif category.optional ~= true then
             table.insert(failures, "category " .. tostring(category_id) .. " is incomplete")
         end
     end
     local featured_source = array(source.featured and source.featured.items)
-    local featured, featured_failures = materialize_featured(featured_source, now, verified)
+    local featured, featured_failures = materialize_featured(featured_source, now, selection)
     if #featured_source > 0 and #featured ~= #featured_source then
         for _, failure in ipairs(featured_failures) do
             table.insert(failures, "featured " .. failure)
