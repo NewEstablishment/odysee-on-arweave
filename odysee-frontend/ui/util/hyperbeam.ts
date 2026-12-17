@@ -140,6 +140,7 @@ import {
   type NativeFollow,
 } from 'util/nativeSubscriptions';
 import { activeWalletSigner, getHyperbeamAccount } from 'util/hyperbeamAccount';
+import { fetchLegacyChannel, isLegacyChannelId } from 'util/legacyChannels';
 import { normalizeContentRestrictionResponse } from 'util/hyperbeamContentRestriction';
 import {
   emptyNativeCommentControls,
@@ -704,7 +705,7 @@ export async function verifyHyperbeamAccountProfile(
   account: { name: string; id: string },
   knownOwner?: string | null
 ): Promise<boolean> {
-  if (!account || !isNativeMessageId(account.id) || !account.name) return false;
+  if (!account || !(isNativeMessageId(account.id) || isLegacyChannelId(account.id)) || !account.name) return false;
   const [channel, cookieOwner] = await Promise.all([
     fetchNativeChannel(account.id),
     knownOwner || fetchNativePreferenceOwner(),
@@ -726,6 +727,8 @@ function profileWriteKey(id: string): string {
 // The channel a reference names now, or null when its head is not a channel
 // item signed by the reference's authority.
 async function fetchNativeChannel(id: string): Promise<NativeChannel | null> {
+  // A legacy channel's claim names its key, so its owner is that key's address.
+  if (isLegacyChannelId(id)) return fetchLegacyChannel(hyperbeamBaseUrl(), id).catch(() => null);
   const init = await fetchReferenceMessage(id);
   if (!init?.is_init) return null;
   const current = await fetchReferenceItem(init);
@@ -1629,7 +1632,7 @@ function nativeCommentFromParams(params: CommentCreateParams): NativeComment {
   const target = String(params.target || params.claim_id || '');
   if (!target) throw new Error('Native comment target is required');
   const profile = getHyperbeamAccount();
-  if (!profile || !isNativeMessageId(profile.id) || !profile.name.trim()) {
+  if (!profile || !(isNativeMessageId(profile.id) || isLegacyChannelId(profile.id)) || !profile.name.trim()) {
     throw new Error('A valid HyperBEAM account is required to comment');
   }
   const amount = params.amount || params.support_amount;
@@ -1720,7 +1723,7 @@ async function fetchNativeComment(id: string): Promise<any | null> {
 
 async function activeHyperbeamAccountOwner(): Promise<string | null> {
   const account = getHyperbeamAccount();
-  if (!account || !isNativeMessageId(account.id)) return null;
+  if (!account || !(isNativeMessageId(account.id) || isLegacyChannelId(account.id))) return null;
   if (!activeAccountOwnerCache.has(account.id)) activeAccountOwnerCache.clear();
   return cachedNativeQuery(activeAccountOwnerCache, account.id, () =>
     Promise.all([verifyHyperbeamAccountProfile(account), fetchNativePreferenceOwner()]).then(

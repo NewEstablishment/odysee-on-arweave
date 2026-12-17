@@ -87,7 +87,7 @@ export function isValidNativePlaylist(playlist: NativePlaylist): boolean {
     playlist.type === NATIVE_PLAYLIST_TYPE &&
     playlist.signature_scope === NATIVE_PLAYLIST_SIGNATURE_SCOPE &&
     isNativeMessageId(playlist.owner) &&
-    isNativeMessageId(playlist.profile_id) &&
+    (isNativeMessageId(playlist.profile_id) || /^[0-9a-f]{40}$/.test(playlist.profile_id)) &&
     (!playlist.profile_name || boundedText(playlist.profile_name, 200)) &&
     boundedText(playlist.title, NATIVE_PLAYLIST_MAX_TITLE_LENGTH) &&
     boundedOptionalText(playlist.description, NATIVE_PLAYLIST_MAX_DESCRIPTION_LENGTH, true) &&

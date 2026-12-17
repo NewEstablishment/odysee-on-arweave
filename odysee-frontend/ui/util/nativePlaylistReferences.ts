@@ -46,7 +46,7 @@ export function normalizeNativePlaylistReference(source: any): NativePlaylistRef
   if (
     normalized.device !== REFERENCE_DEVICE ||
     normalized.reference_type !== NATIVE_PLAYLIST_REFERENCE_TYPE ||
-    !isNativeMessageId(normalized.profile_id) ||
+    !(isNativeMessageId(normalized.profile_id) || /^[0-9a-f]{40}$/.test(normalized.profile_id)) ||
     !isNativeMessageId(normalized.reference_id) ||
     !isNativeMessageId(normalized.reference_value) ||
     !isNativeMessageId(normalized.message_id) ||

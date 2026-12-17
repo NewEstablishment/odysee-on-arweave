@@ -20,6 +20,8 @@ export type VerifiedNativeMessage<T extends NativeMessagePayload = NativeMessage
   messageId: string;
   payload: T;
   rawData: Uint8Array;
+  // The signer's account address (`ownerAddress`). `committers` name it as
+  // the node does, which its queries take: a type-3 signer is a `did:pkh`.
   owner: string;
   committers: Array<string>;
 };
@@ -123,7 +125,17 @@ async function verifyItem(id: string, bytes: Uint8Array): Promise<MessageVerific
   }
   const committer = await itemCommitter(item).catch(() => null);
   if (!committer) return verification;
-  return signed(verification, committer, item.rawData, () => signedFields(item, DataItem));
+  const owner = item.signatureType === 3 ? await ownerAddress(item.rawOwner, 3) : committer;
+  return signed(verification, committer, item.rawData, () => signedFields(item, DataItem), owner);
+}
+
+// The address of the account that signed an item, as wallets name it: the
+// base64url SHA-256 of the RSA modulus (type 1), or of the compressed
+// secp256k1 key for the 65-byte uncompressed owner of type 3.
+export function ownerAddress(owner: Uint8Array, signatureType: number): Promise<string> {
+  if (signatureType !== 3) return hashId(owner);
+  if (owner.length !== 65 || owner[0] !== 4) throw new Error('Invalid secp256k1 owner');
+  return hashId(Uint8Array.of(2 + (owner[64] % 2), ...owner.subarray(1, 33)));
 }
 
 // The committer of a verified item, as the kernel names it: the address of
@@ -510,9 +522,10 @@ async function signed(
   verification: MessageVerification,
   committer: string,
   rawData: Uint8Array,
-  fields: () => NativeMessagePayload | Promise<NativeMessagePayload>
+  fields: () => NativeMessagePayload | Promise<NativeMessagePayload>,
+  owner = committer
 ): Promise<MessageVerification> {
-  Object.assign(verification, { verified: true, committers: [committer], owner: committer, rawData });
+  Object.assign(verification, { verified: true, committers: [committer], owner, rawData });
   try {
     verification.payload = await fields();
   } catch (_error) {

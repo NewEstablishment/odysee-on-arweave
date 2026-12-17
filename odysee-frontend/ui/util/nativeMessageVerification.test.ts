@@ -209,12 +209,19 @@ describe('permaweb message verification', () => {
       'ypzf9ALeVu6rW4o0KOa3AUUzQFxExkEUee2ZPa2XD2M',
       'uri-did-ar-vb9zbq08cquqdkrsfahd-rnwbik89jvnrwvyr0tmxw42eokir9f4',
     ],
+    // A type-3 owner is the account address of its key (`ownerAddress`).
     [
       'Ethereum',
       'SishpyoddOIDb7n5VaetK5QqDzrBVxIeZQBffDoGISU',
       'uri-did-pkh-eip155-1-0xb0eae8bc4e91803b07d612fa7b8c170486a1b3c1',
+      'Uyc2l8K7kxNpddfku1dO-S9LHB2n_2t5fwB_EiHke84',
     ],
-    ['Ethereum, from Arweave', item, 'uri-did-pkh-eip155-1-0xa27b3ede035de132da35f115bb5614d421f3201f'],
+    [
+      'Ethereum, from Arweave',
+      item,
+      'uri-did-pkh-eip155-1-0xa27b3ede035de132da35f115bb5614d421f3201f',
+      'ncll1n3b4Cybh7Nz2DzXbdzg475HuVW7KImydEyb2Lg',
+    ],
     [
       'Solana, from Arweave',
       'hXKqH_9rkYZ7LwvVps81uKNZd_i36WZjlp4Wnc5BkiE',
@@ -225,14 +232,14 @@ describe('permaweb message verification', () => {
       '9lLtZcFf6wZFxxQCbdZtdaRA1YrRXYzwUxq57Xry7BI',
       'uri-did-pkh-eip155-1-0x2c7536e3605d9c16a7a3d7b1898e529396a65c23',
     ],
-  ])('verifies an ANS-104 item signed with %s from one read', async (_type, id, uri) => {
+  ])('verifies an ANS-104 item signed with %s from one read', async (_type, id, uri, address?: string) => {
     const committer = committerAddress(uri);
     const reads = [];
     expect(await verifyMessage(id, { read: recordedReader(reads) })).toMatchObject({
       verified: true,
       format: 'ans104',
       committers: [committer],
-      owner: committer,
+      owner: address || committer,
     });
     expect(reads).toEqual(['application/ans104']);
     const changed = recordedReader([], (form, bytes) => (form === 'ans104' ? flipLast(bytes) : bytes));
