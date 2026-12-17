@@ -29,44 +29,12 @@ const useCustomHomepages =
   fs.existsSync(CUSTOM_HOMEPAGES_ROOT);
 const useCustomMemes = process.env.CUSTOM_HOMEPAGE === 'true' && fs.existsSync(CUSTOM_MEMES_ROOT);
 const DEV_AUTH_TOKEN_COOKIE = 'auth_token';
+// Mirror HYPERBEAM_AUTH_DEVICE_PATHS and HYPERBEAM_PUBLIC_DEVICE_PATHS in
+// web/src/routes.js -- keep in sync.
 const DEV_HYPERBEAM_AUTH_DEVICE_PREFIX = '/$/api/hyperbeam-auth-device/v1';
-// Mirrors HYPERBEAM_PUBLIC_DEVICE_PATHS in web/src/routes.js -- keep in sync.
+const DEV_HYPERBEAM_AUTH_DEVICE_PATHS = new Set(['/~secret@1.0/export', '/~seal@1.0/seal', '/~seal@1.0/open']);
 const DEV_HYPERBEAM_PUBLIC_DEVICE_PREFIX = '/$/api/hyperbeam-public-device/v1';
-const DEV_HYPERBEAM_PUBLIC_DEVICE_PATHS = new Set(['/~search-index@1.0/query', '/~cache@1.0/read']);
-const DEV_HYPERBEAM_AUTH_DEVICE_PATHS = new Set([
-  '/~odysee-account@1.0/preference-get',
-  '/~odysee-account@1.0/preference-set',
-  '/~odysee-account@1.0/settings-get',
-  '/~odysee-account@1.0/settings-set',
-  '/~odysee-account@1.0/settings-clear',
-  '/~odysee-account@1.0/user-exists',
-  '/~odysee-account@1.0/user-new',
-  '/~odysee-account@1.0/user-signin',
-  '/~odysee-account@1.0/user-me',
-  '/~odysee-account@1.0/user-email-resend-token',
-  '/~odysee-account@1.0/user-email-confirm',
-  '/~odysee-account@1.0/account-status',
-  '/~odysee-comment@1.0/create',
-  '/~odysee-comment@1.0/edit',
-  '/~odysee-comment@1.0/pin',
-  '/~odysee-comment@1.0/abandon',
-  '/~odysee-comment@1.0/reaction-react',
-  '/~odysee-comment@1.0/setting-get',
-  '/~odysee-comment@1.0/setting-list',
-  '/~odysee-comment@1.0/setting-update',
-  '/~odysee-comment@1.0/setting-block-word',
-  '/~odysee-comment@1.0/setting-unblock-word',
-  '/~odysee-comment@1.0/setting-list-blocked-words',
-  '/~odysee-comment@1.0/moderation-block',
-  '/~odysee-comment@1.0/moderation-unblock',
-  '/~odysee-comment@1.0/moderation-block-list',
-  '/~odysee-comment@1.0/moderation-add-delegate',
-  '/~odysee-comment@1.0/moderation-remove-delegate',
-  '/~odysee-comment@1.0/moderation-list-delegates',
-  '/~odysee-comment@1.0/moderation-am-i',
-  '/~odysee-file-reaction@1.0/list',
-  '/~odysee-account@1.0/sub-count',
-]);
+const DEV_HYPERBEAM_PUBLIC_DEVICE_PATHS = new Set(['/~search-index@1.0/query']);
 // Resolve pnpm's nested node_modules directories for SCSS loadPaths.
 // Only include directories that actually contain SCSS files to avoid
 // inflating the Sass resolver's search space with 800 irrelevant paths.
@@ -465,9 +433,8 @@ function devHyperbeamAuthRoutesPlugin() {
             const requestBody = rawBody ? JSON.parse(rawBody) : {};
             const response = await postDevHyperbeamJson(`${nodeUrl}${devicePath}`, requestBody, {
               accept: 'application/json',
-              ...(devicePath === '/~search-index@1.0/query'
-                ? { 'accept-bundle': 'true', 'cache-control': 'no-cache, no-store' }
-                : { 'accept-bundle': 'false' }),
+              'accept-bundle': 'true',
+              'cache-control': 'no-cache, no-store',
             });
             res.statusCode = response.statusCode;
             res.setHeader('Cache-Control', 'no-store');
@@ -511,7 +478,14 @@ function devHyperbeamAuthRoutesPlugin() {
             (Array.isArray(headerToken) ? headerToken[0] : headerToken) ||
             null;
           const body = authToken ? { ...requestBody, auth_token: authToken } : requestBody;
-          const response = await postDevHyperbeamJson(`${nodeUrl}${devicePath}`, body);
+          // As web/src/routes.js: the wallet cookie authenticates, and a wallet
+          // export is always bundled.
+          const response = await postDevHyperbeamJson(`${nodeUrl}${devicePath}`, body, {
+            ...(cookieHeader ? { cookie: cookieHeader } : {}),
+            accept: String(req.headers.accept || 'application/json'),
+            'accept-bundle':
+              devicePath === '/~secret@1.0/export' ? 'true' : String(req.headers['accept-bundle'] || 'false'),
+          });
           res.statusCode = response.statusCode;
           res.setHeader('Cache-Control', 'no-store');
           res.setHeader('Content-Type', response.contentType);
