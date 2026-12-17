@@ -111,9 +111,13 @@ and real lbry-sdk fixtures exist (port repo `23dff26:importer/`).
 
 7. **Private data** (private playlists, preferences, receipts): the content
    key is wrapped to the wallet's public key and unwrapped by the wallet's
-   `decrypt`. For RSA accounts this is RSA-OAEP with PermawebOS's label. For
-   secp256k1 accounts PermawebOS has no `decrypt`; until it does, the page
-   says those features need an Arweave key.
+   `decrypt`. For RSA accounts this is RSA-OAEP with PermawebOS's label
+   (plain RSA-OAEP for Wander). For secp256k1 accounts, the legacy channel
+   keys, PermawebOS gains `ECIES-secp256k1`: ephemeral key E, the shared
+   x-coordinate S, HKDF-SHA256(S, salt E, info
+   `permawebos:dapp-ecies:v1:<label>`), AES-256-GCM; the wrapped key is
+   E ‖ iv ‖ ciphertext. Without it a legacy user would lose their encrypted
+   follows and settings.
 
 ## Evidence
 
