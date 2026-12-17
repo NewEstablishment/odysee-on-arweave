@@ -70,7 +70,13 @@ claim_output(Output = #{ <<"claim-envelope">> := Envelope }) ->
                         <<"sd-hash">>,
                         lib_lbry_claim_proto:stream_sd_hash(Envelope)
                     ),
-                    found(<<"public-key">>, public_key(Envelope))
+                    maps:merge(
+                        found(<<"public-key">>, public_key(Envelope)),
+                        found(
+                            <<"claim-type">>,
+                            lib_lbry_claim_proto:claim_type(Envelope)
+                        )
+                    )
                 )
             )
         )
@@ -168,8 +174,8 @@ transaction_message_decodes_claim_outputs_test() ->
     ?assertEqual(
         lists:sort([
             <<"claim">>, <<"claim-id">>, <<"claim-name">>, <<"claim-op">>,
-            <<"claim-signature">>, <<"sd-hash">>, <<"signing-channel-id">>,
-            <<"value">>
+            <<"claim-signature">>, <<"claim-type">>, <<"sd-hash">>,
+            <<"signing-channel-id">>, <<"value">>
         ]),
         lists:sort(maps:keys(Output))
     ),
@@ -187,9 +193,14 @@ transaction_message_decodes_claim_outputs_test() ->
         <<"3da16b833f169c21caeb62ca66111227413f30f63c9d2f52f2a787643e086c334ee6949e05875cfe94a816aba02e492e">>,
         maps:get(<<"sd-hash">>, Output)
     ),
+    ?assertEqual(<<"stream">>, maps:get(<<"claim-type">>, Output)),
     ?assertEqual(
         <<"video">>,
         maps:get(<<"stream_type">>, maps:get(<<"value">>, Output))
+    ),
+    ?assertEqual(
+        [<<"en">>],
+        maps:get(<<"languages">>, maps:get(<<"value">>, Output))
     ),
     [Commitment] = maps:values(maps:get(<<"commitments">>, Msg)),
     ?assertEqual(
@@ -207,13 +218,15 @@ transaction_message_decodes_claim_outputs_test() ->
         Commitment
     ).
 
-%% A channel's output carries its compressed public key, and no value.
+%% A channel's output carries its type and compressed public key; a channel
+%% claim with no other field has no value.
 transaction_message_gives_channel_public_key_test() ->
     {Compressed, Uncompressed} = sample_channel_keys(),
     {ok, Msg} = transaction_message(channel_claim_tx(Uncompressed)),
     #{ <<"0">> := Output } = maps:get(<<"outputs">>, Msg),
     ?assertEqual(hb_util:to_hex(Compressed), maps:get(<<"public-key">>, Output)),
     ?assertEqual(<<"@channel">>, maps:get(<<"claim-name">>, Output)),
+    ?assertEqual(<<"channel">>, maps:get(<<"claim-type">>, Output)),
     ?assertNot(maps:is_key(<<"value">>, Output)),
     ?assertNot(maps:is_key(<<"sd-hash">>, Output)).
 
