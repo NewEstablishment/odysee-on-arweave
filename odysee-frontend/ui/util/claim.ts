@@ -48,7 +48,6 @@ export function isHyperbeamUploadClaim(claim: Claim | null | undefined) {
   if (!claim) return false;
 
   const hyperbeam = (claim as any).hyperbeam;
-  const uploadDevice = String(hyperbeam?.upload_device || hyperbeam?.['upload-device'] || '');
   const uploadId = hyperbeam?.upload_id || hyperbeam?.uploadId;
   // Legacy claims warmed into the hyperbeam store carry an outpoint
   // immutable id but keep their 40-hex claim id.
@@ -63,7 +62,6 @@ export function isHyperbeamUploadClaim(claim: Claim | null | undefined) {
   return Boolean(
     (claim as any).hyperbeam_upload ||
     uploadId ||
-    uploadDevice.replace(/^~/, '') === 'odysee-upload@1.0' ||
     (immutableId &&
       !isLegacyOutpoint(immutableId) &&
       !isLegacyClaimId(immutableId) &&

@@ -34,9 +34,7 @@ const CATEGORY_FILTER_KEYS = FILTERS.map((filter) => filter.key).filter(
 ) as Array<FilterKey>;
 const MODELED_GRAPH_DEVICES = new Set(['~cache@1.0']);
 const GRAPH_NATIVE_DEVICES = new Set<string>(['~search-index@1.0', '~query@1.0']);
-const GRAPH_PRODUCT_DEVICE_ROWS = ['~odysee-comment@1.0', '~odysee-account@1.0', '~odysee-upload@1.0'] as const;
 const GRAPH_NATIVE_DEVICE_ROWS = ['~query@1.0', '~search-index@1.0'] as const;
-const GRAPH_DEVICE_ROWS = [...GRAPH_PRODUCT_DEVICE_ROWS, ...GRAPH_NATIVE_DEVICE_ROWS] as const;
 const GRAPH_STORE_ROWS = ['cache@1.0', 'hb_store_odysee'] as const;
 const GRAPH_LEGACY_ROWS = ['Odysee API', 'Chainquery', 'Blobcache'] as const;
 const ARCH_NODE_MIN_W = 150;
@@ -895,8 +893,7 @@ function ArchitecturePanel({
   const showLegacyPath = showClaimPath && displayGraph.legacyEvents > 0;
   const showMediaPath = showClaimPath && displayGraph.mediaEvents > 0;
   const deviceRows: Array<string> = [
-    ...GRAPH_PRODUCT_DEVICE_ROWS,
-    ...displayGraph.deviceNames.filter((device) => !GRAPH_DEVICE_ROWS.includes(device as any)),
+    ...displayGraph.deviceNames.filter((device) => !GRAPH_NATIVE_DEVICE_ROWS.includes(device as any)),
     ...GRAPH_NATIVE_DEVICE_ROWS,
   ];
   const activeSearchDevices = Object.keys(displayGraph.searchIndexDevices).filter(
@@ -1699,9 +1696,7 @@ function architectureSelectedPath(
   const deviceLayer = String(selectedData.deviceLayer || '');
   const nativeSource = String(selectedData.nativeSource || '');
   const isUploadRead = isHyperbeamUploadReadPath(path);
-  const isUploadMetadata = isHyperbeamUploadMetadataPath(path) || nativeSource === 'upload-index';
-  const isStoreMetadata =
-    isUploadMetadata || nativeSource === 'store' || deviceLayer === 'store' || isDirectImmutableStorePath(path);
+  const isStoreMetadata = nativeSource === 'store' || deviceLayer === 'store' || isDirectImmutableStorePath(path);
   const isAuth = !isUploadRead && Boolean(selectedData.authRequired || sourceLayer.includes('auth'));
   const isSsr = path.includes('/$/api/');
   const frontend = isSsr || isAuth ? 'ssr' : 'sdk';
@@ -2076,10 +2071,7 @@ function architectureGraph(events: Array<HyperbeamDebugEvent>) {
       counters.searchIndexEvents += 1;
       searchIndexDevices[genericSearchDevice] = Number(searchIndexDevices[genericSearchDevice] || 0) + 1;
     }
-    if (
-      path.includes('~odysee-upload@1.0') ||
-      (path.includes('/hyperbeam-upload/') && !isHyperbeamUploadReadPath(path))
-    ) {
+    if (path.includes('/hyperbeam-upload/') && !isHyperbeamUploadReadPath(path)) {
       counters.uploadEvents += 1;
     }
     if (isMedia) counters.mediaEvents += 1;
@@ -2147,7 +2139,6 @@ function storeBackendName(data: Record<string, any>, path: string, device: strin
   if (device === '~query@1.0' || path.includes('/~query@1.0/')) return 'cache@1.0';
   if (path.includes('~cache@1.0') || nativeSource === 'cache') return 'cache@1.0';
   if (path.includes('~arweave') || device.includes('arweave') || sourceLayer.includes('arweave')) return '';
-  if (nativeSource === 'upload-index' || path.includes('/hyperbeam-upload/v1/list')) return '';
   if (nativeSource === 'store' || deviceLayer === 'store' || isDirectImmutableStorePath(path)) return 'hb_store_odysee';
   if (sourceLayer === 'original' || sourceLayer.startsWith('fallback')) return '';
   return '';
@@ -2224,10 +2215,6 @@ function isMediaGraphEvent(event: HyperbeamDebugEvent) {
 
 function isHyperbeamUploadReadPath(path: string) {
   return path.includes('/$/api/hyperbeam-upload/v1/read/');
-}
-
-function isHyperbeamUploadMetadataPath(path: string) {
-  return path.includes('/$/api/hyperbeam-upload/v1/list') || path.includes('/$/api/hyperbeam-upload/v1/index');
 }
 
 function isDirectImmutableStorePath(path: string) {

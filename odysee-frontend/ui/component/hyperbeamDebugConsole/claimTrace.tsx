@@ -1324,7 +1324,6 @@ function isHyperbeamUploadTraceClaim(claim: DiscoveredClaim | undefined) {
 
   const summary = claim.summary || {};
   const immutableId = stringField(summary, ['immutable_id', 'outpoint']);
-  const uploadDevice = stringField(summary, ['hyperbeam.upload_device', 'hyperbeam.upload-device']);
   const uploadId = stringField(summary, ['hyperbeam.upload_id', 'hyperbeam.upload-id']);
   const claimId = claim.claimId || stringField(summary, ['claim_id', 'claim-id']);
   const traceTarget = claim.traceTarget;
@@ -1334,7 +1333,6 @@ function isHyperbeamUploadTraceClaim(claim: DiscoveredClaim | undefined) {
     uploadId ||
     isNativeUploadId(claimId) ||
     isNativeUploadId(traceTarget) ||
-    uploadDevice?.replace(/^~/, '') === 'odysee-upload@1.0' ||
     (immutableId &&
       !isLegacyOutpoint(immutableId) &&
       (!claimId || claimId === immutableId || !isLegacyClaimId(claimId)))
