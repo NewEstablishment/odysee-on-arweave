@@ -1,5 +1,6 @@
 import { verifiedRecord, writeMessage } from './stock-writes.mjs';
 import assert from 'node:assert/strict';
+import { createServer } from 'vite';
 import {
   normalizeReferenceMessage,
   referenceAuthority,
@@ -13,9 +14,19 @@ import {
 import { nativeUploadItem, normalizeNativeUpload } from '../../ui/util/nativeUploads.ts';
 import { hyperbeamSearchRequest, SEARCH_HEADERS, SEARCH_PATH } from '../../ui/util/hyperbeamSearch.ts';
 import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
+import { hyperbeamImmutableUri } from '../../ui/util/hyperbeam-route.ts';
 
 const node = process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18811';
 const write = writeMessage.bind(null, node);
+// The page's own code, loaded through its Vite configuration as on a page that the node served.
+const vite = await createServer({
+  root: new URL('../..', import.meta.url).pathname,
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+  appType: 'custom',
+  logLevel: 'error',
+});
+globalThis.window = { location: new URL(node) };
+const page = await vite.ssrLoadModule('/ui/util/hyperbeam.ts');
 
 async function read(id) {
   const payload = await verifiedRecord(node, id);
@@ -63,6 +74,16 @@ async function search(q) {
   return ids;
 }
 
+// The hits the search page lists (`doSearch`): each resolves through the
+// page, which leaves out untitled data, such as a request that carried an
+// item to its signer and so holds the item's words.
+async function listed(q) {
+  const ids = await search(q);
+  const uris = ids.map(hyperbeamImmutableUri);
+  const claims = await page.fetchHyperbeamResolve({ urls: uris });
+  return ids.filter((_, i) => !claims[uris[i]].error && !page.searchHidesClaim(claims[uris[i]], false));
+}
+
 const slug = `uploadtest${Date.now()}`;
 const raw = await write({ body: 'immutable media bytes', 'content-type': 'text/plain' });
 const source = { name: slug, media_type: 'video/mp4' };
@@ -76,7 +97,8 @@ const init = await reference(created.id);
 assert.ok(init?.is_init);
 assert.equal(referenceAuthority(init), (await read(first.id)).owner);
 assert.equal((await head(init)).reference_value, first.id);
-assert.deepEqual(await search(`${slug}original`), [first.id]);
+assert.ok((await search(`${slug}original`)).includes(first.id));
+assert.deepEqual(await listed(`${slug}original`), [first.id]);
 
 const second = await write(
   nativeUploadItem(source, content, {
@@ -95,8 +117,10 @@ assert.deepEqual(renamed.metadata.tags, ['test-tag']);
 assert.deepEqual(renamed.metadata.languages, ['fr']);
 assert.deepEqual(renamed.content, content);
 // Every version is a search hit. The page shows each as the reference's head.
-assert.deepEqual(await search(`${slug}renamed`), [second.id]);
-assert.deepEqual(await search(`${slug}original`), [first.id]);
+assert.ok((await search(`${slug}renamed`)).includes(second.id));
+assert.deepEqual(await listed(`${slug}renamed`), [second.id]);
+assert.ok((await search(`${slug}original`)).includes(first.id));
+assert.deepEqual(await listed(`${slug}original`), [first.id]);
 
 const foreign = await write(referenceSetMessage(init.id, first.id, 3000));
 assert.notEqual((await reference(foreign.id)).owner, referenceAuthority(init));
@@ -116,6 +140,7 @@ const ended = (await read(last.reference_value)).payload;
 assert.equal(ended.state, 'deleted');
 assert.equal(ended['reference-id'], init.id);
 assert.equal((await upload(second.id)).metadata.title, `${slug}renamed`, 'deletion does not remove exact history');
+await vite.close();
 console.log(
   'live upload item, reference init, edit set, foreign set, timestamp tie, tombstone and exact history passed'
 );
