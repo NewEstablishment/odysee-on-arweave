@@ -2,6 +2,8 @@ import { createFile, DataStream, MP4BoxBuffer, MultiBufferStream, type Sample } 
 import { sha256 } from 'util/nativeHls';
 
 const TARGET_BYTES = 2 * 1024 * 1024;
+// Pieces the wallet signs in one request.
+const BATCH_BYTES = 16 * 1024 * 1024;
 
 async function readMovie(file: Blob) {
   const mp4 = createFile();
@@ -84,22 +86,34 @@ async function* fragments(file: Blob) {
   }
 }
 
-// Store the pieces and return the playlist text and its digest. The upload
-// item is the playlist with the upload's metadata as tags (`nativeUploads.ts`).
-export async function uploadHls(file: Blob, store: (body: Blob, hash: string) => Promise<string>) {
+// Store the pieces, a batch at a time, and return the playlist text and its
+// digest. The upload item is the playlist with the upload's metadata as tags
+// (`nativeUploads.ts`).
+export async function uploadHls(
+  file: Blob,
+  store: (pieces: Array<{ body: Blob; hash: string }>) => Promise<Array<string>>
+) {
   const lines: string[] = [];
   let longest = 0;
-  for await (const { bytes, duration } of fragments(file)) {
-    const hash = await sha256(bytes);
-    const id = await store(new Blob([bytes], { type: 'video/mp4' }), hash);
-    lines.push(`#SHA256:${hash}`);
-    if (duration) {
-      longest = Math.max(longest, duration);
-      lines.push(`#EXTINF:${duration.toFixed(6)},`, `/${id}`);
-    } else {
-      lines.push(`#EXT-X-MAP:URI="/${id}"`);
-    }
+  let batch: Array<{ body: Blob; hash: string; duration: number }> = [];
+  async function flush() {
+    const ids = await store(batch);
+    batch.forEach(({ hash, duration }, index) => {
+      lines.push(`#SHA256:${hash}`);
+      if (duration) {
+        longest = Math.max(longest, duration);
+        lines.push(`#EXTINF:${duration.toFixed(6)},`, `/${ids[index]}`);
+      } else {
+        lines.push(`#EXT-X-MAP:URI="/${ids[index]}"`);
+      }
+    });
+    batch = [];
   }
+  for await (const { bytes, duration } of fragments(file)) {
+    batch.push({ body: new Blob([bytes], { type: 'video/mp4' }), hash: await sha256(bytes), duration });
+    if (batch.reduce((size, { body }) => size + body.size, 0) >= BATCH_BYTES) await flush();
+  }
+  if (batch.length) await flush();
   if (!lines.length) return;
   const playlist = [
     '#EXTM3U',

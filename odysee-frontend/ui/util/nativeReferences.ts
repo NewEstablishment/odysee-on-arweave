@@ -12,10 +12,15 @@ import { committerAddress } from './nativeMessageVerification.ts';
 export const REFERENCE_DEVICE = 'reference@1.0';
 
 const idPattern = /^[A-Za-z0-9_-]{43}$/;
+// How the node names a signer that its GraphQL `owners` take: an Arweave
+// address, or the `did:pkh` of a secp256k1 key.
+const committerPattern = /^(?:[A-Za-z0-9_-]{43}|uri-did-pkh-eip155-1-0x[0-9a-f]{40})$/;
 
 export type ReferenceMessage = {
   id: string;
+  // The signer's account address, and the node's name for the signer.
   owner: string;
+  committer: string;
   is_init: boolean;
   reference_id: string;
   // The pointer form. Absent, the message's own keys are the value.
@@ -53,9 +58,16 @@ export function referenceTombstone(referenceId: string): Record<string, any> {
 export function normalizeReferenceMessage(
   payload: Record<string, any>,
   id: string,
-  owner: string
+  owner: string,
+  committer = owner
 ): ReferenceMessage | null {
-  if (payload?.device !== REFERENCE_DEVICE || !idPattern.test(id) || !idPattern.test(owner)) return null;
+  if (
+    payload?.device !== REFERENCE_DEVICE ||
+    !idPattern.test(id) ||
+    !idPattern.test(owner) ||
+    !committerPattern.test(committer)
+  )
+    return null;
   const referenceId = payload['reference-id'];
   const value = payload['reference-value'];
   if (referenceId !== undefined && !idPattern.test(referenceId)) return null;
@@ -63,6 +75,7 @@ export function normalizeReferenceMessage(
   return {
     id,
     owner,
+    committer,
     is_init: referenceId === undefined,
     reference_id: referenceId ?? id,
     reference_value: value,
@@ -78,6 +91,12 @@ export function referenceAuthority(init: ReferenceMessage): string | null {
   if (authority === undefined) return init.owner;
   const address = typeof authority === 'string' ? committerAddress(authority) : '';
   return idPattern.test(address) ? address : null;
+}
+
+// The authority as the node names it, for the discovery query.
+export function referenceSigner(init: ReferenceMessage): string | null {
+  if (!init.is_init) return null;
+  return init.payload.authority === undefined ? init.committer : referenceAuthority(init);
 }
 
 // `ts_int/1`: an empty or zero value is zero; anything else must be an integer.
@@ -97,11 +116,11 @@ export function nextReferenceTimestamp(head: ReferenceMessage, now = Date.now())
 // The device's discovery query (`build_reference_query/4`), without the
 // lower block bound: the page keeps no refresh state, and a bound excludes
 // sets that are not on Arweave yet.
-export function referenceSetsQuery(authority: string, referenceId: string, limit = 100): string {
-  if (!idPattern.test(authority) || !idPattern.test(referenceId)) throw new Error('Invalid reference query');
+export function referenceSetsQuery(signer: string, referenceId: string, limit = 100): string {
+  if (!committerPattern.test(signer) || !idPattern.test(referenceId)) throw new Error('Invalid reference query');
   return (
     'query($after: String) { transactions(' +
-    `owners: ["${authority}"], tags: [{ name: "reference-id" values: ["${referenceId}"] }], ` +
+    `owners: ["${signer}"], tags: [{ name: "reference-id" values: ["${referenceId}"] }], ` +
     `sort: HEIGHT_ASC, first: ${limit}, after: $after` +
     '){ pageInfo { hasNextPage } edges { node { id block { id height timestamp } tags { name value } } cursor } } }'
   );

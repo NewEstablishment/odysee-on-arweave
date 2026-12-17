@@ -80,6 +80,7 @@ export function nativePrivatePlaylistSnapshotMessage(envelope: NativePrivatePlay
     'encrypted-key': envelope.encrypted_key,
     'encrypted-iv': envelope.encrypted_iv,
     'encrypted-tag': envelope.encrypted_tag,
+    'key-wrap': envelope.key_wrap,
     'signature-scope': NATIVE_PRIVATE_PLAYLIST_SIGNATURE_SCOPE,
   };
 }

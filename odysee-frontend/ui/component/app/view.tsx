@@ -6,7 +6,7 @@ import React, { useEffect, useState } from 'react';
 import { AppContext } from 'contexts/app';
 export { AppContext };
 import { isEmbedPath } from 'util/embed';
-import { getHyperbeamAccount, isHyperbeamSignedIn } from 'util/hyperbeamAccount';
+import { followHyperbeamWallet, getHyperbeamAccount, isHyperbeamSignedIn } from 'util/hyperbeamAccount';
 import { hyperbeamNodeEnabled, hyperbeamUploadEnabled } from 'util/hyperbeamDevices';
 import LivestreamPublishProvider from 'component/livestreamPublishProvider';
 import { lazyImport } from 'util/lazyImport';
@@ -383,6 +383,9 @@ function App() {
     if (embedPath || !hyperbeamNodeEnabled()) return;
     dispatch(doFetchSubscriptions());
   }, [dispatch, embedPath, hyperbeamAccountId]);
+  useEffect(() => {
+    if (user?.is_native) followHyperbeamWallet(() => window.location.reload());
+  }, [user?.is_native]);
   useEffect(() => {
     if (embedPath) return;
     if (syncIsLocked) {

@@ -60,6 +60,7 @@ setGlobalDevModeChecks({
 import ErrorBoundary from 'component/errorBoundary';
 import App from 'component/app';
 import SnackBar from 'component/snackBar';
+import WebWalletHost from 'component/webWalletHost';
 import * as MODALS from 'constants/modal_types';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
@@ -274,6 +275,7 @@ function AppWrapper() {
             <ErrorBoundary>
               <App />
               <SnackBar />
+              <WebWalletHost />
             </ErrorBoundary>
           </AppRouter>
         </div>

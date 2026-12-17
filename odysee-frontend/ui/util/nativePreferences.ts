@@ -31,6 +31,8 @@ export type NativePreferenceReference = {
   timestamp: number;
   message_id: string;
   owner: string;
+  // The node's name for the signer, which its queries take.
+  committer: string;
   is_init: boolean;
 };
 
@@ -105,6 +107,7 @@ export function nativePreferenceSnapshotMessage(
     'encrypted-key': weavemail.encrypted_key,
     'encrypted-iv': weavemail.encrypted_iv,
     'encrypted-tag': weavemail.encrypted_tag,
+    'key-wrap': weavemail.key_wrap,
     'updated-at': timestamp,
     'signature-scope': NATIVE_PREFERENCE_SIGNATURE_SCOPE,
   };
@@ -125,6 +128,7 @@ export function normalizeNativePreferenceReference(source: any): NativePreferenc
     timestamp: integer(field(source, 'timestamp'), -1),
     message_id: messageId,
     owner,
+    committer: String(field(source, 'hyperbeam-committer') || owner),
     is_init: !explicitReferenceId,
   };
 

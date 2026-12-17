@@ -197,7 +197,8 @@ describe('permaweb message verification', () => {
   const httpsig = '8E1Vv60rd-HFCPA5E3QDxHtt7WnBODU0fGq1BQFtO5g';
   const unsigned = 'RXTREv0ELsXxsU5PL5xQrp8HSD4KjAAyYQUNSk5ubzk';
 
-  // Each committer as the node names it in the message's HTTP form.
+  // Each committer as the node names it in the message's HTTP form. The owner
+  // of a type 3 item is its account address: the SHA-256 of the compressed key.
   it.each([
     [
       'RSA',
@@ -213,8 +214,14 @@ describe('permaweb message verification', () => {
       'Ethereum',
       'SishpyoddOIDb7n5VaetK5QqDzrBVxIeZQBffDoGISU',
       'uri-did-pkh-eip155-1-0xb0eae8bc4e91803b07d612fa7b8c170486a1b3c1',
+      'Uyc2l8K7kxNpddfku1dO-S9LHB2n_2t5fwB_EiHke84',
     ],
-    ['Ethereum, from Arweave', item, 'uri-did-pkh-eip155-1-0xa27b3ede035de132da35f115bb5614d421f3201f'],
+    [
+      'Ethereum, from Arweave',
+      item,
+      'uri-did-pkh-eip155-1-0xa27b3ede035de132da35f115bb5614d421f3201f',
+      'ncll1n3b4Cybh7Nz2DzXbdzg475HuVW7KImydEyb2Lg',
+    ],
     [
       'Solana, from Arweave',
       'hXKqH_9rkYZ7LwvVps81uKNZd_i36WZjlp4Wnc5BkiE',
@@ -225,14 +232,14 @@ describe('permaweb message verification', () => {
       '9lLtZcFf6wZFxxQCbdZtdaRA1YrRXYzwUxq57Xry7BI',
       'uri-did-pkh-eip155-1-0x2c7536e3605d9c16a7a3d7b1898e529396a65c23',
     ],
-  ])('verifies an ANS-104 item signed with %s from one read', async (_type, id, uri) => {
+  ])('verifies an ANS-104 item signed with %s from one read', async (_type, id, uri, owner?: string) => {
     const committer = committerAddress(uri);
     const reads = [];
     expect(await verifyMessage(id, { read: recordedReader(reads) })).toMatchObject({
       verified: true,
       format: 'ans104',
       committers: [committer],
-      owner: committer,
+      owner: owner || committer,
     });
     expect(reads).toEqual(['application/ans104']);
     const changed = recordedReader([], (form, bytes) => (form === 'ans104' ? flipLast(bytes) : bytes));
@@ -358,23 +365,31 @@ describe('permaweb message verification', () => {
 describe('native message writes', () => {
   const base = 'http://127.0.0.1:19524';
   const address = walletAddress(wallet);
-  const browser = walletSigner(base, { provider: 'wander', address });
+  const dispatchFailed = vi.fn();
+  const browser = walletSigner(base, { provider: 'wander', address }, dispatchFailed);
 
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('refuses exact links before asking either wallet to sign', async () => {
+  it('refuses exact links before asking the wallet to sign', async () => {
     const link = 'ao:' + upload;
     const request = vi.fn(() => {
       throw new Error('Unexpected wallet request');
     });
     vi.stubGlobal('fetch', request);
-    vi.stubGlobal('window', { arweaveWallet: { connect: vi.fn(), getActiveAddress: request, signDataItem: request } });
-    for (const writer of [walletSigner(base), browser]) {
-      for (const key of ['body', 'title', 'description', 'Topic:tag']) {
-        await expect.soft(writer.write({ [key]: link }, 'message')).rejects.toThrow('AO link');
-      }
+    vi.stubGlobal('window', {
+      arweaveWallet: {
+        connect: request,
+        getActiveAddress: request,
+        getActivePublicKey: request,
+        signDataItem: request,
+        dispatch: request,
+        decrypt: request,
+      },
+    });
+    for (const key of ['body', 'title', 'description', 'Topic:tag']) {
+      await expect.soft(browser.write((write) => write({ [key]: link }, 'message'))).rejects.toThrow('AO link');
     }
     expect(request).not.toHaveBeenCalled();
     expect(flatMessage({ body: 'See ' + link })).toEqual({ body: 'See ' + link });
@@ -382,31 +397,36 @@ describe('native message writes', () => {
 
   it('signs one playlist topic for News and news, and a key per language, with a browser wallet', async () => {
     const file = readFileSync(new URL('../../tests/fixtures/native/frame.mp4', import.meta.url));
-    const { playlist } = await uploadHls(new Blob([file]), async () => piece);
+    const { playlist } = await uploadHls(new Blob([file]), async (pieces) => pieces.map(() => piece));
     const message = nativeUploadItem(
       { name: 'clip', media_type: 'video/mp4' },
       { playlist },
       { title: 'Clip', tags: ['News', 'news'], languages: ['fr', 'en'] }
     );
+    const dispatch = vi.fn();
     vi.stubGlobal('window', {
       arweaveWallet: {
         connect: vi.fn(),
         getActiveAddress: () => address,
+        getActivePublicKey: vi.fn(),
         async signDataItem({ data, tags }) {
           const item = createData(data, signer, { tags });
           await item.sign(signer);
           return item.getRaw();
         },
+        dispatch,
+        decrypt: vi.fn(),
       },
     });
     let bytes: Buffer;
-    vi.stubGlobal('fetch', async (url: string, options: RequestInit = {}) => {
-      if (url.endsWith('/~meta@1.0/info/bundler-ans104')) return new Response('http://127.0.0.1:19544');
+    vi.stubGlobal('fetch', async (_url: string, options: RequestInit = {}) => {
       bytes = Buffer.from(options.body as Uint8Array);
       const id = await new DataItem(bytes).id;
-      return Response.json({ id, commitments: { [id]: { 'commitment-device': 'ans104@1.0' } } }, { headers: { id } });
+      return Response.json({ commitments: { [id]: { 'commitment-device': 'ans104@1.0' } } });
     });
-    const id = await browser.write(message, 'upload');
+    const id = await browser.write((write) => write(message, 'upload'));
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(dispatchFailed).not.toHaveBeenCalled();
     const tags = new DataItem(bytes).tags;
     expect.soft(tags.filter(({ name }) => /^topic:/i.test(name))).toHaveLength(1);
     expect.soft(tags.filter(({ name }) => /^languages?(:|$)/i.test(name))).toEqual([
@@ -478,8 +498,18 @@ describe('native record display', () => {
     return { item, reference: await signed(referenceInitMessage(item.id, 1000), '', key) };
   }
 
-  // Discovery answers with the given IDs, or `ids` filtered by selectors.
+  // Discovery answers with the given IDs, or `ids` filtered by selectors. The
+  // signed-in account's wallet answers for `owner`.
   function serve(items: Array<Signed>, ids: string[] | null = items.map((item) => item.id), owner?: string) {
+    const unused = vi.fn(() => Promise.reject(new Error('Unexpected wallet request')));
+    (window as any).arweaveWallet = {
+      connect: unused,
+      getActiveAddress: async () => owner,
+      getActivePublicKey: unused,
+      signDataItem: unused,
+      dispatch: unused,
+      decrypt: unused,
+    };
     vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
       const { pathname, searchParams } = new URL(url, window.location.origin);
       if (pathname.endsWith('/~search-index@1.0/query')) return Response.json({ ids });
@@ -502,7 +532,6 @@ describe('native record display', () => {
           }));
         return Response.json({ data: { transactions: { pageInfo: { hasNextPage: false }, edges } } });
       }
-      if (pathname.endsWith('/commit/committers')) return Response.json({ 1: owner });
       const item = items.find((entry) => entry.id === searchParams.get('read'));
       return item ? new Response(new Uint8Array(item.bytes)) : new Response(null, { status: 404 });
     });
@@ -671,7 +700,9 @@ describe('native record display', () => {
     const foreign = await uploaded({ 'channel-id': channel.id }, 1, new ArweaveSigner(generateWallet()));
     vi.stubGlobal('localStorage', {
       getItem: (key: string) =>
-        key === 'hyperbeam-account' ? JSON.stringify({ name: 'creator', id: channel.id }) : null,
+        key === 'hyperbeam-account'
+          ? JSON.stringify({ name: 'creator', id: channel.id, wallet: { provider: 'wander', address: channel.owner } })
+          : null,
     });
     const items = [
       profile,
@@ -945,4 +976,29 @@ describe('native record display', () => {
       expect(result[uri].hyperbeam.reference_id).toBeUndefined();
     }
   );
+});
+
+describe('saved accounts', () => {
+  beforeEach(() =>
+    vi.stubGlobal('window', { location: new URL('http://127.0.0.1:19523'), navigator: { language: 'en' } })
+  );
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('forgets an account saved without the wallet that signs for it', async () => {
+    const saved = new Map([
+      ['hyperbeam-account', JSON.stringify({ name: 'gateway', id: comment })],
+      ['hyperbeam-account-saved', JSON.stringify({ name: 'gateway', id: comment })],
+    ]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => saved.get(key) ?? null,
+      removeItem: (key: string) => saved.delete(key),
+    });
+    const { getHyperbeamAccount, isHyperbeamSignedIn } = await import('./hyperbeamAccount');
+    expect(getHyperbeamAccount()).toBeNull();
+    expect(isHyperbeamSignedIn()).toBe(false);
+    expect(saved.has('hyperbeam-account')).toBe(false);
+    const kept = { provider: 'permaweb', address: walletAddress(wallet) };
+    saved.set('hyperbeam-account', JSON.stringify({ name: 'kept', id: comment, wallet: kept }));
+    expect(getHyperbeamAccount()).toEqual({ name: 'kept', id: comment, wallet: kept });
+  });
 });

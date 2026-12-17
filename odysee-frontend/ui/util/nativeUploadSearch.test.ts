@@ -11,8 +11,6 @@ const mature = nativeUploadItem(root.source, root.content, { ...root.metadata, t
 const edited = normalizeNativeUpload(mature);
 const clear = nativeUploadItem(root.source, root.content, { ...edited.metadata, tags: [] });
 const deletion = referenceTombstone('R'.repeat(43));
-const bundlerPath = '/~meta@1.0/info/bundler-ans104';
-const bundler = 'http://127.0.0.1:19544';
 
 describe('signed upload filters', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -32,28 +30,26 @@ describe('signed upload filters', () => {
     ['clear', clear, { media: 'video', nsfw: 0 }],
     ['delete', deletion, {}],
   ] as const) {
-    it('Gateway payload for ' + label, async () => {
-      // Name a bundler, then stop at the signing request.
-      const sign = vi
-        .fn()
-        .mockImplementation(async (url: string) =>
-          url.endsWith(bundlerPath) ? new Response(bundler) : new Response(null, { status: 418 })
-        );
-      vi.stubGlobal('fetch', sign);
-      await expect(walletSigner('').write(message, 'upload')).rejects.toThrow('Gateway Wallet upload failed (418)');
-      const { payload } = JSON.parse(sign.mock.calls.at(-1)?.[1].body);
-      expect(Object.fromEntries(Object.entries(payload).filter(([key]) => key === 'media' || key === 'nsfw'))).toEqual(
-        expected
-      );
-    });
-
     it('wallet ANS-104 tags for ' + label, async () => {
       const signDataItem = vi.fn().mockRejectedValue(new Error('Stopped at wallet signing request'));
       const address = 'A'.repeat(43);
-      vi.stubGlobal('fetch', async () => new Response(bundler));
-      vi.stubGlobal('window', { arweaveWallet: { signDataItem, getActiveAddress: () => address, connect: vi.fn() } });
-      const signer = walletSigner('', { provider: 'wander', address });
-      await expect(signer.write(message, 'upload')).rejects.toThrow('Stopped at wallet signing request');
+      const unused = vi.fn();
+      vi.stubGlobal('fetch', unused);
+      vi.stubGlobal('window', {
+        arweaveWallet: {
+          signDataItem,
+          getActiveAddress: () => address,
+          connect: unused,
+          getActivePublicKey: unused,
+          dispatch: unused,
+          decrypt: unused,
+        },
+      });
+      const signer = walletSigner('', { provider: 'wander', address }, unused);
+      await expect(signer.write((write) => write(message, 'upload'))).rejects.toThrow(
+        'Stopped at wallet signing request'
+      );
+      expect(unused).not.toHaveBeenCalled();
       const tags: Array<{ name: string; value: string }> = signDataItem.mock.calls[0][0].tags;
       expect(tags.filter(({ name }) => name === 'media' || name === 'nsfw')).toEqual(
         Object.entries(expected).map(([name, value]) => ({ name, value: String(value) }))

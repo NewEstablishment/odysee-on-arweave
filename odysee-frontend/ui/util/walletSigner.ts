@@ -1,252 +1,178 @@
+// The user's wallet signs every write: an extension (`window.permawebConnect`,
+// Wander as `window.arweaveWallet`), else the embedded PermawebOS web wallet.
+// The page checks each signed item, stores it on the node with one POST so it
+// shows at once, then hands the wallet one ANS-104 bundle of the action's
+// items to `dispatch` to its own bundler. Video pieces stay on the node.
 import { Buffer } from 'buffer';
 import { HLS_TYPE } from './nativeHls.ts';
 import { NATIVE_UPLOAD_DESCRIPTION_TYPE } from './nativeUploads.ts';
 import { NATIVE_CHANNEL_TYPE } from './nativeChannels.ts';
-import type { DataItem } from 'warp-arbundles';
-import {
-  GATEWAY_WALLET_PATH,
-  SIGN_ITEM_PATH,
-  BYTE_WRITE_PATH,
-  STORE_ITEM_PATH,
-  STORE_VIDEO_PATH,
-  bundleItemPath,
-  bytePayload,
-  flatMessage,
-} from './nativeWrite.mjs';
-import { committerAddress } from './nativeMessageVerification.ts';
+import { STORE_ITEM_PATH, STORE_VIDEO_PATH, flatMessage } from './nativeWrite.mjs';
+import { ownerAddress, verifyNativeMessage } from './nativeMessageVerification.ts';
+import { ENVELOPE_LABEL, type EnvelopeRecipient, type KeyWrap } from './weavemail.ts';
 
-export type WalletChoice = { provider: 'gateway' | 'wander' | 'permaweb' | 'web'; url?: string };
+export type WalletChoice = { provider: 'permaweb' | 'wander' | 'web'; url?: string };
 export type BrowserWallet = WalletChoice & { address: string };
 
 type Message = Record<string, any>;
-type VideoPart = { 'channel-id': string; 'hls-key': string };
 type Item = { data: Uint8Array; tags: Array<{ name: string; value: string }> };
-type Provider = {
-  getActiveAddress(): Promise<string> | string | undefined;
+type Signed = { id: string; rawId: Uint8Array; bytes: Uint8Array };
+
+// The Arweave browser wallet API, as the page uses it.
+export type WalletProvider = {
+  connect(permissions: Array<string>, appInfo?: { name?: string }): Promise<void>;
+  getActiveAddress(): Promise<string>;
+  getActivePublicKey(): Promise<string>;
   signDataItem(item: Item): Promise<ArrayBuffer | Uint8Array>;
+  batchSignDataItem?(items: Array<Item>): Promise<Array<ArrayBuffer | Uint8Array>>;
+  dispatch(transaction: object): Promise<{ id: string; type?: string }>;
+  decrypt(data: Uint8Array, options: Record<string, unknown>): Promise<ArrayBuffer | Uint8Array>;
+  events?: { on(name: string, handler: (value: unknown) => void): void };
 };
+
+// Writes one item of an action and returns its ID.
+export type Write = (message: Message | Blob, label: string) => Promise<string>;
 
 export type WalletSigner = {
-  owner(): Promise<string | null>;
-  write(message: Message | Blob, label: string, part?: VideoPart): Promise<string>;
+  owner(): Promise<string>;
+  // One user action: its items are dispatched together once it succeeds.
+  write<T>(action: (write: Write) => Promise<T>): Promise<T>;
+  // Video pieces, signed together and kept on the node alone.
+  store(pieces: Array<{ body: Blob; fields: Record<string, string> }>, label: string): Promise<Array<string>>;
+  // Private data is sealed to the account's key and opened by its wallet.
+  recipient(): Promise<EnvelopeRecipient>;
+  unwrap(wrapped: Uint8Array, wrap: KeyWrap): Promise<Uint8Array>;
 };
 
+const PERMISSIONS = ['ACCESS_ADDRESS', 'ACCESS_PUBLIC_KEY', 'SIGN_TRANSACTION', 'DISPATCH', 'DECRYPT'];
 const addressPattern = /^[A-Za-z0-9_-]{43}$/;
+// Transient answers, worth the same request again.
+const RETRY_STATUSES = [408, 425, 429];
+const RETRY_DELAYS = [0, 1000, 3000];
 
-async function digest(bytes: Uint8Array): Promise<string> {
-  const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes));
-  return Buffer.from(hash).toString('base64').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-}
-
-async function post(
-  url: string,
-  body: BodyInit,
-  contentType: string | undefined,
-  hosted: boolean,
-  accept = 'application/json'
-) {
-  return fetch(url, {
-    method: 'POST',
-    credentials: hosted ? 'include' : 'omit',
-    headers: {
-      accept,
-      ...(contentType && { 'content-type': contentType }),
-      ...(hosted && { 'accept-bundle': 'true' }),
-    },
-    body,
-    redirect: 'error',
-  });
-}
-
-export async function createGatewayWallet(base: string) {
-  const response = await fetch(base + GATEWAY_WALLET_PATH, {
-    credentials: 'include',
-    headers: { accept: 'application/json' },
-    cache: 'no-store',
-    redirect: 'error',
-  });
-  if (!response.ok) throw new Error(`Sign up failed (${response.status}).`);
-}
-
-// The picker supplies retry fields only for init, segments and generated
-// thumbnails. A playlist is a signed text message, even with Type=video.
-function localOnly(message: Message | Blob, part?: VideoPart) {
-  return (
-    Boolean(part) ||
-    (message instanceof Blob &&
-      (!message.type || message.type === 'application/octet-stream' || message.type.startsWith('video/')))
-  );
-}
-
-const bundlers = new Map<string, Promise<string>>();
-
-async function readBundler(base: string) {
-  const value = await fetch(base + '/~meta@1.0/info/bundler-ans104', {
-    credentials: 'omit',
-    cache: 'no-store',
-    redirect: 'error',
-  })
-    .then(async (response) => (response.ok ? (await response.text()).trim() : ''))
-    .catch(() => '');
-  // Check the literal authority before URL normalizes paths like /.. away.
-  if (!/^https?:\/\/[^\\/?#@\s]+$/i.test(value) || value.endsWith(':') || !URL.canParse(value)) {
-    bundlers.delete(base);
-    throw new Error('This node did not provide a valid bundler address. Contact the node operator.');
-  }
-  return new URL(value).origin;
-}
-
-function bundlerFor(base: string) {
-  if (!bundlers.has(base)) bundlers.set(base, readBundler(base));
-  return bundlers.get(base);
+function base64Url(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString('base64').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 
 function nodeUnavailable(): never {
   throw new Error('Could not reach the node. Check your connection and try again.');
 }
 
-async function postItem(base: string, item: DataItem, label: string, bundler: string | undefined) {
-  const id = await item.id;
-  const raw = item.getRaw();
-  if (!(raw.buffer instanceof ArrayBuffer)) throw new Error('Expected an unshared data item.');
-  const bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.length);
-  const response = bundler
-    ? await post(base + bundleItemPath(bundler), bytes, 'application/octet-stream', false, '*/*').catch(nodeUnavailable)
-    : await post(base + STORE_VIDEO_PATH, bytes, 'application/octet-stream', false);
-  // Payment can fail after acceptance. Never repeat the bundler request.
-  if (response.status === 402) throw new Error('The free upload allowance is used up.');
-  if (bundler && response.status === 400 && response.headers.get('ao-result') === 'body') {
-    const reason = await response.text();
-    if (reason === 'blocked_host')
-      throw new Error('This node blocks its configured bundler. Contact the node operator.');
-    // Stock relay returns an empty body on connection failure.
-    if (!reason) throw new Error('The node could not confirm delivery to the bundler. Try again later.');
-  }
-  if (!response.ok) throw new Error(`Could not save the ${label} (${response.status}). Try again.`);
-  if (!bundler) {
-    if ((await response.json()).body !== id) throw new Error('The node returned a different data item ID.');
-    return id;
-  }
-  // The relay keeps the bundler's id in the HTTP headers. Its JSON reply only commits to the hashpath.
-  if (response.headers.get('id') !== id) throw new Error('The bundler returned a different data item ID.');
-
-  // Resolving /id on a reference would return the ID of its current value.
-  for (const delay of [0, 250, 750]) {
-    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
-    const stored = await post(base + STORE_ITEM_PATH, bytes, 'application/octet-stream', false)
-      .then((result) => (result.ok ? result.json() : null))
-      .catch(() => null);
-    if (stored?.commitments?.[id]?.['commitment-device'] === 'ans104@1.0') return id;
-  }
-  throw new Error(
-    `The bundler accepted the ${label}, but this node could not confirm storage. Do not submit it again. Contact the node operator with ID ${id}.`
+// The picker supplies retry fields only for init, segments and generated
+// thumbnails. A playlist is a signed text message, even with Type=video.
+function localOnly(message: Message | Blob) {
+  return (
+    message instanceof Blob &&
+    (!message.type || message.type === 'application/octet-stream' || message.type.startsWith('video/'))
   );
 }
 
-function gatewaySigner(base: string) {
-  return {
-    async owner() {
-      const response = await post(base + '/~secret@1.0/commit/committers', '{}', 'application/json', true);
-      const result = await response.json();
-      if (response.status === 400 && result.body === 'No wallets found to sign with.') return null;
-      if (response.status === 401 || response.status === 403) return null;
-      const owner = committerAddress(result['1'] || '');
-      if (!response.ok || !addressPattern.test(owner) || result['2']) {
-        throw new Error('Could not determine the Gateway Wallet owner.');
-      }
-      return owner;
-    },
-    async write(message: Message | Blob, label: string, bundler: string | undefined) {
-      const file = message instanceof Blob;
-      const video = !bundler;
-      const response = await post(
-        base + (video ? BYTE_WRITE_PATH : SIGN_ITEM_PATH),
-        file ? bytePayload(message) : JSON.stringify({ payload: message }),
-        file ? undefined : 'application/json',
-        true,
-        video ? 'application/json' : 'application/ans104'
-      ).catch(nodeUnavailable);
-      if (!response.ok) throw new Error(`Gateway Wallet ${label} failed (${response.status}).`);
-      if (!video) {
-        const { DataItem } = await import('warp-arbundles');
-        return postItem(base, new DataItem(Buffer.from(await response.arrayBuffer())), label, bundler);
-      }
-      const signed = await response.json();
-      if (!addressPattern.test(signed.body)) throw new Error('Gateway Wallet did not return a file ID.');
-      return signed.body;
-    },
-  };
+// One POST stores the item. Large items answer with their ID alone.
+async function storeItem(base: string, item: Signed, label: string, path: string) {
+  let response: Response | undefined;
+  for (const delay of RETRY_DELAYS) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    response = await fetch(base + path, {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/octet-stream' },
+      body: new Uint8Array(item.bytes),
+      redirect: 'error',
+    }).catch(nodeUnavailable);
+    if (!RETRY_STATUSES.includes(response.status) && response.status < 500) break;
+  }
+  if (response.status === 402) throw new Error('The free upload allowance is used up.');
+  if (!response.ok) throw new Error(`Could not save the ${label} (${response.status}). Try again.`);
+  const stored = await response.json();
+  const confirmed =
+    path === STORE_VIDEO_PATH
+      ? stored.body === item.id
+      : stored.commitments?.[item.id]?.['commitment-device'] === 'ans104@1.0';
+  if (!confirmed) throw new Error(`The node did not confirm storing the ${label}.`);
 }
 
-let webWallet: InstanceType<typeof import('arweave-wallet-connector').ArweaveWebWallet> | undefined;
-let webConnection: Promise<string> | undefined;
+// A bundle's integers are 32-byte little-endian.
+function bundleInteger(value: number): Uint8Array {
+  const bytes = new Uint8Array(32);
+  new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true);
+  return bytes;
+}
 
-async function providerFor(choice: WalletChoice, connect: boolean): Promise<Provider> {
+// ANS-104 binary bundle: the item count, a size and an ID for each item, then
+// the items.
+export function ans104Bundle(items: Array<Signed>): Uint8Array {
+  const parts = [
+    bundleInteger(items.length),
+    ...items.flatMap(({ rawId, bytes }) => [bundleInteger(bytes.length), rawId]),
+    ...items.map(({ bytes }) => bytes),
+  ];
+  const bundle = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
+  parts.reduce((offset, part) => (bundle.set(part, offset), offset + part.length), 0);
+  return bundle;
+}
+
+// A data-only transaction whose data is the bundle. The wallet signs it as
+// an item and sends it to its bundler, which unpacks the items by their IDs.
+export async function bundleTransaction(items: Array<Signed>) {
+  const module: any = await import('arweave');
+  const Arweave = module.default || module;
+  // The anchor and reward are the wallet's to set: the page reads no gateway.
+  const transaction = await Arweave.init({}).createTransaction({ data: ans104Bundle(items), last_tx: '', reward: '0' });
+  transaction.addTag('Bundle-Format', 'binary');
+  transaction.addTag('Bundle-Version', '2.0.0');
+  return transaction;
+}
+
+async function providerFor(choice: WalletChoice, connect: boolean): Promise<WalletProvider> {
+  const browser = window as unknown as { permawebConnect?: WalletProvider; arweaveWallet?: unknown };
+  let wallet: WalletProvider | undefined;
   if (choice.provider === 'web') {
-    const url = new URL(choice.url || '');
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-      throw new Error('Use the HTTPS wallet location without credentials, query or fragment.');
-    }
-    const { ArweaveWebWallet } = await import('arweave-wallet-connector');
-    if (!webWallet) webWallet = new ArweaveWebWallet({ name: 'Odysee' }, { localStorageKey: false });
-    const wallet = webWallet;
-    if (webConnection && wallet.url !== url.origin) throw new Error('Another wallet connection is pending.');
-    wallet.setUrl(url);
-    if (!wallet.connected) {
-      // Session recovery and the initial account read can overlap.
-      webConnection ??= wallet.connect().finally(() => {
-        webConnection = undefined;
-      });
-      await webConnection;
-    }
-    return {
-      getActiveAddress: () => wallet.address,
-      // arweave.app runs the 1.0.2 verifier, which only accepts strings.
-      signDataItem: async ({ data, tags }) =>
-        new Uint8Array(
-          await wallet.signDataItem({
-            data: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data),
-            tags,
-          })
-        ),
-    };
+    const { webWalletProvider } = await import('./webWallet.ts');
+    wallet = (await webWalletProvider(choice.url || '')) as unknown as WalletProvider;
+  } else if (choice.provider === 'permaweb') {
+    wallet = browser.permawebConnect;
+  } else if (browser.arweaveWallet !== browser.permawebConnect) {
+    wallet = browser.arweaveWallet as WalletProvider;
   }
-
-  const os = (window as Window & { permawebConnect?: typeof window.arweaveWallet }).permawebConnect;
-  const wallet =
-    choice.provider === 'permaweb'
-      ? os
-      : choice.provider === 'wander' && window.arweaveWallet !== os
-        ? window.arweaveWallet
-        : undefined;
   if (
     !wallet ||
-    !('signDataItem' in wallet) ||
-    typeof wallet.signDataItem !== 'function' ||
-    !wallet.getActiveAddress ||
-    !wallet.connect
+    ['connect', 'getActiveAddress', 'getActivePublicKey', 'signDataItem', 'dispatch', 'decrypt'].some(
+      (method) => typeof (wallet as Record<string, unknown>)[method] !== 'function'
+    )
   ) {
     throw new Error('The selected wallet is unavailable or cannot sign data items.');
   }
-  if (connect) await wallet.connect(['ACCESS_ADDRESS', 'SIGN_TRANSACTION'], { name: 'Odysee' });
-  return wallet as unknown as Provider;
+  if (connect) await wallet.connect(PERMISSIONS, { name: 'Odysee' });
+  return wallet;
 }
 
-export async function connectWallet(choice: WalletChoice): Promise<BrowserWallet | undefined> {
-  if (choice.provider === 'gateway') return undefined;
-  const provider = await providerFor(choice, true);
+// The wallet's active account. `connect` asks for the page's permissions.
+export async function connectWallet(choice: WalletChoice, connect = true): Promise<BrowserWallet> {
+  const provider = await providerFor(choice, connect);
   const address = await provider.getActiveAddress();
-  if (!address || !addressPattern.test(address)) throw new Error('The wallet did not return an Arweave address.');
-  return { ...choice, address };
+  if (!address || !addressPattern.test(address)) throw new Error('The wallet did not return an account address.');
+  return { provider: choice.provider, ...(choice.url && { url: choice.url }), address };
 }
 
-async function walletItem(message: Message | Blob, part?: VideoPart): Promise<Item> {
+// Call `switched` with the wallet's new active address when the user picks
+// another account in it.
+export async function followWalletAccount(wallet: BrowserWallet, switched: (address: string) => void) {
+  const changed = (address: unknown) => {
+    if (typeof address === 'string' && address !== wallet.address) switched(address);
+  };
+  if (wallet.provider === 'web') {
+    (await providerFor(wallet, false)).events?.on('activeAddress', changed);
+  } else {
+    window.addEventListener('walletSwitch', (event) => changed((event as CustomEvent).detail?.address));
+  }
+}
+
+async function walletItem(message: Message | Blob, fields?: Record<string, string>): Promise<Item> {
   if (message instanceof Blob) {
     return {
       data: new Uint8Array(await message.arrayBuffer()),
       tags: [
         { name: 'Content-Type', value: message.type || 'application/octet-stream' },
-        ...Object.entries(part || {}).map(([name, value]) => ({ name, value })),
+        ...Object.entries(fields || {}).map(([name, value]) => ({ name, value })),
       ],
     };
   }
@@ -277,87 +203,105 @@ async function walletItem(message: Message | Blob, part?: VideoPart): Promise<It
   return { tags, data };
 }
 
-// Keep a nonextractable key only for this upload. The user's signed
-// playlist or single-file descriptor commits to the exact media IDs.
-async function localVideoSigner() {
-  const { createData, SignatureConfig } = await import('warp-arbundles');
-  const keys = await crypto.subtle.generateKey(
-    { name: 'RSA-PSS', modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
-    false,
-    ['sign', 'verify']
-  );
-  const { n } = await crypto.subtle.exportKey('jwk', keys.publicKey);
-  if (!n) throw new Error('Could not prepare local video signature.');
-  const publicKey = Buffer.from(n, 'base64');
-  const signer = {
-    publicKey,
-    signatureType: SignatureConfig.ARWEAVE,
-    signatureLength: publicKey.length,
-    ownerLength: publicKey.length,
-    async sign(bytes: Uint8Array) {
-      return new Uint8Array(
-        await crypto.subtle.sign({ name: 'RSA-PSS', saltLength: 32 }, keys.privateKey, new Uint8Array(bytes))
-      );
-    },
-  };
-  return async function localVideoItem({ data, tags }: Item) {
-    const item = createData(data, signer, { tags });
-    await item.sign(signer);
-    return item;
-  };
+// The item the wallet signed must be the one asked for, signed by the
+// account, and verify as readers verify it.
+async function checkedItem(signed: ArrayBuffer | Uint8Array, input: Item, address: string): Promise<Signed> {
+  const { DataItem } = await import('warp-arbundles');
+  const bytes = new Uint8Array(signed);
+  const item = new DataItem(Buffer.from(bytes));
+  const id = await Promise.resolve(item.id).catch(() => '');
+  const verified = id && (await verifyNativeMessage(id, { loadItem: async () => bytes.buffer }));
+  if (
+    !verified ||
+    verified.owner !== address ||
+    item.target ||
+    JSON.stringify(item.tags) !== JSON.stringify(input.tags) ||
+    !item.rawData.equals(Buffer.from(input.data))
+  )
+    throw new Error('The wallet returned a different or invalid data item.');
+  return { id, rawId: new Uint8Array(await item.rawId), bytes };
 }
 
-export function walletSigner(base: string, wallet?: BrowserWallet): WalletSigner {
-  const gateway = gatewaySigner(base);
-
-  let localVideo: ReturnType<typeof localVideoSigner> | undefined;
-
+export function walletSigner(
+  base: string,
+  wallet: BrowserWallet,
+  dispatchFailed: (ids: Array<string>, error: unknown) => void
+): WalletSigner {
   async function activeProvider() {
-    if (!wallet) return;
     const provider = await providerFor(wallet, false);
     if ((await provider.getActiveAddress()) !== wallet.address)
       throw new Error('Wallet changed. Please sign in again.');
     return provider;
   }
 
+  async function sign(inputs: Array<Item>): Promise<Array<Signed>> {
+    const provider = await activeProvider();
+    const signed =
+      inputs.length > 1 && provider.batchSignDataItem
+        ? await provider.batchSignDataItem(inputs)
+        : await Promise.all(inputs.map((input) => provider.signDataItem(input)));
+    if (signed?.length !== inputs.length) throw new Error('The wallet did not sign every item.');
+    return Promise.all(signed.map((bytes, index) => checkedItem(bytes, inputs[index], wallet.address)));
+  }
+
   return {
     async owner() {
-      if (!wallet) return gateway.owner();
       await activeProvider();
       return wallet.address;
     },
-    async write(message, label, part) {
-      if (!(message instanceof Blob)) message = flatMessage(message);
-      const local = localOnly(message, part);
-      const bundler = local ? undefined : await bundlerFor(base);
-      if (!wallet && !part) return gateway.write(message, label, bundler);
-      const { DataItem, ArweaveSigner, SignatureConfig } = await import('warp-arbundles');
-      const provider = await activeProvider();
-      const disposable = Boolean(part) || (wallet?.provider === 'web' && local);
-      if (wallet?.provider === 'web' && message instanceof Blob && !disposable)
-        throw new Error('This web wallet cannot sign binary attachments.');
-      const input = await walletItem(message, part);
-      const expectedTags = JSON.stringify(input.tags);
-      const expectedData = Buffer.from(input.data);
-      let item: DataItem;
-      if (disposable) {
-        const signPiece = await (localVideo ??= localVideoSigner());
-        item = await signPiece(input);
-      } else {
-        if (!provider) throw new Error('Missing wallet for signed item.');
-        item = new DataItem(Buffer.from(new Uint8Array(await provider.signDataItem(input))));
+    async write(action) {
+      const items: Array<Signed> = [];
+      const result = await action(async (message, label) => {
+        if (!(message instanceof Blob)) message = flatMessage(message);
+        const [item] = await sign([await walletItem(message)]);
+        await storeItem(base, item, label, message instanceof Blob ? STORE_VIDEO_PATH : STORE_ITEM_PATH);
+        if (!localOnly(message)) items.push(item);
+        return item.id;
+      });
+      if (items.length) {
+        // The node already serves the items: a failed dispatch delays only
+        // their copy on Arweave.
+        await bundleTransaction(items)
+          .then(async (transaction) => (await activeProvider()).dispatch(transaction))
+          .catch((error) =>
+            dispatchFailed(
+              items.map(({ id }) => id),
+              error
+            )
+          );
       }
-      if (
-        item.signatureType !== SignatureConfig.ARWEAVE ||
-        (!disposable && (await digest(item.rawOwner)) !== wallet?.address) ||
-        item.target ||
-        JSON.stringify(item.tags) !== expectedTags ||
-        !item.rawData.equals(expectedData) ||
-        !(await ArweaveSigner.verify(item.owner, await item.getSignatureData(), item.rawSignature))
-      )
-        throw new Error('The wallet returned a different or invalid data item.');
-      await activeProvider();
-      return postItem(base, item, label, bundler);
+      return result;
+    },
+    async store(pieces, label) {
+      const inputs = await Promise.all(pieces.map(({ body, fields }) => walletItem(body, fields)));
+      const items = await sign(inputs);
+      for (const item of items) await storeItem(base, item, label, STORE_VIDEO_PATH);
+      return items.map(({ id }) => id);
+    },
+    // An RSA modulus, or a secp256k1 key in either form.
+    async recipient() {
+      let key = new Uint8Array(Buffer.from((await (await activeProvider()).getActivePublicKey()) || '', 'base64'));
+      let owner = key;
+      const secp256k1 = key.length === 33 || key.length === 65;
+      if (secp256k1) {
+        const { secp256k1: curve } = await import('@noble/curves/secp256k1.js');
+        const point = curve.Point.fromBytes(key);
+        [key, owner] = [point.toBytes(true), point.toBytes(false)];
+      }
+      if ((await ownerAddress(owner, secp256k1 ? 3 : 1).catch(() => '')) !== wallet.address)
+        throw new Error('The wallet returned another account’s public key.');
+      if (wallet.provider !== 'wander')
+        return { publicKey: key, wrap: secp256k1 ? 'ecies-secp256k1' : 'rsa-oaep-permawebos' };
+      if (secp256k1) throw new Error('Wander cannot decrypt for this account.');
+      return { publicKey: key, wrap: 'rsa-oaep' };
+    },
+    async unwrap(wrapped, wrap) {
+      const options = {
+        'rsa-oaep': { name: 'RSA-OAEP' },
+        'rsa-oaep-permawebos': { name: 'RSA-OAEP', label: ENVELOPE_LABEL },
+        'ecies-secp256k1': { name: 'ECIES-secp256k1', label: ENVELOPE_LABEL },
+      }[wrap];
+      return new Uint8Array(await (await activeProvider()).decrypt(wrapped, options));
     },
   };
 }

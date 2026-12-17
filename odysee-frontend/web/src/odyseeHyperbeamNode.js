@@ -41,6 +41,7 @@ const {
   referenceAuthority,
   referenceQueryPage,
   referenceSetsQuery,
+  referenceSigner,
   selectReferenceSet,
 } = require('../../ui/util/nativeReferences.ts');
 const {
@@ -321,9 +322,11 @@ function fetchVerifiedNativeMessage(messageId) {
 async function fetchReferenceMessage(id) {
   if (!isAoId(id)) return null;
   const verified = await fetchVerifiedNativeMessage(id);
-  return verified?.payload.device === REFERENCE_DEVICE
-    ? normalizeReferenceMessage(verified.payload, verified.messageId, verified.owner)
-    : null;
+  return verified?.payload.device === REFERENCE_DEVICE ? verifiedReferenceMessage(verified) : null;
+}
+
+function verifiedReferenceMessage(verified) {
+  return normalizeReferenceMessage(verified.payload, verified.messageId, verified.owner, verified.committers[0]);
 }
 
 async function fetchReferenceInit(message) {
@@ -332,8 +335,8 @@ async function fetchReferenceInit(message) {
   return init?.is_init ? init : null;
 }
 
-async function fetchReferenceCandidates(authority, referenceId) {
-  const query = referenceSetsQuery(authority, referenceId);
+async function fetchReferenceCandidates(signer, referenceId) {
+  const query = referenceSetsQuery(signer, referenceId);
   const candidates = [];
   let after;
   do {
@@ -348,9 +351,9 @@ async function fetchReferenceCandidates(authority, referenceId) {
 
 // The newest valid set, else the init.
 async function fetchReferenceHead(init) {
-  const authority = referenceAuthority(init);
-  if (!authority) return null;
-  const candidates = await fetchReferenceCandidates(authority, init.id);
+  const signer = referenceSigner(init);
+  if (!signer) return null;
+  const candidates = await fetchReferenceCandidates(signer, init.id);
   return (await selectReferenceSet(init, candidates, fetchReferenceMessage)) || init;
 }
 
@@ -374,7 +377,7 @@ async function fetchReferencesNaming(itemId) {
 // An upload or a channel by any of its IDs shows its reference's head.
 // Undefined when the message is neither a reference nor such an item.
 async function resolveNativeReference(record) {
-  const reference = normalizeReferenceMessage(record.payload, record.messageId, record.owner);
+  const reference = verifiedReferenceMessage(record);
   if (reference) {
     const init = await fetchReferenceInit(reference);
     return init ? nativeReferenceClaim(init) : null;
@@ -608,9 +611,9 @@ async function fetchStoreClaimByAnyId(id) {
 async function channelSigner(channels) {
   if (channels.length !== 1 || isClaimId(channels[0])) return {};
   const init = await fetchReferenceMessage(channels[0]);
-  const authority = init && referenceAuthority(init);
-  if (!authority) throw new Error('Search channel unavailable');
-  return { signer: committerUri(authority) };
+  const signer = init && referenceSigner(init);
+  if (!signer) throw new Error('Search channel unavailable');
+  return { signer: committerUri(signer) };
 }
 
 async function fetchSearchLocators(request) {

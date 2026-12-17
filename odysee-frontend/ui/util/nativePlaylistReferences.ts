@@ -12,6 +12,8 @@ export type NativePlaylistReference = {
   timestamp: number;
   message_id: string;
   owner: string;
+  // The node's name for the signer, which its queries take.
+  committer: string;
   is_init: boolean;
   playlist_state?: 'deleted';
   previous_reference?: string;
@@ -38,6 +40,7 @@ export function normalizeNativePlaylistReference(source: any): NativePlaylistRef
     timestamp: integer(field(source, 'timestamp'), -1),
     message_id: messageId,
     owner,
+    committer: String(field(source, 'hyperbeam-committer') || owner),
     is_init: !explicitReferenceId,
     playlist_state: field(source, 'playlist-state', 'playlist_state'),
     previous_reference: optionalString(field(source, 'previous-reference', 'previous_reference')),

@@ -8,7 +8,7 @@ import {
   VISIBILITY_TAGS,
 } from 'constants/tags';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
-import type { WalletSigner } from 'util/walletSigner';
+import type { WalletSigner, Write } from 'util/walletSigner';
 import { activeWalletSigner, getHyperbeamAccount } from 'util/hyperbeamAccount';
 import {
   fetchHyperbeamQueryPaths,
@@ -125,16 +125,16 @@ export async function publishThroughHyperbeam(
   let content: NativeUploadContent | undefined;
   if (file.type === 'video/mp4') {
     const { uploadHls } = await import('./hlsUpload');
-    const hls = await uploadHls(file, (blob, hash) => storeVideoItem(blob, hash, account.id, signer));
+    const hls = await uploadHls(file, (pieces) => storeVideoItems(pieces, account.id, signer));
     if (hls) content = { playlist: hls.playlist };
   }
-  if (!content) {
-    content = { data_id: await signer.write(file, 'media') };
-  }
-  const long = nativeUploadLongDescription(metadata.description);
-  const descriptionId = long ? await signer.write(nativeUploadDescriptionItem(long), 'upload description') : undefined;
-  const itemId = await storeUploadItem(nativeUploadItem(source, content, metadata, descriptionId), signer);
-  const referenceId = await signer.write(referenceInitMessage(itemId, Date.now()), 'upload reference');
+  const referenceId = await signer.write(async (write) => {
+    const media = content || { data_id: await write(file, 'media') };
+    const long = nativeUploadLongDescription(metadata.description);
+    const descriptionId = long ? await write(nativeUploadDescriptionItem(long), 'upload description') : undefined;
+    const itemId = await storeUploadItem(nativeUploadItem(source, media, metadata, descriptionId), signer, write);
+    return write(referenceInitMessage(itemId, Date.now()), 'upload reference');
+  });
 
   // Read back the signed reference to establish the committer and channel.
   // All writes are committed by now, so a missed readback is retried once
@@ -155,22 +155,39 @@ export async function publishThroughHyperbeam(
   return normalizePublishResponse(claim);
 }
 
-// A retry can discover a piece even when the first POST lost its reply.
-// The disposable key is gone after a reload. Verify the named commitment
-// and the bytes, then bind that exact ID and digest in the signed playlist.
-export async function storeVideoItem(blob: Blob, hash: string, profile: string, signer: WalletSigner) {
-  const fields = { 'channel-id': profile, 'hls-key': hash };
-  for (const id of await fetchHyperbeamQueryPaths(fields)) {
-    const item = await fetchVerifiedNativeMessage(id);
-    if (!item) throw new Error('Could not verify the previous upload. Retry publishing.');
-    if (item.payload['hls-key'] !== hash || item.payload['content-type'] !== blob.type) continue;
-    if ((await sha256(item.payload.data)) === hash) return id;
-  }
-  return signer.write(blob, 'video piece', fields);
+// A retry reuses the pieces an earlier attempt stored, even one whose reply
+// was lost: the account's own, with the same bytes. The rest are signed in
+// one wallet request. The signed playlist binds each exact ID and digest.
+export async function storeVideoItems(
+  pieces: Array<{ body: Blob; hash: string }>,
+  profile: string,
+  signer: WalletSigner
+): Promise<Array<string>> {
+  const owner = await signer.owner();
+  const ids = await Promise.all(
+    pieces.map(async ({ body, hash }) => {
+      for (const id of await fetchHyperbeamQueryPaths({ 'channel-id': profile, 'hls-key': hash })) {
+        const item = await fetchVerifiedNativeMessage(id);
+        if (!item) throw new Error('Could not verify the previous upload. Retry publishing.');
+        if (item.owner !== owner || item.payload['hls-key'] !== hash || item.payload['content-type'] !== body.type)
+          continue;
+        if ((await sha256(item.payload.data)) === hash) return id;
+      }
+      return undefined;
+    })
+  );
+  const missing = pieces.filter((_, index) => !ids[index]);
+  const stored = missing.length
+    ? await signer.store(
+        missing.map(({ body, hash }) => ({ body, fields: { 'channel-id': profile, 'hls-key': hash } })),
+        'video piece'
+      )
+    : [];
+  return ids.map((id) => id || stored.shift());
 }
 
 // A retry can find the upload item of an earlier attempt that lost its reply.
-async function storeUploadItem(message: Record<string, any>, signer: WalletSigner) {
+async function storeUploadItem(message: Record<string, any>, signer: WalletSigner, write: Write) {
   const paths = await fetchHyperbeamQueryPaths({ name: message.name, title: message.title, type: message.type });
   if (paths.length) {
     const owner = await signer.owner();
@@ -184,7 +201,7 @@ async function storeUploadItem(message: Record<string, any>, signer: WalletSigne
       if (keys.every((key) => String(payload[key.toLowerCase()]) === stored(message[key]))) return id;
     }
   }
-  return signer.write(message, 'upload');
+  return write(message, 'upload');
 }
 
 // A field as a signed tag carries it: structured values as JSON text.

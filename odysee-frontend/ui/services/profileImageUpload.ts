@@ -20,5 +20,5 @@ export async function uploadProfileImage(file: File): Promise<string> {
   const valid = bitmap.width > 0 && bitmap.height > 0 && bitmap.width <= 8192 && bitmap.height <= 8192;
   bitmap.close();
   if (!valid) throw new Error('Image dimensions must be at most 8192 × 8192.');
-  return activeWalletSigner().write(file, 'profile image');
+  return activeWalletSigner().write((write) => write(file, 'profile image'));
 }

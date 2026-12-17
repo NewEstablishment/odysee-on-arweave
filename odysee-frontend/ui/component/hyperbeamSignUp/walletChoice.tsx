@@ -1,6 +1,6 @@
 import React from 'react';
 import { FormField } from 'component/common/form';
-import { hyperbeamNodeOrigin } from 'util/hyperbeamNode';
+import { webWalletProvider, webWalletUrl } from 'util/webWallet';
 import type { WalletChoice } from 'util/walletSigner';
 
 type Props = {
@@ -9,14 +9,25 @@ type Props = {
   disabled: boolean;
 };
 
-// The Gateway Wallet is a cookie of the node. A browser rejects a stock
-// node's `access-control-allow-origin: *` for a request that carries one, so
-// the wallet works only on a page that node served.
-const gatewayWallet = () => hyperbeamNodeOrigin() === window.location.origin;
+const browser = () => window as Window & { permawebConnect?: unknown; arweaveWallet?: unknown };
+const permawebExtension = () => Boolean(browser().permawebConnect);
+const wanderExtension = () => Boolean(browser().arweaveWallet) && browser().arweaveWallet !== browser().permawebConnect;
 
-export const defaultWallet = (): WalletChoice => ({ provider: gatewayWallet() ? 'gateway' : 'wander' });
+// An installed extension, else the PermawebOS web wallet.
+export const defaultWallet = (): WalletChoice =>
+  permawebExtension()
+    ? { provider: 'permaweb' }
+    : wanderExtension()
+      ? { provider: 'wander' }
+      : { provider: 'web', url: webWalletUrl() };
 
 export default function WalletField({ value, onChange, disabled }: Props) {
+  const web = value.provider === 'web';
+  // The embedded wallet must be on the page before the click that signs in.
+  React.useEffect(() => {
+    if (web) webWalletProvider(webWalletUrl()).catch(() => {});
+  }, [web]);
+
   return (
     <>
       <FormField
@@ -25,39 +36,27 @@ export default function WalletField({ value, onChange, disabled }: Props) {
         label={__('Signing wallet')}
         value={value.provider}
         disabled={disabled}
-        onChange={(event) => onChange({ provider: event.target.value })}
+        onChange={(event) =>
+          onChange(
+            event.target.value === 'web' ? { provider: 'web', url: webWalletUrl() } : { provider: event.target.value }
+          )
+        }
       >
-        <option value="gateway" disabled={!gatewayWallet()}>
-          {__('Gateway Wallet (this browser)')}
+        <option value="permaweb" disabled={!permawebExtension()}>
+          {__('PermawebOS extension')}
         </option>
-        <option value="wander">{__('Wander extension')}</option>
-        <option value="permaweb">{__('PermawebOS')}</option>
-        <option value="web">{__('Arweave App (web wallet)')}</option>
+        <option value="wander" disabled={!wanderExtension()}>
+          {__('Wander extension')}
+        </option>
+        <option value="web">{__('PermawebOS web wallet')}</option>
       </FormField>
-      {!gatewayWallet() && (
-        <p className="help">{__('Gateway Wallet needs the page to be served by the node itself.')}</p>
-      )}
-      {value.provider === 'web' && (
-        <>
-          <FormField
-            type="text"
-            name="wallet_url"
-            label={__('Trusted HTTPS wallet URL')}
-            value={value.url || ''}
-            disabled={disabled}
-            onChange={(event) => onChange({ provider: 'web', url: event.target.value.trim() })}
-          />
-          <p className="help">
-            {__(
-              'This wallet signs video descriptions. Your browser signs the video bytes with a temporary key. Image uploads are unavailable.'
-            )}
-          </p>
-        </>
-      )}
       <p className="help">
-        {value.provider === 'gateway'
-          ? __('This node signs for you. Keep this browser’s cookie to access your account.')
-          : __('Your wallet signs public posts. They may be stored permanently on Arweave.')}
+        {web
+          ? __('Your wallet runs in this page from %origin%. It signs your posts and keeps your key.', {
+              origin: new URL(value.url || webWalletUrl()).host,
+            })
+          : __('Your wallet signs your posts and keeps your key.')}{' '}
+        {__('Public posts may be stored permanently on Arweave.')}
       </p>
     </>
   );

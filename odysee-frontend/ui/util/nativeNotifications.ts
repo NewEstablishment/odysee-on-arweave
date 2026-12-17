@@ -299,7 +299,9 @@ export function createNativeNotificationInbox(ports: NotificationPorts) {
       return mapBounded([...new Set(inits.flat())], async (id) => {
         check();
         const reference = await ports.read(id);
-        const init = reference && normalizeReferenceMessage(reference.payload, reference.messageId, reference.owner);
+        const init =
+          reference &&
+          normalizeReferenceMessage(reference.payload, reference.messageId, reference.owner, reference.committers[0]);
         if (!init?.is_init || referenceAuthority(init) !== channel.owner) return null;
         const timestamp = Number(init.timestamp ?? NaN);
         if (
