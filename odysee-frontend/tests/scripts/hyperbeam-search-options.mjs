@@ -24,9 +24,9 @@ const profile = 'N'.repeat(43);
 const channels = [channel, profile];
 const files = ['stream', 'repost'];
 // Every listing asks for content: LBRY claims by `claim-type`, the page's
-// upload and channel items by their ANS-110 `type`. Without a claim type
-// narrower than files and channels, or a channel, it also asks for any message
-// whose `content-type` the page shows, of the chosen media kinds.
+// upload and channel items by their ANS-110 `type`. Without a claim type or a
+// channel it also asks for any message whose `content-type` the page shows, of
+// the chosen media kinds; text search does so for files too.
 const KINDS = {
   stream: { 'claim-type': ['stream'], type: ['video', 'music', 'image', 'blog-post', 'social-post'] },
   repost: { 'claim-type': ['repost'] },
@@ -138,7 +138,9 @@ test('a listing asks for what the page can show, or narrows to Odysee kinds', ()
     assert.ok(VIEWABLE_TYPES.includes(type), type);
   for (const type of ['application/javascript', 'text/css', 'font/woff2', 'application/xml', 'application/x-mpegurl'])
     assert.ok(!VIEWABLE_TYPES.includes(type), type);
-  assert.equal(JSON.parse(text('tea', { claimType: 'file' }).any)[0]['content-type'], undefined);
+  assert.deepEqual(JSON.parse(text('tea', { claimType: 'file' }).any)[0]['content-type'], VIEWABLE_TYPES);
+  assert.equal(JSON.parse(text('tea', { claimType: 'channel' }).any)[0]['content-type'], undefined);
+  assert.equal(JSON.parse(list({ claim_type: ['stream'] }).any)[0]['content-type'], undefined);
   assert.equal(JSON.parse(list({ channel_ids: [profile] }).any)[0]['content-type'], undefined);
   assert.equal(
     JSON.parse(hyperbeamChannelSearchRequest('tea', { channelId: profile, limit: 5 }).any)[0]['content-type'],
@@ -182,6 +184,7 @@ test('T1 results, options, phrases and date order', () => {
       mode: 'phrase',
       limit: 20,
       kinds: files,
+      shows: viewable('audio', 'video'),
       sort: 'oldest',
       since: 395200,
       where: { languages: 'en' },
@@ -205,6 +208,7 @@ test('T2 related excludes the subject at the node', () => {
     mode: 'any',
     limit: 20,
     kinds: files,
+    shows: viewable('video'),
     where: { languages: 'en' },
     not: { ...only.video, 'claim-id': 'current', ...blockedBy, ...safe(...paid) },
   });
@@ -216,6 +220,7 @@ test('T3 shorts', () => {
     mode: 'any',
     limit: 50,
     kinds: ['stream'],
+    shows: viewable('video'),
     where: { languages: 'en' },
     not: { ...only.video, 'claim-id': 'current', ...safe(...paid) },
   });
@@ -567,6 +572,7 @@ test('media kinds map to LBRY stream types and upload MIME types', () => {
     q: 'notes',
     limit: 20,
     kinds: files,
+    shows: viewable('text', 'application'),
     not: { stream_type: ['audio', 'video', 'image'], media: ['audio', 'video', 'image'], ...listed },
   });
 });

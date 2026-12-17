@@ -57,10 +57,11 @@ const MIME_TYPES: Record<string, Array<string>> = { document: ['text', 'applicat
 // the page plays or views, or an Odysee kind. The index matches exact values,
 // so the types are listed. Decoded LBRY claims name their `claim-type`; the
 // page's upload and channel items their ANS-110 `type`. Chosen media kinds
-// narrow the content types as they narrow the claims. A claim type narrower
-// than files and channels, or a channel, asks for Odysee kinds only. Scripts,
-// styles and fonts, such as the page's own assets, are none of these; its
-// untitled images and text, and video pieces, are left out when hits resolve.
+// narrow the content types as they narrow the claims. Text search takes such
+// messages as files; a listing's claim type, or a channel, asks for Odysee
+// kinds only. Scripts, styles and fonts, such as the page's own assets, are
+// none of these; its untitled images and text, and video pieces, are left
+// out when hits resolve.
 const TEXT_TYPES = ['text/plain', 'text/markdown', 'text/html', 'text/csv', 'application/json'];
 export const VIEWABLE_TYPES = [
   'video/mp4',
@@ -158,12 +159,8 @@ export function hyperbeamSearchRequest(
   const media = MEDIA_TYPES.filter((type) => options[type]);
   const claimTypes = normalizedClaimTypes(options.claimType);
   if (claimTypes.join() !== 'channel') excludeMedia(not, media);
-  const everything = ['stream', 'repost', 'channel'].every((type) => claimTypes.includes(type));
-  kinds(
-    any,
-    claimTypes,
-    (everything || !claimTypes.length) && !stringList(options.channel_ids).length ? viewableTypes(media) : []
-  );
+  const files = !claimTypes.length || claimTypes.includes('stream');
+  kinds(any, claimTypes, files && !stringList(options.channel_ids).length ? viewableTypes(media) : []);
   if (options.related_to) not['claim-id'] = options.related_to;
   alternatives(where, 'claim-id', options.claim_ids);
   scope(where, any, options.channel_ids);
