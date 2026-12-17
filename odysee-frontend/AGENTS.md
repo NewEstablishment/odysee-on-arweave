@@ -115,10 +115,11 @@ with the same handle and sets the reference. Do not route edits to legacy
 channel updates or modify Google authentication for this feature.
 
 Read every unit by its ID with `hyperbeamReadUrl` (`ui/util/hyperbeamRead.ts`):
-`GET /<ID>` on the node serving the page under `/<ManifestID>/`, and
-`~cache@1.0/read?read=<ID>` at an origin root (a name host, where `GET /<ID>`
-is the page) or on a node named by `?hb-node=`. A store path that is not an
-ID, such as the claim table's, uses `hyperbeamStoreReadPath`.
+`GET /<ID>` on the node serving the page under `/<ManifestID>/` and on a node
+named by `?hb-node=`, and `~cache@1.0/read?read=<ID>` only at the origin root
+of the node serving the page (a name host, or a development or web server,
+where `GET /<ID>` is the page) and in the web server's own reads. A store path
+that is not an ID, such as the claim table's, uses `hyperbeamStoreReadPath`.
 For page-written records, including references, request `application/ans104`.
 Verify the signature, requested ID and owner in `nativeMessageVerification.ts`.
 Both signers encode structured fields as JSON text in the item. Use signed
