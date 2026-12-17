@@ -130,8 +130,8 @@ through `lbry@1.0/verify-outpoint`. See
 - Normalize exact native profile messages into SDK-compatible channel claims at
   this boundary. Bind friendly channel URIs to the full 43-character profile
   ID and do not spread raw HTTP or codec fields into Redux claim state.
-- A bare native `lbry://<name>` resolves by querying the
-  `odysee-upload@1.0` index message and hydrating its immutable record ID.
+- A bare native `lbry://<name>` resolves by querying upload items by name
+  and showing the head of the `reference@1.0` that names them.
 - Legacy playback and downloads require control by `web/src/legacy-playback.ts`.
   Keep whole-object reads in `ui/util/lbryReads.ts` and verify the selected
   output, descriptor and each blob before releasing plaintext. Only the
@@ -161,16 +161,18 @@ through `lbry@1.0/verify-outpoint`. See
   Relay wallet-signed metadata including playlists through the node's
   `~relay@1.0` to its named bundler, then store the same bytes on the node.
   Verify both receipts against the signed item ID. Only the local store step may retry.
-- Write a generic `odysee-upload@1.0` record after the data write.
-- The uploads page queries those records rather than `claim_list`.
-- Upload edits are full editable metadata snapshots; preserve explicit empty
-  strings/lists and tags/languages. New predecessor links use exact immutable
-  IDs. Serialize writes per node/owner/root and reverify stored locator hints.
-- Friendly name/root routes discover current uploads; exact version routes and
-  playlist IDs do not advance implicitly. Tombstones hide current discovery,
-  not immutable history or media bytes.
-- The candidate node indexes uploads. Sign `media` on roots and `nsfw` on
-  roots and edits as specified in [the upload contract](../docs/search-index.md#what-the-page-writes).
+- After the data write, sign an ANS-110 item with the metadata (for MP4 the
+  item is the playlist) and a stock `reference@1.0` init naming it. The
+  init's ID is the upload's claim ID. See `ui/util/nativeUploads.ts`.
+- The uploads page queries the owner's references rather than `claim_list`.
+- An edit is a full metadata item and a set; preserve explicit empty
+  strings/lists and tags/languages. A delete sets a tombstone.
+- Resolve heads in `ui/util/nativeReferences.ts` with the device's
+  ordering: newest set timestamp, ties to the first in discovery order.
+  Any item ID of an upload shows its head; a search hit shows once.
+  Tombstones hide discovery, not immutable items or media bytes.
+- The candidate node indexes upload items. Sign `media` and `nsfw` as
+  specified in [the upload contract](../docs/search-index.md#what-the-page-writes).
 - Do not run legacy TUS token, transcode, transmux, optimizer, bitrate, or file
   size gates for a raw node upload.
 - Do not persist `File`, pipeline-item, or remote-upload transient state.
