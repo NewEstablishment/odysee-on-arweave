@@ -188,4 +188,7 @@ asks `/~cache@1.0/read=<ID>`, whose reply has lost the `lbry@1.0` commitment
 (as above), and keeps only signed commitments of what it receives. The fix,
 on `fix/remote-read-keeps-asked-commitment` in the kernel, reads an ID at
 `/<ID>` and keeps the unsigned commitment that the ID names when the message
-without commitments does not have that ID.
+without commitments does not have that ID. With it, `GET /<TxID>`, a
+descriptor and its blobs read through such a node carry their `lbry@1.0`
+commitment and verify; without it, the node answers 404. The beta build does
+not include it.
