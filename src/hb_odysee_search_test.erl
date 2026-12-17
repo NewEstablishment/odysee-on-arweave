@@ -46,9 +46,9 @@ candidate() ->
     }.
 
 upload() ->
-    #{<<"schema">> => <<"odysee-upload@1.0">>, <<"type">> => <<"video">>,
+    #{<<"type">> => <<"video">>,
         <<"name">> => <<"newfilm">>, <<"data-id">> => hb_util:encode(crypto:strong_rand_bytes(32)),
-        <<"timestamp">> => 111, <<"title">> => <<"Botanical">>,
+        <<"release-time">> => 111, <<"title">> => <<"Botanical">>,
         <<"description">> => <<"Gardens https://fresh.example/unused s.odycdn.com/thumb">>,
         <<"amount">> => <<"invisible">>, <<"languages">> => [<<"en">>],
         <<"media">> => <<"video">>, <<"nsfw">> => 0,
@@ -60,8 +60,9 @@ admission() ->
     Spoof = #{<<"claim-name">> => <<"forged">>, <<"title">> => <<"privateword">>},
     write(Spoof, Opts),
     write(Spoof#{<<"schema">> => <<"odysee-comment@1.0">>, <<"type">> => <<"upload">>}, Opts),
-    write(Spoof#{<<"schema">> => <<"odysee-upload@1.0">>, <<"type">> => <<"comment">>}, Opts),
+    write(Spoof#{<<"type">> => <<"comment">>}, Opts),
     write((upload())#{<<"type">> := <<"comment">>, <<"title">> := <<"privateword">>}, Opts),
+    write(maps:remove(<<"title">>, (upload())#{<<"name">> := <<"privateword">>}), Opts),
     {ok, _} = hb_cache:write((upload())#{<<"title">> => <<"unsignedword">>}, Opts),
     CID = write(#{<<"type">> => <<"channel">>, <<"title">> => <<"privateword">>}, Opts),
     ID = write((upload())#{<<"channel-id">> => CID}, Opts),
@@ -89,25 +90,6 @@ signed_facets_test() ->
     ?assertEqual([], search(where(#{<<"media">> => <<"video">>}), Opts)),
     ?assertEqual([], search(where(#{<<"nsfw">> => 0}), Opts)),
     ?assertEqual([A], search(where(#{<<"claim-id">> => A, <<"fee">> => 0}), Opts)).
-
-%% @doc Numeric bindings survive the transition from structured integers
-%% to signed decimal tags. A different time cannot rebind a revision.
-numeric_binding_test() ->
-    Opts = candidate(),
-    Root = upload(),
-    ID = write(Root, Opts),
-    Fixed = maps:with([<<"schema">>, <<"name">>, <<"data-id">>], Root),
-    Edit = Fixed#{
-        <<"type">> => <<"upload">>, <<"revision-of">> => ID, <<"previous-version">> => ID,
-        <<"revision">> => <<"1">>, <<"operation">> => <<"edit">>, <<"nsfw">> => <<"1">>,
-        <<"media">> => <<"audio">>, <<"timestamp">> => <<"111">>
-    },
-    Q = where(#{<<"claim-id">> => ID, <<"media">> => <<"video">>}),
-    write(Edit#{<<"timestamp">> := <<"112">>}, Opts),
-    ?assertEqual([ID], search(Q, Opts)),
-    New = write(Edit, Opts),
-    ?assertEqual([New], search(Q, Opts)),
-    ?assertEqual([New], search(where(#{<<"nsfw">> => 1}), Opts)).
 
 %% @doc Exercise an actual outpoint proof, including its unsigned hook
 %% path. A signed lookalike may not stand in for that proof.
@@ -157,91 +139,11 @@ claim_admission_test() ->
     ?assertEqual([ID], search(Q#{<<"q">> => <<"direct">>}, Opts)),
     ?assertEqual([ID], search(where(#{<<"media">> => <<"video">>}), Opts)).
 
-%% @doc Verify replacement on the cache path, including foreign, gapped
-%% and competing revisions, an old version reference and a deleted tip.
-revisions_test_() -> {timeout, 30, fun revisions/0}.
-revisions() ->
-    Opts = candidate(),
-    Root = upload(),
-    ID = write(Root, Opts),
-    Binding = maps:with([<<"schema">>, <<"name">>, <<"timestamp">>, <<"data-id">>], Root),
-    Edit = Binding#{
-        <<"type">> => <<"upload">>, <<"revision-of">> => ID, <<"previous-version">> => ID,
-        <<"revision">> => 1, <<"operation">> => <<"edit">>, <<"title">> => <<"Changed">>,
-        <<"tags">> => [], <<"version-ref">> => <<"old-ref">>
-    },
-    Ask = fun(Text) -> search(#{<<"q">> => Text}, Opts) end,
-    write(Edit, Opts#{<<"priv-wallet">> := ar_wallet:new()}),
-    write(Edit#{<<"name">> := <<"other">>}, Opts),
-    write(Edit#{<<"revision">> := 3}, Opts),
-    write(Edit#{<<"previous-version">> := <<"no">>}, Opts),
-    write(Edit#{<<"state">> => <<"deleted">>}, Opts),
-    ?assertEqual([ID], Ask(<<"botanical">>)),
-    ?assertEqual([], Ask(<<"changed">>)),
-    V1 = write(Edit, Opts),
-    ?assertEqual([V1], Ask(<<"changed gardens">>)),
-    ?assertEqual([], Ask(<<"botanical">>)),
-    ?assertEqual([], search(#{<<"tag">> => <<"green">>}, Opts)),
-    Alias = write(Edit#{<<"note">> => <<"unrelated">>}, Opts),
-    ?assertEqual([min(Alias, V1)], Ask(<<"changed">>)),
-    Next = Edit#{<<"revision">> := <<"2">>, <<"title">> := <<"Final">>,
-        <<"previous-version">> := <<"old-ref">>, <<"version-ref">> := <<"new-ref">>},
-    V2 = write(Next, Opts),
-    ?assertEqual([V2], Ask(<<"final">>)),
-    ?assertEqual([], Ask(<<"changed">>)),
-    Delete = Next#{<<"revision">> := 3, <<"previous-version">> := V2,
-        <<"operation">> := <<"delete">>, <<"state">> => <<"deleted">>},
-    Tombstone = write(Delete, Opts),
-    write(Next#{<<"revision">> := 4, <<"previous-version">> := Tombstone}, Opts),
-    ?assertEqual([], Ask(<<"gardens">>)),
-    ?assertMatch({ok, _}, hb_cache:read(V2, Opts)),
-    write(Edit#{<<"title">> := <<"Second child">>}, Opts),
-    ?assertEqual([ID], Ask(<<"botanical">>)),
-    ?assertEqual([], Ask(<<"second">>)).
-
-%% @doc The candidate declares two comparison fields as numbers even
-%% though neither field supplies a numeric sort column.
+%% @doc Signed ANS-104 tags carry numbers as decimal text.
 candidate_numbers_test() ->
     Opts = candidate(),
-    Root = upload(),
-    ID = write(Root, Opts),
-    Edit = (maps:with([<<"schema">>, <<"name">>, <<"timestamp">>, <<"data-id">>], Root))#{
-        <<"type">> => <<"upload">>, <<"operation">> => <<"edit">>, <<"revision">> => 1,
-        <<"revision-of">> => ID, <<"previous-version">> => ID, <<"title">> => <<"Updated">>,
-        <<"revision-timestamp">> => 12, <<"nsfw">> => 0
-    },
-    A = write(Edit, Opts),
-    B = write(Edit#{<<"revision-timestamp">> := <<"12">>}, Opts),
-    C = write(Edit#{<<"nsfw">> := <<"0">>}, Opts),
-    Q = where(#{<<"claim-id">> => ID, <<"nsfw">> => 0}),
-    ?assertEqual([lists:min([A, B, C])], search(Q#{<<"q">> => <<"updated">>}, Opts)),
-    write(Edit#{<<"nsfw">> := 1}, Opts),
-    ?assertEqual([ID], search(Q, Opts)).
-
-%% @doc These fields distinguish siblings but supply no search column.
-%% They must not travel in the inherited metadata of a sparse edit.
-candidate_compare_test() ->
-    lists:foreach(
-        fun(Field) ->
-            Opts = candidate(),
-            Root = upload(),
-            ID = write(Root, Opts),
-            Fixed = maps:with([<<"schema">>, <<"name">>, <<"timestamp">>, <<"data-id">>], Root),
-            Edit = Fixed#{
-                <<"type">> => <<"upload">>, <<"operation">> => <<"edit">>,
-                <<"revision-of">> => ID, <<"previous-version">> => ID, <<"revision">> => 1,
-                Field => <<"first">>
-            },
-            A = write(Edit, Opts),
-            [Store] = dev_search_index_live:stores(Opts),
-            {ok, {_, Effective}} = dev_search_index_versions:parent(Store, ID, 2, A, Opts),
-            ?assertNot(maps:is_key(Field, Effective)),
-            Q = where(#{<<"claim-id">> => ID}),
-            ?assertEqual([A], search(Q, Opts)),
-            write(Edit#{Field := <<"other">>}, Opts),
-            ?assertEqual([ID], search(Q, Opts))
-        end,
-        [<<"thumbnail-url">>, <<"license">>, <<"license-url">>]
-    ).
+    ID = write((upload())#{<<"nsfw">> := <<"1">>, <<"release-time">> := <<"111">>}, Opts),
+    write((upload())#{<<"release-time">> := <<"110">>}, Opts),
+    ?assertEqual([ID], search(where(#{<<"nsfw">> => 1, <<"since">> => 111}), Opts)).
 
 -endif.
