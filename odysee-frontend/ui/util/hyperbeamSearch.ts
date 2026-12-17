@@ -165,7 +165,7 @@ export function hyperbeamSearchRequest(
   alternatives(where, 'claim-id', options.claim_ids);
   scope(where, any, options.channel_ids);
   excludeChannels(not, stringList(options.not_channel_ids));
-  alternatives(where, 'languages', options.language);
+  languageFilter(any, options.language);
   excludeTags(not, options.free_only ? { not_tags: [PURCHASE_TAG, RENTAL_TAG] } : {}, options.nsfw === false);
 
   const since = earliestReleaseTime(options.time_filter, nowSeconds);
@@ -233,7 +233,7 @@ export function hyperbeamClaimSearchRequest(
   excludeMedia(not, media);
   excludeTags(not, options, options.nsfw !== true);
   kinds(any, claimTypes, !claimTypes.length && !stringList(channels).length ? viewableTypes(media) : []);
-  alternatives(where, 'languages', options.any_languages || options.language);
+  languageFilter(any, options.any_languages || options.language);
   scope(where, any, channels, options.name);
   excludeChannels(not, stringList(options.not_channel_ids));
   alternatives(where, 'claim-id', options.claim_ids);
@@ -283,6 +283,22 @@ function tagFilter(filter: Filter, tags: Array<string>, complete = true) {
     }
   }
   return filter;
+}
+
+// LBRY claims list `languages`. The page's uploads sign one `Language:<code>`
+// key per language, encoded as topic keys are; its value is the code. One
+// `any` object names both, and stops at the key limit as tag alternatives do.
+function languageFilter(any: Array<Filter>, value: any) {
+  const languages = stringList(value);
+  if (!languages.length) return;
+  const filter: Filter = {};
+  alternatives(filter, 'languages', languages);
+  for (const language of languages) {
+    const key = `language:${encodeURIComponent(language).replaceAll('.', '%2E')}`.toLowerCase();
+    if (!(key in filter) && Object.keys(filter).length >= MAX_FILTER_KEYS) break;
+    alternatives(filter, key, [...new Set([...stringList(filter[key]), language])]);
+  }
+  any.push(filter);
 }
 
 // One `any` object: a message of any requested kind, or of every kind or

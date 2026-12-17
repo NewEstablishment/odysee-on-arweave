@@ -48,7 +48,8 @@ test('native upload edit sets the reference, clears metadata, refreshes, and pre
   expect(edit.description).toBe('');
   expect(edit['data-id']).toBe(dataId);
   expect(edit['topic:revision-regression']).toBe('revision-regression');
-  expect(JSON.parse(edit.languages)).toContain('fr');
+  expect(edit['language:fr']).toBe('fr');
+  expect(edit.languages).toBeUndefined();
   const { tags: pointer } = await set;
   expect(pointer.device).toBe('reference@1.0');
   expect(pointer['reference-value']).toBe(editId);

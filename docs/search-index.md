@@ -112,10 +112,12 @@ on every item.
 | `media` | The lowercase MIME major type before the slash, such as `video`, `audio`, `image` or `text`. |
 | `nsfw` | `1` if any tag after trimming and case folding equals `nsfw` or `mature`, otherwise `0`. |
 
-The page excludes `nsfw` `1` and the media types a caller did not
-select. An integer and a text tag with the same digits are the same
-exact value. Each signed message is its own document. The index keeps
-no revision chain, root filter or deletion state.
+Each tag is a `Topic:<tag>` key and each language a `Language:<code>`
+key, URI-encoded with `.` as `%2E`, whose value is the tag or code; no
+field holds a list. The page excludes `nsfw` `1` and the media types a
+caller did not select. An integer and a text tag with the same digits
+are the same exact value. Each signed message is its own document. The
+index keeps no revision chain, root filter or deletion state.
 
 ## Page request contract
 
@@ -132,7 +134,8 @@ transport commitments when decoding those fields.
 ```json
 {
   "q": "tea",
-  "where": "{\"signing-channel-id\":[\"5398cff749ced5cfdea824dfbff0387ded22261b\",\"4ee9cc3161a008336aca63df9c70d36b557d7f54\"],\"languages\":\"en\"}",
+  "where": "{\"signing-channel-id\":[\"5398cff749ced5cfdea824dfbff0387ded22261b\",\"4ee9cc3161a008336aca63df9c70d36b557d7f54\"]}",
+  "any": "[{\"languages\":\"en\",\"language:en\":\"en\"}]",
   "not": "{\"tags\":[\"mature\",\"nsfw\"],\"stream_type\":[\"audio\",\"image\",\"document\"]}",
   "sort": "newest",
   "until": 1781234567,

@@ -191,7 +191,8 @@ link. A reference shows its head the same way.
   ordering: newest set timestamp, ties to the first in discovery order.
   Any item ID of an upload shows its head; a search hit shows once.
   Tombstones hide discovery, not immutable items or media bytes.
-- The candidate node indexes upload items. Sign `media` and `nsfw` as
+- The candidate node indexes upload items. Sign `media`, `nsfw` and one
+  `Topic:<tag>` and `Language:<code>` key per tag and language as
   specified in [the upload contract](../docs/search-index.md#what-the-page-writes).
 - Do not run legacy TUS token, transcode, transmux, optimizer, bitrate, or file
   size gates for a raw node upload.
