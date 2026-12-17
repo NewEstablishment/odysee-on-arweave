@@ -24,7 +24,6 @@ const FILTERS = [
   { key: 'failed', label: 'failed', color: '#ff4d7d' },
   { key: 'original', label: 'legacy', color: '#94a3b8' },
   { key: 'native-device', label: 'native-device', color: '#0ea5e9' },
-  { key: 'native-device:auth', label: 'native-device:auth', color: '#22c55e' },
   { key: 'fallback', label: 'fallback', color: '#ffb020' },
   { key: 'other', label: 'other', color: 'rgba(255,255,255,0.5)' },
 ] as const;
@@ -57,7 +56,7 @@ type ArchitectureColumnWidths = {
 const ARCHITECTURE_ARROW_MARKERS = [
   { id: 'hb-arrow-blue', color: '#38bdf8' },
   { id: 'hb-arrow-hyperbeam', color: '#0ea5e9' },
-  { id: 'hb-arrow-auth', color: '#22c55e' },
+  { id: 'hb-arrow-response', color: '#22c55e' },
   { id: 'hb-arrow-cache', color: '#facc15' },
   { id: 'hb-arrow-legacy', color: ODYSEE_COLOR },
   { id: 'hb-arrow-search', color: SEARCH_COLOR },
@@ -880,16 +879,13 @@ function ArchitecturePanel({
   const selectedRoute = selectedEvent
     ? routeSummary(mergedRequestDetailData(selectedEvent, selectedEventIndex || 0, events))
     : null;
-  const isAuthTraceFocus = Boolean(!selectedEvent && activeTrace?.kind === 'auth');
   const hasSsr = displayGraph.ssrEvents > 0;
   const hasClaimRead =
-    !isAuthTraceFocus &&
-    (displayGraph.deviceEvents > 0 ||
-      displayGraph.cacheEvents > 0 ||
-      displayGraph.legacyEvents > 0 ||
-      displayGraph.mediaEvents > 0);
+    displayGraph.deviceEvents > 0 ||
+    displayGraph.cacheEvents > 0 ||
+    displayGraph.legacyEvents > 0 ||
+    displayGraph.mediaEvents > 0;
   const showClaimPath = hasClaimRead;
-  const showAuthPath = displayGraph.authEvents > 0;
   const showSearchIndexPath = displayGraph.searchIndexEvents > 0;
   const showLegacyPath = showClaimPath && displayGraph.legacyEvents > 0;
   const showMediaPath = showClaimPath && displayGraph.mediaEvents > 0;
@@ -1070,8 +1066,8 @@ function ArchitecturePanel({
               title="SSR proxy"
               detail="/$/api routes"
               color="#38bdf8"
-              active={nodeActive('ssr', showAuthPath || hasSsr)}
-              faded={nodeFaded('ssr', !showAuthPath && !hasSsr)}
+              active={nodeActive('ssr', hasSsr)}
+              faded={nodeFaded('ssr', !hasSsr)}
             />
             <ArchitectureNode
               {...architectureRects.hyperbeam}
@@ -1092,14 +1088,6 @@ function ArchitecturePanel({
                 faded={deviceFaded(device, Number(displayGraph.devices[device] || 0))}
               />
             ))}
-            <ArchitectureNode
-              {...architectureRects.auth}
-              title="Auth hook"
-              detail="cookie/token -> signer"
-              color="#22c55e"
-              active={nodeActive('auth', showAuthPath)}
-              faded={nodeFaded('auth', !showAuthPath)}
-            />
             {visibleStoreRows.map(([store, count], index) => (
               <ArchitectureNode
                 key={`store-${store}`}
@@ -1151,11 +1139,11 @@ function ArchitecturePanel({
               rects={architectureRects}
               from="ui"
               to="ssr"
-              active={showAuthPath || hasSsr}
-              faded={!showAuthPath && !hasSsr}
+              active={hasSsr}
+              faded={!hasSsr}
               color="#0ea5e9"
             />
-            {(!hasGraphFocus || (displayGraph.deviceEvents > 0 && !isAuthTraceFocus)) && (
+            {(!hasGraphFocus || displayGraph.deviceEvents > 0) && (
               <ArchitectureNodeEdge
                 rects={architectureRects}
                 from="sdk"
@@ -1220,18 +1208,6 @@ function ArchitecturePanel({
                     color={SEARCH_COLOR}
                   />
                 ))}
-              </>
-            )}
-            {(!hasGraphFocus || showAuthPath) && (
-              <>
-                <ArchitectureNodeEdge
-                  rects={architectureRects}
-                  from="ssr"
-                  to="auth"
-                  active={showAuthPath}
-                  faded={!showAuthPath}
-                  color="#22c55e"
-                />
               </>
             )}
             {showStaticBackendEdges && activeStorePairs.some(([, store]) => store === 'cache@1.0') && (
@@ -1488,7 +1464,7 @@ function architectureColumnWidths(
 ): ArchitectureColumnWidths {
   return {
     left: architectureColumnWidth(['Browser UI', 'SDK facade', 'SSR proxy'], 112, 180),
-    middle: architectureColumnWidth(['HyperBEAM', 'Auth hook'], 118, 170),
+    middle: architectureColumnWidth(['HyperBEAM'], 118, 170),
     device: architectureColumnWidth(deviceRows, 190, 280),
     store: architectureColumnWidth(['Search index', ...storeRows.map(([store]) => store)], 132, 250),
     backend: architectureColumnWidth(['Media store', ...legacyRows.map(([backend]) => backend)], 132, 220),
@@ -1507,7 +1483,6 @@ function architectureNodeRects(
     sdk: { x: layout.sdkX, y: 106, w: widths.left, h: ARCH_LARGE_NODE_H },
     ssr: { x: layout.ssrX, y: 330, w: widths.left, h: ARCH_LARGE_NODE_H },
     hyperbeam: { x: layout.hyperbeamX, y: 220, w: widths.middle, h: ARCH_LARGE_NODE_H },
-    auth: { x: layout.authX, y: 376, w: widths.middle, h: ARCH_LARGE_NODE_H },
     [SEARCH_INDEX_NODE]: { x: layout.storeX, y: layout.searchY, w: widths.store, h: 64 },
     media: { x: layout.mediaX, y: layout.mediaStoreY, w: widths.backend, h: ARCH_LARGE_NODE_H },
   };
@@ -1590,7 +1565,6 @@ function architectureLayout(maximized: boolean, widths: ArchitectureColumnWidths
     ssrX: sdkX,
     hyperbeamX,
     deviceX,
-    authX: hyperbeamX,
     storeX,
     legacyX,
     mediaX,
@@ -1608,7 +1582,6 @@ function architectureTracePath(
 ) {
   const nodes = new Set<string>(['ui']);
   const flows: Array<{ color: string; label: string; points: string }> = [];
-  const isAuth = activeTrace?.kind === 'auth' || graph.authEvents > 0;
   const isNativeUpload = isNativeUploadTraceFocus(activeTrace);
   const hasDevice = deviceRows.length > 0 && deviceRows[0] !== 'No device calls yet';
   const device = hasDevice ? deviceRows[0] : '';
@@ -1616,16 +1589,6 @@ function architectureTracePath(
     const points = architectureConnect(rects, from, to);
     if (points) flows.push({ color, label, points });
   };
-
-  if (isAuth) {
-    nodes.add('ssr');
-    nodes.add('auth');
-    if (device) nodes.add(`device:${device}`);
-    addFlow('ui', 'ssr', '#22c55e', 'auth request');
-    addFlow('ssr', 'auth', '#22c55e', 'auth request');
-    if (device) addFlow('auth', `device:${device}`, '#22c55e', 'auth request');
-    return { flows, nodes };
-  }
 
   if (isNativeUpload) {
     nodes.add('ssr');
@@ -1697,9 +1660,8 @@ function architectureSelectedPath(
   const deviceLayer = String(selectedData.deviceLayer || '');
   const nativeSource = String(selectedData.nativeSource || '');
   const isStoreMetadata = nativeSource === 'store' || deviceLayer === 'store' || isDirectImmutableStorePath(path);
-  const isAuth = Boolean(selectedData.authRequired || sourceLayer.includes('auth'));
   const isSsr = path.includes('/$/api/');
-  const frontend = isSsr || isAuth ? 'ssr' : 'sdk';
+  const frontend = isSsr ? 'ssr' : 'sdk';
   const isMedia = isMediaEvent(selectedData, path, selectedDevice);
   const isSearch = isSearchGraphDevice(selectedDevice) || isSearchGraphPath(path);
   const hasRequest = selectedEvents.some((event) => event.label === 'request' || event.label === 'request failed');
@@ -1713,7 +1675,7 @@ function architectureSelectedPath(
   const selectedFailed = selectedEvents.some(isFailedEvent);
   const legacyBackend = legacyBackendName(selectedData, selectedDevices, isMedia) || (isLegacy ? 'Odysee API' : '');
   const backendFlows: Array<{ color: string; label: string; node: string; source?: string; viaStore?: boolean }> = [];
-  const sourceNode = selectedDeviceNode || (isAuth ? 'auth' : 'hyperbeam');
+  const sourceNode = selectedDeviceNode || 'hyperbeam';
   const addFlow = (from: string, to: string, color: string, label: string, via?: Array<ArchitecturePoint>) => {
     const points = architectureConnect(rects, from, to, via);
     if (points) flows.push({ color, label, points });
@@ -1721,7 +1683,6 @@ function architectureSelectedPath(
 
   nodes.add(frontend);
   nodes.add('hyperbeam');
-  if (isAuth) nodes.add('auth');
   if (selectedDeviceNode) nodes.add(selectedDeviceNode);
 
   const addBackendFlow = (flow: {
@@ -1802,16 +1763,11 @@ function architectureSelectedPath(
   if (backendFlows.some((backend) => backend.viaStore)) nodes.add('store:hb_store_odysee');
 
   if (hasRequest) {
-    const requestColor = selectedFailed && !hasResponse ? '#ff4d7d' : isAuth ? '#22c55e' : '#0ea5e9';
-    const requestLabel = selectedFailed && !hasResponse ? 'failed request' : isAuth ? 'auth request' : 'request';
+    const requestColor = selectedFailed && !hasResponse ? '#ff4d7d' : '#0ea5e9';
+    const requestLabel = selectedFailed && !hasResponse ? 'failed request' : 'request';
     addFlow('ui', frontend, requestColor, requestLabel);
-    if (isAuth) {
-      addFlow(frontend, 'auth', requestColor, requestLabel);
-      if (selectedDeviceNode) addFlow('auth', selectedDeviceNode, requestColor, requestLabel);
-    } else {
-      addFlow(frontend, 'hyperbeam', requestColor, requestLabel);
-      if (selectedDeviceNode) addFlow('hyperbeam', selectedDeviceNode, requestColor, requestLabel);
-    }
+    addFlow(frontend, 'hyperbeam', requestColor, requestLabel);
+    if (selectedDeviceNode) addFlow('hyperbeam', selectedDeviceNode, requestColor, requestLabel);
   }
 
   backendFlows.forEach((backend) => {
@@ -1837,12 +1793,10 @@ function architectureSelectedPath(
         addFlow(backend.node, backendSource, responseColor, responseLabel);
       }
     });
-    if (selectedDeviceNode && !isAuth) {
+    if (selectedDeviceNode) {
       addFlow(selectedDeviceNode, 'hyperbeam', responseColor, responseLabel);
     }
-    if (isAuth && selectedDeviceNode) addFlow(selectedDeviceNode, 'auth', responseColor, responseLabel);
-    if (isAuth) addFlow('auth', 'ssr', responseColor, responseLabel);
-    else addFlow('hyperbeam', frontend, responseColor, responseLabel);
+    addFlow('hyperbeam', frontend, responseColor, responseLabel);
     addFlow(frontend, 'ui', responseColor, responseLabel);
   }
 
@@ -1918,7 +1872,7 @@ function architectureArrowMarker(color?: string) {
     case '#0ea5e9':
       return 'url(#hb-arrow-hyperbeam)';
     case '#22c55e':
-      return 'url(#hb-arrow-auth)';
+      return 'url(#hb-arrow-response)';
     case '#facc15':
       return 'url(#hb-arrow-cache)';
     case ODYSEE_COLOR:
@@ -1938,8 +1892,6 @@ function architectureArrowMarker(color?: string) {
 
 function activeFill(color: string) {
   switch (color) {
-    case '#22c55e':
-      return 'rgba(34,197,94,0.16)';
     case '#facc15':
       return 'rgba(250,204,21,0.14)';
     case ODYSEE_COLOR:
@@ -1974,8 +1926,6 @@ function activeLabelFill(color: string) {
 
 function traceFilterBackground(color: string) {
   switch (color) {
-    case '#22c55e':
-      return 'rgba(34,197,94,0.18)';
     case '#ffb020':
       return 'rgba(255,176,32,0.16)';
     case ODYSEE_COLOR:
@@ -1995,7 +1945,6 @@ function routeSummary(data: any) {
     device: data.device,
     devicePath: data.devicePath,
     deviceLayer: data.deviceLayer,
-    authRequired: data.authRequired,
     nativePath: data.nativePath,
     nativeSource: data.nativeSource,
     sourceLayer: data.sourceLayer,
@@ -2020,7 +1969,6 @@ function architectureGraph(events: Array<HyperbeamDebugEvent>) {
   const samples: Array<Record<string, any>> = [];
   const counters = {
     hyperbeamEvents: 0,
-    authEvents: 0,
     fallbackEvents: 0,
     legacyEvents: 0,
     sdkEvents: 0,
@@ -2041,7 +1989,6 @@ function architectureGraph(events: Array<HyperbeamDebugEvent>) {
     const sourceLayer = String(data.sourceLayer || '');
     const deviceLayer = String(data.deviceLayer || '');
     const nativeSource = String(data.nativeSource || '');
-    const authEvent = Boolean(data.authRequired || sourceLayer.includes('auth'));
     const isMedia = isMediaEvent(data, path, device);
     const storeBackend = storeBackendName(data, path, device, isMedia);
     const legacyBackend = legacyBackendName(data, eventDevices, isMedia);
@@ -2049,10 +1996,9 @@ function architectureGraph(events: Array<HyperbeamDebugEvent>) {
     if (!isMedia && (url.includes('127.0.0.1') || url.includes('localhost') || device)) {
       counters.hyperbeamEvents += 1;
     }
-    if (authEvent) counters.authEvents += 1;
     if (sourceLayer.startsWith('fallback')) counters.fallbackEvents += 1;
     if (sourceLayer === 'original' || isLegacyBackedEvent(data, eventDevices, isMedia)) counters.legacyEvents += 1;
-    if (path.includes('/$/api/') || authEvent) counters.ssrEvents += 1;
+    if (path.includes('/$/api/')) counters.ssrEvents += 1;
     if (
       path.includes('~cache@1.0') ||
       storeBackend === 'cache@1.0' ||
@@ -2089,7 +2035,6 @@ function architectureGraph(events: Array<HyperbeamDebugEvent>) {
           method: data.method,
           path: compactPath(path || data.url),
           device,
-          auth: data.authRequired || undefined,
           source: sourceLayer || undefined,
         })
       );
@@ -2290,7 +2235,6 @@ function SegmentToggle({
 
 function eventColor(event: HyperbeamDebugEvent) {
   if (isFailedEvent(event)) return hyperbeamDebugColor('error');
-  if (event.data?.authRequired) return hyperbeamDebugColor(event.level, 'native-device:auth');
   if (event.label === 'request') return hyperbeamDebugColor('info');
   return hyperbeamDebugColor(event.level, event.data?.sourceLayer || nativeLayer(event) || event.data?.deviceLayer);
 }
@@ -2329,11 +2273,10 @@ function eventSummary(event: HyperbeamDebugEvent) {
       ? data.urlParts?.path || data.devicePath || data.nativePath
       : data.nativePath || data.devicePath;
   const bits = uniqueSummaryBits([
-    data.authRequired ? '🔒' : undefined,
     data.repeatCount ? `x${data.repeatCount}` : undefined,
     data.method,
     data.status ? String(data.status) : undefined,
-    data.authRequired ? 'native-device:auth' : data.deviceLayer,
+    data.deviceLayer,
     data.nativeSource,
     data.sourceLayer,
     data.sourceAlg,
@@ -2392,10 +2335,7 @@ function eventMatchesFilter(event: HyperbeamDebugEvent, filter: FilterKey) {
       return sourceLayer === 'original';
     case 'native-device':
       if (isPlainRequest) return false;
-      return !data.authRequired && (deviceLayer === 'native-device' || isNative);
-    case 'native-device:auth':
-      if (isPlainRequest) return false;
-      return Boolean(data.authRequired);
+      return deviceLayer === 'native-device' || isNative;
     case 'fallback':
       if (isPlainRequest) return false;
       return sourceLayer.startsWith('fallback') || sourceLayer === 'device:fallback';
@@ -2406,16 +2346,6 @@ function eventMatchesFilter(event: HyperbeamDebugEvent, filter: FilterKey) {
 
 function eventMatchesTraceFocus(event: HyperbeamDebugEvent, focus: TraceFocus) {
   const data = event.data || {};
-
-  if (focus.kind === 'auth') {
-    const devicePath = String(data.devicePath || data.nativePath || '');
-    const requestKey = String(data.requestKey || '');
-    const focusDevicePath = String(focus.devicePath || '');
-    const focusRequestKey = String(focus.requestKey || '');
-    const matchesDevice = Boolean(focusDevicePath && devicePath === focusDevicePath);
-    const matchesRequest = Boolean(focusRequestKey && requestKey.includes(focusRequestKey));
-    return matchesDevice || matchesRequest;
-  }
 
   if (focus.kind === 'search') {
     return isSearchDeviceEventData(data);
@@ -2428,7 +2358,7 @@ function eventMatchesTraceFocus(event: HyperbeamDebugEvent, focus: TraceFocus) {
 function eventMatchesTraceGraphFocus(event: HyperbeamDebugEvent, focus: TraceFocus) {
   const data = event.data || {};
 
-  if (focus.kind === 'auth' || focus.kind === 'search') return eventMatchesTraceFocus(event, focus);
+  if (focus.kind === 'search') return eventMatchesTraceFocus(event, focus);
 
   const routeText = traceGraphRouteText(data);
   const routeMatches = traceFocusNeedles(focus).some((needle) => routeText.includes(needle));
@@ -2661,7 +2591,6 @@ function compactEvent(event: HyperbeamDebugEvent) {
     deviceLayer: data.deviceLayer,
     nativePath: compactPath(data.nativePath),
     nativeSource: data.nativeSource,
-    authRequired: data.authRequired,
     requestKey: compactPath(data.requestKey),
     sourceAlg: data.sourceAlg,
     sourceLayer: data.sourceLayer,
@@ -2677,7 +2606,6 @@ function compactEvent(event: HyperbeamDebugEvent) {
 
 function nativeLayer(event: HyperbeamDebugEvent) {
   const data = event.data || {};
-  if (data.authRequired) return 'native-device:auth';
   if (data.nativePath || data.nativeSource || data.sourceAlg) return 'native-device';
   return undefined;
 }

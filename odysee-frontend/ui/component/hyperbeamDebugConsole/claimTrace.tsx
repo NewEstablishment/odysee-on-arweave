@@ -3,11 +3,9 @@ import Base64url from 'crypto-js/enc-base64url.js';
 import Hex from 'crypto-js/enc-hex.js';
 import sha256 from 'crypto-js/sha256.js';
 import { sanitizeHyperbeamDebugValue, sanitizeHyperbeamDebugUrl, type HyperbeamDebugEvent } from 'util/hyperbeamDebug';
-import Lbry from 'lbry';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import { hyperbeamReadUrl } from 'util/hyperbeamRead';
 import { claimPathParts } from 'util/hyperbeam-route';
-import { getHyperbeamAccount } from 'util/hyperbeamAccount';
 
 type TraceStatus = 'pending' | 'running' | 'ok' | 'warn' | 'failed' | 'skipped';
 type TraceKind = 'input' | 'locator' | 'source' | 'facade' | 'transport';
@@ -24,13 +22,10 @@ type TraceStep = {
   response?: any;
 };
 
-const AUTH_TRACE_TARGET = 'auth:~secret@1.0/export:enable-sync';
-const WALLET_EXPORT_PATH = '/~secret@1.0/export';
-const WALLET_OWNER_PATH = '/~secret@1.0/commit/committers';
 const SEARCH_TRACE_TARGET = 'search:~search-index@1.0/query';
 
 export type TraceFocus = {
-  kind: 'auth' | 'claim' | 'search';
+  kind: 'claim' | 'search';
   label: string;
   target: string;
   nativeUpload?: boolean;
@@ -38,8 +33,6 @@ export type TraceFocus = {
   txid?: string;
   nout?: string;
   sdHash?: string;
-  devicePath?: string;
-  requestKey?: string;
 };
 
 type DiscoveredClaim = {
@@ -72,11 +65,6 @@ export default function ClaimTrace({
   const [target, setTarget] = React.useState('');
   const [steps, setSteps] = React.useState<Array<TraceStep>>(() => initialSteps(''));
   const [expanded, setExpanded] = React.useState<Record<string, boolean>>({});
-  const [profile, setProfile] = React.useState<{
-    status: TraceStatus;
-    detail: string;
-    response?: any;
-  }>({ status: 'pending', detail: 'loading authenticated account preference' });
   const searchProfile = React.useMemo(() => searchTraceProfile(events), [events, renderedClaimVersion]);
   const hasSearchTrace = searchProfile.status !== 'pending';
   const materializedEvidence = React.useRef<Set<string>>(new Set());
@@ -124,17 +112,13 @@ export default function ClaimTrace({
   }, []);
 
   React.useEffect(() => {
-    if (target === AUTH_TRACE_TARGET) {
-      setSteps(authTraceSteps(profile, events));
-      return;
-    }
     if (target === SEARCH_TRACE_TARGET) {
       setSteps(searchTraceSteps(searchProfile, events));
       return;
     }
     if (!target || !selectedClaim) return;
     setSteps(initialSteps(target, selectedClaim, events));
-  }, [events, profile, searchProfile, selectedClaim, target]);
+  }, [events, searchProfile, selectedClaim, target]);
 
   React.useEffect(() => {
     if (!selectedClaim) return;
@@ -168,40 +152,6 @@ export default function ClaimTrace({
     if (requests.length !== 0) Promise.allSettled(requests);
   }, [events, selectedClaim]);
 
-  React.useEffect(() => {
-    let cancelled = false;
-    setProfile({ status: 'running', detail: 'requesting authenticated account preference' });
-
-    const account = getHyperbeamAccount();
-    if (!account || account.wallet) {
-      setProfile({ status: 'skipped', detail: account ? 'private settings need the Gateway Wallet' : 'not signed in' });
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    Lbry.preference_get({ key: 'enable-sync' })
-      .then((response) => {
-        if (cancelled) return;
-        setProfile({
-          status: response !== null ? 'ok' : 'warn',
-          detail: response !== null ? 'authenticated account preference loaded' : 'no account preference returned',
-          response: profileSummary(response),
-        });
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        setProfile({
-          status: 'failed',
-          detail: String(error?.message || error),
-        });
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const selectClaim = React.useCallback(
     (claim: DiscoveredClaim) => {
       if (target === claim.traceTarget) {
@@ -216,17 +166,6 @@ export default function ClaimTrace({
     },
     [events, onActiveTraceChange, target]
   );
-  const selectProfile = React.useCallback(() => {
-    if (target === AUTH_TRACE_TARGET) {
-      setTarget('');
-      setSteps(initialSteps(''));
-      onActiveTraceChange?.(null);
-      return;
-    }
-    setTarget(AUTH_TRACE_TARGET);
-    setSteps(authTraceSteps(profile, events));
-    onActiveTraceChange?.(authTraceFocus(profile.status));
-  }, [events, onActiveTraceChange, profile, target]);
   const selectSearch = React.useCallback(() => {
     if (target === SEARCH_TRACE_TARGET) {
       setTarget('');
@@ -253,7 +192,7 @@ export default function ClaimTrace({
         background: 'rgba(255,255,255,0.025)',
       }}
     >
-      {(displayedClaims.length !== 0 || profile) && (
+      {(displayedClaims.length !== 0 || hasSearchTrace) && (
         <div
           style={{
             display: 'grid',
@@ -274,9 +213,6 @@ export default function ClaimTrace({
             claims={displayedClaims}
             target={target}
             onSelect={selectClaim}
-            profile={profile}
-            profileSelected={target === AUTH_TRACE_TARGET}
-            onSelectProfile={selectProfile}
             search={hasSearchTrace ? searchProfile : undefined}
             searchSelected={target === SEARCH_TRACE_TARGET}
             onSelectSearch={selectSearch}
@@ -421,90 +357,12 @@ function claimTraceFocus(claim: DiscoveredClaim): TraceFocus {
   };
 }
 
-function authTraceFocus(status: TraceStatus): TraceFocus {
-  return {
-    kind: 'auth',
-    label: `auth preference_get enable-sync · ${status}`,
-    target: AUTH_TRACE_TARGET,
-    devicePath: WALLET_EXPORT_PATH,
-  };
-}
-
 function searchTraceFocus(status: TraceStatus): TraceFocus {
   return {
     kind: 'search',
     label: `search ~search-index@1.0/query · ${status}`,
     target: SEARCH_TRACE_TARGET,
-    devicePath: '/~search-index@1.0/query',
-    requestKey: 'search:',
   };
-}
-
-function ProfileTraceRow({
-  onSelect,
-  profile,
-  selected,
-}: {
-  onSelect: () => void;
-  profile: {
-    status: TraceStatus;
-    detail: string;
-    response?: any;
-  };
-  selected: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      title="authenticated account preference request"
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '76px 54px minmax(0, 1fr) minmax(92px, 148px)',
-        gap: 6,
-        alignItems: 'center',
-        width: '100%',
-        minWidth: 0,
-        boxSizing: 'border-box',
-        border: `1px solid ${selected ? 'rgba(14,165,233,0.74)' : 'rgba(255,255,255,0.1)'}`,
-        borderRadius: 4,
-        padding: '3px 5px',
-        background: selected ? 'rgba(14,165,233,0.18)' : 'rgba(255,255,255,0.04)',
-        color: '#f9fafb',
-        cursor: 'pointer',
-        font: 'inherit',
-        textAlign: 'left',
-      }}
-    >
-      <span style={{ color: '#22c55e', overflow: 'hidden', textOverflow: 'ellipsis' }}>auth</span>
-      <span
-        style={{
-          color: '#94a3b8',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        user
-      </span>
-      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        user profile / account preference
-        {profile.detail ? ` · ${profile.detail}` : ''}
-      </span>
-      <span
-        style={{
-          color: statusColor(profile.status),
-          fontWeight: 700,
-          textTransform: 'uppercase',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {profile.status}
-      </span>
-    </button>
-  );
 }
 
 function SearchTraceRow({
@@ -578,10 +436,7 @@ function ClaimGroup({
   claims,
   label,
   onSelect,
-  onSelectProfile,
   onSelectSearch,
-  profile,
-  profileSelected,
   search,
   searchSelected,
   target,
@@ -589,14 +444,7 @@ function ClaimGroup({
   claims: Array<DiscoveredClaim>;
   label: string;
   onSelect: (claim: DiscoveredClaim) => void;
-  onSelectProfile: () => void;
   onSelectSearch: () => void;
-  profile: {
-    status: TraceStatus;
-    detail: string;
-    response?: any;
-  };
-  profileSelected: boolean;
   search: {
     status: TraceStatus;
     detail: string;
@@ -608,9 +456,8 @@ function ClaimGroup({
   return (
     <>
       <div style={{ color: 'rgba(255,255,255,0.46)', padding: '2px 2px 0' }}>
-        {label} {claims.length + 1 + (search ? 1 : 0)}
+        {label} {claims.length + (search ? 1 : 0)}
       </div>
-      <ProfileTraceRow profile={profile} selected={profileSelected} onSelect={onSelectProfile} />
       {search && <SearchTraceRow search={search} selected={searchSelected} onSelect={onSelectSearch} />}
       {claims.map((claim) => (
         <button
@@ -1520,86 +1367,6 @@ function initialSteps(
   ];
 }
 
-function authTraceSteps(
-  profile: {
-    status: TraceStatus;
-    detail: string;
-    response?: any;
-  },
-  events: Array<HyperbeamDebugEvent>
-): Array<TraceStep> {
-  const exportEvents = walletExportEvents(events);
-  const requestEvent = [...exportEvents].reverse().find((event) => event.label === 'request');
-  const responseEvent = [...exportEvents].reverse().find((event) => event.label === 'response');
-  const ownerEvent = [...events]
-    .reverse()
-    .find((event) => event.label === 'response' && event.data?.devicePath === WALLET_OWNER_PATH);
-  const responseData = responseEvent?.data || {};
-  const settled = profile.status !== 'pending' && profile.status !== 'running';
-
-  return [
-    {
-      key: 'auth-target',
-      label: 'Select encrypted preference read',
-      kind: 'input',
-      status: 'ok',
-      detail: 'preference_get key enable-sync',
-      response: sanitizeHyperbeamDebugValue({
-        target: AUTH_TRACE_TARGET,
-        devicePath: WALLET_EXPORT_PATH,
-        authRequired: true,
-      }),
-    },
-    {
-      key: 'auth-owner',
-      label: 'Resolve the cookie wallet owner',
-      kind: 'transport',
-      status: ownerEvent ? (ownerEvent.data?.ok ? 'ok' : 'warn') : settled ? 'skipped' : 'pending',
-      detail: ownerEvent ? WALLET_OWNER_PATH : settled ? 'no owner request observed' : 'waiting for owner request',
-      url: ownerEvent?.data?.url,
-      statusCode: ownerEvent?.data?.status,
-      response: sanitizeHyperbeamDebugValue(ownerEvent?.data),
-    },
-    {
-      key: 'auth-export-request',
-      label: 'Export the owner wallet with the cookie',
-      kind: 'transport',
-      status: requestEvent ? 'ok' : settled ? 'skipped' : 'pending',
-      detail: requestEvent ? WALLET_EXPORT_PATH : settled ? 'no export request observed' : 'waiting for export request',
-      url: requestEvent?.data?.url,
-      response: sanitizeHyperbeamDebugValue(requestEvent?.data),
-    },
-    {
-      key: 'auth-device-response',
-      label: 'Read secret device response',
-      kind: 'facade',
-      status: responseEvent
-        ? responseData.ok
-          ? 'ok'
-          : 'failed'
-        : profile.status === 'failed'
-          ? 'failed'
-          : settled
-            ? 'skipped'
-            : 'pending',
-      detail: responseEvent
-        ? `${responseData.status || 'unknown status'} · ${responseData.contentType || 'unknown content-type'}`
-        : profile.detail,
-      url: responseData.url,
-      statusCode: responseData.status,
-      sourceAlg: responseData.sourceAlg,
-      response: sanitizeHyperbeamDebugValue(responseData.response || responseData.body || profile.response),
-    },
-  ];
-}
-
-function walletExportEvents(events: Array<HyperbeamDebugEvent>) {
-  return events.filter((event) => {
-    const data = event.data || {};
-    return data.authRequired === true && data.devicePath === WALLET_EXPORT_PATH;
-  });
-}
-
 function searchTraceProfile(events: Array<HyperbeamDebugEvent>): {
   status: TraceStatus;
   detail: string;
@@ -1945,22 +1712,6 @@ function claimSummary(value: any) {
           canonical_url: value.signing_channel.canonical_url,
         }
       : undefined,
-  });
-}
-
-function profileSummary(value: any) {
-  const result = value?.result || value?.body?.result || value;
-  return sanitizeHyperbeamDebugValue({
-    hasProfile: result !== undefined && result !== null,
-    preferenceKey: 'enable-sync',
-    keys: result && typeof result === 'object' ? Object.keys(result).slice(0, 24) : undefined,
-    preferenceValue: result && typeof result === 'object' ? result['enable-sync'] : result,
-    channelClaimId: stringField(result, ['channel_claim_id', 'channel.claim_id', 'default_channel.claim_id']),
-    channelName: stringField(result, ['channel_name', 'channel.name', 'default_channel.name']),
-    email: stringField(result, ['email', 'user.email']),
-    language: stringField(result, ['language', 'settings.language']),
-    mature: result?.show_mature || result?.settings?.show_mature,
-    raw: result,
   });
 }
 

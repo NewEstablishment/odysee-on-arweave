@@ -13,7 +13,6 @@ export type HyperbeamDebugEvent = {
 
 const EVENT_NAME = 'odysee-hyperbeam-debug';
 const MAX_BUFFERED_EVENTS = 320;
-const AUTH_REQUIRED_DEVICE_PATHS = new Set(['/~secret@1.0/export']);
 let installed = false;
 let resourceDebugInstalled = false;
 let fetchDebugCallId = 0;
@@ -23,7 +22,6 @@ const seenResourceEvents = new Set<string>();
 export function hyperbeamDebugColor(level: HyperbeamDebugLevel, sourceLayer?: string) {
   const source = String(sourceLayer || '');
   if (level === 'error' || source === 'native-failed' || source === 'native-missing') return '#ff4d7d';
-  if (source === 'native-device:auth') return '#22c55e';
   if (source === 'native-device') return '#0ea5e9';
   if (source === 'browser-resource') return '#38bdf8';
   if (source === 'original') return '#94a3b8';
@@ -121,7 +119,6 @@ export function installHyperbeamFetchDebug() {
             devicePath: devicePath(url),
             device: hyperbeamDevice(url),
             deviceLayer: hyperbeamDeviceLayer(url),
-            authRequired: isAuthRequiredUrl(url),
             sourceLayer: isHyperbeam ? hyperbeamFallbackLayer(url) : 'original',
             requestKey,
             callId,
@@ -172,7 +169,6 @@ function installHyperbeamResourceDebug(nodeBase: string) {
         device: hyperbeamDevice(entry.name),
         devicePath: devicePath(entry.name),
         deviceLayer: hyperbeamDeviceLayer(entry.name) || 'browser-resource',
-        authRequired: isAuthRequiredUrl(entry.name),
         nativeSource: source?.kind || 'media',
         nativePath,
         sourceLayer: 'browser-resource',
@@ -302,7 +298,6 @@ function requestSummary(
     devicePath: devicePath(url),
     device: hyperbeamDevice(url),
     deviceLayer: hyperbeamDeviceLayer(url),
-    authRequired: isAuthRequiredUrl(url),
     nativePath: nativeSourcePath(url),
     nativeSource: nativeSourceKind(url),
     url: sanitizeUrl(url),
@@ -335,7 +330,6 @@ async function responseSummary(
     devicePath: devicePath(url),
     device: hyperbeamDevice(url),
     deviceLayer: hyperbeamDeviceLayer(url),
-    authRequired: isAuthRequiredUrl(url),
     nativePath: nativeSourcePath(url),
     nativeSource: nativeSourceKind(url),
     contentType: response.headers.get('content-type'),
@@ -579,10 +573,6 @@ function devicePath(url: string) {
   return sanitizePath(url);
 }
 
-function isAuthRequiredUrl(url: string) {
-  return AUTH_REQUIRED_DEVICE_PATHS.has(devicePath(url));
-}
-
 function hyperbeamDevice(url: string) {
   try {
     const firstPathPart = new URL(url).pathname.split('/').find(Boolean);
@@ -684,18 +674,9 @@ function isSensitiveFieldName(name: string) {
 }
 
 const NON_SENSITIVE_DEBUG_FIELDS = new Set(
-  [
-    'authRequired',
-    'authenticated',
-    'authorizationRequired',
-    'deviceLayer',
-    'nativeSource',
-    'requestKey',
-    'responseDevice',
-    'sourceAlg',
-    'sourceLayer',
-    'sourceReason',
-  ].map((key) => key.toLowerCase().replace(/[-_]/g, ''))
+  ['deviceLayer', 'nativeSource', 'requestKey', 'responseDevice', 'sourceAlg', 'sourceLayer', 'sourceReason'].map(
+    (key) => key.toLowerCase().replace(/[-_]/g, '')
+  )
 );
 
 function redactSensitiveString(value: string) {
