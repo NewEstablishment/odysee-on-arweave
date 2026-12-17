@@ -61,6 +61,7 @@ import { selectLanguage, selectClientSetting } from 'redux/selectors/settings';
 import { selectMembershipMineFetched, selectUserOdyseeMembership } from 'redux/selectors/memberships';
 import { getThumbnailFromClaim, isClaimNsfw } from 'util/claim';
 import { hyperbeamNodeEnabled } from 'util/hyperbeamDevices';
+import { SEARCH_FILTERS } from 'util/hyperbeamSearch';
 import { doMembershipMine as doMembershipMineAction } from 'redux/actions/memberships';
 import { PREFERENCE_EMBED } from 'constants/tags';
 const HiddenNsfwClaims = lazyImport(
@@ -203,12 +204,13 @@ function ChannelPage(props: Props) {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
   const handleShortsLoaded = React.useCallback((count: number) => {
-    setHasShorts(count > 0);
+    setHasShorts(count > 0 && SEARCH_FILTERS.duration);
   }, []);
   React.useEffect(() => {
     let cancelled = false;
 
-    if (!showClaims || hideShorts || !claimId) {
+    // Shorts are found by duration, which search cannot filter.
+    if (!showClaims || hideShorts || !claimId || !SEARCH_FILTERS.duration) {
       setHasShorts(false);
       return () => {
         cancelled = true;
@@ -403,7 +405,7 @@ function ChannelPage(props: Props) {
     }
   }, [dispatch, myMembershipsFetched]);
   React.useEffect(() => {
-    if (hideShorts && currentView === CHANNEL_PAGE.VIEWS.SHORTS) {
+    if ((hideShorts || !SEARCH_FILTERS.duration) && currentView === CHANNEL_PAGE.VIEWS.SHORTS) {
       const baseUrl = formatLbryUrlForWeb(uri);
       const url = isEmbedPath ? `/$/embed${baseUrl}` : baseUrl;
       const search = `?${CHANNEL_PAGE.QUERIES.VIEW}=${CHANNEL_PAGE.VIEWS.HOME}`;

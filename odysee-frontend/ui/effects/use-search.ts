@@ -1,6 +1,7 @@
 import React from 'react';
 import { fetchSearchIds } from 'util/hyperbeam';
-import { hyperbeamSearchRequest } from 'util/hyperbeamSearch';
+import { SEARCH_FILTERS, hyperbeamSearchRequest } from 'util/hyperbeamSearch';
+import { SEARCH_OPTIONS } from 'constants/search';
 import { searchErrorMessage } from 'util/search';
 import { hyperbeamImmutableUri } from 'util/hyperbeam-route';
 import { isURIValid } from 'util/lbryURI';
@@ -18,10 +19,12 @@ export default function useSearch(
   const { claimType, language } = additionalOptions;
   const throttledQuery = useThrottle(query ? query.trim() : '', throttleMs);
   React.useEffect(() => {
+    // Search cannot select channels, so channel pickers keep their other sources.
+    const channelsOnly = claimType === SEARCH_OPTIONS.INCLUDE_CHANNELS && !SEARCH_FILTERS.claimType;
     setError(undefined);
     setResults(null);
-    setLoading(Boolean(throttledQuery));
-    if (!throttledQuery) return;
+    setLoading(Boolean(throttledQuery) && !channelsOnly);
+    if (!throttledQuery || channelsOnly) return;
 
     let isSubscribed = true;
     fetchSearchIds(

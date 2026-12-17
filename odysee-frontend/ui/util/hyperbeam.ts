@@ -7,7 +7,7 @@ import { legacyPlaybackUrl } from 'util/hyperbeam-playback';
 import { readStreamRecord } from 'util/lbryReads';
 import { isServedFromManifest } from 'util/manifest-prefix';
 import {
-  encodeSearchWhere,
+  encodeSearchFilters,
   excludedTags,
   SEARCH_HEADERS,
   SEARCH_PATH,
@@ -299,7 +299,7 @@ export async function fetchHyperbeamResolve(params: any): Promise<any | null> {
     urls.map(
       async (uri): Promise<[string, any]> => [
         uri,
-        await resolveStoreClaimForUri(uri, immutableSigningChannelIds[uri], params.searchOutpoints?.get(uri))
+        await resolveStoreClaimForUri(uri, immutableSigningChannelIds[uri])
           .then((claim) => withClaimMediaMetadata(claim, immutableMediaMetadata[uri]))
           .catch(() => null),
       ]
@@ -318,14 +318,13 @@ export async function fetchHyperbeamResolve(params: any): Promise<any | null> {
   );
 }
 
-async function resolveStoreClaimForUri(uri: string, immutableSigningChannelId?: string, outpoint?: string) {
+async function resolveStoreClaimForUri(uri: string, immutableSigningChannelId?: string) {
   let parsed;
   try {
     parsed = parseURI(uri);
   } catch {}
   const nativeChannelLink = parsed?.streamName && isAoId(parsed.channelClaimId);
   const immutableId = immutableRouteIdFromUri(uri);
-  if (outpoint && !storePayload(await fetchCachedImmutableJsonOrNull(outpoint))) return null;
   const immutableClaim = await fetchHyperbeamImmutableResolve(uri, immutableSigningChannelId).catch(() => null);
   if (immutableClaim?.hyperbeam?.content_restriction) return immutableClaim;
   if (immutableClaim && (nativeChannelLink || immutableClaim.hyperbeam?.commitment_verification === 'verified'))
@@ -3045,9 +3044,11 @@ export async function fetchHyperbeamSearch(params: ClaimSearchOptions): Promise<
 
   const request = hyperbeamClaimSearchRequest(options, now);
   const { ids: locators, cursor, continuation } = await fetchSearchPage(request, page, previous, fetchSearchLocators);
+  // Search has no claim type, so drop the kinds the caller did not ask for.
+  const types = paramValues(options, 'claim_type', 'claim-type');
   const items = (
     await Promise.all(locators.map((locator) => resolveImmutableClaimById(locator).catch(() => null)))
-  ).filter(Boolean) as Array<Claim>;
+  ).filter((claim) => claim && (!types.length || types.includes(claim.value_type))) as Array<Claim>;
   const hasNextPage = Boolean(cursor);
   const discoveredItems = (page - 1) * request.limit + locators.length;
   return {
@@ -3339,24 +3340,8 @@ async function fetchSearchLocators(request: HyperbeamSearchRequest) {
   return readSearchPage(response);
 }
 
-export async function fetchSearchIds(request: HyperbeamSearchRequest, searchOutpoints?: Map<string, string>) {
-  const { ids, cursor } = await fetchSearchLocators(request);
-  const canonicalIds = await Promise.all(
-    ids.map(async (id) => {
-      const locator = String(id || '');
-      const outpoint = outpointParts(locator);
-      if (!outpoint) return locator;
-      const commitment = await lbryOutpointCommitmentId(outpoint.txid, outpoint.nout);
-      // Search cards can load their own output before reading its commitment ID.
-      if (searchOutpoints && commitment) {
-        searchOutpoints.set(immutableUri(commitment), locator);
-        return commitment;
-      }
-      const result = await fetchCachedImmutableJsonOrNull(locator).catch(() => null);
-      return storePayload(result) ? commitment : null;
-    })
-  );
-  return { ids: canonicalIds.filter((id): id is string => Boolean(id)), cursor };
+export async function fetchSearchIds(request: HyperbeamSearchRequest) {
+  return fetchSearchLocators(request);
 }
 
 async function fetchHyperbeamSourceClaimSearch(params: ClaimSearchOptions): Promise<ClaimSearchResponse> {
@@ -3657,7 +3642,7 @@ async function fetchStoreClaimByAnyId(id: string): Promise<Array<Claim>> {
 
 export async function fetchHyperbeamResolveClaimIds(params: ClaimSearchOptions): Promise<ClaimSearchResponse | null> {
   const claimIds = stringList((params as any).claim_ids || (params as any).claimIds);
-  encodeSearchWhere({ 'claim-id': claimIds });
+  encodeSearchFilters({ 'claim-id': claimIds });
   const items = (await Promise.all(claimIds.map(fetchStoreClaimByAnyId))).flat().filter(Boolean);
 
   return {

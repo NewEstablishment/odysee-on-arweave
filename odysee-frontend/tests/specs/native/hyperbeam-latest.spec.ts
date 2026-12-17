@@ -11,7 +11,7 @@ for (const route of ['latest/@veritasium:f', 'embed/@veritasium:f?feature=latest
     );
     await page.goto(`${manifest}/#/$/${route}`);
     const body = (await query).postDataJSON();
-    expect(JSON.parse(body.where).channel).toBe(channelId);
+    expect(JSON.parse(body.where)['signing-channel-id']).toBe(channelId);
     expect(body.sort).toBe('newest');
     expect(body.limit).toBe(1);
   });

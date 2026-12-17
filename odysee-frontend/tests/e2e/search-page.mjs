@@ -22,6 +22,7 @@ const channelId = 'fb364ef587872515f545a5b4b3182b58073f230f';
 const timeout = 60000;
 const values = (field) => [].concat(field || []);
 const where = (body) => JSON.parse(body.where || '{}');
+const not = (body) => JSON.parse(body.not || '{}');
 
 // Choose active channels from the same immutable export used to build the image.
 // Check ownership independently of both the search predicate and the rendered links.
@@ -106,9 +107,9 @@ async function following(page, count) {
   const { body, ids } = await search(
     page,
     () => page.evaluate(() => (location.hash = '#/$/following')),
-    (body) => body.limit === 24 && !body.q && !where(body).tag
+    (body) => body.limit === 24 && !body.q && !where(body).tags
   );
-  assert.deepEqual(new Set(values(where(body).channel)), followed);
+  assert.deepEqual(new Set(values(where(body)['signing-channel-id'])), followed);
   const live = new Map();
   for (const id of ids) {
     if (!owners.has(id)) live.set(id, await liveOwner(page, id));
@@ -144,7 +145,7 @@ async function walk(page, route, pages, matches) {
     if (!i) {
       first = result.body;
       assert(!first.cursor);
-      if (!first.q) assert(where(first).until <= Math.floor(Date.now() / 1000));
+      if (!first.q) assert(first.until <= Math.floor(Date.now() / 1000));
     } else {
       assert(cursor);
       assert.deepEqual(result.body, { ...first, cursor });
@@ -210,7 +211,7 @@ async function related(page) {
     () => page.goto(home + '$/id/' + legacy, { waitUntil: 'domcontentloaded' }),
     (body) => body.mode === 'any' && body.limit === 20
   );
-  assert.deepEqual(values(where(body)['not-claim-id']), [subject]);
+  assert.deepEqual(values(not(body)['claim-id']), [subject]);
   assert(!ids.includes(legacy));
   const player = page
     .locator('video[src*="' + legacy + '"]:visible, video[src*="' + encodeURIComponent(legacy) + '"]:visible')
@@ -241,10 +242,10 @@ async function latest(page) {
   const { body, ids } = await search(
     page,
     () => page.goto(home + '$/latest/' + channels.get(channelId).name, { waitUntil: 'domcontentloaded' }),
-    (b) => !b.q && b.limit === 20 && where(b).channel === channelId
+    (b) => !b.q && b.limit === 20 && where(b)['signing-channel-id'] === channelId
   );
   assert.equal(body.sort, 'newest');
-  assert(where(body).until <= Math.floor(Date.now() / 1000));
+  assert(body.until <= Math.floor(Date.now() / 1000));
   assert.equal(owners.get(ids[0]) || (await liveOwner(page, ids[0])), channelId);
   const [txid, nout] = ids[0].split(':');
   const commitment = await lbryOutpointCommitmentId(txid, Number(nout));
@@ -275,7 +276,7 @@ async function errors(page) {
       const loads = requests.filter((r) => r.mode !== 'prefix');
       assert.equal(loads.length, 1, JSON.stringify(requests));
       if (route.includes('search')) assert.equal(loads[0].q, text);
-      else assert.deepEqual(values(where(loads[0]).tag), [tag]);
+      else assert.deepEqual(values(where(loads[0]).tags), [tag]);
       assert.doesNotMatch(await page.locator('main').innerText(), /no results/i);
       evidence.push({ status, route, loads: loads.length, message });
     }
@@ -308,13 +309,13 @@ const checks = {
   following5: (page) => following(page, 5),
   following12: (page) => following(page, 12),
   following30: (page) => following(page, 30),
-  tag: (page) => walk(page, '$/discover?t=' + tag, 3, (b) => b.limit === 24 && values(where(b).tag).includes(tag)),
+  tag: (page) => walk(page, '$/discover?t=' + tag, 3, (b) => b.limit === 24 && values(where(b).tags).includes(tag)),
   channel: (page) =>
     walk(
       page,
       channels.get(channelId).name + ':' + channelId + '?view=content',
       3,
-      (b) => b.limit === 24 && values(where(b).channel).includes(channelId)
+      (b) => b.limit === 24 && values(where(b)['signing-channel-id']).includes(channelId)
     ),
   text: textResults,
   prefix,

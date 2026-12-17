@@ -19,6 +19,7 @@ import debounce from 'util/debounce';
 import { useAppSelector, useAppDispatch } from 'redux/hooks';
 import { selectClientSetting, selectShowMatureContent, selectLanguage } from 'redux/selectors/settings';
 import { doSetClientSetting as doSetClientSettingAction } from 'redux/actions/settings';
+import { SEARCH_FILTERS } from 'util/hyperbeamSearch';
 type Props = {
   defaultTags: string;
   tags?: string;
@@ -256,7 +257,9 @@ function ClaimListHeader(props: Props) {
           <div className="claim-search__top">
             {!hideFilters && (
               <div className="claim-search__menu-group">
-                {CS.ORDER_BY_TYPES.map((type) => (
+                {CS.ORDER_BY_TYPES.filter(
+                  (type) => type !== CS.ORDER_BY_TOP || !filterCtx?.isChannelSearch || SEARCH_FILTERS.amountOrder
+                ).map((type) => (
                   <Button
                     key={type}
                     button="alt"
@@ -405,6 +408,9 @@ function ClaimListHeader(props: Props) {
                     }
                   >
                     {filterCtx.contentTypes.map((type) => {
+                      if (!SEARCH_FILTERS.claimType && !CS.FILE_TYPES.includes(type) && type !== CS.CONTENT_ALL) {
+                        return null;
+                      }
                       if (type !== CS.CLAIM_CHANNEL || (type === CS.CLAIM_CHANNEL && !channelIdsParam)) {
                         return (
                           <option key={type} value={type}>
@@ -428,7 +434,7 @@ function ClaimListHeader(props: Props) {
               )}
 
               {/* DURATIONS FIELD */}
-              {showDuration && (
+              {showDuration && SEARCH_FILTERS.duration && (
                 <>
                   <div className={'claim-search__input-container'}>
                     <FormField
@@ -521,7 +527,7 @@ function ClaimListHeader(props: Props) {
                   <option value={CS.FEE_AMOUNT_ANY}>{__('Any')}</option>
                   <option value={CS.FEE_AMOUNT_ONLY_FREE}>{__('Free')}</option>
                   <option value={CS.FEE_ONLY_PURCHASE}>{__('Paid')}</option>
-                  <option value={CS.FEE_AMOUNT_ONLY_PAID}>{__('Paid (Legacy/LBC)')}</option>
+                  {SEARCH_FILTERS.lbcFee && <option value={CS.FEE_AMOUNT_ONLY_PAID}>{__('Paid (Legacy/LBC)')}</option>}
                   <option value={CS.FEE_ONLY_RENT}>{__('For Rent')}</option>
                 </FormField>
               </div>

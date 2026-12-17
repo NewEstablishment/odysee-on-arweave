@@ -4,6 +4,7 @@ import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 
 import {
+  SEARCH_FILTERS,
   SEARCH_HEADERS,
   SEARCH_PATH,
   SearchLimitError,
@@ -14,37 +15,85 @@ import {
   hyperbeamSearchRequest,
   readSearchPage,
 } from '../../ui/util/hyperbeamSearch.ts';
+import { MATURE_TAGS } from '../../ui/constants/tags.ts';
 
 const now = 1_000_000;
 const channel = 'a'.repeat(40);
-const channels = [channel, 'N'.repeat(43)];
+const profile = 'N'.repeat(43);
+const channels = [channel, profile];
 const files = ['stream', 'repost'];
 const blocked = ['b'.repeat(40), 'X'.repeat(43)];
+// Excluding a channel names it under the key its kind of message holds.
+const blockedBy = { 'signing-channel-id': blocked[0], 'channel-id': blocked[1] };
 const related = { mode: 'any', video: true, free_only: true, nsfw: false, language: 'en', related_to: 'current' };
 // Unlisted and private claims stay out of every list that does not ask for their tags.
 const visibility = ['c:unlisted', 'c:private'];
-const listed = { 'not-tag': visibility };
-const video = { media: 'video', nsfw: 0, fee: 0, 'not-claim-id': 'current', language: 'en', ...listed };
-const newest = { nsfw: 0, until: now, ...listed };
-const stream = { type: 'stream', ...newest };
+const listed = { tags: visibility };
+// Hiding mature content excludes LBRY tags and the `nsfw` the page's uploads sign.
+const safe = (...tags) => ({ tags: [...new Set([...tags, ...visibility, ...MATURE_TAGS])], nsfw: '1' });
+const hidden = safe();
+// Media choices exclude the other kinds by LBRY stream type and upload MIME major type.
+const only = {
+  video: { stream_type: ['audio', 'image', 'document'], media: ['audio', 'text', 'image', 'application'] },
+  audio: { stream_type: ['video', 'image', 'document'], media: ['video', 'text', 'image', 'application'] },
+  av: { stream_type: ['image', 'document'], media: ['text', 'image', 'application'] },
+};
+const paid = ['c:purchase', 'c:rental'];
+const newest = { sort: 'newest', until: now };
 const text = (query, options) => hyperbeamSearchRequest(query, options, now);
 const list = (options) => hyperbeamClaimSearchRequest(options, now);
+const BODY = ['q', 'mode', 'where', 'not', 'signer', 'sort', 'since', 'until', 'limit', 'cursor'];
+const KEYS = [
+  'signing-channel-id',
+  'channel-id',
+  'claim-name',
+  'name',
+  'claim-id',
+  'stream_type',
+  'media',
+  'tags',
+  'languages',
+  'nsfw',
+];
 
-// Compare the entire POST body, allowing only the order of keys inside the JSON string to vary.
+// Compare the entire POST body, allowing only the order of keys inside the JSON strings to vary.
 function check(request, expected) {
-  const { where, ...body } = request;
-  assert.equal(typeof where, 'string');
-  assert.deepEqual({ ...body, where: JSON.parse(where) }, expected);
+  const { where, not, ...body } = request;
+  assert.deepEqual(
+    Object.keys(request).filter((key) => !BODY.includes(key)),
+    []
+  );
+  for (const filter of [where, not]) {
+    if (filter === undefined) continue;
+    assert.equal(typeof filter, 'string');
+    assert.deepEqual(
+      Object.keys(JSON.parse(filter)).filter((key) => !KEYS.includes(key)),
+      []
+    );
+  }
+  assert.deepEqual(
+    { ...body, ...(where && { where: JSON.parse(where) }), ...(not && { not: JSON.parse(not) }) },
+    expected
+  );
 }
 
-function listing(options, limit, where, sort = 'newest') {
-  check(list(options), { limit, sort, where });
+function listing(options, limit, filters, order = newest) {
+  check(list(options), { limit, ...order, ...filters });
 }
+
+test('controls without a key stay hidden', () => {
+  assert.deepEqual(SEARCH_FILTERS, { claimType: false, duration: false, lbcFee: false, amountOrder: false });
+});
 
 test('T1 results, options, phrases and date order', () => {
-  check(text('  green tea  ', { claimType: 'file,channel' }), { q: 'green tea', limit: 20, where: listed });
-  check(text('green tea', { exact: true }), { q: 'green tea', mode: 'phrase', limit: 20, where: listed });
-  check(text('green "tea"', {}), { q: 'green "tea"', limit: 20, where: listed });
+  check(text('  green tea  ', { claimType: 'file,channel' }), { q: 'green tea', limit: 20, not: listed });
+  check(text('green tea', { exact: true }), { q: 'green tea', mode: 'phrase', limit: 20, not: listed });
+  check(text('green "tea"', {}), { q: 'green "tea"', limit: 20, not: listed });
+  check(text('tea', { claimType: 'file,channel', video: true, audio: true, nsfw: false }), {
+    q: 'tea',
+    limit: 20,
+    not: { ...only.av, ...hidden },
+  });
   check(
     text('"green tea"', {
       claimType: 'file',
@@ -64,25 +113,16 @@ test('T1 results, options, phrases and date order', () => {
       mode: 'phrase',
       limit: 20,
       sort: 'oldest',
-      where: {
-        type: files,
-        media: ['audio', 'video'],
-        nsfw: 0,
-        fee: 0,
-        'not-channel': blocked,
-        language: 'en',
-        ...listed,
-        since: 395200,
-        'min-duration': 120,
-        'max-duration': 600,
-      },
+      since: 395200,
+      where: { languages: 'en' },
+      not: { ...only.av, ...blockedBy, ...safe(...paid) },
     }
   );
   check(text('tea', { claimType: 'channel', audio: true, video: true, sort_by: 'release_time' }), {
     q: 'tea',
     limit: 20,
-    sort: 'newest',
-    where: { type: 'channel', until: now, ...listed },
+    ...newest,
+    not: listed,
   });
   assert.equal(earliestReleaseTime('today', 200_000), 113_600);
   assert.equal(earliestReleaseTime('', 200_000), null);
@@ -93,7 +133,8 @@ test('T2 related excludes the subject at the node', () => {
     q: 'music music video',
     mode: 'any',
     limit: 20,
-    where: { ...video, type: files, 'not-channel': blocked },
+    where: { languages: 'en' },
+    not: { ...only.video, 'claim-id': 'current', ...blockedBy, ...safe(...paid) },
   });
 });
 
@@ -102,11 +143,12 @@ test('T3 shorts', () => {
     q: 'Music Motion',
     mode: 'any',
     limit: 50,
-    where: { ...video, type: 'stream', 'max-duration': 180 },
+    where: { languages: 'en' },
+    not: { ...only.video, 'claim-id': 'current', ...safe(...paid) },
   });
 });
 
-test('T4 channel results use seconds and numeric ordering', () => {
+test('T4 channel results keep release order and relevance', () => {
   const options = {
     channelId: channel,
     mediaType: 'audio',
@@ -120,16 +162,26 @@ test('T4 channel results use seconds and numeric ordering', () => {
     check(hyperbeamChannelSearchRequest('music', { ...options, sortAscending }, now), {
       q: 'music',
       limit: 24,
-      sort: sortAscending ? 'amount-asc' : 'amount-desc',
-      where: { channel, nsfw: 0, media: 'audio', ...listed, since: 100, 'min-duration': 30, 'max-duration': 300 },
+      since: 100,
+      where: { 'signing-channel-id': channel },
+      not: { ...only.audio, ...hidden },
     });
   }
   check(hyperbeamChannelSearchRequest('music', { channelId: channel, limit: 24, sortField: 'release_time' }, now), {
     q: 'music',
     limit: 24,
-    where: { channel, ...newest },
-    sort: 'newest',
+    ...newest,
+    where: { 'signing-channel-id': channel },
+    not: hidden,
   });
+  check(
+    hyperbeamChannelSearchRequest(
+      'music',
+      { channelId: profile, limit: 24, showMature: true, sortField: 'release_time', sortAscending: true },
+      now
+    ),
+    { q: 'music', limit: 24, sort: 'oldest', where: { 'channel-id': profile }, not: listed }
+  );
 });
 
 test('T5 desktop and mobile completions', () => {
@@ -138,17 +190,25 @@ test('T5 desktop and mobile completions', () => {
       q: 'motio',
       mode: 'prefix',
       limit: size,
-      where: { nsfw: 0, ...listed },
+      not: hidden,
     });
   }
+  check(text('motio', { size: 5, mode: 'prefix', nsfw: true, language: 'en' }), {
+    q: 'motio',
+    mode: 'prefix',
+    limit: 5,
+    where: { languages: 'en' },
+    not: listed,
+  });
 });
 
+// The suggestion hook skips channel-only searches while no key marks a channel.
 test('T6 mentions', () => {
   check(text('infinity', { size: 10, mode: 'prefix', claimType: 'channel', nsfw: false }), {
     q: 'infinity',
     mode: 'prefix',
     limit: 10,
-    where: { type: 'channel', nsfw: 0, ...listed },
+    not: hidden,
   });
 });
 
@@ -157,12 +217,23 @@ test('T7 channel finder', () => {
     q: 'philadelp',
     mode: 'prefix',
     limit: 15,
-    where: { type: 'channel', nsfw: 0, ...listed },
+    not: hidden,
   });
 });
 
 test('T8 home section picker scopes before selection', () => {
-  check(text('music', { channel_ids: [channel], size: 20 }), { q: 'music', limit: 20, where: { channel, ...listed } });
+  check(text('music', { channel_ids: [channel], size: 20 }), {
+    q: 'music',
+    limit: 20,
+    where: { 'signing-channel-id': channel },
+    not: listed,
+  });
+  check(text('music', { channel_ids: [profile], size: 20 }), {
+    q: 'music',
+    limit: 20,
+    where: { 'channel-id': profile },
+    not: listed,
+  });
 });
 
 test('L1 Discover intersects groups and both bounds', () => {
@@ -181,18 +252,19 @@ test('L1 Discover intersects groups and both bounds', () => {
     },
     24,
     {
-      type: files,
-      channel: channels,
-      media: ['audio', 'video'],
-      language: ['en', 'es'],
-      tag: ['science', 'tea'],
-      'all-tag': ['c:purchase', 'tutorial'],
-      'not-tag': ['mature', 'hidden', ...visibility],
-      nsfw: 0,
-      since: 501,
-      until: 899,
-    }
+      where: {
+        'signing-channel-id': channels,
+        languages: ['en', 'es'],
+        tags: ['c:purchase', 'tutorial'],
+      },
+      not: { ...only.av, ...safe('mature', 'hidden') },
+    },
+    { sort: 'newest', since: 501, until: 899 }
   );
+  listing({ page_size: 24, any_tags: ['science', 'tea'] }, 24, {
+    where: { tags: ['science', 'tea'] },
+    not: hidden,
+  });
 });
 
 test('L2 Following includes full channel sets and exclusions', () => {
@@ -200,29 +272,30 @@ test('L2 Following includes full channel sets and exclusions', () => {
   listing(
     { page_size: 36, claim_type: files, channel_ids: followed, not_channel_ids: blocked, release_time: '>700' },
     36,
-    { ...newest, type: files, channel: followed, 'not-channel': blocked, since: 701 }
+    { where: { 'signing-channel-id': followed }, not: { ...blockedBy, ...hidden } },
+    { ...newest, since: 701 }
   );
+  const profiles = [profile, 'M'.repeat(43)];
+  listing({ page_size: 36, claim_type: files, channel_ids: profiles }, 36, {
+    where: { 'channel-id': profiles },
+    not: hidden,
+  });
 });
 
 test('L3 followed tags', () => {
   listing({ page_size: 24, any_tags: ['tea', 'coffee'], not_tags: ['mature'], any_languages: ['en'] }, 24, {
-    ...newest,
-    tag: ['tea', 'coffee'],
-    'not-tag': ['mature', ...visibility],
-    language: 'en',
+    where: { tags: ['tea', 'coffee'], languages: 'en' },
+    not: safe('mature'),
   });
 });
 
 test('L4 channel suggestions exclude subscriptions', () => {
   listing({ page_size: 24, claim_type: 'channel', not_channel_ids: channels, not_tags: ['hidden'] }, 24, {
-    ...newest,
-    type: 'channel',
-    'not-channel': channels,
-    'not-tag': ['hidden', ...visibility],
+    not: { 'signing-channel-id': channel, 'channel-id': profile, ...safe('hidden') },
   });
 });
 
-test('L5 channel content, duration intersection and oldest order', () => {
+test('L5 channel content and oldest order', () => {
   listing(
     {
       page_size: 24,
@@ -236,18 +309,8 @@ test('L5 channel content, duration intersection and oldest order', () => {
       duration: ['>=5', '>20', '<180'],
     },
     24,
-    {
-      nsfw: 0,
-      ...listed,
-      type: files,
-      channel,
-      tag: 'music',
-      media: 'video',
-      since: 400,
-      'min-duration': 21,
-      'max-duration': 179,
-    },
-    'oldest'
+    { where: { 'signing-channel-id': channel, tags: 'music' }, not: { ...only.video, ...hidden } },
+    { sort: 'oldest', since: 400 }
   );
 });
 
@@ -255,7 +318,8 @@ test('L6 active subscriptions before the minute', () => {
   listing(
     { page_size: 10, claim_type: files, channel_ids: channels, release_time: '<999960', limit_claims_per_channel: 1 },
     10,
-    { type: files, channel: channels, nsfw: 0, ...listed, until: 999959 }
+    { where: { 'signing-channel-id': channels }, not: hidden },
+    { sort: 'newest', until: 999959 }
   );
 });
 
@@ -272,8 +336,8 @@ test('L7 upcoming live and scheduled rows', () => {
         release_time: '>999900',
       },
       50,
-      { type: 'stream', nsfw: 0, channel: channels, tag, 'not-tag': ['mature', ...visibility], since: 999901 },
-      'oldest'
+      { where: { 'signing-channel-id': channels, tags: tag }, not: safe('mature') },
+      { sort: 'oldest', since: 999901 }
     );
   }
 });
@@ -282,40 +346,38 @@ test('L8 home content and collection fallback', () => {
   listing(
     { page_size: 12, claim_type: 'stream', channel_ids: [channel], stream_types: ['audio'], not_tags: ['nsfw'] },
     12,
-    { ...stream, channel, media: 'audio', 'not-tag': ['nsfw', ...visibility] }
+    { where: { 'signing-channel-id': channel }, not: { ...only.audio, ...safe('nsfw') } }
   );
-  listing({ page_size: 1, channel_ids: [channel], claim_type: 'collection' }, 1, { ...newest, channel });
+  listing({ page_size: 1, channel_ids: [channel], claim_type: 'collection' }, 1, {
+    where: { 'signing-channel-id': channel },
+    not: hidden,
+  });
 });
 
 test('L9 Shorts detection', () => {
   listing(
     { page_size: 1, channel_ids: [channel], stream_types: ['video'], duration: '<=180', content_aspect_ratio: '<=1' },
     1,
-    { ...newest, channel, media: 'video', 'max-duration': 180 }
+    { where: { 'signing-channel-id': channel }, not: { ...only.video, ...hidden } }
   );
 });
 
 test('L10 channel Shorts', () => {
   listing({ page_size: 50, channel_ids: [channel], claim_type: ['stream'], duration: '<=180' }, 50, {
-    ...stream,
-    channel,
-    'max-duration': 180,
+    where: { 'signing-channel-id': channel },
+    not: hidden,
   });
 });
 
 test('L11 library', () => {
   const own = { claim_type: ['stream'], channel_ids: channels, order_by: ['height'], page_size: 20 };
-  listing({ ...own, any_tags: ['c:purchase', 'c:rental'] }, 20, {
-    ...stream,
-    channel: channels,
-    tag: ['c:purchase', 'c:rental'],
-  });
-  listing({ ...own, fee_amount: '>0' }, 20, { ...stream, channel: channels });
+  listing({ ...own, any_tags: paid }, 20, { where: { 'signing-channel-id': channels, tags: paid }, not: hidden });
+  listing({ ...own, fee_amount: '>0' }, 20, { where: { 'signing-channel-id': channels }, not: hidden });
   listing(
     { ...own, any_tags: ['c:scheduled:show'], order_by: ['^release_time'], release_time: '>1000000' },
     20,
-    { nsfw: 0, ...listed, type: 'stream', channel: channels, tag: 'c:scheduled:show', since: 1000001 },
-    'oldest'
+    { where: { 'signing-channel-id': channels, tags: 'c:scheduled:show' }, not: hidden },
+    { sort: 'oldest', since: 1000001 }
   );
 });
 
@@ -324,34 +386,45 @@ test('L12 hidden and scheduled', () => {
   listing(
     { claim_type: 'stream', any_tags: tags, release_time: '>997200', order_by: ['^release_time'] },
     20,
-    { nsfw: 0, ...listed, type: 'stream', tag: tags, since: 997201 },
-    'oldest'
+    { where: { tags }, not: hidden },
+    { sort: 'oldest', since: 997201 }
   );
 });
 
 test('L13 recent publish filters', () => {
   listing({ page_size: 100, claim_type: 'stream', channel_ids: channels, any_tags: ['c:unlisted'] }, 100, {
-    ...stream,
-    channel: channels,
-    tag: 'c:unlisted',
-    'not-tag': 'c:private',
+    where: { 'signing-channel-id': channels, tags: 'c:unlisted' },
+    not: { tags: ['c:private', ...MATURE_TAGS], nsfw: '1' },
   });
 });
 
-test('L14 name check enumerates own channels', () => {
-  listing({ name: 'candidate', channel_ids: channels, page_size: 50 }, 50, { ...newest, channel: channels });
+test('L14 name check looks the name up in own channels', () => {
+  listing({ name: 'candidate', channel_ids: channels, page_size: 50 }, 50, {
+    where: { 'signing-channel-id': channels, 'claim-name': 'candidate' },
+    not: hidden,
+  });
+  listing({ name: 'candidate', channel_ids: [profile], page_size: 50 }, 50, {
+    where: { 'channel-id': profile, name: 'candidate' },
+    not: hidden,
+  });
 });
 
 test('L15 latest link with resolved channel', () => {
   listing({ channel_ids: [channel], stream_types: ['audio', 'video'] }, 20, {
-    ...newest,
-    channel,
-    media: ['audio', 'video'],
+    where: { 'signing-channel-id': channel },
+    not: { ...only.av, ...hidden },
+  });
+  listing({ channel_ids: [profile], stream_types: ['audio', 'video'] }, 20, {
+    where: { 'channel-id': profile },
+    not: { ...only.av, ...hidden },
   });
 });
 
 test('L16 no-source setup', () => {
-  listing({ channel_ids: [channel], claim_type: ['stream'], has_no_source: true }, 20, { ...stream, channel });
+  listing({ channel_ids: [channel], claim_type: ['stream'], has_no_source: true }, 20, {
+    where: { 'signing-channel-id': channel },
+    not: hidden,
+  });
 });
 
 test('L17 dynamic tiles', () => {
@@ -368,13 +441,8 @@ test('L17 dynamic tiles', () => {
     },
     8,
     {
-      type: files,
-      until: now,
-      language: 'en',
-      channel: channels,
-      tag: 'music',
-      'not-tag': ['hidden', ...visibility],
-      media: 'video',
+      where: { languages: 'en', 'signing-channel-id': channels, tags: 'music' },
+      not: { ...only.video, tags: ['hidden', ...visibility] },
     }
   );
 });
@@ -386,37 +454,61 @@ test('L18 homepage has no search branch', () => {
   assert.doesNotMatch(script, /~search|local_search/);
 });
 
+test('media kinds map to LBRY stream types and upload MIME types', () => {
+  listing({ stream_types: ['document'] }, 20, {
+    not: { stream_type: ['audio', 'video', 'image'], media: ['audio', 'video', 'image'], ...hidden },
+  });
+  listing({ stream_types: ['binary'] }, 20, {
+    not: { stream_type: ['audio', 'video', 'image'], media: ['audio', 'video', 'text', 'image'], ...hidden },
+  });
+  listing({ stream_types: ['audio', 'video', 'image', 'document'] }, 20, { not: hidden });
+  check(text('notes', { claimType: 'file', text: true, application: true, nsfw: true }), {
+    q: 'notes',
+    limit: 20,
+    not: { stream_type: ['audio', 'video', 'image'], media: ['audio', 'video', 'image'], ...listed },
+  });
+});
+
 test('unlisted and private claims are excluded unless a list requests their tags', () => {
-  listing({ any_tags: ['c:unlisted'] }, 20, { ...newest, tag: 'c:unlisted', 'not-tag': 'c:private' });
-  listing({ all_tags: ['c:private'] }, 20, { ...newest, 'all-tag': 'c:private', 'not-tag': 'c:unlisted' });
-  listing({ not_tags: ['mature'] }, 20, { ...newest, 'not-tag': ['mature', ...visibility] });
+  listing({ any_tags: ['c:unlisted'] }, 20, {
+    where: { tags: 'c:unlisted' },
+    not: { tags: ['c:private', ...MATURE_TAGS], nsfw: '1' },
+  });
+  listing({ all_tags: ['c:private'] }, 20, {
+    where: { tags: 'c:private' },
+    not: { tags: ['c:unlisted', ...MATURE_TAGS], nsfw: '1' },
+  });
+  listing({ not_tags: ['mature'] }, 20, { not: safe('mature') });
 });
 
 const ids = Array.from({ length: 2048 }, (_, i) => String(i).padStart(40, '0'));
 const over = ids.concat(channel);
 const limitError = { message: 'Search filters are limited to 2048 values and 128 KiB.' };
+// Values the default exclusions take from the budget: tags and `nsfw`.
+const defaults = hidden.tags.length + 1;
 
-for (const [option, field] of [
-  ['channel_ids', 'channel'],
-  ['any_tags', 'tag'],
-  ['claim_ids', 'claim-id'],
-  ['not_channel_ids', 'not-channel'],
-  ['not_tags', 'not-tag'],
+for (const [option, filter, key] of [
+  ['channel_ids', 'where', 'signing-channel-id'],
+  ['any_tags', 'where', 'tags'],
+  ['claim_ids', 'where', 'claim-id'],
+  ['not_channel_ids', 'not', 'signing-channel-id'],
+  ['not_tags', 'not', 'tags'],
 ]) {
-  test(field + ' is kept in full at 2048 values and refused one over', () => {
+  test(`${filter} ${key} is kept in full at 2048 values and refused one over`, () => {
     const kept = ids.slice(visibility.length);
-    const values = field === 'not-tag' ? kept.concat(visibility) : kept;
-    listing({ nsfw: true, [option]: kept }, 20, { ...listed, [field]: values, until: now });
+    const values = option === 'not_tags' ? kept.concat(visibility) : kept;
+    const not = option === 'not_tags' ? { tags: values } : { ...listed, ...(filter === 'not' && { [key]: values }) };
+    listing({ nsfw: true, [option]: kept }, 20, { ...(filter === 'where' && { where: { [key]: values } }), not });
     assert.throws(() => list({ nsfw: true, [option]: kept.concat(channel) }), limitError);
   });
 }
 
-test('not-claim-id stays mandatory even when other exclusions consume the budget', () => {
+test('the related claim exclusion stays mandatory even when other exclusions consume the budget', () => {
   const excluded = ids.slice(1 + visibility.length);
   check(text('clip', { related_to: channel, not_channel_ids: excluded }), {
     q: 'clip',
     limit: 20,
-    where: { 'not-claim-id': channel, 'not-channel': excluded, ...listed },
+    not: { 'claim-id': channel, 'signing-channel-id': excluded, ...listed },
   });
   assert.throws(
     () => text('clip', { related_to: channel, not_channel_ids: ids.slice(visibility.length) }),
@@ -428,66 +520,70 @@ test('only render-hidden channels can be cut, after all required filters', () =>
   const room = ids.length - visibility.length;
   for (const channels of [ids, over]) {
     listing({ nsfw: true, hidden_channel_ids: channels }, 20, {
-      'not-channel': ids.slice(0, room),
-      ...listed,
-      until: now,
+      not: { 'signing-channel-id': ids.slice(0, room), ...listed },
     });
   }
-  const required = ids.slice(2 + visibility.length);
+  const required = ids.slice(1 + defaults);
   listing({ channel_ids: required, hidden_channel_ids: blocked }, 20, {
-    ...newest,
-    channel: required,
-    'not-channel': blocked[0],
+    where: { 'signing-channel-id': required },
+    not: { 'signing-channel-id': blocked[0], ...hidden },
   });
-  const full = ids.slice(1 + visibility.length);
-  listing({ channel_ids: full, hidden_channel_ids: blocked }, 20, { ...newest, channel: full });
-  assert.throws(
-    () => list({ channel_ids: ids.slice(visibility.length), hidden_channel_ids: blocked }),
-    SearchLimitError
-  );
+  const full = ids.slice(defaults);
+  listing({ channel_ids: full, hidden_channel_ids: blocked }, 20, {
+    where: { 'signing-channel-id': full },
+    not: hidden,
+  });
+  assert.throws(() => list({ channel_ids: ids.slice(defaults - 1), hidden_channel_ids: blocked }), SearchLimitError);
   check(text('words', { hidden_channel_ids: ids, not_channel_ids: blocked, nsfw: false }), {
     q: 'words',
     limit: 20,
-    where: { nsfw: 0, 'not-channel': [...blocked, ...ids.slice(0, room - 3)], ...listed },
+    not: {
+      'signing-channel-id': [blocked[0], ...ids.slice(0, ids.length - defaults - blocked.length)],
+      'channel-id': blocked[1],
+      ...hidden,
+    },
   });
 });
 
-test('128 KiB and one byte over count escaped UTF-8, including ranges', () => {
-  const tags = Array.from({ length: 1030 }, (_, i) => String(i).padEnd(124, 'x'));
-  function fill(where, field = 'tag', extra = []) {
+test('128 KiB and one byte over count escaped UTF-8 in each filter', () => {
+  const tags = Array.from({ length: 1000 }, (_, i) => String(i).padEnd(124, 'x'));
+  function fill(filter, extra = []) {
     const values = [...tags, 'é"\\'];
-    const bytes = Buffer.byteLength(JSON.stringify({ ...where, [field]: [...values, ...extra] }));
+    const bytes = Buffer.byteLength(JSON.stringify({ ...filter, tags: [...values, ...extra] }));
     values[values.length - 1] += 'x'.repeat(128 * 1024 - bytes);
     return values;
   }
-  const tag = fill({ ...newest, 'not-channel': channel });
-  const options = { any_tags: tag, hidden_channel_ids: [channel, ...blocked] };
-  listing(options, 20, { ...newest, tag, 'not-channel': channel });
-  assert.equal(Buffer.byteLength(list(options).where), 128 * 1024);
-  tag[0] += 'x';
-  listing(options, 20, { ...newest, tag });
-  assert.throws(() => list({ any_tags: tag, not_channel_ids: [channel] }), SearchLimitError);
-
-  const required = fill(newest);
+  const required = fill({});
   assert.equal(Buffer.byteLength(list({ any_tags: required }).where), 128 * 1024);
   required[0] += 'x';
   assert.throws(() => list({ any_tags: required }), SearchLimitError);
-  const excluded = fill(newest, 'not-tag', visibility);
-  assert.equal(Buffer.byteLength(list({ not_tags: excluded }).where), 128 * 1024);
+
+  const excluded = fill({ nsfw: '1' }, hidden.tags);
+  assert.equal(Buffer.byteLength(list({ not_tags: excluded }).not), 128 * 1024);
   excluded[0] += 'x';
   assert.throws(() => list({ not_tags: excluded }), SearchLimitError);
+
+  const tag = fill({ nsfw: '1', 'signing-channel-id': channel }, hidden.tags);
+  const options = { not_tags: tag, hidden_channel_ids: [channel, ...blocked] };
+  listing(options, 20, { not: { ...safe(...tag), 'signing-channel-id': channel } });
+  assert.equal(Buffer.byteLength(list(options).not), 128 * 1024);
+  tag[0] += 'x';
+  listing(options, 20, { not: safe(...tag) });
+  assert.throws(() => list({ not_tags: tag, not_channel_ids: [channel] }), SearchLimitError);
 });
 
 test('inclusive equality, tighter ceilings and malformed ranges', () => {
-  listing({ release_time: '=123', timestamp: '<=124', duration: '60' }, 20, {
-    nsfw: 0,
-    ...listed,
-    since: 123,
-    until: 123,
-    'min-duration': 60,
-    'max-duration': 60,
-  });
-  listing({ release_time: '<2000000', timestamp: '<=1900000', fee_amount: '<=0' }, 20, { ...newest, fee: 0 });
+  listing(
+    { release_time: '=123', timestamp: '<=124', duration: '60' },
+    20,
+    { not: hidden },
+    {
+      sort: 'newest',
+      since: 123,
+      until: 123,
+    }
+  );
+  listing({ release_time: '<2000000', timestamp: '<=1900000', fee_amount: '<=0' }, 20, { not: hidden });
   assert.throws(() => list({ release_time: 'tomorrow' }), /Invalid search range/);
 });
 
