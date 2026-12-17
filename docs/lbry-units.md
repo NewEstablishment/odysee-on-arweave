@@ -187,8 +187,9 @@ blob ID when it serves the descriptor, under
 `~odysee-store@1.0/descriptors/<ID>` and `~odysee-store@1.0/blobs/<ID>` in its
 own `index-store` (the LMDB cache), as the SHA-384 in hex. A descriptor or blob
 is found once the unit naming it has been read through that node. Its other
-options: `lbry-proxy-node` (the SDK), `blob-node` and `edge-token` (the blob
-node), `http-client`.
+options: `lbry-proxy-node` (the SDK), `lbry-proxy-timeout` and
+`lbry-proxy-retries` (5000 ms and 0 in `config.json`), `blob-node` and
+`edge-token` (the blob node), `http-client`.
 
 The legacy store comes before Arweave because it misses faster. Measured on
 one node, three reads each, store by store and through the whole list:

@@ -25,7 +25,7 @@ missing and can be expressed without replacing these contracts.
 
 | Path | Ownership |
 | --- | --- |
-| `src/` | Standalone backend application, source stores, verification modules, node helpers, and manifest publisher. |
+| `src/` | Standalone backend application, source stores, verification modules, tests of the node options, and manifest publisher. |
 | `rebar.config` | Pinned upstream HyperBEAM dependency and build configuration. |
 | `config.json` | Cookie-auth, match-index, stores, and manifest-hook demo configuration. |
 | `odysee-frontend/` | Static React application and the sole frontend integration boundary. |
@@ -53,7 +53,7 @@ Static manifest browser
 - Production uses the manifest frontend served by the node. Do not introduce a
   required SSR/proxy product path.
 - Browser product code must not call Commentron, Lbryio, the SDK proxy,
-  Lighthouse, Meilisearch, recommendations, geo, or other Web2 services as an
+  Lighthouse, recommendations, geo, or other Web2 services as an
   alternate data mode.
 
 ## Architectural invariants
@@ -115,12 +115,16 @@ Static manifest browser
    must remain reusable.
    Do not add Odysee ranking, moderation, grouping, pagination, hydration, or
    compatibility semantics to them.
-4. **Product behavior belongs in narrow devices.** Odysee contracts and legacy
-   normalization belong in explicit Odysee devices. Do not recreate a broad
-   SDK proxy device.
-5. **Source formats stay separate from product semantics.** LBRY transaction,
-   claim, descriptor, blob, and header verification belongs in
-   LBRY codecs and core libraries, not in React or product adapters.
+4. **Two Odysee-specific devices.** The legacy store `odysee-store@1.0` and
+   the LBRY codec `lbry@1.0` are the only ones; legacy normalization belongs
+   in them. Odysee product behavior belongs in the page, over stock devices
+   and generic messages. Do not add an Odysee product device or an SDK proxy
+   device.
+5. **Nodes serve data; the browser verifies.** LBRY transaction, claim,
+   descriptor and blob verification belongs in the `lbry@1.0` codec and its
+   libraries on the node, and in `odysee-frontend/ui/util/lbryUnits.ts` in the
+   page, which checks every unit from its bytes. Keep it out of React
+   components and product adapters.
 6. **Stores source objects; devices implement behavior.** A store may locate,
    normalize, verify, and return an object. It must not become a second
    playback, search, or UI adapter.
@@ -152,9 +156,9 @@ Use this ownership table before implementing a fix:
 
 | Concern | Correct location |
 | --- | --- |
-| LBRY evidence construction or verification | `src/dev_lbry.erl` and the shared `src/lib_lbry_*.erl` libraries. |
+| LBRY evidence construction or verification | `src/dev_lbry.erl` and the shared `src/lib_lbry_*.erl` libraries; in the page, `odysee-frontend/ui/util/lbryUnits.ts`. |
 | Historical lookup, playback bytes, cache warming, or source normalization | `src/dev_odysee_store*.erl` and `src/lib_odysee_*.erl`. Use stock HyperBEAM. |
-| Node store stack, cookie hook, match index, or manifest publishing | `src/hb_odysee_node.erl`, `src/hb_odysee_ui.erl`, and `config.json`. |
+| Node store stack, cookie hook, match index, or manifest publishing | `config.json` (tested in `src/hb_odysee_node_test.erl`) and `src/hb_odysee_ui.erl`. |
 | Generic full-text search | `src/dev_search_index*.erl`, [offline measurements](scripts/search/README.md) and [device contract](docs/search-index.md). The device names no application key and has no node policy. Page filters and the message keys they name belong in `odysee-frontend/ui/util/hyperbeamSearch.ts` ([page requests](docs/search-requests.md)). The legacy image's messages belong in `scripts/search/search_legacy.erl`. |
 | Authenticated preference encryption/decryption | `src/dev_seal.erl` (`seal@1.0`); persistence and reference projection remain generic writes plus frontend hydration. |
 | Private-playlist envelope encryption | Shared WeaveMail client primitives in `odysee-frontend/ui/util/weavemail.ts` (vendored from PermawebOS-Browser), keyed to the owner's Gateway Wallet via `~secret@1.0/export`; persistence and reference projection remain generic writes plus frontend hydration. Do not add a private-playlist or WeaveMail HTTP device, and do not reimplement the envelope. |
@@ -406,9 +410,9 @@ and hydration happens afterward. Indexing a message must not mutate it.
 
 - The normal request hook is `auth-hook@1.0` with `cookie@1.0` as the secret
   provider.
-- Same-origin SSR bridges exist where browser cookies cannot cross origins or a
-  server-held signer is required. They are transport/security boundaries, not a
-  second data mode.
+- The web server and the dev server forward device paths to the node
+  unchanged (`web/src/hyperbeamNodeForward.js`). They hold no signer and add
+  no credential.
 - The internal compatibility subscription implementation is not the native
   follow write path. Native follows are generic committed messages.
 

@@ -23,7 +23,7 @@ The current implementation follows these decisions:
 
 - [`decisions/hb-dependency.md`](decisions/hb-dependency.md): depend on a pinned
   upstream HyperBEAM revision instead of vendoring the runtime.
-- [Historical reads](decisions/store-devices.md) use `odysee-store@1.0` and
+- [Historical reads](docs/lbry-units.md) use `odysee-store@1.0` and
   [browser verification](decisions/legacy-playback.md). Native messages
   use the stock store stack.
 - [`decisions/single-commitment-device.md`](decisions/single-commitment-device.md):
@@ -52,7 +52,7 @@ code, this store-first architecture wins.
 | Path | Responsibility |
 | --- | --- |
 | `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search-index@1.0`, `odysee-store@1.0`, `peer-store@1.0`, `seal@1.0`, `views@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
-| `src/hb_odysee_*.erl` | Seed-node and UI helpers. |
+| `src/hb_odysee_*.erl` | The UI publisher, and tests of the node options and of the page's searches. |
 | `odysee-frontend/` | The static React application and its HyperBEAM integration layer. It builds and deploys on its own. |
 | `docs/` | Architecture, data sourcing, evidence model, search, and node-operation documentation. |
 | `decisions/` | Durable architectural decisions and their tradeoffs. |
@@ -108,8 +108,10 @@ the default relative paths remain private to that run.
 | Native preference snapshot | Its verified immutable message ID. |
 | Native preference state | The canonical `reference@1.0` init commitment ID; same-owner set messages advance its snapshot value. |
 
-Read exact native IDs through `/~cache@1.0/read` on both plain and named
-hosts. Resolve legacy claim IDs through the [claim table](docs/lbry-units.md#reads).
+Read an ID with `GET /<ID>` on a plain host and with
+`/~cache@1.0/read?read=<ID>` on a name host, where `GET /<ID>` is the page
+(`odysee-frontend/ui/util/hyperbeamRead.ts`). Resolve legacy claim IDs
+through the [claim table](docs/lbry-units.md#reads).
 
 ## Historical reads and playback
 
@@ -443,7 +445,7 @@ rebar3 device package
 rebar3 device verify
 scripts/check-device-packages.escript    # every archive is self-contained
 HB_PORT=18951 rebar3 device test         # the devices
-HB_PORT=18951 rebar3 eunit-all           # the devices, the stores and the node helpers
+HB_PORT=18951 rebar3 eunit-all           # the devices and the tests of the node options and searches
 HB_CONFIG=config.json rebar3 device local
 rebar3 device publish --key wallet.json
 ```

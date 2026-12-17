@@ -51,7 +51,7 @@ Repository access does not establish live database access or deployed-version pa
 4. Integrate: query locators and exact-hydrate at the existing frontend boundary;
    merge historical and native threads before hierarchy/count/pagination.
    Preserve the full legacy claim ID as the thread locator and record the
-   observed immutable outpoint separately; do not silently reassign the thread
+   observed immutable claim path (`<TxID>/outputs/<nout>`) separately; do not silently reassign the thread
    to one video version. Imported comments remain read-only until a separate
    verified legacy-channel-to-native-owner binding exists. New native replies
    can reference a namespaced stable historical comment identity.
