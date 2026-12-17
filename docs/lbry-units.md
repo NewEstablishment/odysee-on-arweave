@@ -28,9 +28,11 @@ outputs   map      present when the transaction has claim outputs
     claim-id            binary  40 lowercase hex, display order
     claim-op            binary  "create" or "update"
     claim-name          binary  the name in the claim script
+    claim-type          binary  "stream", "channel", "collection" or
+                                "repost", as the claim bytes say
     claim               binary  the claim bytes in the script (the envelope)
-    value               map     Odysee-shaped value decoded from the claim
-                                protobuf; streams only (see below)
+    value               map     the claim's value as the SDK's JSON gives it,
+                                decoded from the claim protobuf (see below)
     sd-hash             binary  96 lowercase hex; streams only
     signing-channel-id  binary  40 lowercase hex, display order; signed claims
     claim-signature     binary  64 bytes, r || s; signed claims
@@ -45,13 +47,36 @@ Outputs that are not claims (payments, supports) are not listed: they are in
 transaction (`hash160(txid_internal || nout:32/big)`, reversed); an update's is
 the claim hash its script names.
 
-`value` has the keys the SDK's JSON gives for a stream claim, where present:
-`title`, `description`, `thumbnail` (`url`), `tags` (list), `languages`
-(list), `license`, `license_url`, `author`, `release_time` (integer),
-`stream_type`, `source` (`hash`, `name`, `size` (integer), `media_type`,
-`url`, `sd_hash`), `video` (`width`, `height`, `duration`, integers), `audio`
-(`duration`). Channel, repost and collection claims carry no `value`; their
-fields are in `claim`.
+`claim-type` is `stream` for JSON (version 0) claims, `stream` or `channel`
+for version 1 claims, and the claim's `oneof type` for version 2 claims.
+
+`value` has the keys the SDK's JSON gives for the claim, where present, with
+the SDK's names and shapes. Every version 2 claim may have `title`,
+`description`, `thumbnail` (`url`), `tags` (list), `languages` (list of the
+SDK's tags: language, script and region names joined by `-`, such as `en`,
+`zh-Hans` or `pt-BR`; a numbered region is written without its `R`, as
+`es-419`) and `locations` (list of `country`, `state`, `city`, `code`). Then,
+by type:
+
+- stream: `author`, `license`, `license_url`, `release_time` (integer),
+  `stream_type`, `source` (`hash`, `name`, `size` (integer), `media_type`,
+  `url`, `sd_hash`), `image` (`width`, `height`), `video` (`width`, `height`,
+  `duration`), `audio` (`duration`), integers;
+- channel: `email`, `website_url`, `cover` (`url`);
+- collection: `claims` (list of claim IDs, display order);
+- repost: `claim_id`, the reposted claim's ID.
+
+A version 1 stream has `title`, `description`, `author`, `license`,
+`license_url`, `thumbnail`, `languages` (one), `tags` (`mature` when its
+`nsfw` flag is set), `stream_type` and `source` (`sd_hash`, `media_type`).
+A JSON (version 0) claim is a stream, read as the SDK reads it: `title`,
+`description`, `author`, `license`, `license_url`, `thumbnail`, `languages`
+(`English` is `en`), `tags` (`mature` when `nsfw`), `stream_type` and `source`
+(`sd_hash` from `sources/lbry_sd_hash`, `media_type` from `content_type` or
+`content-type`); its `sd-hash` is that `sd_hash`. Version 1 channels carry no
+`value`. Not decoded: a stream's
+`fee`, a channel's `featured` list and its key in the value (it is
+`public-key`), location coordinates, a collection's `list_type`.
 
 Signed claims: `signing-channel-id` and `claim-signature` are what the
 envelope says, not a check. To check a v2 signature, read the channel's claim

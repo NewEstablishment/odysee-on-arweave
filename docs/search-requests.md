@@ -15,6 +15,14 @@ keys, media kinds, tags and time bounds. Lines 287–320 validate the
 reply and follow cursors, including short pages. Hydration preserves
 locator order.
 
+* **Kinds.** Every listing asks for content with one `any` object, so
+  other messages the node indexes, such as the page's own published
+  assets, never match: LBRY claims by `claim-type`, the page's uploads
+  by their ANS-110 `type` (`video`, `music`, `image`, `blog-post`,
+  `social-post`) and its channels by `type` `channel` and profile edits by
+  `schema`. A `claim_type` or search type control (`file` is `stream` and
+  `repost`) narrows the object; channel content asks for files.
+  Hydration drops no kind.
 * **Text** requires all words by default. Quotes around the entire query
   or the exact control select phrase mode. Related content uses any
   matching word. Suggestions complete only the last word. See the
@@ -26,7 +34,7 @@ locator order.
   per field, such as `{"signing-channel-id":[...],"channel-id":[...]}`,
   so either key matches. Without channels a name uses `claim-name`.
   `not` names excluded channels under both keys. Both kinds share
-  `tags`, `languages` and `claim-id`.
+  `languages` and `claim-id`.
 * **Media.** Choosing media kinds excludes the others: LBRY
   `stream_type` (`audio`, `video`, `image`, `document`) and upload
   `media`, the MIME major type (`audio`, `video`, `text`, `image`,
@@ -37,8 +45,15 @@ locator order.
   so `NSFW` is excluded too: 1,840 of 32,403,086 exported claims carry a
   mature tag only in another case. `c:unlisted` and `c:private` are
   excluded unless the request asks for them. Free excludes `c:purchase`
-  and `c:rental`. `any_tags` become alternatives in `where`. Each of
-  `all_tags` is its own `any` object, so every one is required.
+  and `c:rental`. LBRY claims list `tags`; an upload signs one
+  `Topic:<tag>` key per tag (URI-encoded, `.` as `%2E`), read by the node
+  in lower case, whose value is the tag. A tag filter names both:
+  `{"tags":"news","topic:news":"news"}`. `any_tags` become one `any`
+  object, and each of `all_tags` its own, so every one is required.
+  Exclusions name every topic key but those of mature tags, which `nsfw`
+  covers; a filter holds at most 64 keys, so a request excluding more
+  tags is refused, and alternatives find uploads by their first 63 topic
+  keys only.
 * **Time.** Release-time comparisons and date controls become `since`
   and `until` on the index order. Newest pins `until` to the request
   time. The legacy image orders a claim by its release time, or else its
