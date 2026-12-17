@@ -87,23 +87,39 @@ COPY --from=build --chown=odysee:odysee /app/node_modules/rss node_modules/rss
 COPY --from=build --chown=odysee:odysee /app/node_modules/xml node_modules/xml
 COPY --from=build --chown=odysee:odysee /app/node_modules/mime-types node_modules/mime-types
 COPY --from=build --chown=odysee:odysee /app/node_modules/mime-db node_modules/mime-db
+# ... and by the page modules it reads: lbryClaim.ts, and the item verifier in
+# nativeMessageVerification.ts with the packages it loads.
+COPY --from=build --chown=odysee:odysee /app/node_modules/crypto-js node_modules/crypto-js
+COPY --from=build --chown=odysee:odysee /app/node_modules/warp-arbundles node_modules/warp-arbundles
+COPY --from=build --chown=odysee:odysee /app/node_modules/warp-isomorphic node_modules/warp-isomorphic
+COPY --from=build --chown=odysee:odysee /app/node_modules/undici node_modules/undici
+COPY --from=build --chown=odysee:odysee /app/node_modules/@fastify/busboy node_modules/@fastify/busboy
+COPY --from=build --chown=odysee:odysee /app/node_modules/base64url node_modules/base64url
+COPY --from=build --chown=odysee:odysee /app/node_modules/arweave node_modules/arweave
+COPY --from=build --chown=odysee:odysee /app/node_modules/asn1.js node_modules/asn1.js
+COPY --from=build --chown=odysee:odysee /app/node_modules/bn.js node_modules/bn.js
+COPY --from=build --chown=odysee:odysee /app/node_modules/inherits node_modules/inherits
+COPY --from=build --chown=odysee:odysee /app/node_modules/minimalistic-assert node_modules/minimalistic-assert
+COPY --from=build --chown=odysee:odysee /app/node_modules/safer-buffer node_modules/safer-buffer
+COPY --from=build --chown=odysee:odysee /app/node_modules/base64-js node_modules/base64-js
 
 # Built frontend assets from build stage
 COPY --from=build --chown=odysee:odysee /app/web/dist web/dist
 
 # Web server code
 COPY --chown=odysee:odysee web/cluster.js web/
-COPY --chown=odysee:odysee web/index.js web/
+COPY --chown=odysee:odysee web/package.json web/index.js web/
 COPY --chown=odysee:odysee web/src web/src
 COPY --chown=odysee:odysee web/middleware web/middleware
-COPY --chown=odysee:odysee web/setup web/setup
 COPY --chown=odysee:odysee web/static web/static
 
-# Server-side root dependencies (required via ../ imports)
-COPY --chown=odysee:odysee config.cjs .env.defaults ./
+# Server-side root dependencies (required via ../ imports). The server reads
+# the page's own modules; package.json's "type" says how their .ts loads and
+# web/package.json keeps the server's .js CommonJS.
+COPY --chown=odysee:odysee package.json config.cjs .env.defaults ./
 COPY --chown=odysee:odysee llms.txt ./
-COPY --chown=odysee:odysee ui/util/web.cjs ui/util/
-COPY --chown=odysee:odysee ui/constants/pages.cjs ui/constants/
+COPY --chown=odysee:odysee ui/util ui/util
+COPY --chown=odysee:odysee ui/constants ui/constants
 COPY --chown=odysee:odysee custom/homepages custom/homepages
 COPY --chown=odysee:odysee static static
 USER odysee
