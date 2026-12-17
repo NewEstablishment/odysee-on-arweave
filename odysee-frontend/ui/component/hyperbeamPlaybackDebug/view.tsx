@@ -4,7 +4,7 @@ import { useLocation } from 'react-router-dom';
 import { legacyPlaybackUrl, requirePlaybackWorker } from 'util/hyperbeam-playback';
 import { hyperbeamStoreReadPath } from 'util/hyperbeam';
 import { hyperbeamReadUrl } from 'util/hyperbeamRead';
-import { txIdFromTxid } from 'util/lbryClaim';
+import { claimPathParts } from 'util/hyperbeam-route';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import './style.lazy.scss';
 
@@ -85,10 +85,10 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
   const channelName = signingChannel?.name;
   const source = claim?.value?.source || {};
   const baseUrl = hyperbeamNodeBase();
-  const outpoint = `${claim?.txid}:${claim?.nout}`;
-  const playbackRequestUrl = legacyPlaybackUrl(baseUrl, outpoint)
-    ? hyperbeamReadUrl(baseUrl, txIdFromTxid(claim.txid), 'raw')
-    : '';
+  const locator = claim?.immutable_id;
+  const point = claimPathParts(locator);
+  const playbackRequestUrl =
+    point && legacyPlaybackUrl(baseUrl, locator) ? hyperbeamReadUrl(baseUrl, point.id, 'raw') : '';
   const [state, setState] = React.useState<FetchState>({ loading: false, requests: {} });
   const [open, setOpen] = React.useState(true);
   const [dismissed, setDismissed] = React.useState(false);
@@ -123,7 +123,7 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
       nextState.requests.channelClaim = channelClaim;
 
       nextState.verification = playbackRequest?.body;
-      nextState.mediaUrl = legacyPlaybackUrl(baseUrl, outpoint);
+      nextState.mediaUrl = legacyPlaybackUrl(baseUrl, locator);
       try {
         await requirePlaybackWorker();
         nextState.requests.media = await fetchDebugRequest('MEDIA', nextState.mediaUrl, { method: 'HEAD' });
@@ -139,7 +139,7 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
     return () => {
       cancelled = true;
     };
-  }, [baseUrl, channelId, claimId, enabled, outpoint, playbackRequestUrl, protectedPlayback, uri]);
+  }, [baseUrl, channelId, claimId, enabled, locator, playbackRequestUrl, protectedPlayback, uri]);
 
   if (!enabled || dismissed) return null;
 
@@ -229,7 +229,7 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
   const claimPath = pick(verification, 'claim-store-path', 'claim_store_path');
   const channelPath = pick(verification, 'channel-store-path', 'channel_store_path');
   const claimProofPath = pick(verification, 'claim-proof-store-path', 'claim_proof_store_path');
-  const claimOutputId = txid && nout !== undefined ? `${txid}:${nout}` : undefined;
+  const claimOutputId = txid && nout !== undefined ? `${txid}/outputs/${nout}` : undefined;
   const channelPublicKey = firstString(
     pick(signingChannel?.value, 'public_key', 'public-key'),
     pick(signingChannel, 'public_key', 'public-key'),
@@ -265,7 +265,7 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
       statusKind: requestStatusKind(state.requests.claim, claimId ? 'trusted' : 'pending'),
       question: __('Which public claim does the name point at?'),
       explanation: __(
-        'The claim locator path returns a node-signed view of the public claim. It is useful for debugging locator/currentness behavior, while raw source proof uses the txid:nout object below.'
+        'The claim locator path returns a node-signed view of the public claim. It is useful for debugging locator/currentness behavior, while raw source proof uses the claim path below.'
       ),
       catchText: __('This catches a node resolving the page name to a different public claim than the page expected.'),
       proofRows: [
@@ -298,18 +298,18 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
     },
     {
       title: __('Claim output'),
-      subtitle: claimOutputId ? `outpoint ${shorten(claimOutputId)}` : __('waiting for outpoint'),
+      subtitle: claimOutputId ? `path ${shorten(claimOutputId)}` : __('waiting for claim path'),
       status: requestStatus(state.requests.claimOutputSource, claimOutputId ? __('client-verifiable') : __('pending')),
       statusKind: requestStatusKind(state.requests.claimOutputSource, claimOutputId ? 'ok' : 'pending'),
       question: __('Which output actually contains the stream claim?'),
       explanation: __(
-        'The canonical source object is txid:nout. The claim id is an index, while this outpoint identifies the raw chain output carrying the stream claim.'
+        'The claim is named by its path in its transaction, <TxID>/outputs/<nout>. The claim id is an index, while this path identifies the raw chain output carrying the stream claim.'
       ),
       catchText: __(
         'This catches a node swapping the claim envelope or using a claim id without the matching source output.'
       ),
       proofRows: [
-        [__('outpoint'), claimOutputId],
+        [__('claim path'), claimOutputId],
         [__('claim id'), claimId],
         [__('claim proof store'), claimProofPath],
         [__('claim output bytes'), formatBytes(state.requests.claimOutputSource?.bodyBytes)],
@@ -367,7 +367,7 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
       statusKind: requestStatusKind(state.requests.playback, mediaUrl ? 'ok' : 'pending'),
       question: __('How does the page get a playable URL?'),
       explanation: __(
-        'The page supplies the node and outpoint. The worker reads the stream record and checks the transaction.'
+        'The page supplies the node and the claim path. The worker reads the stream record and checks the transaction.'
       ),
       catchText: __(
         'This catches frontend fallback to the original Odysee path when the debug route is expected to go through HyperBEAM.'
@@ -488,7 +488,7 @@ function DebugHeader({ status }: { status: string }) {
       <div>
         <div className="hyperbeam-debug__eyebrow">{__('HyperBEAM proof path')}</div>
         <h2>{__('Name to bytes')}</h2>
-        <p>{__('Legacy outpoint → verified descriptor → checked blobs → player.')}</p>
+        <p>{__('Legacy claim path → verified descriptor → checked blobs → player.')}</p>
       </div>
       <code>{status}</code>
     </div>

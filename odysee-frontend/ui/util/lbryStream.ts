@@ -1,4 +1,5 @@
-import { hexToBytes, txIdFromTxid } from './lbryClaim';
+import { claimPathParts } from './hyperbeam-route';
+import { hexToBytes } from './lbryClaim';
 import { readHashed, readTransaction } from './lbryUnits';
 import { decodeClaim } from './lbryV1';
 
@@ -7,13 +8,15 @@ const STRIDE = BLOB_SIZE - 1; // one byte of PKCS#7 padding except on the final 
 
 type BlobEntry = { blob_hash: string; blob_num: number; length: number; iv: string };
 
-// The transaction names the descriptor's hash and the descriptor names each
-// blob's. Every read is checked against the hash that named it.
-export async function openStream(node: string, outpoint: string) {
-  const [txid, nout] = outpoint.split(':');
-  const tx = await readTransaction(node, txIdFromTxid(txid));
+// The claim's path names its transaction, the transaction names the
+// descriptor's hash and the descriptor names each blob's. Every read is
+// checked against the hash that named it.
+export async function openStream(node: string, locator: string) {
+  const point = claimPathParts(locator);
+  if (!point) throw new Error('Not an LBRY claim path');
+  const tx = await readTransaction(node, point.id);
   if (!tx) throw new Error('Missing LBRY transaction');
-  const claim = await decodeClaim(tx, Number(nout));
+  const claim = await decodeClaim(tx, point.nout);
   if (!claim['sd-hash']) throw new Error('Not an LBRY stream');
   const raw = await readHashed(node, claim['sd-hash'], 'raw');
   const descriptor = JSON.parse(new TextDecoder().decode(raw));

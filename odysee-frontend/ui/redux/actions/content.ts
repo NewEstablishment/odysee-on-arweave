@@ -5,7 +5,7 @@ import * as PAGES from 'constants/pages';
 import { COL_TYPES } from 'constants/collections';
 import { navigateTo } from 'redux/router';
 import { doOpenModal } from 'redux/actions/app';
-import { getChannelIdFromClaim, getClaimOutpoint, isClaimUnlisted, isClaimShort } from 'util/claim';
+import { getChannelIdFromClaim, getClaimLocator, isClaimUnlisted, isClaimShort } from 'util/claim';
 import { toHex } from 'util/hex';
 import { formatLbryUrlForWeb, generateListSearchUrlParams } from 'util/url';
 import {
@@ -627,7 +627,7 @@ export function savePosition(uri: string, position: number) {
     const state = getState();
     const claim = makeSelectClaimForUri(uri)(state);
     const { claim_id: claimId } = claim;
-    const outpoint = getClaimOutpoint(claim);
+    const outpoint = getClaimLocator(claim);
     dispatch({
       type: ACTIONS.SET_CONTENT_POSITION,
       data: {
@@ -643,7 +643,7 @@ export function clearPosition(uri: string) {
     const state = getState();
     const claim = makeSelectClaimForUri(uri)(state);
     const { claim_id: claimId } = claim;
-    const outpoint = getClaimOutpoint(claim);
+    const outpoint = getClaimLocator(claim);
     dispatch({
       type: ACTIONS.CLEAR_CONTENT_POSITION,
       data: {

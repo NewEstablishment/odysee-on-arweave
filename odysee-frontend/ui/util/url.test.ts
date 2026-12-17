@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from '@voidzero-dev/vit
 
 describe('share links', () => {
   const id = 'a'.repeat(43);
-  const outpoint = 'b'.repeat(64);
+  const tx = 'b'.repeat(43);
   const page = `http://127.0.0.1:19572/${id}/?hb-node=http://127.0.0.1:19524`;
   let generateShareUrl: typeof import('./url').generateShareUrl;
 
@@ -16,7 +16,7 @@ describe('share links', () => {
   it.each([
     [`lbry://immutable_${id}`, `/$/id/${id}`],
     [`lbry://@creator#${id}`, `/@creator:${id}`],
-    [`lbry://out_${outpoint}_0`, `/$/id/${outpoint}:0`],
+    [`lbry://immutable_${tx}.outputs.0`, `/$/id/${tx}/outputs/0`],
     ['lbry://@archive#bb/clip#a', '/@archive:bb/clip:a'],
   ])('keeps the page address and uses the route for %s', (uri, route) => {
     expect(generateShareUrl('http://127.0.0.1:19571', uri, '', false, false, 0, undefined, undefined)).toBe(

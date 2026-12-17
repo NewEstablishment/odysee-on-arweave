@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { fetchSearchPage, hyperbeamClaimSearchRequest } from '../../ui/util/hyperbeamSearch.ts';
 import { MATURE_TAGS } from '../../ui/constants/tags.ts';
 import { searchPageHasMore, searchPageNeedsFetch } from '../../ui/util/searchPagination.ts';
+import { committerUri } from '../../ui/util/nativeMessageVerification.ts';
 
 // Exercise the actual integration function with controlled discovery and exact
 // hydration. Fixtures are not evidence of a live legacy-source migration.
@@ -16,12 +17,13 @@ const helper = (name) => {
   return source.slice(from, source.indexOf('\n}\n', from) + 2);
 };
 const native = 'N'.repeat(43);
+const owner = 'O'.repeat(43);
 const legacy = 'a'.repeat(40);
 const other = 'c'.repeat(40);
 // Each item holds the channel key of its kind: LBRY claims name the signing
 // channel and their claim type, the page's uploads their channel and ANS-110
-// type. A resolved hit has a claim ID and the channel that signed it; search
-// shows each claim once.
+// type and have a committer. A resolved hit has a claim ID and the channel
+// that signed it; search shows each claim once.
 const corpus = [
   ...Array.from({ length: 9 }, (_, i) => ({
     id: `exact-${i}`,
@@ -36,7 +38,17 @@ const corpus = [
     claim_id: `upload-${i}`,
     signing_channel: { claim_id: native },
     keys: { 'channel-id': native, type: 'video' },
+    signer: committerUri(owner),
     release_time: 50 - i,
+    value_type: 'stream',
+  })),
+  // Another wallet names the channel.
+  ...Array.from({ length: 3 }, (_, i) => ({
+    id: `forged-${i}`,
+    claim_id: `forged-${i}`,
+    keys: { 'channel-id': native, type: 'video' },
+    signer: committerUri('F'.repeat(43)),
+    release_time: 60 - i,
     value_type: 'stream',
   })),
 ];
@@ -51,16 +63,24 @@ const context = {
   Date: { now: () => now },
   resolveStoreClaimForUri: async (uri) =>
     uri === 'lbry://@channel' ? { claim_id: legacy, value_type: 'channel' } : null,
+  // The native channel's reference@1.0 init.
+  fetchReferenceMessage: async (id) => (id === native ? { id, is_init: true, owner } : null),
+  referenceAuthority: (init) => init.owner,
+  committerUri,
   fetchSearchLocators: async (request) => {
     requests.push(request);
-    // Every pair of `where`, and some pair of each `any` object, must hold.
-    const where = Object.entries(JSON.parse(request.where));
-    const any = JSON.parse(request.any).map((object) => Object.entries(object));
+    const where = Object.entries(JSON.parse(request.where || '{}'));
+    const any = JSON.parse(request.any || '[]').map(Object.entries);
     const holds =
       (item) =>
       ([key, value]) =>
         [].concat(value).includes(item.keys[key]);
-    const ranked = corpus.filter((item) => where.every(holds(item)) && any.every((pairs) => pairs.some(holds(item))));
+    const ranked = corpus.filter(
+      (item) =>
+        (!request.signer || item.signer === request.signer) &&
+        where.every(holds(item)) &&
+        any.every((pairs) => pairs.some(holds(item)))
+    );
     if (request.sort === 'oldest') ranked.reverse();
     const start = request.cursor ? ranked.findIndex((item) => item.id === request.cursor) + 1 : 0;
     const ids = ranked.slice(start, start + request.limit).map((item) => item.id);
@@ -72,7 +92,7 @@ const context = {
     return unavailable.has(id) ? null : corpus.find((item) => item.id === id);
   },
 };
-const integration = [helper('value'), helper('paramValues'), source.slice(start, end)].join('\n');
+const integration = [helper('value'), helper('paramValues'), helper('isClaimId'), source.slice(start, end)].join('\n');
 vm.runInNewContext(ts.transpile(integration, { module: ts.ModuleKind.CommonJS }), context);
 const search = context.exports.fetchHyperbeamSearch;
 const options = { channel_ids: [other, legacy], page_size: 4, order_by: ['release_time'] };
@@ -125,13 +145,21 @@ assert.deepEqual(
 );
 assert.equal(searchPageHasMore(undefined, 4, 4), true, 'legacy callers retain count fallback');
 assert.equal(searchPageHasMore(false, 4, 4), false, 'explicit exhaustion wins');
-// A feed of page channels selects the page's uploads by their own key.
+// A page channel's listing selects its uploads by their own key and by the
+// channel's owner, so items another wallet signed do not take its places.
 const profiles = await search({ ...options, channel_ids: [native], page: 1 });
 assert.deepEqual(JSON.parse(requests.at(-1).where), { 'channel-id': native });
+assert.equal(requests.at(-1).signer, committerUri(owner));
 assert.deepEqual(
   Array.from(profiles.items, (item) => item.id),
   ['upload-0', 'upload-1', 'upload-2']
 );
+const mixed = await search({ ...options, channel_ids: [native, legacy], page: 1 });
+assert.equal(requests.at(-1).signer, undefined, 'one signer cannot scope several channels');
+assert.ok(mixed.items.every((item) => !item.id.startsWith('forged-')));
+const unknown = requests.length;
+await assert.rejects(search({ channel_ids: ['M'.repeat(43)] }), /Search channel unavailable/);
+assert.equal(requests.length, unknown, 'a channel without an owner cannot broaden a search');
 // A list asks the search for the kinds it shows.
 const streams = await search({ ...options, page: 1, page_size: 10, claim_type: ['stream', 'repost'] });
 assert.deepEqual(JSON.parse(requests.at(-1).where), { 'signing-channel-id': [other, legacy] });

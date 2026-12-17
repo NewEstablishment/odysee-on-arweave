@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { claimPathParts } from '../../ui/util/hyperbeam-route';
 import { byteRange, openStream } from '../../ui/util/lbryStream';
 
 declare const self: ServiceWorkerGlobalScope;
@@ -20,13 +21,14 @@ let current: { client: string; url: string; stream: ReturnType<typeof openStream
 
 async function serve({ request, clientId }: FetchEvent) {
   const url = new URL(request.url);
-  const outpoint = url.pathname.split('/').pop();
+  // The path after `lbry/` is the claim's: `<TxID>/outputs/<nout>`.
+  const locator = url.pathname.slice(new URL(prefix).pathname.length);
   const node = url.searchParams.get('node');
-  if (!/^[a-f0-9]{64}:\d+$/.test(outpoint) || !node || !/^https?:\/\//.test(node) || new URL(node).origin !== node) {
+  if (!claimPathParts(locator) || !node || !/^https?:\/\//.test(node) || new URL(node).origin !== node) {
     return Response.error();
   }
   if (current?.client !== clientId || current.url !== request.url) {
-    current = { client: clientId, url: request.url, stream: openStream(node, outpoint), failed: false };
+    current = { client: clientId, url: request.url, stream: openStream(node, locator), failed: false };
   }
   const entry = current;
   async function fail() {

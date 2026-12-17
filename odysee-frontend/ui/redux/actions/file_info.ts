@@ -2,13 +2,13 @@ import * as ACTIONS from 'constants/action_types';
 import Lbry from 'lbry';
 import { selectClaimsByUri } from 'redux/selectors/claims';
 import { selectIsFetchingFileList, selectUrisLoading } from 'redux/selectors/file_info';
-import { getClaimOutpoint } from 'util/claim';
+import { getClaimLocator } from 'util/claim';
 import { localHyperbeamUploadFileInfo } from 'util/hyperbeam-file-info';
 export function doFetchFileInfo(uri) {
   return (dispatch, getState) => {
     const state = getState();
     const claim = selectClaimsByUri(state)[uri];
-    const outpoint = getClaimOutpoint(claim);
+    const outpoint = getClaimLocator(claim);
     const alreadyFetching = !!selectUrisLoading(state)[uri];
     const hyperbeamUploadFileInfo = localHyperbeamUploadFileInfo(claim, uri, outpoint);
 

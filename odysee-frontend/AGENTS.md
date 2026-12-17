@@ -245,7 +245,8 @@ logical comment links. Exact historical message reads remain unchanged.
   both written through the selected signer; do not call
   `collection_*` or add a playlist write device.
 - Store a complete ordered immutable item list in every snapshot. Native IDs
-  and legacy outpoints are allowed; mutable claim IDs, names, and URIs are not.
+  and legacy claim paths (`<TxID>/outputs/<nout>`) are allowed; mutable claim
+  IDs, names, and URIs are not.
 - The pinned external `reference@1.0` init commitment is the stable public
   playlist ID. Every later save writes a new full snapshot and then a strictly newer
   same-owner reference set; it never mutates an earlier snapshot.

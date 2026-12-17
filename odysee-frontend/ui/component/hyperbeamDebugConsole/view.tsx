@@ -8,6 +8,7 @@ import {
   type HyperbeamDebugEvent,
 } from 'util/hyperbeamDebug';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
+import { claimPathParts } from 'util/hyperbeam-route';
 import ClaimTrace, { type TraceFocus } from './claimTrace';
 
 const MAX_EVENTS = 1200;
@@ -2500,19 +2501,16 @@ function isDebugTraceProbe(data: Record<string, any>) {
   return String(headers['x-hyperbeam-debug-trace'] || headers['X-Hyperbeam-Debug-Trace'] || '') === 'claim-evidence';
 }
 
+// A legacy claim is traced by its claim ID and its path in its transaction.
 function isNativeUploadTraceFocus(focus: TraceFocus | null) {
   if (!focus || focus.kind !== 'claim') return false;
-  return [focus.target, focus.claimId, focus.txid]
+  return [focus.target, focus.claimId]
     .filter(Boolean)
-    .some((value) => !isLegacyClaimId(value) && !isLegacyOutpoint(value));
+    .some((value) => !isLegacyClaimId(value) && !claimPathParts(value));
 }
 
 function isLegacyClaimId(value: any) {
   return /^[0-9a-f]{40}$/i.test(String(value || ''));
-}
-
-function isLegacyOutpoint(value: any) {
-  return /^[0-9a-f]{64}:\d+$/i.test(String(value || ''));
 }
 
 function traceFocusNeedles(focus: TraceFocus) {
@@ -2520,7 +2518,7 @@ function traceFocusNeedles(focus: TraceFocus) {
     focus.target,
     focus.claimId,
     focus.txid,
-    focus.txid && focus.nout !== undefined ? `${focus.txid}:${focus.nout}` : undefined,
+    focus.txid && focus.nout !== undefined ? `${focus.txid}/outputs/${focus.nout}` : undefined,
     focus.sdHash,
   ]
     .filter((needle): needle is string => Boolean(needle && needle.length >= 6))

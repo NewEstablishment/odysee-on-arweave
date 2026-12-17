@@ -28,7 +28,7 @@ import {
 } from 'redux/selectors/collections';
 import * as COLS from 'constants/collections';
 import { resolveAuxParams, resolveCollectionType, getClaimIdsInCollectionClaim } from 'util/collections';
-import { getClaimOutpoint, getThumbnailFromClaim } from 'util/claim';
+import { getClaimLocator, getThumbnailFromClaim } from 'util/claim';
 import { doToast } from 'redux/actions/notifications';
 import {
   fetchHyperbeamPlaylistListMine,
@@ -333,7 +333,7 @@ const doFetchCollectionItems =
       const newItems: Array<Claim> = [];
       items.forEach((item) => {
         const index = resultItems.findIndex((i) =>
-          [i.canonical_url, i.permanent_url, i.claim_id, getClaimOutpoint(i)].includes(item)
+          [i.canonical_url, i.permanent_url, i.claim_id, getClaimLocator(i)].includes(item)
         );
         if (index >= 0) newItems.push(resultItems[index]);
       });
@@ -497,7 +497,7 @@ export const doFetchItemsInCollection =
       const resolvedUrlByKey: Record<string, string> = {};
       collectionItems.forEach((item: any) => {
         if (!item?.permanent_url) return;
-        [item.claim_id, item.canonical_url, item.permanent_url, getClaimOutpoint(item)].forEach((key) => {
+        [item.claim_id, item.canonical_url, item.permanent_url, getClaimLocator(item)].forEach((key) => {
           if (key) resolvedUrlByKey[key] = item.permanent_url;
         });
       });
@@ -522,7 +522,7 @@ export const doFetchItemsInCollection =
       const resolvedById: Record<string, any> = {};
       collectionItems.forEach((item: any) => {
         resolvedById[item.claim_id] = item;
-        const locator = getClaimOutpoint(item);
+        const locator = getClaimLocator(item);
         if (locator) resolvedById[locator] = item;
       });
 
@@ -614,7 +614,7 @@ export const doSortCollectionByKey =
     const claimsById = selectClaimsById(state);
     const claimsByLocator = new Map<string, Claim>();
     Object.values(claimsById || {}).forEach((claim: Claim | null | undefined) => {
-      const locator = getClaimOutpoint(claim);
+      const locator = getClaimLocator(claim);
       if (locator) claimsByLocator.set(locator, claim);
     });
     const claimEntries = collection.items.map((item) => {

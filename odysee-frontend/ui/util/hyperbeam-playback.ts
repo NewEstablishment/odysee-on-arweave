@@ -1,17 +1,20 @@
+import { claimPathParts } from 'util/hyperbeam-route';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import { manifestAssetPath } from 'util/manifest-prefix';
 
-export function legacyPlaybackUrl(node: string, outpoint: string) {
-  if (!node || typeof window === 'undefined' || !/^[0-9a-f]{64}:\d+$/.test(outpoint)) return '';
-  const url = new URL(manifestAssetPath(`lbry/${outpoint}`), window.location.origin);
+// The worker serves a legacy stream under `lbry/` at its claim's path.
+export function legacyPlaybackUrl(node: string, locator: string) {
+  if (!node || typeof window === 'undefined' || !claimPathParts(locator)) return '';
+  const url = new URL(manifestAssetPath(`lbry/${locator}`), window.location.origin);
   url.searchParams.set('node', new URL(node).origin);
   return url.href;
 }
 
 // Ignore cached file URLs and URLs supplied by a historical claim.
 export function legacyClaimUrl(claim?: Claim) {
-  if (!/^[0-9a-f]{64}$/i.test(claim?.txid) && !/^[0-9a-f]{40}$/i.test(claim?.claim_id)) return undefined;
-  return legacyPlaybackUrl(hyperbeamNodeBase(), `${claim.txid}:${claim.nout}`);
+  const locator = (claim as any)?.immutable_id;
+  if (claimPathParts(locator)) return legacyPlaybackUrl(hyperbeamNodeBase(), locator);
+  return /^[0-9a-f]{40}$/i.test(claim?.claim_id) ? '' : undefined;
 }
 
 export function isLegacyPlaybackUrl(source?: string) {

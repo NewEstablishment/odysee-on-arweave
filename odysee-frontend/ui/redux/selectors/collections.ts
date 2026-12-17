@@ -20,7 +20,7 @@ import {
   selectCanPlaybackFileForUri,
 } from 'redux/selectors/content';
 import { getItemCountForCollection } from 'util/collections';
-import { getClaimOutpoint, isPermanentUrl, isCanonicalUrl } from 'util/claim';
+import { getClaimLocator, isPermanentUrl, isCanonicalUrl } from 'util/claim';
 import { validNativePlaylistItem } from 'util/nativePlaylists';
 import { EMPTY_OBJECT } from 'redux/selectors/empty';
 
@@ -216,7 +216,7 @@ export const selectClaimSavedForUrl = createSelector(
   (url, claim, bLists, myRLists, uLists, eLists) => {
     const collections = [bLists, uLists, eLists, myRLists];
     const claimId = url.match(/[a-f0-9]{40}/)?.[0];
-    const locator = getClaimOutpoint(claim);
+    const locator = getClaimLocator(claim);
     return collections.some((list) =>
       Object.values(list).some(({ items }) =>
         items?.some((item) => item === url || item === claimId || item === locator)
@@ -253,7 +253,7 @@ export const makeSelectClaimMenuCollectionsForUrl = () =>
       claim
     ) => {
       const claimId = url.match(/[a-f0-9]{40}/)?.[0];
-      const locator = getClaimOutpoint(claim);
+      const locator = getClaimLocator(claim);
       const includesClaim = (items: Array<string> | undefined) =>
         items?.some((item) => item === url || item === claimId || item === locator);
       // Determine which collection IDs belong to the user
@@ -406,7 +406,7 @@ export const selectClaimIdsForCollectionId = createSelector(
         return false;
       }
 
-      const locator = getClaimOutpoint(byId[claimId]);
+      const locator = getClaimLocator(byId[claimId]);
       ids.add(locator && validNativePlaylistItem(locator) ? locator : null);
     });
     if (notFetched) return undefined;
@@ -440,7 +440,7 @@ const _prevCollectionUrls = new Map<string, Array<string>>();
 const selectClaimsByImmutableLocator = createSelector(selectClaimsById, (claimsById) => {
   const claimsByLocator: Record<string, Claim> = {};
   Object.values(claimsById || {}).forEach((claim: Claim | null | undefined) => {
-    const locator = getClaimOutpoint(claim);
+    const locator = getClaimLocator(claim);
     if (locator) claimsByLocator[locator] = claim;
   });
   return claimsByLocator;
@@ -538,7 +538,7 @@ export const selectCollectionForIdClaimForUriItem = createCachedSelector(
     if (items.includes(permanentUri)) return permanentUri;
     const canonicalUri = claim.canonical_url;
     if (items.includes(canonicalUri)) return canonicalUri;
-    const locator = getClaimOutpoint(claim);
+    const locator = getClaimLocator(claim);
     if (locator && items.includes(locator)) return locator;
 
     try {

@@ -143,8 +143,7 @@ export default function PublishSummary() {
             value: channelClaim.value,
           }
         : undefined,
-      txid: previewClaimId,
-      nout: 0,
+      immutable_id: previewClaimId,
       meta: { effective_amount: '0' },
       timestamp: Math.floor(Date.now() / 1000),
     };
@@ -156,12 +155,11 @@ export default function PublishSummary() {
       },
     });
     if (previewBlobUrl) {
-      const outpoint = `${previewClaimId}:0`;
       dispatch({
         type: ACTIONS.FETCH_FILE_INFO_COMPLETED,
         data: {
-          outpoint,
-          fileInfo: { outpoint, streaming_url: previewBlobUrl },
+          outpoint: previewClaimId,
+          fileInfo: { outpoint: previewClaimId, streaming_url: previewBlobUrl },
         },
       });
     }

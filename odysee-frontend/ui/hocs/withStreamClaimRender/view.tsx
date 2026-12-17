@@ -270,8 +270,8 @@ const withStreamClaimRender = (StreamClaimComponent: FunctionalComponentParam) =
       cut = cut.substring(cut.indexOf('/') + 1, cut.length);
       cut = cut.substring(0, cut.indexOf(':'));
       const isExternaleEmbed = decodedPathname.includes('/$/embed');
-      const exactRoute = matchPath(`${HYPERBEAM_IMMUTABLE_WEB_PREFIX}:immutableId`, pathname);
-      const pageUri = hyperbeamImmutableUri(exactRoute?.params.immutableId);
+      const exactRoute = matchPath(`${HYPERBEAM_IMMUTABLE_WEB_PREFIX}*`, pathname);
+      const pageUri = hyperbeamImmutableUri(exactRoute?.params['*']);
       const uriIsActive = pageUri ? uri === pageUri : uri.includes(uriChannel) && uri.includes(cut);
       const playingUriIsActive = pageUri
         ? playingUri?.uri === pageUri
