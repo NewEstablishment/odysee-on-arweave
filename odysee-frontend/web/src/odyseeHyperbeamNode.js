@@ -1161,7 +1161,8 @@ async function hyperbeamNodeSearch(params) {
     return immutableClaimFromHyperbeam(stored, id);
   });
   return {
-    items: items.filter(Boolean),
+    // Search has no claim type, so drop the kinds the caller did not ask for.
+    items: items.filter((claim) => claim && claimTypeMatches(claim, params)),
     page,
     page_size: request.limit,
     has_more: Boolean(cursor),

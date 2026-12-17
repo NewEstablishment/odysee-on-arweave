@@ -7,12 +7,7 @@
 
 run() ->
     Mode = os:getenv("CORPUS"),
-    {N, Source} = case Mode of
-        "real" -> search_sample:real(100000);
-        "all" -> search_sample:real(all);
-        "full" -> search_full:source();
-        _ -> search_generate:source(list_to_integer(Mode))
-    end,
+    {N, Source} = search_full:source(),
     Keys = maps:from_keys(lists:append([K || {_, K, _} <- predicates()]), true),
     Workers = erlang:system_info(schedulers_online),
     Part = (N + Workers - 1) div Workers,
@@ -60,29 +55,37 @@ join({Pid, Ref}, {F, G}) ->
         {'DOWN', Ref, process, Pid, Why} -> error(Why)
     end.
 
--define(A, <<"d1199bc91a39eb9d083168bf98c157a01654960d">>).
--define(B, <<"c3e6a1a2897efea731f179df1d2c7866e5a6dbaa">>).
+-define(A, <<"5398cff749ced5cfdea824dfbff0387ded22261b">>).
+-define(B, <<"92c1a82b79efe89f6123f3a6b5c069eabe857fc5">>).
+-define(CHANNEL, <<"de0fcd76d525b1db36f24523e75c28b542e92fa2">>).
+-define(NAMES, [<<"kenyesvhayek">>, <<"@nikooo777">>, <<"absent-name">>]).
 
+term(K, V) -> dev_search_index_text:filter(K, V).
+
+%% @doc Generic keys of the transaction messages: no field is configured.
 predicates() ->
     [
         {common, [<<"wthe">>], rank},
         {pair, [<<"wthe">>, <<"wand">>], rank},
         {rare, [<<"wthe">>, <<"wphotosynthesis">>], rank},
-        {original, [<<"wlegacy">>], rank},
-        {original_pair, [<<"wlegacy">>, <<"wstream">>], rank},
-        {original_rare, [<<"wlegacy">>, <<"wphotosynthesis">>], rank},
+        {stream, [<<"wvideo">>], rank},
+        {stream_pair, [<<"wvideo">>, <<"wbitcoin">>], rank},
+        {stream_rare, [<<"wvideo">>, <<"wphotosynthesis">>], rank},
         {disjoint, [<<"wopinions">>, <<"wpor">>], rank},
-        {dense, [<<"wleftquartile">>, <<"wrightquartile">>], rank},
-        {channel, [<<"f",7,"channel9ea16359beea98e6b69a1e61893c46f04e8c5d9f">>], newest},
-        {tag, [<<"f",3,"tagmusic">>], newest},
-        {filtered, [<<"wmusic">>, <<"f",4,"typestream">>], rank},
+        {dense, [<<"wgaming">>, <<"wminecraft">>], rank},
+        {channel, [term(<<"signing-channel-id">>, ?CHANNEL)], newest},
+        {tag, [term(<<"tags">>, <<"Gaming">>)], newest},
+        {filtered, [<<"wmusic">>, term(<<"stream_type">>, <<"video">>)], rank},
         {newest, [<<"wmusic">>], newest},
         {walk_all, [<<"wthe">>, <<"wphotosynthesis">>], rank},
         {walk_any, [<<"wquokka">>, <<"wphotosynthesis">>], any},
         {walk_prefix, [], prefix},
         {walk_phrase, [<<"wand">>, <<"wphotosynthesis">>], phrase},
-        {walk_channels, [<<"f",7,"channel", ?A/binary>>, <<"f",7,"channel", ?B/binary>>, <<"f",3,"tagnsfw">>], channels},
-        {walk_tag, [<<"f",3,"tagfuerza">>, <<"f",3,"tagmature">>], tag}
+        {walk_quote, [<<"wminecraft">>, <<"wsurvival">>], phrase},
+        {walk_channels, [term(<<"signing-channel-id">>, ?A), term(<<"signing-channel-id">>, ?B),
+            term(<<"tags">>, <<"nsfw">>)], channels},
+        {walk_tag, [term(<<"tags">>, <<"cookiezi liveplay">>), term(<<"tags">>, <<"mature">>)], tag},
+        {walk_names, [term(<<"claim-name">>, N) || N <- ?NAMES], any}
     ].
 
 walk(Name) -> lists:prefix("walk_", atom_to_list(Name)).
@@ -92,14 +95,14 @@ scan(N, Source, Keep, I, Counts, Acc) ->
     Size = min(1024, N - I),
     Rows = Source(I, Size),
     {Next, Groups} = lists:foldl(
-        fun({Time, ID, Terms, {[D, _], Text}}, {C, G}) ->
+        fun({Time, ID, Terms, Text}, {C, G}) ->
             Fields = maps:from_list([{K, V} || {K, V} <- Terms,
                 is_map_key(K, Keep) orelse prefix(K)]),
             Updated = maps:fold(
                 fun(K, _, A) -> A#{ K => 1 + maps:get(K, A, 0) } end,
                 C, Fields
             ),
-            {Updated, collect(predicates(), Fields, {Time, ID}, D, Text, G)}
+            {Updated, collect(predicates(), Fields, {Time, ID}, Text, G)}
         end,
         {Counts, Acc}, Rows
     ),
@@ -108,8 +111,8 @@ scan(N, Source, Keep, I, Counts, Acc) ->
 prefix(<<"wphotosynthesi", _/binary>>) -> true;
 prefix(_) -> false.
 
-collect([], _, _, _, _, A) -> A;
-collect([{Name, Keys, Mode} | Rest], Fields, {T, _} = Row, D, Text, Acc) ->
+collect([], _, _, _, A) -> A;
+collect([{Name, Keys, Mode} | Rest], Fields, {T, _} = Row, Text, Acc) ->
     Sig = case Mode of
         prefix -> maps:filter(fun(K, _) -> prefix(K) end, Fields);
         _ -> maps:with(Keys, Fields)
@@ -118,10 +121,11 @@ collect([{Name, Keys, Mode} | Rest], Fields, {T, _} = Row, D, Text, Acc) ->
     Match = case Mode of
         prefix -> map_size(Sig) > 0;
         any -> map_size(Sig) > 0;
-        phrase -> All andalso binary:match(Text, <<0,"and",0,"photosynthesis",0>>) =/= nomatch;
-        channels -> map_size(Sig) > 0 andalso not is_map_key(<<"f",3,"tagnsfw">>, Sig) andalso T < 0;
-        tag -> is_map_key(<<"f",3,"tagfuerza">>, Sig) andalso
-            not is_map_key(<<"f",3,"tagmature">>, Sig) andalso D >= 0;
+        phrase -> All andalso binary:match(Text,
+            dev_search_index_text:sequence([W || <<$w, W/binary>> <- Keys])) =/= nomatch;
+        channels -> lists:any(fun(K) -> is_map_key(K, Sig) end, lists:sublist(Keys, 2))
+            andalso not is_map_key(lists:last(Keys), Sig) andalso T < 0;
+        tag -> is_map_key(hd(Keys), Sig) andalso not is_map_key(lists:last(Keys), Sig);
         _ -> All
     end,
     K = {Name, Sig},
@@ -134,7 +138,7 @@ collect([{Name, Keys, Mode} | Rest], Fields, {T, _} = Row, D, Text, Acc) ->
                 {Count, L} -> Acc#{K => {Count + 1, [Row | L]}}
             end
     end,
-    collect(Rest, Fields, Row, D, Text, New).
+    collect(Rest, Fields, Row, Text, New).
 
 weighted(_, Mode, _, _) when Mode =:= newest; Mode =:= channels; Mode =:= tag -> 0;
 weighted(Sig, prefix, Counts, N) ->
@@ -170,10 +174,11 @@ check() ->
         {walk_any, #{<<"q">> => <<"quokka photosynthesis">>, <<"mode">> => <<"any">>}},
         {walk_prefix, #{<<"q">> => <<"photosynthesi">>, <<"mode">> => <<"prefix">>}},
         {walk_phrase, #{<<"q">> => <<"and photosynthesis">>, <<"mode">> => <<"phrase">>}},
-        {walk_channels, where(#{<<"channel">> => [?A, ?B], <<"not-tag">> => <<"nsfw">>,
-            <<"since">> => 1})},
-        {walk_tag, where(#{<<"tag">> => <<"fuerza">>, <<"not-tag">> => <<"mature">>,
-            <<"min-duration">> => 0})}
+        {walk_quote, #{<<"q">> => <<"Minecraft survival">>, <<"mode">> => <<"phrase">>}},
+        {walk_channels, (where(#{<<"signing-channel-id">> => [?A, ?B]}, #{<<"tags">> => <<"nsfw">>}))#{
+            <<"since">> => 1}},
+        {walk_tag, where(#{<<"tags">> => <<"cookiezi liveplay">>}, #{<<"tags">> => <<"mature">>})},
+        {walk_names, where(#{<<"claim-name">> => ?NAMES}, #{})}
     ],
     lists:foreach(
         fun({Label, Req}) ->
@@ -185,7 +190,9 @@ check() ->
     ),
     ok = hb_store:stop(Stores).
 
-where(Fields) -> #{<<"where">> => iolist_to_binary(json:encode(Fields))}.
+where(Fields, Not) ->
+    #{<<"where">> => iolist_to_binary(json:encode(Fields)),
+        <<"not">> => iolist_to_binary(json:encode(Not))}.
 
 pages(Req, Opts, Want, I) ->
     {ok, Page = #{<<"ids">> := IDs, <<"scores">> := Scores}} = search_bench:query(Req, Opts),
@@ -207,16 +214,15 @@ pages(Req, Opts, Want, I) ->
 ties() ->
     search_bench:start(),
     rand:seed(exsss, {44, 27, 3}),
-    Policy = search_legacy:options(),
     [A, B, Live] = [search_build:store("ties-" ++ X) || X <- ["a", "b", "live"]],
     ok = hb_store:start([A, B, Live]),
-    Frozen = lists:append([tie_image(S, Policy) || S <- [A, B]]),
+    Frozen = lists:append([tie_image(S) || S <- [A, B]]),
     Tail = [tie_row() || _ <- lists:seq(1, 100)],
-    Opts = Policy#{<<"search-index-segments">> => [A, B], <<"search-index-store">> => Live},
+    Opts = #{<<"search-index-segments">> => [A, B], <<"search-index-store">> => Live},
     lists:foreach(
-        fun({T, ID, Impact, Amount}) ->
+        fun({T, ID, Impact}) ->
             ok = dev_search_index_live:publish(Live, -T, ID,
-                #{<<"wleaf">> => Impact}, {[-1, Amount], <<0, "leaf", 0>>}, Opts)
+                #{<<"wleaf">> => Impact}, <<0, "leaf", 0>>, Opts)
         end,
         Tail
     ),
@@ -224,9 +230,9 @@ ties() ->
     lists:foreach(
         fun({Sort, Order}) ->
             Expected = lists:sort([
-                {Order(T, Amount, Score), T, ID, Score}
+                {Order(T, Score), T, ID, Score}
             ||
-                {T, ID, I, Amount} <- Frozen ++ Tail,
+                {T, ID, I} <- Frozen ++ Tail,
                 Score <- [case Sort of <<"relevance">> -> (I + 1) * Weight; _ -> 0 end]
             ]),
             Want = [{ID, Score} || {_, _, ID, Score} <- Expected],
@@ -240,32 +246,30 @@ ties() ->
             )
         end,
         [
-            {<<"relevance">>, fun(_, _, S) -> -S end},
-            {<<"oldest">>, fun(T, _, _) -> -T end},
-            {<<"newest">>, fun(T, _, _) -> T end},
-            {<<"amount-desc">>, fun(_, Value, _) -> -Value end},
-            {<<"amount-asc">>, fun(_, Value, _) -> Value end}
+            {<<"relevance">>, fun(_, S) -> -S end},
+            {<<"oldest">>, fun(T, _) -> -T end},
+            {<<"newest">>, fun(T, _) -> T end}
         ]
     ),
     ok = hb_store:stop([A, B, Live]).
 
 tie_row() ->
-    {-rand:uniform(5), hb_util:encode(rand:bytes(12)), rand:uniform(4) - 1, rand:uniform(5)}.
+    {-rand:uniform(5), hb_util:encode(rand:bytes(12)), rand:uniform(4) - 1}.
 
-tie_image(Store, Policy) ->
+tie_image(Store) ->
     Rows = lists:sort([tie_row() || _ <- lists:seq(1, 16500)]),
     Selected = [R || {N, R} <- lists:enumerate(Rows), N rem 165 =:= 0],
-    IDs = maps:from_keys([ID || {_, ID, _, _} <- Selected], true),
+    IDs = maps:from_keys([ID || {_, ID, _} <- Selected], true),
     Source = fun(Offset, Count) ->
         [
             case is_map_key(ID, IDs) of
-                true -> {T, ID, #{<<"wleaf">> => I}, {[-1, A], <<0, "leaf", 0>>}};
-                false -> {T, ID, #{<<"wstone">> => I}, {[-1, A], <<0, "stone", 0>>}}
+                true -> {T, ID, #{<<"wleaf">> => I}, <<0, "leaf", 0>>};
+                false -> {T, ID, #{<<"wstone">> => I}, <<0, "stone", 0>>}
             end
         ||
-            {T, ID, I, A} <- lists:sublist(Rows, Offset + 1, Count)
+            {T, ID, I} <- lists:sublist(Rows, Offset + 1, Count)
         ]
     end,
     Dir = hb_util:list(maps:get(<<"name">>, Store)) ++ "-runs",
-    dev_search_index_build:build(Store, Dir, length(Rows), Source, 2, Policy),
+    dev_search_index_build:build(Store, Dir, length(Rows), Source, 2),
     Selected.

@@ -1,7 +1,7 @@
 %%% @doc Offline measurement input. Each page is an unmodified GET result
 %%% from the local documents endpoint. Never store the raw pages in git.
 -module(search_corpus).
--export([fetch/0, prepare/0, read/1, message/1, path/1, files/0, raw/1, pack/1]).
+-export([fetch/0, prepare/0, read/1, path/1, files/0, raw/1, pack/1]).
 
 path(Name) -> filename:join(os:getenv("SEARCH_BENCH"), Name).
 
@@ -68,11 +68,10 @@ prepare(Files, N, T) ->
     prepare(Rest, N + length(Pages), T).
 
 page(F) ->
-    Policy = search_legacy:options(),
     Rows = [
         begin
-            {Terms, Details} = dev_search_index_text:project(Msg, Policy),
-            pack({T, ID, maps:to_list(Terms), Details})
+            {Terms, Text} = dev_search_index_text:project(Msg, #{}),
+            pack({T, ID, maps:to_list(Terms), Text})
         end
     ||
         {T, ID, Msg} <- search_legacy:page(F)
@@ -85,43 +84,8 @@ read(F) ->
 
 output(F) -> filename:join(path("vectors"), filename:basename(F) ++ ".etf").
 
-%% @doc Map importer field names at the importer boundary.
-message(D) ->
-    maps:fold(
-        fun
-            (_, null, M) -> M;
-            (<<"id">>, _, M) -> M;
-            (K, V, M) ->
-                Field = name(K),
-                case M of
-                    #{Field := V} -> M;
-                    #{Field := _} -> error({'conflicting-field', Field});
-                    _ -> M#{Field => V}
-                end
-        end,
-        #{}, D
-    ).
-
-name(<<"channel_claim_id">>) -> <<"channel">>;
-name(<<"claim_type">>) -> <<"type">>;
-name(Key) -> binary:replace(Key, <<"_">>, <<"-">>, [global]).
-
 raw(F) -> search_legacy:page(F).
 
-%% @doc Keep impacts, numbers and the complete sequence in the population.
-pack({Time, ID, Pairs, Details}) ->
-    {Time, ID, {<< <<(byte_size(K)):16, I, K/binary>> || {K, I} <- Pairs >>, Details}}.
-
--ifdef(TEST).
--include_lib("eunit/include/eunit.hrl").
-
-%% @doc Crossing the small-map boundary cannot change which alias wins.
-alias_test() ->
-    Aliases = #{<<"release-time">> => 10, <<"release_time">> => 20},
-    Extra = maps:from_list([{hb_util:bin(I), I} || I <- lists:seq(1, 40)]),
-    ?assertError({'conflicting-field', <<"release-time">>}, message(Aliases)),
-    ?assertError({'conflicting-field', <<"release-time">>}, message(maps:merge(Aliases, Extra))),
-    ?assertEqual(#{<<"type">> => <<"post">>},
-        message(#{<<"type">> => <<"post">>, <<"claim_type">> => <<"post">>})).
-
--endif.
+%% @doc Keep impacts and the complete sequence in the population.
+pack({Time, ID, Pairs, Text}) ->
+    {Time, ID, {<< <<(byte_size(K)):16, I, K/binary>> || {K, I} <- Pairs >>, Text}}.

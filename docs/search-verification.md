@@ -8,6 +8,14 @@ The later [suggestion rule](search-index.md#prefix-suggestions) supersedes
 the dictionary refusal. See the [additional guards](search-suggestions.md#guards)
 and [full-size runs](search-format4.md) on the final format.
 
+These checks predate the generic projection. The tests below for
+numeric fields, flat predicates, revisions, admission, import aliases
+and the Python scan were removed with that behaviour:
+`equivalent_edit_test`, `candidate_numbers_test`, `flat_predicate_test`,
+`missing_duration_test`, `predecessor_test`, `candidate_compare_test`,
+`search_corpus:alias_test`, `test_last_token_only`,
+`test_retained_frequency` and `test_selection`.
+
 ## Defect reproductions
 
 All four initial reproductions failed on the unchanged implementation
@@ -123,4 +131,4 @@ has 18 matching lines. None selects a search service at runtime.
 
 The checked-in configuration installs both hooks and the writable tail.
 The launcher supplies the image. The standalone demo instructions use
-the same policy and a search query for the preflight check.
+the same configuration and a search query for the preflight check.

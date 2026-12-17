@@ -1,8 +1,11 @@
 %%% @doc The writable tail. A posting is an ordered candidate. Its
 %%% document's vector, written last, is the publication record. Losing
-%%% the writer between the two writes leaves invisible candidates.
+%%% the writer between the two writes leaves invisible candidates. Each
+%%% committed message the cache-write hook hands over is indexed once, at
+%%% the time it is first indexed: under its signed IDs, or under its other
+%%% commitment IDs if no commitment names a committer.
 -module(dev_search_index_live).
--export([write/4, search/2, stores/1, index/5, publish/6]).
+-export([write/3, search/2, stores/1, publish/6]).
 
 stores(Opts) ->
     case hb_opts:get(<<"search-index-store">>, [], Opts) of
@@ -11,63 +14,37 @@ stores(Opts) ->
     end.
 
 %% @doc No counters or shared posting blocks on the concurrent write path.
-write(_, [], Req, _) -> {ok, Req};
-write(IDs, [Store], Req, NodeOpts) ->
+write([], Req, _) -> {ok, Req};
+write([Store], Req, NodeOpts) ->
     Opts = local(NodeOpts),
-    Rules = maps:get(<<"search-index-admit">>, Opts, [#{<<"signed">> => true}]),
-    All = case maps:is_key(<<"search-index-admit">>, Opts) of
-        true -> IDs ++ hb_maps:get(<<"unsigned-ids">>, Req, [], Opts);
-        false -> IDs
+    Body = hb_private:reset(hb_maps:get(<<"body">>, Req, #{}, Opts)),
+    Proofs = case is_map(Body) of
+        true -> hb_maps:get(<<"commitments">>, Body, #{}, Opts);
+        false -> #{}
     end,
-    case All of
+    case [ID || ID <- ids(Req, Opts), is_map_key(ID, Proofs)] of
         [] -> ok;
-        _ ->
-            Body = hb_private:reset(hb_maps:get(<<"body">>, Req, #{}, Opts)),
+        IDs ->
             Msg = hb_message:convert(Body, <<"structured@1.0">>, tabm, Opts),
-            Proofs = case is_map(Msg) of
-                true -> hb_maps:get(<<"commitments">>, Msg, #{}, Opts);
-                false -> #{}
-            end,
+            {Terms, Text} = dev_search_index_text:project(Msg, Opts),
             lists:foreach(
                 fun(ID) ->
                     Proof = hb_maps:get(ID, Proofs, #{}, Opts),
-                    admit(Store, ID, Msg, Proof, Rules, Opts)
+                    Owner = hb_maps:get(<<"committer">>, Proof, undefined, Opts),
+                    index(Store, ID, dev_search_index_text:signer(Owner, Terms), Text, Opts)
                 end,
-                All
+                IDs
             )
     end,
     {ok, Req}.
 
-%% @doc hb_cache verifies the commitments before calling the hook. With
-%% an admission rule, select only fields covered by this particular ID.
-admit(_, _, _, _, [], _) -> ok;
-admit(Store, ID, Msg, Proof, [Rule | Rest], Opts) ->
-    Owner = maps:get(<<"committer">>, Proof, undefined),
-    Signed = maps:get(<<"signed">>, Rule, false),
-    Fields = maps:get(<<"fields">>, Rule, #{}),
-    Match = maybe
-        true ?= map_size(Proof) > 0,
-        true ?= not Signed orelse (is_binary(Owner) andalso Owner =/= <<>>),
-        true ?= dev_search_index_document:matches(maps:get(<<"proof">>, Rule, #{}), Proof),
-        true ?= dev_search_index_document:matches(Fields, Msg),
-        {ok, Selected} = case maps:is_key(<<"search-index-admit">>, Opts) of
-            false -> {ok, Msg};
-            true -> hb_message:with_only_committed(Msg, #{<<"ids">> => [ID]}, Opts)
-        end,
-        true ?= dev_search_index_document:matches(Fields, Selected),
-        {ok, Selected}
-    end,
-    case Match of
-        false -> admit(Store, ID, Msg, Proof, Rest, Opts);
-        {ok, Document} -> apply_rule(Rule, Store, ID, Owner, Document, Opts)
+%% @doc A message is named by its own commitments. A part of a message that
+%% the cache writes separately has none, and is not a document of its own.
+ids(Req, Opts) ->
+    case hb_maps:get(<<"signed-ids">>, Req, [], Opts) of
+        [] -> hb_maps:get(<<"unsigned-ids">>, Req, [], Opts);
+        Signed -> Signed
     end.
-
-apply_rule(#{<<"projection">> := Path}, Store, _, Owner, Msg, Opts) ->
-    project(Path, Store, Owner, Msg, Opts);
-apply_rule(#{<<"map">> := _} = Rule, Store, ID, Owner, Msg, Opts) ->
-    dev_search_index_document:write(Rule, Store, ID, Owner, Msg, Opts);
-apply_rule(_, Store, ID, Owner, Msg, Opts) ->
-    index(Store, ID, Owner, Msg, Opts).
 
 %% @doc Restrict both implicit and explicit store options before decoding
 %% the hook body. A missing local reference cannot fall through to a peer.
@@ -80,34 +57,27 @@ local(Opts) ->
         <<"access-remote-cache-for-client">> => false
     }.
 
-%% @doc Only the operator chooses the path. Resolve it as a pure function
-%% of the fields covered by the admitted commitment, without cache writes.
-project(Path, Store, Owner, Msg, Opts) ->
-    Req = #{<<"path">> => Path, <<"body">> => maps:remove(<<"commitments">>, Msg)},
-    maybe
-        {ok, #{<<"locator">> := ID} = Doc} ?=
-            hb_ao:resolve(Req, Opts#{<<"resolve-mode">> => raw}),
-        true ?= is_binary(ID) andalso byte_size(ID) > 0 andalso byte_size(ID) =< 96,
-        nomatch ?= binary:match(ID, [<<"/">>, <<0>>]),
-        true ?= lists:all(
-            fun(S) ->
-                hb_store:scope([S], local) =:= [S] andalso
-                    dev_search_index_column:absent(S, ID, Opts)
-            end,
-            maps:get(<<"search-index-segments">>, Opts, [])
-        ),
-        index(Store, ID, Owner, maps:remove(<<"locator">>, Doc), Opts)
+%% @doc A message written again keeps its first place in the order. The
+%% place is recorded before the postings, so a later write completes an
+%% index that was cut short at the same place.
+index(Store, ID, Terms, Text, Opts) ->
+    Seen = dev_search_index_block:path(<<"s1/i/", (hb_util:encode(ID))/binary>>),
+    T = case hb_store:read(Store, Seen, Opts) of
+        {ok, First} -> hb_util:int(First);
+        _ ->
+            Now = os:system_time(second),
+            ok = hb_store:write(Store, #{ Seen => hb_util:bin(Now) }, Opts),
+            Now
+    end,
+    case hb_store:read(Store, record_key(row(T, ID)), Opts) of
+        {ok, _} -> ok;
+        _ -> publish(Store, T, ID, Terms, Text, Opts)
     end.
-
-index(Store, ID, Owner, Msg, Opts) ->
-    {Terms, Details} = dev_search_index_text:project(Msg, Opts),
-    T = dev_search_index_text:date(Msg, Opts),
-    ok = publish(Store, T, ID, dev_search_index_text:signer(Owner, Terms), Details, Opts).
 
 %% @doc One time key per term, one impact key per word and one
 %% independently readable vector. The word list never owns visibility.
 publish(_, _, _, Terms, _, _) when map_size(Terms) =:= 0 -> ok;
-publish(Store, T, ID, Terms, Details, Opts) ->
+publish(Store, T, ID, Terms, Text, Opts) ->
     Row = row(T, ID),
     Chronological = maps:from_list([
         {<<(group(Key))/binary, "/", Row/binary>>, <<>>}
@@ -123,14 +93,10 @@ publish(Store, T, ID, Terms, Details, Opts) ->
         end,
         Chronological, Terms
     ),
-    Index = case maps:is_key(<<"search-index-fields">>, Opts) of
-        true ->
-            maps:merge(Postings, maps:from_list([
-                {dev_search_index_build:word(W), <<>>} || <<$w, W/binary>> <- maps:keys(Terms)
-            ]));
-        false -> Postings
-    end,
-    Vector = term_to_binary({Terms, Details}, [deterministic]),
+    Index = maps:merge(Postings, maps:from_list([
+        {dev_search_index_build:word(W), <<>>} || <<$w, W/binary>> <- maps:keys(Terms)
+    ])),
+    Vector = term_to_binary({Terms, Text}, [deterministic]),
     maybe
         ok ?= hb_store:write(Store, Index, Opts),
         ok ?= hb_store:write(Store, #{ record_key(Row) => Vector }, Opts)
@@ -209,25 +175,18 @@ bound(Row, #{sort := <<"newest">>}) -> {Row, 0};
 bound(Row, _) -> {Row, none}.
 
 %% @doc A posting without its vector is unpublished. Only candidates
-%% that can enter the page need phrase, revision and withdrawal checks.
+%% that can enter the page need the phrase check.
 candidate(Ctx, Row, T, ID, P = #{sort := Sort, weights := Weights}, Top) ->
     case dev_search_index_query:read(Ctx, record_key(Row)) of
         missing -> Top;
         Bin ->
-            {Vector, Details} = binary_to_term(Bin, [safe]),
-            {Numbers, Text, Root} = case Details of
-                {Values, Words} -> {Values, Words, none};
-                _ -> Details
-            end,
+            {Vector, Text} = binary_to_term(Bin, [safe]),
             Score = dev_search_index_plan:score(P, [
                 {K, Q * (1 + I)} || {K, Q} <- Weights, Q > 0, {ok, I} <- [maps:find(K, Vector)]
             ]),
-            Hit = {dev_search_index_plan:order(Sort, Score, T, Numbers), -T, ID},
+            Hit = {dev_search_index_plan:order(Sort, Score, T), -T, ID},
             dev_search_index_plan:keep(Hit, P, Top, fun() ->
                 dev_search_index_plan:matches(P, Vector) andalso
-                    dev_search_index_plan:ranges(Numbers, P) andalso
-                    dev_search_index_select:phrase(Text, P) andalso
-                    dev_search_index_versions:current(Ctx, Root, ID) andalso
-                    dev_search_index_versions:visible(dev_search_index_versions:overlay(Ctx), ID)
+                    dev_search_index_select:phrase(Text, P)
             end)
     end.

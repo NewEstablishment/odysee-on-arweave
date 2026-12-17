@@ -30,12 +30,6 @@ traverse(Ctx, Streams, P = #{
     Plan = P#{score_cut => {-Neg, First}, maximum := min(Max, -Neg)},
     case is_map_key(pair, P) andalso -Neg =< Max of
         false -> windows(Ctx, Streams, Plan, false, gb_sets:empty());
-        true when map_get(ranges, P) =/= [] ->
-            % A numeric predicate opens details for every surviving
-            % lane. Carry the earlier winners forward to prune those reads.
-            Before = Plan#{stop := First, ceiling => -Neg - 1},
-            Hits = windows(Ctx, Streams, Before, false, gb_sets:empty()),
-            windows(Ctx, Streams, Plan#{start := First}, false, gb_sets:from_list(Hits));
         true ->
             % Only the suffix can fill the page at the cursor score.
             % Each half visits ties in order. A lower score can win
@@ -175,7 +169,7 @@ step(W, Streams, Ctx, P, Top) ->
                 0 -> <<0:16384>>;
                 _ -> <<Exact:16384/little>>
             end,
-            Masks = {<<Bits:16384/little>>, Proof, maxima(Ctx, W, P)},
+            Masks = {<<Bits:16384/little>>, Proof},
             lanes(Lanes, Masks, W, Words, Ctx, P, Top)
     end,
     {Next, After}.
@@ -314,7 +308,7 @@ window(Ctx, K, W, [{A, Z, _} | Tail], Rev) when
 window(_, _, W, [{A, Z, _} | _] = Pages, _) when W < A; W > Z ->
     {Pages, missing};
 window(Ctx, K, W, [{A, Z, external} | Tail], Rev) ->
-    Key = dev_search_index_block:leaf(dev_search_index_block:term(Ctx, K), A),
+    Key = dev_search_index_block:leaf(dev_search_index_block:term(K), A),
     Data = dev_search_index_query:required(Ctx, Key),
     window(Ctx, K, W, [{A, Z, Data} | Tail], Rev);
 window(_, _, W, [{_, _, Bin} | _] = Pages, _) ->
@@ -364,60 +358,25 @@ membership(#{groups := Groups, exclude := Exclude} = P, Data, Threshold) ->
     dev_search_index_pairs:narrow(P, Data, Masks, Hits).
 
 lanes([], _, _, _, _, _, Top) -> Top;
-lanes([I | Rest], Masks = {Bits, Exact, Bounds}, W, Words, Ctx, P, Top) ->
-    <<_:(I * 8)/binary, Lane:64/little, _/binary>> = Bits,
-    M = competitive_mask(Lane, I, Bounds, Top, maps:get(limit, P)),
+lanes([I | Rest], Masks = {Bits, Exact}, W, Words, Ctx, P, Top) ->
+    <<_:(I * 8)/binary, M:64/little, _/binary>> = Bits,
     Next = case M of
         0 -> Top;
         _ ->
             <<_:(I * 8)/binary, Proven:64/little, _/binary>> = Exact,
             N = W * 16384 + I * 64,
             dev_search_index_query:charge(element(2, Ctx), 64),
-            Numbers = numbers(Ctx, N, P),
             Plan = P#{base => N, proven => Proven},
-            collect(M, I * 64, Words, {N, none}, Numbers, Ctx, Plan, Top)
+            collect(M, I * 64, Words, {N, none}, Ctx, Plan, Top)
     end,
     lanes(Rest, Masks, W, Words, Ctx, P, Next).
 
-%% @doc Only descending numeric order can use the stored maxima.
-%% In forward ordinal order every later tie loses on date or ID.
-maxima(Ctx, W, #{sort := {I, -1}, ranges := Ranges}) ->
-    Limit = lists:min([infinity | [Hi || {J, _, Hi} <- Ranges, J =:= I]]),
-    {Limit, dev_search_index_query:required(Ctx, dev_search_index_build:maxima(W, I))};
-maxima(_, _, _) -> none.
-
-competitive_mask(0, _, _, _, _) -> 0;
-competitive_mask(M, _, none, _, _) -> M;
-competitive_mask(M, I, {Limit, Bounds}, Top, K) ->
-    case gb_sets:size(Top) =:= K of
-        false -> M;
-        true ->
-            {Neg, _, _} = gb_sets:largest(Top),
-            <<_:(20 * I)/binary, Max:48, Mid:48, High:64, _/binary>> = Bounds,
-            if
-                Max =< -Neg; Limit =< -Neg -> 0;
-                Mid =< -Neg -> M band High;
-                true -> M
-            end
-    end.
-
-numbers(Ctx, N, #{sort := Sort, ranges := Ranges, columns := Fields})
-        when is_tuple(Sort); Ranges =/= [] ->
-    {6 * length(Fields), dev_search_index_query:required(Ctx, dev_search_index_build:details(N))};
-numbers(_, _, _) -> none.
-
-values(none, _) -> [];
-values({Size, Bin}, I) ->
-    <<_:(I * Size)/binary, Row:Size/binary, _/binary>> = Bin,
-    [V - 1 || <<V:48>> <= Row].
-
 %% @doc Visit one lane in traversal order. Check eligibility before
 %% displacing a winner, and retain the locator block for the next bit.
-collect(0, _, _, _, _, _, _, Top) -> Top;
-collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort, proven := Proven}, Top) ->
+collect(0, _, _, _, _, _, Top) -> Top;
+collect(M, N, Words, {Rows, Block}, Ctx, P = #{sort := Sort, proven := Proven}, Top) ->
     I = position(M, maps:get(reverse, P)),
     Bit = 1 bsl I,
-    Values = values(Numbers, I),
     S = dev_search_index_plan:score(P, [
         {K, IScore * Q}
     ||
@@ -426,8 +385,7 @@ collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort, proven := 
         IScore =/= miss
     ]),
     Ordinal = maps:get(base, P) + I,
-    Check = after_cursor(S, Ordinal, P) andalso
-        dev_search_index_plan:ranges(Values, P) andalso competitive(S, Values, Top, P),
+    Check = after_cursor(S, Ordinal, P) andalso competitive(S, Top, P),
     {Match, Current} = case Check of
         false -> {false, Block};
         true when Proven band Bit =/= 0 -> {true, Block};
@@ -439,13 +397,10 @@ collect(M, N, Words, {Rows, Block}, Numbers, Ctx, P = #{sort := Sort, proven := 
             Loaded = locators(Ctx, Rows),
             {T, ID} = dev_search_index_block:row(Loaded, I),
             complete(T, Top, P),
-            Key = {dev_search_index_plan:order(Sort, S, -T, Values), T, ID},
-            Eligible = fun() ->
-                dev_search_index_versions:visible(dev_search_index_versions:overlay(Ctx), ID)
-            end,
-            {Loaded, dev_search_index_plan:keep(Key, P, Top, Eligible)}
+            Key = {dev_search_index_plan:order(Sort, S, -T), T, ID},
+            {Loaded, dev_search_index_plan:keep(Key, P, Top, fun() -> true end)}
     end,
-    collect(M bxor Bit, N, Words, {Later, Current}, Numbers, Ctx, P, Next).
+    collect(M bxor Bit, N, Words, {Later, Current}, Ctx, P, Next).
 
 %% @doc Apply the score and tie-break before reading positions or IDs.
 after_cursor(S, N, #{score_cut := {Score, First}}) ->
@@ -460,20 +415,16 @@ position(M, true) when M bsr 32 > 0 -> 32 + trunc(math:log2(M bsr 32));
 position(M, true) -> trunc(math:log2(M)).
 
 %% @doc A ranked scan visits tied hits in final order. Once the heap
-%% fills, only a better score needs the locator column. Skip a whole
-%% lane read when no candidate passes the range and score tests.
-competitive(_, _, Top, #{sort := Sort, limit := K, reverse := false})
+%% fills, only a better score needs the locator column.
+competitive(_, Top, #{sort := Sort, limit := K, reverse := false})
         when Sort =:= <<"newest">>; Sort =:= <<"oldest">> ->
     gb_sets:size(Top) < K orelse throw({complete, gb_sets:to_list(Top)});
-competitive(S, _, Top, #{sort := <<"relevance">>, limit := K} = P) ->
+competitive(S, Top, #{sort := <<"relevance">>, limit := K} = P) ->
     case gb_sets:size(Top) =:= K of
         false -> true;
         true -> S > floor_score(Top, P)
     end;
-competitive(_, _, _, #{sort := <<"oldest">>}) -> true;
-competitive(_, Values, Top, #{sort := Sort, limit := K}) ->
-    gb_sets:size(Top) < K orelse
-        dev_search_index_plan:order(Sort, 0, 0, Values) < element(1, gb_sets:largest(Top)).
+competitive(_, _, #{sort := <<"oldest">>}) -> true.
 
 locators(Ctx, N) when is_integer(N) ->
     dev_search_index_query:required(Ctx, dev_search_index_block:rows(N));

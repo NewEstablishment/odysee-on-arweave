@@ -301,7 +301,8 @@ Stock nodes may return the whole native item for a range request.
 
 Use `search-index@1.0/query` for ranked discovery, public channel content
 and Following. The caller sends filters, sort and a cursor. Preserve
-locator order through exact hydration. Owner libraries and account
+locator order through exact hydration. The index holds each committed
+upload message, root, edit or delete, as its own result. Owner libraries and account
 summaries use exact query enumeration. See [native upload
 projection](../decisions/native-upload-projection.md) for metadata,
 explicit clears, serialized writes and the distinction between current
@@ -322,14 +323,16 @@ content uses live discovery and can include scheduled releases.
 
 The [candidate launcher](../scripts/candidate.sh) uses
 [`search-index@1.0`](search-index.md) over an offline image and a
-writable tail. Its cache hook admits committed upload versions under
-[node policy](../config.json); legacy claims are in the image. The policy
-names native fields, reference checks and version markers. The writer
-[signs the derived fields](search-index.md#what-the-page-writes).
-Hook reads stay local even with the stock source and match stores enabled.
-The [caller inventory](search-requests.md) documents the input to the
-migration. See [measured coverage](search-parity.md) and the
-[page contract](search-index.md#page-request-contract).
+writable tail. Its cache hook indexes every committed message with one
+projection and no node policy: words from human-readable values, exact
+terms from short scalars and the committer as `signer`. The page's
+filters name the keys of its uploads and of decoded LBRY claims, and the
+writer [signs two derived fields](search-index.md#what-the-page-writes).
+The legacy image holds each claim's transaction message under the
+transaction ID. Hook reads stay local even with the stock source and
+match stores enabled. The [caller inventory](search-requests.md)
+documents the requests. See the [page contract](search-index.md#page-request-contract)
+and the [earlier policy's coverage](search-parity.md).
 
 The player sends one qualified playback to `odysee-file@1.0/view`.
 The device stores a distinct marker per file, UTC day and viewer.

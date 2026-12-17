@@ -37,43 +37,6 @@
     "x-odysee-auth-token",
     "x-lbry-auth-token"
   ],
-  "search-index-withdrawals": true,
-  "search-index-admit": [
-    {
-      "signed": true,
-      "fields": {"type": ["video", "music", "image", "blog-post", "social-post"]},
-      "required": ["title"],
-      "map": {
-        "title": "title",
-        "name": "name",
-        "description": "description",
-        "tag": "tags",
-        "language": "languages",
-        "media": "media",
-        "nsfw": "nsfw",
-        "channel": "channel-id",
-        "channel-name": "channel-name",
-        "timestamp": ["release-time", "timestamp"],
-        "duration": ["video-duration", "audio-duration"]
-      },
-      "lists": ["tags", "languages"],
-      "numbers": ["nsfw"],
-      "values": {"type": "stream", "fee": 0},
-      "root-filter": "claim-id",
-      "reference": {
-        "field": "channel-id",
-        "fields": {"type": "channel"},
-        "dependent": ["channel-name"]
-      }
-    }
-  ],
-  "search-index-fields": ["title", "name", "channel-name", "description", "tag"],
-  "search-index-weights": {"title": 2},
-  "search-index-date": "timestamp",
-  "search-index-numbers": ["duration", "amount"],
-  "search-index-fold": ["tag", "type"],
-  "search-index-flat": ["channel", "tag", "type"],
-  "search-index-filters": ["channel", "type", "tag", "language", "media", "claim-id", "nsfw", "fee"],
   "search-index-store": {
     "store-module": "hb_store_lmdb",
     "ao-types": "atom=(\"store-module\")",

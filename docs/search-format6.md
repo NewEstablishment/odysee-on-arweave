@@ -9,12 +9,12 @@ sorts still failed. The unfiltered `in go` request at 100 now answered.
 
 The [method](#what-ran) covers the generator, the independent scan and
 the budget counters. The [default write measurements](#a-signed-write-with-the-generic-defaults)
-use a separate unconfigured search policy.
+used the walk without node policy, before the generic projection.
 
 ## Quoted pairs
 
-I used [the round 7 sample](../scripts/search/pairs.py#L13-L29) of
-1,024 distinct ordered pairs drawn from 58 common words without
+I used the round 7 sample (`scripts/search/pairs.py:13–29`, removed
+after `05cdd16`) of 1,024 distinct ordered pairs drawn from 58 common words without
 self-pairs, using Python 3.9 and seed `20261213`.
 Each pass covered all three sorts with `mode=phrase`, `limit=20`, no
 filter and no cursor. I shuffled the combined requests in place with
@@ -208,7 +208,8 @@ call budget. This is separate from the 511 case.
 
 ## Search bar
 
-The [round 6 replay](../scripts/search/suggestions.py) uses a fixed
+The round 6 replay (`scripts/search/suggestions.py`, removed after
+`05cdd16`) uses a fixed
 title-frequency sample of 400 words. Take prefixes from two to eight
 letters where long enough and the whole word. Including repeat draws
 gives 2,129 cases and 1,340 distinct strings. For each case ask for
@@ -266,6 +267,8 @@ no IDs. The 100 IDs and scores for `in go` matched the independent scan.
 | All streams, amount descending, limit 24 | 422 | 422 | 16,384 |
 | `in go`, unfiltered phrase by relevance, limit 100 | 422 | 200 | 3,691 |
 
+Amount order and duration ranges have since been removed from the device.
+
 ## Build and size
 
 The single full build used 12 workers, `ANALYZE=1` and the
@@ -300,18 +303,24 @@ temporary runs. The smallest free-space sample was 70,646,226,944 bytes.
 
 ## A signed write with the generic defaults
 
+This section describes the walk at `8919877`. Since the generic
+projection, key names contribute no words, one walk serves every ID of
+a message, and a document keeps at most 1,000 words, 128 exact terms
+from any depth, the signer and the listing term. See the current
+[bounds](search-index.md#bounds-and-failures).
+
 The walk limits apply **per signed ID**. The search device places no
 overall time, byte or operation limit on a cache write. With a writable
 search store and the hook configured, the node resets private data and
 converts the whole hook body from TABM before entering the loop over
 signed IDs. Each admitted ID starts a fresh walk. The cache may also
 split commitments over different sets of keys into separate writes and
-write children before their parent. See
-[the live writer](../src/dev_search_index_live.erl#L15-L38) and
+write children before their parent. See the live writer
+(`src/dev_search_index_live.erl:15–38` at `8919877`) and
 `hb_cache.erl:318–340,378–428,437–464` in v0.11.1.
 
-* [The walk](../src/dev_search_index_text.erl#L149-L217) starts at
-  depth zero and stops above 12. Map entries and list items spend
+* The walk (`src/dev_search_index_text.erl:149–217` at `8919877`)
+  starts at depth zero and stops above 12. Map entries and list items spend
   the same 1,024 visits, including skipped fields. It skips an entire
   map with more than 1,024 keys. A public key up to 128 bytes can
   itself contribute words. That gives up to 131,072 key bytes outside
@@ -330,8 +339,8 @@ write children before their parent. See
   after filling a map. Up to 128 top-level exact values and
   one signer give a maximum of 2,129 terms. With defaults each word
   has two postings and each exact pair has one. That is at most
-  **4,129 posting keys plus one vector per ID** in
-  [two store writes](../src/dev_search_index_live.erl#L102-L146).
+  **4,129 posting keys plus one vector per ID** in two store writes
+  (`src/dev_search_index_live.erl:102–146` at `8919877`).
   The read budget for queries does not apply here.
 
 ### Measured time per signed message
@@ -371,9 +380,9 @@ include the signer. No measured maximum bounds other inputs or store latencies.
 
 ## What ran
 
-* One 44,000,000-row build on `8919877d`, [candidate options](../config.json),
-  stock HyperBEAM v0.11.1 and OTP 28.5. The
-  [generator](../scripts/search/search_generate.erl) resampled 649,090
+* One 44,000,000-row build on `8919877d`, the candidate options in its
+  `config.json`, stock HyperBEAM v0.11.1 and OTP 28.5. The generator
+  (`scripts/search/search_generate.erl`, removed after `05cdd16`) resampled 649,090
   locally exported legacy records. It rotates templates, draws dates by
   quantile, renames singletons and assigns unique 66-byte locators. The
   same frequent phrases recur across cycles. The results describe this
@@ -398,7 +407,7 @@ include the signer. No measured maximum bounds other inputs or store latencies.
   `hb_store_lmdb:read/3` and `list/3`. Each walk started with its own
   first request. I compared HTTP status, IDs, scores and continuation
   position. Calls include misses and exclude AO-Core dispatch.
-  [Charging precedes the backend call](../src/dev_search_index_query.erl#L150-L184),
+  [Charging precedes the backend call](../src/dev_search_index_query.erl#L161-L193),
   so on call exhaustion the backend saw 16,384 operations and the
   device refused attempt 16,385.
 

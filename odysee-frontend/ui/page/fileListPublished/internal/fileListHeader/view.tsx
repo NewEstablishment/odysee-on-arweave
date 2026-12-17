@@ -10,6 +10,7 @@ import RightSideActions from './internal/rightSideActions/view';
 import { useAppDispatch } from 'redux/hooks';
 import { doClearClaimSearch, doFetchClaimListMine } from 'redux/actions/claims';
 import { hyperbeamUploadEnabled } from 'util/hyperbeamDevices';
+import { SEARCH_FILTERS } from 'util/hyperbeamSearch';
 type Props = {
   filterType: string;
   setFilterType: (type: string) => void;
@@ -56,6 +57,10 @@ export default function ClaimListHeader(props: Props) {
                       !hyperbeamUploadEnabled() ||
                       info.key === FILE_LIST.FILE_TYPE.ALL.key ||
                       info.key === FILE_LIST.FILE_TYPE.UPLOADS.key
+                  )
+                  // No message key holds an LBC fee.
+                  .filter(
+                    (info: FilterInfo) => info.key !== FILE_LIST.FILE_TYPE.PAID_LEGACY.key || SEARCH_FILTERS.lbcFee
                   )
                   .map((info: FilterInfo) => (
                     <Button

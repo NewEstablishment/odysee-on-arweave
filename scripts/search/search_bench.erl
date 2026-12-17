@@ -10,25 +10,28 @@ start() ->
     {ok, _} = application:ensure_all_started(hb),
     {ok, _} = hb_device_load:reference(<<"search-index@1.0">>, #{}).
 
+%% @doc One case per non-walking predicate of search_reference.
 cases() ->
     [
         {common, #{ <<"q">> => <<"the">> }},
         {pair, #{ <<"q">> => <<"the and">> }},
         {rare, #{ <<"q">> => <<"the photosynthesis">> }},
-        {original, #{ <<"q">> => <<"legacy">> }},
-        {original_pair, #{ <<"q">> => <<"legacy stream">> }},
-        {original_rare, #{ <<"q">> => <<"legacy photosynthesis">> }},
+        {stream, #{ <<"q">> => <<"video">> }},
+        {stream_pair, #{ <<"q">> => <<"video bitcoin">> }},
+        {stream_rare, #{ <<"q">> => <<"video photosynthesis">> }},
         {disjoint, #{ <<"q">> => <<"opinions por">> }},
-        {dense, #{ <<"q">> => <<"leftquartile rightquartile">> }},
-        {channel, #{ <<"channel">> => <<"9ea16359beea98e6b69a1e61893c46f04e8c5d9f">> }},
-        {tag, #{ <<"tag">> => <<"music">> }},
-        {filtered, #{ <<"q">> => <<"music">>, <<"type">> => <<"stream">> }},
+        {dense, #{ <<"q">> => <<"gaming minecraft">> }},
+        {channel, where(#{ <<"signing-channel-id">> => <<"de0fcd76d525b1db36f24523e75c28b542e92fa2">> })},
+        {tag, where(#{ <<"tags">> => <<"Gaming">> })},
+        {filtered, (where(#{ <<"stream_type">> => <<"video">> }))#{ <<"q">> => <<"music">> }},
         {newest, #{ <<"q">> => <<"music">>, <<"sort">> => <<"newest">> }}
     ].
 
+where(Fields) -> #{<<"where">> => iolist_to_binary(json:encode(Fields))}.
+
 stores(Name) ->
     Image = (search_build:store(Name))#{<<"read-only">> => true},
-    (search_legacy:options())#{<<"search-index-segments">> => [Image]}.
+    #{<<"search-index-segments">> => [Image]}.
 
 open(Name) ->
     Tail = search_build:store(Name ++ "-tail"),
@@ -151,24 +154,11 @@ writes(Name, Round, Mode, Signed) ->
     io:format("write|~s|~p|~p|~p|~p~n", [Name, Round, Mode, length(Signed), Us]),
     ok = hb_store:stop([Cache, Tail]).
 
-%% @doc Carry real text and tags into signed native records. A shared
-%% witness lets each trial verify every publication, independent of rank.
+%% @doc Carry real messages into signed records. A shared witness lets
+%% each trial verify every publication, independent of rank.
 prepare() ->
     [File | _] = search_corpus:files(),
     Rows = lists:sublist(search_legacy:page(File), 500),
-    Items = [
-        #{
-            <<"schema">> => <<"odysee-upload@1.0">>, <<"type">> => <<"video">>,
-            <<"timestamp">> => integer_to_binary(-T), <<"name">> => <<"scaleproof">>,
-            <<"title">> => maps:get(<<"title">>, M, <<>>),
-            <<"description">> => maps:get(<<"description">>, M, <<>>),
-            <<"tags">> => iolist_to_binary(json:encode(maps:get(<<"tag">>, M))),
-            <<"data-id">> => hb_util:encode(crypto:hash(sha256, ID)),
-            <<"channel-id">> => hb_util:encode(crypto:hash(sha256, <<ID/binary, "owner">>)),
-            <<"media">> => <<"video">>, <<"nsfw">> => <<"0">>
-        }
-    ||
-        {T, ID, M} <- Rows
-    ],
+    Items = [M#{ <<"witness">> => <<"scaleproof">> } || {_, _, M} <- Rows],
     500 = length(Items),
     file:write_file(search_corpus:path("write-sample"), term_to_binary(Items), [exclusive]).

@@ -1,5 +1,13 @@
 # Historical comparison before and during the search migration
 
+This report measured the removed node policy: admission, mapped and
+projected fields, revisions, withdrawals and numeric columns. Its
+configuration keys, such as `search-index-admit` and
+`search-index-withdrawals`, and `odysee-store@1.0/search-document` no
+longer exist. The device now indexes every committed message with one
+[generic projection](search-index.md#analysis-and-scoring). The scripts
+named below were removed after `05cdd16`.
+
 The measurements below record the original comparison on stock
 v0.11.1. The serving path now uses [the store-backed device](search-index.md)
 alone. The [measurement guide](../scripts/search/README.md) compares the
@@ -17,9 +25,8 @@ Meilisearch itself returned a different order on many requests.
 
 ## Configured hook
 
-The operator policy from `763555b` now lives in [the node configuration](../config.json).
-Its legacy projection through the store device's `search-document` key has
-since been removed with that key. The [page request
+The operator policy from `763555b` then lived in the node configuration
+and the store device's `search-document` key. The [page request
 contract](search-index.md#page-request-contract) was byte-identical to
 `9748f08` (6,430 bytes). For the new signed fields see
 [What the page writes](search-index.md#what-the-page-writes).
@@ -138,7 +145,7 @@ The following sections record the original cutover at `9748f08`.
   sets, read all matching IDs, source and release times via filtered
   `GET /documents` and drop nonlegacy sources. Four native hits each
   occurred in L15 and L18. The search endpoint caps paging at 1,000.
-* [Sample selection](../scripts/search/sample.py) uses Python 3.9, seed
+* Sample selection (`scripts/search/sample.py`) uses Python 3.9, seed
   59033 and export order. It samples short free English videos from
   active channels, channels with 141–349 dated uploads, common topics and
   channels with unlisted records. The first video is “Music Motion”,
@@ -148,13 +155,13 @@ The following sections record the original cutover at `9748f08`.
   four draws. T2 uses three tags followed by the title. T8 tests the
   proposed scoped request against the same scoped Meilisearch query and
   separately checks today's global picker.
-* [Exact parameters](../scripts/search/parity.py) send the same predicates,
+* Exact parameters (`scripts/search/parity.py`) send the same predicates,
   text and requested order to both search endpoints. The node receives
-  cursor positions, Meilisearch receives offsets. [Independent Python
-  analysis](../scripts/search/scan.py) reads raw JSON, calculates term
+  cursor positions, Meilisearch receives offsets. Independent Python
+  analysis (`scripts/search/scan.py`) reads raw JSON, calculates term
   counts, population weights and scores, tests the predicates and sorts
-  exhaustively. It reads no index bytes or Erlang tokens. The [complete
-  walks](../scripts/search/lists.py) separately compare membership and
+  exhaustively. It reads no index bytes or Erlang tokens. The complete
+  walks (`scripts/search/lists.py`) separately compare membership and
   order through the last cursor, 100 at a time.
 * All timed comparisons use a warm-up and three interleaved runs on the
   shared machine. The HTTP numbers include loopback transport, AO-Core,
@@ -248,7 +255,7 @@ All were checked for membership and order beyond the illustrated pages.
 
 ## Live tail
 
-[The harness](../scripts/search/search_tail.erl) fed the same selected
+The harness (`scripts/search/search_tail.erl`) fed the same selected
 vectors in real export order to the original reader at `9eaf4fa` and
 this branch. No frozen image participated. It interleaved top-20 `the`
 with `music`, using the direct Erlang query path and counting actual LMDB

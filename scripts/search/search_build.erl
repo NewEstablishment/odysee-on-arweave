@@ -15,23 +15,16 @@ run() ->
     Name = os:getenv("RUN_NAME"),
     Store = store(Name),
     Workers = list_to_integer(os:getenv("WORKERS", "6")),
-    Mode = os:getenv("CORPUS"),
-    Input = case os:getenv("ANALYZE") of "1" -> raw; _ -> vectors end,
     Sampler = spawn_link(fun sample/0),
     Start = erlang:monotonic_time(millisecond),
-    {N, Source} = case Mode of
-        "real" -> search_sample:real(100000, Input);
-        "all" -> search_sample:real(all, Input);
-        "full" -> search_full:source();
-        _ -> search_generate:source(list_to_integer(Mode), Input)
-    end,
+    {N, Source} = search_full:source(),
     Ready = erlang:monotonic_time(millisecond),
-    io:format("~s ~p ~p loaded in ~p ms ~s", [
-        Name, N, Input, Ready - Start, os:cmd("uptime")
+    io:format("~s ~p vectors loaded in ~p ms ~s", [
+        Name, N, Ready - Start, os:cmd("uptime")
     ]),
     ok = hb_store:start(Store),
     Stats = dev_search_index_build:build(
-        Store, search_corpus:path(Name ++ "-runs"), N, Source, Workers, search_legacy:options()
+        Store, search_corpus:path(Name ++ "-runs"), N, Source, Workers
     ),
     ok = hb_store:stop(Store),
     Done = erlang:monotonic_time(millisecond),

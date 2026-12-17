@@ -46,7 +46,7 @@ test('Following paginates past unavailable locators and persists unfollow after 
     const request = route.request().postDataJSON();
     requests.push(request);
     const where = JSON.parse(request.where || '{}');
-    if (where.tag || where.channel?.length !== 2 || request.limit < 24) return route.continue();
+    if (where.tags || where['channel-id']?.length !== 2 || request.limit < 24) return route.continue();
     const response = await route.fetch();
     expect(response.ok()).toBe(true);
     const result = await response.json();
@@ -103,7 +103,7 @@ test('Following paginates past unavailable locators and persists unfollow after 
       { timeout: 20000 }
     )
     .toBe(records[65].title);
-  expect(requests.some((request) => request.sort === 'oldest' && !JSON.parse(request.where).tag)).toBe(true);
+  expect(requests.some((request) => request.sort === 'oldest' && !JSON.parse(request.where || '{}').tags)).toBe(true);
   await page.goto(`${manifest}/#/$/following?order=new&sort=new`);
   await page.reload();
   await expect(feed.getByText(records[0].title, { exact: true }).first()).toBeVisible({ timeout: 30000 });
@@ -123,10 +123,10 @@ test('Following paginates past unavailable locators and persists unfollow after 
   await page.reload();
   await expect(feed.getByText(records[0].title, { exact: true }).first()).toBeVisible({ timeout: 30000 });
   await expect(feed.getByText(records[1].title, { exact: true })).toHaveCount(0);
-  const feedRequests = requests.filter((request) => request.limit >= 24 && !JSON.parse(request.where).tag);
+  const feedRequests = requests.filter((request) => request.limit >= 24 && !JSON.parse(request.where || '{}').tags);
   expect(feedRequests.length).toBeGreaterThan(0);
   for (const request of feedRequests) {
-    expect(JSON.parse(request.where).channel).toBe(profiles[0].id);
+    expect(JSON.parse(request.where || '{}')['channel-id']).toBe(profiles[0].id);
     expect(request.cursor).toBeUndefined();
   }
 });

@@ -1,8 +1,8 @@
-%%% @doc Frozen phrase positions and exact locator membership. A phrase
-%%% candidate has already matched all its words in the inverted index.
+%%% @doc Frozen phrase positions. A phrase candidate has already matched
+%%% all its words in the inverted index.
 %%% Codes need only distinguish the words of that one document.
 -module(dev_search_index_column).
--export([pack/2, tokens/1, phrase/4, directory/3, buckets/1, absent/3]).
+-export([pack/2, tokens/1, phrase/4]).
 
 %% @doc Bound a phrase read to one group. Length prefixes permit an
 %% unusually large value without shifting the following group.
@@ -17,7 +17,7 @@ key(N) -> dev_search_index_block:path(<<"s3/x/", (hb_util:bin(N div 16))/binary>
 
 group([], _, Bin) -> {[], Bin};
 group(Rows, 0, Bin) -> {Rows, Bin};
-group([{_, _, Terms, {_, Text}} | Rest], Left, Bin) ->
+group([{_, _, Terms, Text} | Rest], Left, Bin) ->
     Encoded = encode(Text, Terms),
     group(Rest, Left - 1, <<Bin/binary, (byte_size(Encoded)):32, Encoded/binary>>).
 
@@ -116,54 +116,5 @@ contains(Data, Pattern, Size, Bits) ->
     case Data of
         <<Pattern:Size/bitstring, _/bitstring>> -> true;
         <<_:Bits, Rest/bitstring>> -> contains(Rest, Pattern, Size, Bits);
-        _ -> false
-    end.
-
-%% @doc Partition by the first eight bits during inversion. Reducers
-%% group by the next nine. Each entry retains 15 bits and its ordinal.
-directory([], _, Groups) -> Groups;
-directory([{_, ID, _} | Rest], N, Groups) ->
-    Hash = code_id(ID),
-    B = 256 + (Hash bsr 24),
-    Record = <<Hash:32, N:32>>,
-    directory(Rest, N + 1, Groups#{B => [Record | maps:get(B, Groups, [])]}).
-
-code_id(ID) -> erlang:phash2(ID, 1 bsl 32).
-
-bucket(K) -> dev_search_index_block:path(<<"s3/id/", (hb_util:bin(K))/binary>>).
-
-buckets(Bin) ->
-    Rows = lists:foldl(
-        fun({K, Entry}, A) -> A#{K => [Entry | maps:get(K, A, [])]} end,
-        #{}, [{K, <<Hash:16, N:32>>} || <<K:17, Hash:15, N:32>> <= Bin]
-    ),
-    maps:from_list([
-        begin
-            length(Entries) =< 1024 orelse error('locator-bucket-full'),
-            {bucket(K), iolist_to_binary(Entries)}
-        end
-    ||
-        {K, Entries} <- maps:to_list(Rows)
-    ]).
-
-%% @doc A hash is never evidence of equality. Check candidate ordinals
-%% against the original locator, failing closed on any unreadable column.
-absent(Store, ID, Opts) ->
-    Hash = code_id(ID),
-    case hb_store:read(Store, bucket(Hash bsr 15), Opts) of
-        {error, not_found} -> true;
-        {ok, Bin} when is_binary(Bin), byte_size(Bin) rem 6 =:= 0 ->
-            Candidates = [N || <<H:16, N:32>> <= Bin, H =:= Hash band 32767],
-            length(Candidates) =< 8 andalso lists:all(
-                fun(N) ->
-                    case hb_store:read(Store, dev_search_index_block:rows(N), Opts) of
-                        {ok, Rows} ->
-                            {_, Found} = dev_search_index_block:row(Rows, N rem 64),
-                            Found =/= ID;
-                        _ -> false
-                    end
-                end,
-                Candidates
-            );
         _ -> false
     end.

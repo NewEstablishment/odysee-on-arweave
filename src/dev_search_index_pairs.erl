@@ -26,7 +26,7 @@ index(Rows, Index, Path, Emit, Acc) ->
 %% @doc Flush only between rows. Each distinct pair gets exactly one
 %% ordinal even if it occurs on both sides of a field boundary.
 rows([], _, _, Index, _, Count, _, Runs) -> {Count, Index, Runs};
-rows([{_, _, _, {_, Text}} | Rest], Frequent, N, Index, Size, Count, Path, Runs) ->
+rows([{_, _, _, Text} | Rest], Frequent, N, Index, Size, Count, Path, Runs) ->
     Keys = pairs(dev_search_index_column:tokens(Text), Frequent, #{}),
     Next = maps:fold(fun(K, _, Acc) ->
         Acc#{K => [N bsl 2 | maps:get(K, Acc, [])]}

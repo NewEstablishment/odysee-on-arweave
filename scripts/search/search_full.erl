@@ -131,14 +131,13 @@ source() ->
     {N, _} = binary_to_term(B),
     {ok, I} = file:read_file(search_corpus:path("sorted/index")),
     Offsets = list_to_tuple([O || <<O:64>> <= I]),
-    Policy = search_legacy:options(),
     {N, fun(Offset, Count) ->
         Rows = rows(Offset, Count, Offsets),
         Count = length(Rows),
         [
             begin
-                {Terms, Details} = dev_search_index_text:project(binary_to_term(Msg), Policy),
-                {T, ID, maps:to_list(Terms), Details}
+                {Terms, Text} = dev_search_index_text:project(binary_to_term(Msg), #{}),
+                {T, ID, maps:to_list(Terms), Text}
             end
         ||
             {T, ID, Msg} <- Rows

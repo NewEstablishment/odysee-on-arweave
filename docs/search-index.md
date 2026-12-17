@@ -1,40 +1,40 @@
 # Store-backed search candidate
 
-The opt-in Forge device `search-index@1.0` runs in a stock node. Its
-reader and cache-write handler only use ordinary store operations. The
+The opt-in Forge device `search-index@1.0` runs in a stock node. It
+indexes every committed message with one fixed projection. No key is
+named in code or configuration. Its reader and cache-write handler only
+use ordinary store operations. The
 [decision](../decisions/search-engine.md) records the survey, design review
-and targets. See format 6 at [44 million](search-format6.md) and
+and targets. Format 6 at [44 million](search-format6.md) and
 [two million](search-fields.md), the [earlier 44M builds](search-format4.md),
-[HTTP requests](search-suggestions.md) and [original prototype
-comparison](search-index-results.md#prototype-comparison-at-100k).
-See the [measurement guide](../scripts/search/README.md) for
-the real-data loader, generator, offline builder, independent oracle and
-local ARLMDB rehearsal.
+[HTTP requests](search-suggestions.md) and the [original prototype
+comparison](search-index-results.md#prototype-comparison-at-100k) were
+measured before the generic projection. See the
+[measurement guide](../scripts/search/README.md) for the real-data loader,
+offline builder, independent oracle and local ARLMDB rehearsal.
 
 ## Wiring a node
 
 The launcher serves `search-index@1.0` for discovery. Use the
 [page contract](#page-request-contract) for new callers. See the [caller inventory](search-requests.md) and the
 [historical comparison](search-parity.md). The [wiring decision](../decisions/search-wiring.md)
-explains the policy boundary.
+records the cutover.
 
 Build the image and start the candidate as in the
 [measurement guide](../scripts/search/README.md). Supply an absolute
-`CANDIDATE_SEARCH_IMAGE` directory. The launcher checks a read before
-building the manifest. The checked-in configuration installs both index
-hooks and a writable tail, so a direct node start can search new writes
-without an image. The launcher adds the read-only legacy segment.
-A fresh `search-tail` belongs to the node's own runtime directory.
-A test can set `CANDIDATE_LOCAL_STORES=1` to use local source and match
-stores too. This excludes remote hydration. The normal configuration
-retains the stock source stores.
+`CANDIDATE_SEARCH_IMAGE` directory. The checked-in configuration
+installs both index hooks and a writable tail, so a direct node start
+can search new writes without an image. The launcher adds the read-only
+legacy segment. A fresh `search-tail` belongs to the node's own runtime
+directory. A test can set `CANDIDATE_LOCAL_STORES=1` to use local source
+and match stores too. This excludes remote hydration. The normal
+configuration retains the stock source stores.
 
-For another node, without admission rules the default is all signed
-public messages and both keys and values. Only use this default on a
-public-only feed. The following is the generic store wiring. The candidate
-sets [its policy](../config.json) in the same options.
-Keep the ordinary source stores and other hooks. The store module needs
-its atom type in a stock JSON configuration.
+The hook indexes every committed message the node caches, from any
+committer. Install it only on a node whose cache holds public messages.
+The following is the complete store wiring. Keep the ordinary source
+stores and other hooks. The store module needs its atom type in a stock
+JSON configuration.
 
 ```json
 {
@@ -64,11 +64,14 @@ A segment marked remote is still read by queries. The hook's local
 scope applies to indexing only. Use local segments for a node that
 must never fetch during a query.
 
-Only the kernel-marked cache hook can call `index`. One message with
-two signatures has two locators in the default index. Each signed locator
-gets its own posting keys and then one document vector. Repeat writes
-to an immutable ID are idempotent. The committer on its selected
-commitment supplies the signer filter. Search is discovery only.
+Only the kernel-marked cache hook can call `index`. It names a message
+by its signed commitment IDs, or by its other commitment IDs if no
+commitment names a committer. Each ID is a document with the same terms
+plus the committer of that commitment as `signer`. The message is
+projected once for all of its IDs. A value the cache writes separately,
+such as a nested map or list, has no commitment and is not a document.
+The tail orders a document by the Unix second it was first indexed.
+Writing an indexed ID again changes nothing. Search is discovery only.
 Hydrate and verify each immutable object in returned order.
 
 Leave `http-extra-opts` → `cache-control` at the stock default `[]`.
@@ -78,140 +81,50 @@ default returned the new result on the same request after a write.
 
 ### Operator policy
 
-The [complete candidate configuration](../config.json)
-is an example. Only the node supplies these options. Keys in a request
-or an indexed message cannot choose a path, a policy or a store.
-
-* `search-index-admit` is a list of alternatives. An empty list denies
-  everything. Each rule can require a signer with `signed: true`,
-  match public `fields` and match selected commitment fields with
-  `proof`. A list of allowed literals means any one of them. All keys
-  must match on the same commitment. The hook checks the proof before
-  projection, relying on the kernel's cryptographic verification at
-  `core/resolver/hb_cache.erl:438–461,692–716`. Only fields committed
-  by that ID can contribute. The first matching rule wins. Unsigned
-  IDs are considered only with explicit rules.
-* `search-index-fields` chooses public top-level values of the **output**
-  document for text. Field names contribute no words. The tokenizer
-  removes scheme URLs, www addresses and bare domain paths. It leaves
-  ordinary words in the selected values, including “amount” in a title.
-* `search-index-weights` maps value field names to integers from 1 to 8.
-  Every occurrence defaults to one. This node explicitly assigns two to
-  `title`. Removing the option restores unit weights.
-* `search-index-filters` selects exact fields. Without any field lists,
-  public top-level scalar values and scalar list members are exact.
-  With selected text fields, list the exact fields independently. The
-  selected committer always supplies `signer`. All exact terms use the
-  field name, its byte length and the value. Use literal UTF-8 or numbers.
-  The node folds and trims only the keys listed in `search-index-fold`
-  (`tag` and `type` here). Other identifiers retain their bytes.
-* Use `where` for exact fields. Each accepts a scalar or an array of
-  alternatives. Prefix any field with `all-` for a conjunction or `not-`
-  for an exclusion. Prefix with `is-` to match a literal field name
-  such as `since` or `not-blue`. Only `signer` and the scalar shortcuts
-  named by `search-index-flat` can appear outside `where`. The candidate
-  allows `channel`, `tag` and `type` there.
-* `search-index-date` names the ordering field for newest, oldest,
-  `since` and `until`. This node uses `timestamp`. Without a binding
-  live records are undated. Bulk input supplies the time separately.
-* `search-index-numbers` gives up to 16 distinct public fields in column
-  order. Each supports `min-<name>` and `max-<name>` inclusive predicates
-  and sorts `<name>-asc` and `<name>-desc`. Values are integers from 0
-  through 281474976710654 or their decimal text. A missing or invalid
-  value fails a range and sorts as zero. The candidate names `duration`
-  and `amount`, preserving the page's existing requests.
-
-#### Mapped rules
-
-Use `map` with a field list to name each output's source. A list of
-source names picks the first present field. Only mapped values, constants
-in `values` and the immutable ID under `root-filter` reach the analyzer.
-The latter two override any conflicting source. Numeric columns compare
-decimal tags and integer values equally across versions. Declare additional
-numeric source fields in `numbers` for the same comparison. The candidate
-uses it for `revision-timestamp` and `nsfw`. Identifiers retain their bytes.
-`required` names nonempty
-binary inputs. `lists` names sources that can arrive as arrays, numbered
-fields or JSON arrays in signed tags. Numbered fields use positive
-decimal keys in numeric order and may have gaps. Only local immutable links are read.
-
-An optional `reference` names a source `field` containing an immutable
-ID. Its exact commitment must verify locally under the same signer and
-cover the required `fields`. A miss or mismatch strips the reference
-and its `dependent` sources before mapping. The document remains
-discoverable. If a reference becomes available later, replay the write.
-
-An optional `versions` map names the `root`, `previous`, `number` and
-optional predecessor `alias` keys. Apply `defaults` to missing markers.
-An initial record has no root, number or previous key and must match
-`initial`. A child must match exactly one of `edit` or `delete`, have
-the next number and point to a published predecessor under the same
-signer and rule. `fixed` fields must be identical, including absence.
-Only `replace` fields may update the effective document. `compare`
-adds fields to the comparison of otherwise equivalent changes. In the
-candidate these include the thumbnail and licence fields. Their changes
-distinguish competing edits but do not populate search columns. The
-`root-filter` value stays fixed when the result locator advances.
-See [publication and replay](#replacements-withdrawals-and-maintenance).
-
-#### Projected rules
-
-For a nested source, `projection` names a trusted AO-Core path. The hook
-resolves it in raw mode, supplying the selected fields as `body`. The
-device must be installed locally and return a flat document with a
-`locator` of 1–96 bytes, without NUL or slash. The projection must be
-local and free of side effects. A point read in each frozen image
-prevents a second hit when a locator warms. Use local images for this
-hook. It declines to publish a projected record if it cannot check
-membership locally. Reading a remote frozen segment for queries is
-independent of this restriction.
-
-The candidate configures no projected rule: legacy claims are in the
-offline image, and the legacy store has no search projection (a transaction
-is one message with its claims under `outputs`; see
-[LBRY units](lbry-units.md)). The offline loader checks that the immutable
-ID and outpoint agree in the trusted legacy export. It does not reverify
-transaction bytes or authorize playback.
+There is none. The node chooses stores, not analysis. The device reads
+three search options: `search-index-store` for the writable tail,
+`search-index-segments` for frozen images and `search-index-max-calls`
+to lower the read budget. The [checked-in configuration](../config.json)
+sets only the first. The hook and the offline builder apply the same
+[projection](#analysis-and-scoring) on every node. No option selects
+text fields, weights, exact fields, a date field, numeric columns,
+folding, admission, revisions or withdrawals. The device does not read
+the earlier keys `search-index-admit`, `search-index-fields`,
+`search-index-weights`, `search-index-date`, `search-index-numbers`,
+`search-index-fold`, `search-index-flat`, `search-index-filters` or
+`search-index-withdrawals`. Keys in a request or an indexed message
+cannot choose a path or a store.
 
 ### What the page writes
 
-Each version of an upload is a signed ANS-110 item with its metadata
-as text tags. A stock `reference@1.0` init names the first item; an
-edit sets the reference to a new item. The index admits items by
-`type` and `title`, so every version is a hit. The page resolves each
+The device reads no particular key. The page's
+[filters](search-requests.md) name keys that its own uploads sign. Each
+version of an upload is a signed ANS-110 item with its metadata as text
+tags. A stock `reference@1.0` init names the first item; an edit sets the
+reference to a new item. Every version is a hit. The page resolves each
 hit to its reference's head, shows it once and applies the request's
-filters to the head. A delete sets the reference to a tombstone, which
-the index does not admit. Sign these two fields on every item.
+filters to the head. A delete sets the reference to a tombstone, and a
+reference whose head is a tombstone is not shown. Sign these two fields
+on every item.
 
 | Field | Value |
 | --- | --- |
 | `media` | The lowercase MIME major type before the slash, such as `video`, `audio`, `image` or `text`. |
 | `nsfw` | `1` if any tag after trimming and case folding equals `nsfw` or `mature`, otherwise `0`. |
 
-The node supplies stream type and zero fee. A missing facet does not
-match a positive filter, including `nsfw=0`. The flag is a publisher
-assertion. Keep the page's explicit tag exclusions.
-
-### Current behavior for callers
-
-No page requests change with the [field policy](../decisions/search-fields.md).
-The next section preserves the frozen wire contract at `1f50ba5`.
-The [prefix selection rule](#prefix-suggestions) supersedes its T5
-and 422 notes about excessive prefix expansion. **Breadth alone never
-causes a refusal.** A date-ordered phrase can return a short page with
-a cursor. See [bounds and failures](#bounds-and-failures) for when to
-continue. L18 describes an optional caller on the earlier page. The
-[migrated inventory](search-requests.md) records its current source.
+The page excludes `nsfw` `1` and the media types a caller did not
+select. An integer and a text tag with the same digits are the same
+exact value. Each signed message is its own document. The index keeps
+no revision chain, root filter or deletion state.
 
 ## Page request contract
 
-The [request inventory](search-requests.md) is the baseline. Call
-`/~search-index@1.0/query` with text parameters. Send `where` as a JSON
-**string** so AO-Core never interprets a channel list as links or node
-options. Use POST for long selections. URL-encode the values for GET.
-Send `Accept: application/json`, `Accept-Bundle: true` and
-`Cache-Control: no-cache, no-store`. For POST set
-`Content-Type: application/json`. Without bundling the response can
+Call `/~search-index@1.0/query`. Send `where`, `any` and `not` as JSON
+**strings** so AO-Core never interprets a list as links or node options.
+A structured body may send them as maps. Use POST for long selections.
+URL-encode the values for GET. Send `Accept: application/json`,
+`Accept-Bundle: true` and `Cache-Control: no-cache, no-store`. For POST
+set `Content-Type: application/json`. Without bundling the response can
 contain AO links in place of the arrays. A successful bundled response
 has ordered `ids`, parallel `scores` and an optional `cursor`. Ignore
 transport commitments when decoding those fields.
@@ -219,113 +132,107 @@ transport commitments when decoding those fields.
 ```json
 {
   "q": "tea",
-  "mode": "all",
-  "where": "{\"channel\":[\"channel-A\",\"channel-B\"],\"not-tag\":[\"mature\"],\"nsfw\":0,\"since\":1720000000}",
+  "where": "{\"signing-channel-id\":[\"5398cff749ced5cfdea824dfbff0387ded22261b\",\"4ee9cc3161a008336aca63df9c70d36b557d7f54\"],\"languages\":\"en\"}",
+  "not": "{\"tags\":[\"mature\",\"nsfw\"],\"stream_type\":[\"audio\",\"image\",\"document\"]}",
   "sort": "newest",
+  "until": 1781234567,
   "limit": 24
 }
 ```
 
 | Argument | Meaning |
 | --- | --- |
-| q | Text, up to 2,048 UTF-8 bytes and 16 parsed words. Omit for a listing. |
-| mode | All words by default. `any` scores the matching subset. `phrase` requires adjacent words in one selected field value. `prefix` completes the last word and requires the preceding words. Use unquoted text with phrase mode. |
-| where | At most 128 KiB. Each exact field accepts one value or a nonempty array of alternatives. All fields must pass. Prefix a field with `not-` to exclude any of its values. `all-tag` requires every listed tag. A maximum of 2,048 field values applies across all groups. |
-| Exact fields | `channel`, `signer`, `type`, `tag` and the extra configured names. The candidate adds `language`, `media`, `claim-id`, `nsfw` and `fee`. Send integers for numeric flags, and strings for identifiers. One flat channel, tag, type or signer remains valid. |
-| Ranges | Integer `since` and `until` are inclusive release seconds. Convert >t to since=t+1, <t to until=t−1, equality to both. Combine multiple lower or upper bounds before sending. `min-duration` and `max-duration` are inclusive seconds. Missing values fail a range. |
-| sort | `relevance` for text by default. `newest` for lists. Also `oldest`, `amount-desc` and `amount-asc`. Explicit numeric orders take priority over text score, with date and immutable ID resolving ties. |
-| limit and cursor | 1–100 results. Repeat the same selection, including the original time cutoffs, with the opaque cursor. Reset on change. Use `ids` for ordered hydration and `scores` for diagnostics. A full page may be followed by an empty one. |
+| q | Text, up to 2,048 UTF-8 bytes and 16 parsed words. Omit for a listing. Text without a word finds nothing. |
+| mode | All words by default. `any` scores the matching subset. `phrase` requires adjacent words in order within one value. `prefix` completes the last word and requires the preceding words. Use unquoted text with phrase mode. Every mode except `all` needs a word. |
+| where | A JSON object of at most 64 keys and 128 KiB. Each key is any public key a message holds. Its value is one value or a nonempty array of alternatives. Every key must match one of its values. |
+| any | One object of the `where` shape, or an array of at most 64. Each object needs one of its key and value pairs, whatever the key. Every object must match. |
+| not | The `where` shape. A document holding any listed value is excluded. |
+| signer | One committer address, top level only. `signer` inside `where` or `any` gives 400. Inside `not` it excludes that committer. |
+| since and until | Integer Unix seconds, inclusive, on the [order time](#analysis-and-scoring). Either bound excludes documents with time zero. Convert >t to since=t+1, <t to until=t−1, equality to both. |
+| sort | `relevance` by default with words, `newest` without. Also `oldest`. Relevance breaks ties by newest time, then ascending ID. |
+| limit and cursor | 1–100 results, default 20. Repeat the same selection, including the original time bounds, with the opaque cursor. Reset on change. Use `ids` for ordered hydration and `scores` for diagnostics. A full page may be followed by an empty one. |
 
-A 400 means invalid input, including unsupported predicates inside
-`where`, old filter expressions or offsets. A 422 means the exact result
-exceeded a budget, including excessive prefix expansion. Narrow the
-request. A 503 means unavailable index data. None is an empty page.
-A caller must surface failures and never retry without a constraint.
-All time comparisons use integer seconds. Unfiltered blank requests
-return no results. Use an explicit predicate for lists.
+A value is a string, a number or a boolean. A number or boolean matches
+its text, such as `4` or `true`. A string matches a whole value after
+the NFKC normalization and case folding of words, so `Music` matches
+`music`, but with no trimming. A key matches the key that
+directly holds a value, at any depth. A list member, and a value under a
+decimal key such as a list position or an output index, takes the key
+above it. So `tags` matches `value/tags/1` and `claim-id` matches
+`outputs/0/claim-id`. A key that looks like a parameter, such as `since`
+or `not-blue`, is an ordinary key. Keys may be up to 128 bytes and
+values up to 64 bytes, the longest value indexed. `where`, `any`, `not`
+and `signer` share 2,048 values, counted before duplicates are removed.
 
-### Coverage by inventory row
+Unknown parameters are ignored, including former ones such as `type`,
+`channel`, `offset` and `min-duration`. There are no numeric ranges, no
+order by a value and no prefix or substring match on a value. To require
+two values of one key, send each as its own `any` object. Claim type,
+duration, LBC fee and amount order have no message key. The page hides
+those controls.
 
-Exact describes the requested predicate and explicit order on the selected
-corpus, with cursor paging. Rows with a different text interpretation,
-tie rule or missing product control are called out. A comparison with a
-looser backend is a separate measurement. Nothing below changes the page.
-
-| Row | Status | How to request it and what changes |
-| --- | --- | --- |
-| T1 | Different | Use all or phrase, type/media alternatives, nsfw, fee, language and ranges. Relevance uses the bounded word scorer. There is no implicit typo correction, word dropping, mixed quote grammar or automatic final prefix. |
-| T2 | Different | Any words with type, media, fee, nsfw, language and not-claim-id. A partial match can score even when the first tag is absent. |
-| T3 | Different | Same with stream and max-duration 180. No aspect or creator deboost reached the old index. |
-| T4 | Different | Channel plus media, nsfw, duration and release bounds. Numeric sorts are primary. Relevance uses the new scorer. |
-| T5 | Different | Prefix mode, 5 or 20. No typo fallback. Excessively broad prefixes are refused. |
-| T6 | Different | Prefix mode, 10, with the same restrictions. |
-| T7 | Different | Prefix mode, 15. Add type=channel if the caller wants only channels. |
-| T8 | Different | Text and channel, 20. Filtering before selection can recover hits the global picker missed. |
-| L1 | Exact | Type, channel, language, media, tag, all-tag, not-tag, nsfw, date bounds and either time direction. |
-| L2 | Exact | Same with channel alternatives and optional not-channel, including Following and groups. |
-| L3 | Exact | Any tag plus excluded tags, optional language and time. |
-| L4 | Exact | Channel type, exclusions and optional language. |
-| L5 | Exact | One channel, types, media, tags and time. The route can now also send duration bounds. |
-| L6 | Exact | Channel alternatives, stream or repost, until and limit 10. One-per-channel was never transmitted. |
-| L7 | Exact | Two separate schedules, tag, not-tag, channel, since, oldest and 50. |
-| L8 | Exact | Channel, type, media, excluded tags, 1 or 12. The old collection option becomes no type predicate. |
-| L9 | Exact | Channel and video, limit 1. This alone cannot establish aspect ratio. |
-| L10 | Exact | Channel and stream, limit 50. |
-| L11 | Exact | Channel groups, stream, tag alternatives and optional since. Fee amount on legacy paid was absent. |
-| L12 | Exact | Stream with unlisted or scheduled tags, optional since. |
-| L13 | Exact | Stream with tags, optional channel group, first 100. |
-| L14 | Exact | Own channels, nsfw and up to three pages of 50. This does not establish name availability. |
-| L15 | Exact | nsfw and optional media, limit 20. Resolve the channel URI separately to actually scope the request. |
-| L16 | Exact | One channel and stream, limit 20. Establishing source absence would require authoritative data. |
-| L17 | Exact | Type, languages, channels, media, tags and optional nsfw. |
-| L18 | Exact | Stream and nsfw=0, newest. Lua would have to use the new path and unwrap ids if this optional branch is selected. |
-
-No user control requires a wholly unavailable request shape. Features
-outside the old wire contract such as per-channel quotas, source
-presence, aspect ratios and genuine trending require explicit new
-predicates or ranking data. Spell correction would require a bounded
-candidate dictionary and a specified edit-distance policy.
+A 400 means invalid input: a malformed `where`, `any` or `not`, an empty
+key or one the projection skips, an empty array, object or string,
+`null`, a nested object, an unsupported sort or mode, or an invalid
+cursor. A 422 means the exact result
+exceeded a budget. Narrow the request. A 503 means unavailable index
+data. None is an empty page. A caller must surface failures and never
+retry without a constraint. A request without a word, `where`, `any`,
+`not`, `signer`, `since` or `until` returns no results.
 
 ## Analysis and scoring
 
-By default, index public keys and values, including nested maps and lists.
-Numbers and booleans contribute their textual form. Skip protocol
-commitments, private keys, common credential fields and malformed text.
-In selected text, Unicode whitespace ends a link, including no-break
-spaces and line separators. NFKC precedes
-Unicode case folding. Runs contain letters, numbers and marks, with
-hyphen and underscore split after whole-run identifier detection. Tokens
-are 2–64 UTF-8 bytes. A contiguous CJK or other unsegmented run is one
-term. There is no dictionary segmentation or substring matching. A
-43-byte URL-safe run or a URL-safe run of at least 32 bytes with a
-16-character alphanumeric stretch is omitted. This catches ordinary
-digest and ID forms and can discard long natural slugs. It is no secret
-detector.
+The hook and the offline builder project every message the same way, in
+[the vocabulary module](../src/dev_search_index_text.erl). Walk every key
+at every depth, including nested maps, lists and local links. Skip the
+keys `commitments`, `ao-types`, `authorization`, `cookie`, `set-cookie`
+and `token`, private keys and everything under them. Key names are never
+words.
 
-In the default mode, a public key and a value each count once. Their
-counts add if the same word occurs in both. Value weights come only
-from the operator. Frequency saturates at eight.
-For at least four distinct indexed words, impact is
+Human-readable text is a string value that is valid UTF-8 with no
+control character other than tab, line feed and carriage return, that is
+not a decimal number, and that is not opaque. An opaque value is one run
+without whitespace of 16 or more hex digits, or of 32 or more characters
+of the base64, base64url and hex alphabets with a digit among them. IDs,
+hashes, keys and encoded blobs are opaque. Typed numbers, atoms and
+booleans are not text.
+
+Words come from text only. URIs are dropped first: a scheme, `www.` or
+a domain followed by a path, up to the next Unicode whitespace,
+including no-break spaces and line separators. NFKC precedes Unicode
+case folding. Runs contain letters, numbers, marks, `_` and `-`. A run
+that looks like an identifier is dropped: 32 or more characters of
+`[a-z0-9_-]` that are 43 long or hold 16 letters or digits in a row, or
+16 or more hex digits with a digit among them. The rest split at `-` and
+`_` into words of 2–64 UTF-8 bytes. A contiguous CJK or other
+unsegmented run is one word. There is no dictionary segmentation,
+stemming or substring matching. The identifier rule can discard long
+natural slugs. It is no secret detector.
+
+Every scalar of at most 64 bytes is the exact term `<key>=<value>`. That
+includes valid UTF-8 strings without control characters, opaque values
+and decimal numbers, and numbers, atoms and booleans as text. An empty
+string is not a term. `<key>` is the key that holds the value. A list
+member, and a value under a decimal key, takes the key above it. The
+value is compared after the normalization of words, and only if that
+leaves at most 64 bytes. A `signer` key in a message makes no term. The
+committer of the document's commitment is the term `signer=<address>`.
+Every document also holds one term that matches any listing.
+
+A frozen row's order time comes from the builder. The live tail uses the
+Unix second at which it first indexed the message. No key of the message
+sets the order. Zero means undated.
+
+A word's frequency counts its occurrences and saturates at eight.
+For at least four distinct words in the document, impact is
 `floor(384 × tf / (96 × tf + 96 + max(96, distinct)))`. Otherwise it is
 zero, even for repeated words. This limits the advantage of short planted
-messages. It cannot establish quality, authorship or freshness. Filters
-contribute no points. Each matching query word contributes
+messages. It cannot establish quality, authorship or freshness. Exact
+terms contribute no points. Each matching query word contributes
 `(impact + 1) × max(1, round(256 × ln((N + 1) / (df + 0.5))))`.
 The frozen segments supply both population and frequencies, shared with
 the live tail. A live-only node therefore weights all words equally.
 Refresh the frozen corpus to recalibrate.
-
-### Descending numeric order
-
-A frozen window stores one directory per configured numeric column.
-Each group of 64 rows contributes its maximum, its lower median and a
-bitmap of values strictly above that median (20 bytes total). Missing
-values sort as zero. Once the page fills, a later group can win only
-by exceeding the last retained value. At a tie, forward traversal
-already gives date and ID order. Intersecting the bitmap with the
-matching rows also skips groups whose largest values belong to
-unrelated records. The reader still checks every range on a surviving
-row. The directories do not affect ascending order or live writes.
 
 ### Quoted pairs
 
@@ -349,8 +256,7 @@ There are at most 16 combinations. It removes scores already consumed
 by the cursor or unable to improve the page before charging a surviving
 lane 64 slots. At the cursor score only later ordinals can win. Lower
 scores remain eligible on both sides. The reader tries later ordinals
-first to finish long ties quickly, except with numeric ranges, where
-earlier winners can save detail reads. Neither order discards a possible
+first to finish long ties quickly. Neither order discards a possible
 winner from the other side.
 
 Many possible matches outside the accelerated windows can exhaust the
@@ -371,7 +277,7 @@ normalized stem, including the literal if present.
   eight strictly longer words with the highest document frequency in
   that image. Break ties by ascending normalized UTF-8 bytes. In the
   live dictionary add the first eight strictly longer words in that
-  byte order. Live posting keys include superseded versions.
+  byte order.
 * Search the union of the selections in **every** store. A document
   matching only a rare, unselected completion of a broad stem cannot
   appear, even when the filter excludes all selected completions.
@@ -387,25 +293,28 @@ an existing cursor. Continuations are positions, not snapshots.
 
 ## Bounds and failures
 
-* Per message, visit at most 1,024 fields or list items, 12 levels and
-  32 local linked values. Skip maps above 1,024 keys, fields above 128
-  bytes and individual values that exceed the remaining 64 KiB text
+* Per message, visit at most 1,024 map entries or list items, 12 levels
+  and 32 local linked values. Only `ao:` and `ni:///sha-256;` links to
+  an ID are read. Skip maps above 1,024 keys, keys above 128 bytes,
+  strings above 64 KiB and text that exceeds the remaining 64 KiB text
   allowance. A large body can be skipped while a small title survives.
-  Keep up to 1,000 distinct value words, 1,000 key words, 128 distinct
-  exact field/value pairs and the signer. Exact names and values are
-  at most 128 bytes each, including after any configured normalization.
-  The default walk starts over for each signed ID. See the
-  [measured costs and limits of a signed write](search-format6.md#a-signed-write-with-the-generic-defaults).
+  Keep up to 1,000 distinct words, 128 exact terms, the signer and the
+  listing term. One walk serves every ID of the message. See the
+  [measured costs of a signed write](search-format6.md#a-signed-write-with-the-generic-defaults)
+  with the earlier walk.
 * The query accepts 2,048 text bytes, 16 words before deduplication,
-  2,048 filter values, a 192-byte cursor and a limit of 1–100 (default 20).
-  Malformed scalars, unsupported sort, `offset`, `filter` and invalid
+  64 keys in each object, 128 KiB in each of `where`, `any` and `not`,
+  64 `any` objects, 2,048 values across `where`, `any`, `not` and
+  `signer`, keys of 128 bytes, values of 64 bytes, a 192-byte
+  cursor and a limit of 1–100 (default 20). Malformed values, an
+  unsupported sort or mode, a cursor without a selection and invalid
   continuations give 400. The device does not dereference parameters.
 * All stores share 16,384 read or list attempts, 96 MiB of returned data
   and 16 million candidate slots. A sparse driver charges its entry
   count and a competitive nonempty bitmap lane charges 64. Decoding
   and rejecting empty lanes is bounded by the byte and call caps.
-  Each posting list requests 128 rows. Prefix expansion and version
-  selection read one extra key to detect overflow. The node can lower
+  Each posting list requests 128 rows. Prefix expansion reads one extra
+  key to detect overflow. The node can lower
   `search-index-max-calls`. A date-ordered phrase can yield a short
   page with a cursor when the final frozen store runs out of work.
   The reader keeps only hits from fully visited windows. In reverse
@@ -421,74 +330,83 @@ an existing cursor. Continuations are positions, not snapshots.
 * Live words have a second impact-ordered posting key. The maximum
   possible remaining score, date and locator determine when to stop.
   One high-frequency word can finish in one list and K vector reads
-  before visibility checks. Deep cursors, long intersections, excluded
-  hits and competing versions can still exhaust the budget. Dictionary
-  breadth alone never triggers a refusal. No additional cache is used.
+  before visibility checks. Deep cursors, long intersections and
+  excluded hits can still exhaust the budget. Dictionary breadth alone
+  never triggers a refusal. No additional cache is used.
 
 ### Reproducing remaining refusals
 
-On [format 6 at 44 million](search-format6.md#previous-heavy-requests)
-both amount sorts below still failed. The `in go` request returned
-100 results in 3,691 calls.
-
-On the earlier format 4 image of 44 million generated rows with an
-empty live store, these requests returned 422 `query-budget-exceeded`. Each needs more than
-16,384 reads to establish the first page. The device returns no IDs.
-A caller must show the failure and retain the requested filters.
-
-* The [T4 channel search](search-requests.md) below needs duration
-  and amount values spread over 16,980 groups of 64 rows in the
-  independent scan. A later group might still change the winners. With the same filters, newest,
-  oldest and relevance each returned 24. Amount order also returned 24
-  after setting `since` to 1792223736.
-* Amount ordering across all streams with no date range is a deliberate
-  stress case. The smaller legacy image answered all 12 pages after
-  the reader began skipping locator reads for losing amounts and ties.
-* The unfiltered phrase `in go` at **100 by relevance** needs too many
-  position groups to fill the ranked page. With 20 and `nsfw=0`, ten
-  relevance pages answered. Both date orders at 100 walked to the end
-  using short pages. A date checkpoint cannot establish relevance.
+Amount order and duration ranges no longer exist. The amount requests
+that exhausted the budget on [format 4](search-format4.md) and
+[format 6](search-format6.md#previous-heavy-requests) cannot be sent.
+On format 6 the remaining first-page refusals were quoted pairs by
+relevance: 132 of 1,024 sampled pairs returned 422, and 42 in each date
+order. The [named walks](search-format6.md#named-walks) list examples
+such as `if from`. The unfiltered phrase `in go` at **100 by relevance**
+returned 422 on format 4 and 100 results in 3,691 calls on format 6.
+Format 8 has not been measured at 44 million. A caller must show a
+refusal and retain the requested filters.
 
 ```json
-{"q":"music","mode":"all","limit":24,"sort":"amount-desc","where":"{\"channel\":\"4ee9cc3161a008336aca63df9c70d36b557d7f54\",\"media\":\"video\",\"nsfw\":0,\"min-duration\":5,\"max-duration\":180,\"since\":1763279736}"}
-```
-
-```json
-{"limit":24,"where":"{\"type\":\"stream\"}","sort":"amount-desc"}
+{"q":"if from","mode":"phrase","sort":"relevance","limit":20}
 ```
 
 ```json
 {"q":"in go","mode":"phrase","sort":"relevance","limit":100}
 ```
 
+## The legacy image
+
+`scripts/search/search_legacy.erl` builds the frozen image from the
+operator's Chainquery export. Each row becomes the message of the LBRY
+transaction that holds its claim, with the claim under `outputs/<nout>`
+and the node decoder's keys: `claim-id`, `claim-op`, `claim-name`,
+`signing-channel-id` and `value` with `title`, `description`, `tags`,
+`languages`, `release_time`, `stream_type`, `source`, `video` or
+`audio` and `thumbnail/url`. A channel, repost or collection claim has
+no `value`. The export lacks the raw transaction, the claim's signature
+and public key and some value fields. The document ID is the transaction
+ID, `hb_util:human_id` of the display-order transaction hash. No two of
+the 31,381,412 rows exported by 16 December share a transaction, and the
+sort refuses a repeated ID. The order
+time is the claim's release time, or else its transaction time. The
+projection is the hook's. The rows carry no `signer`, so filter them by
+`signing-channel-id`.
+
+The first 100 export pages gave 97,274 documents, 715,834 terms and a
+187,662,336-byte image. A 1,483,097-document rehearsal before exact
+values were case-folded gave 1,631,911,936 bytes, about 1,100 bytes per
+document.
+
 ## Building, recovery and rotation
 
 All frozen and live keys belong under `~search-index@1.0/`. Rebuild
-frozen images for format 7. Readers reject older frozen images because
-their ordered pair postings may be incomplete. The live format is
-unchanged from format 6.
+frozen images for format 8. Readers reject any other format with 503.
+Format 8 has no numeric columns and no policy layout. Start a fresh tail
+too, since an older tail holds terms of the earlier analysis.
 
 Call `dev_search_index_build:build(Store, Scratch, N, Source, Workers)`
 on a started, empty store with a fresh scratch path. One owner controls
 the build. The callback takes a zero-based offset and count and returns
-that many `{-UnixSeconds, Locator, Terms}` tuples in strictly increasing
-time-key and locator order. Supply each immutable locator once. Locators
-are 1–96 bytes. Terms are the output of
-`dev_search_index_text:document(PublicMessage, #{})` with any verified
-signer added separately, or distinct equivalent term and impact pairs.
-Resolve any source links at the importer. The input producer owns sorting
-and can serve windows concurrently.
+that many `{-UnixSeconds, Locator, Terms, Text}` tuples in strictly
+increasing `{-UnixSeconds, Locator}` order. Supply each immutable
+locator once. Locators are 1–96 bytes. `{Terms, Text}` is the output of
+`dev_search_index_text:project(PublicMessage, #{})`, with any verified
+signer added by `dev_search_index_text:signer/2`. Terms may instead be
+distinct term and impact pairs. Resolve any source links at the
+importer. The input producer owns sorting and can serve windows
+concurrently. A final ordered pass over word roots writes frequent
+completions under `~search-index@1.0/s4/top` before publishing the
+marker. The analysis is fixed in code. Build an image with the device
+version that serves it.
 
-With selected fields or numeric columns, pass the node policy as the
-sixth argument to `build/6`. The fourth element of each row is
-`{Numbers, Text}` from `dev_search_index_text:project/2`. Numbers follow
-the configured column order. Missing entries use −1. Store six bytes
-per entry, encoding missing as zero. Release times are nonnegative Unix
-seconds with zero for undated rows. A final ordered pass over word roots
-writes frequent completions under `~search-index@1.0/s4/top` before
-publishing the marker. The reader checks the layout and numeric column
-order. Operators must keep all other analysis and mapping options
-identical on the builder and serving nodes.
+Most exact values occur in few documents. An exact term whose root has
+no leaves and fits in 64 bytes shares a bucket
+`s3/u/<partition>/<bucket>` with other such roots. `<partition>` is the
+term's merge partition, so no two reducers write one bucket. `<bucket>`
+is 12 bits of the term's SHA-256 digest, and 12 further bytes of it mark
+the root within the bucket. Hex values of 24 or more characters, which
+folding lowercases, are stored as bytes.
 
 At most 16 workers invert windows of 16,384 rows. A term's entire spelling
 survives the hash into one of 256 disposable merge runs. At most four
@@ -510,50 +428,25 @@ cross-store atomicity or automatic recovery worker is assumed.
 
 ### Replacements, withdrawals and maintenance
 
-Use a fresh tail for this format. Replay roots and revisions into a new
-tail when changing the admission rule or migrating from `9748f08`.
-Ordered word keys, chronological keys
-and the dictionary precede the vector. The upload hook writes a bounded
-metadata record and publishes the version entry last. No read-modify-write
-head or periodic reconciler exists. A crash before the last write leaves
-the prior version eligible. Replay the same signed writes from the local
-source in ancestry order after interrupted or out-of-order delivery.
-An edit arriving before its root or previous version is ignored until
-replay. Receiving the missing parent later does not apply that edit.
-Replaying a signed item is idempotent. Do not publish an active tail as
-a frozen image.
+The index has no replacements or withdrawals. Each committed message
+stays a document under each of its IDs. A later message never hides an
+earlier one: an edit and its root are both found, and a delete is found
+by its own values. Select current state after hydration where a product
+needs it. Exact immutable reads remain available. The index supplies
+discovery, never deletion of the underlying evidence.
 
-A revision must repeat the creation name and timestamp, media ID and
-channel binding and have the same committer, a published predecessor,
-the next revision number and a legal operation and state. A previous
-locator or historical version reference can name the predecessor.
-Sparse edits merge defined metadata and explicit clears win. Equivalent
-versions share a semantic hash. Choose the smallest equivalent signed ID
-for a stable locator. On two different children, including a late fork,
-stop at their parent. A valid deleted tip hides the chain. Exact immutable
-reads remain available. The index supplies discovery, never deletion of
-the underlying evidence.
-
-With `search-index-withdrawals` enabled, an operator can call
-`dev_search_index_versions:withdraw(Tail, ID)` locally on the running
-store. This is a one-way marker for one exact locator, including a frozen
-outpoint. It has no public HTTP route. Use the owner's signed delete
-revision for a whole native chain. Check the marker **before** truncating
-a page. Each competitive frozen hit costs one extra point lookup and the
-fast reader also fetches its locator to perform that check. Each live
-candidate needs a vector read. A competitive native hit also needs one
-version list and, if current, one marker read. The directory holds at
-most 128 entries per root including aliases and the root. Reading a
-129th returns 422. Every such lookup shares the query budget. Reads
-during concurrent publication are eventually consistent. A cursor is
-a position, not a cross-store snapshot.
+Ordered word keys, chronological keys and the dictionary precede the
+vector. A seen marker follows it. Replay the same signed writes from the
+local source after interrupted delivery. A replay after the seen marker
+changes nothing. A crash between the vector and the marker lets a replay
+index the message again at a later time. Do not publish an active tail
+as a frozen image.
 
 No delete or compaction is required per change. Old keys still occupy
-space. Monitor disk, revision counts, refused queries and common filtered
-intersections. To reclaim space, build replacement stores offline from
-verified sources, preserve withdrawals, pause writes or coordinate an
-external cut, replay the gap in order and switch stores together. Keep
-native version directories and their vectors together. No automated
+space. Monitor disk, refused queries and common filtered intersections.
+To reclaim space or drop documents, build replacement stores offline
+from verified sources, pause writes or coordinate an external cut,
+replay the gap in order and switch stores together. No automated
 rotation, distributed transaction or background worker is supplied.
 
 The window format and static reads are reusable for a sharded corpus.

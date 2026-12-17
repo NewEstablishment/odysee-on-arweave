@@ -51,7 +51,7 @@ code, this store-first architecture wins.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search@1.0`, `odysee-store@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
+| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search-index@1.0`, `odysee-store@1.0`, `odysee-preference@1.0`, `odysee-file@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
 | `src/hb_odysee_*.erl` | Seed-node and UI helpers. |
 | `odysee-frontend/` | The static React application and its HyperBEAM integration layer. It builds and deploys on its own. |
 | `docs/` | Architecture, data sourcing, evidence model, search, and node-operation documentation. |
@@ -74,9 +74,8 @@ The application minimizes custom device surface:
 | --- | --- |
 | `odysee-store@1.0` | Serves legacy transactions, stream descriptors and encrypted blobs by ID, as a store behind `hb_store_device`. |
 | `lbry@1.0` | The codec of LBRY transactions, stream descriptors and blobs: their messages, commitments and verification. |
-| `search@1.0` | Generic local full-text indexing and lookup. It is not an Odysee SDK proxy. |
 | `odysee-file@1.0` | Counts [daily viewers](docs/views.md) and adds the read-only historical snapshot. |
-| `search-index@1.0` | [Store-backed search](docs/search-index.md) in the candidate launcher. [Node policy](scripts/search/odysee.json) binds native fields. See the [write contract](docs/search-index.md#what-the-page-writes) and [parity report](docs/search-parity.md). |
+| `search-index@1.0` | Generic [store-backed full-text search](docs/search-index.md) over every committed message, served by the candidate launcher from a frozen image and a writable tail. It names no application key and has no node policy. It is not an Odysee SDK proxy. The page names message keys in its [requests](docs/search-requests.md). See the [write contract](docs/search-index.md#what-the-page-writes). |
 | `blacklist@1.0` (upstream) | Checks request IDs against the node's configured blacklist. |
 | `odysee-preference@1.0` | Authenticated seal/open boundary for private preference ciphertext. It stores no state and owns no reference semantics. |
 
@@ -218,10 +217,11 @@ inherited `thumbnails.odycdn.com` optimizer URLs are unwrapped, and built-in
 wallpaper/placeholder assets are served from the manifest itself.
 
 Homepage and category `claim_search` requests map filters, ordering, and
-pagination to generic `search@1.0` requests, then hydrate the returned ordered
-immutable locators through exact reads. Public native channel and Following
-content uses the same search index after verified upload projection. Owner
-libraries/account summaries use exact query and verified revision projection.
+pagination to generic `search-index@1.0` requests, then hydrate the returned
+ordered immutable locators through exact reads. Public native channel and
+Following content uses the same index, which holds each committed upload
+message as written. Owner libraries/account summaries use exact query and
+verified revision projection.
 Following preserves discovery pagination when individual records cannot be
 hydrated and resets list state when followed channels change. See the
 [Following acceptance notes](docs/following-feed-acceptance.md) for tested
@@ -234,18 +234,11 @@ There is no legacy transcoder or TUS preparation path in HyperBEAM mode.
 Transient `File` and pipeline objects are excluded from persisted Redux state.
 
 Upload metadata edits and deletes are generic same-owner revisions. Full metadata
-snapshots preserve explicit clears, tags and languages; deletes hide current
+snapshots preserve explicit clears, tags and languages; deletes hide name
 discovery while preserving immutable history. Exact version routes stay exact.
-Run the operator upload search worker alongside Meilisearch so only verified
-current snapshots enter ranked discovery:
-
-```sh
-node --experimental-strip-types scripts/reindex-node-uploads-to-search.mjs --watch
-```
-
-See [upload projection](decisions/native-upload-projection.md) for identity,
-concurrency, search ownership and validation. The worker uses `HYPERBEAM_BASE_URL`,
-`MEILI_URL`, `MEILI_INDEX` and optional `MEILI_MASTER_KEY`/`ODYSEE_SEARCH_API_KEY`.
+Search holds every revision, the delete included, as its own document and
+selects no current version. See [upload projection](decisions/native-upload-projection.md)
+for identity, concurrency and validation.
 
 ### Comments
 

@@ -9,7 +9,7 @@ import { LbryReadError, readClaim, readSigningChannel, readTransaction, transact
 import { decodeClaim, type LbryClaim } from 'util/lbryV1';
 import { isServedFromManifest } from 'util/manifest-prefix';
 import {
-  encodeSearchWhere,
+  encodeSearchFilters,
   SEARCH_HEADERS,
   SEARCH_PATH,
   fetchSearchPage,
@@ -3092,13 +3092,16 @@ export async function fetchHyperbeamSearch(params: ClaimSearchOptions): Promise<
 
   const request = hyperbeamClaimSearchRequest(options, now);
   const { ids: locators, cursor, continuation } = await fetchSearchPage(request, page, previous, fetchSearchLocators);
+  // Search has no claim type, so drop the kinds the caller did not ask for.
   // Every version of an upload is a hit. Each shows its reference's head once,
   // if the head itself still matches the filters that an older version matched.
+  const types = paramValues(options, 'claim_type', 'claim-type');
   const items = (
     await Promise.all(locators.map((locator) => resolveImmutableClaimById(locator).catch(() => null)))
   ).filter(
     (claim, index, claims) =>
       claim &&
+      (!types.length || types.includes(claim.value_type)) &&
       claims.findIndex((other) => other?.claim_id === claim.claim_id) === index &&
       (!claim.hyperbeam?.reference_id ||
         ((options.nsfw === true || !isClaimNsfw(claim)) && nativeClaimMatchesSearchFilters(claim, options)))
@@ -3691,7 +3694,7 @@ async function fetchStoreClaimByAnyId(id: string): Promise<Array<Claim>> {
 
 export async function fetchHyperbeamResolveClaimIds(params: ClaimSearchOptions): Promise<ClaimSearchResponse | null> {
   const claimIds = stringList((params as any).claim_ids || (params as any).claimIds);
-  encodeSearchWhere({ 'claim-id': claimIds });
+  encodeSearchFilters({ 'claim-id': claimIds });
   const items = (await Promise.all(claimIds.map(fetchStoreClaimByAnyId))).flat().filter(Boolean);
 
   return {

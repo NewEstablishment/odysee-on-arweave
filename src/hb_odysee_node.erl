@@ -442,6 +442,7 @@ configured_search_test() ->
     ], Hooks),
     ?assertMatch(#{<<"store-module">> := hb_store_lmdb, <<"name">> := <<"search-tail">>},
         maps:get(<<"search-index-store">>, Config)),
-    ?assertMatch([_], maps:get(<<"search-index-admit">>, Config)).
+    ?assertEqual([], [K || <<"search-index-", _/binary>> = K <- maps:keys(Config),
+        K =/= <<"search-index-store">>]).
 
 -endif.

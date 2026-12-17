@@ -39,7 +39,7 @@ export async function checkUploadSearch({
         const body = r.request().postDataJSON();
         return text
           ? body.q === title && !body.mode
-          : body.limit === 24 && JSON.parse(body.where).channel === account.id;
+          : body.limit === 24 && JSON.parse(body.where || '{}')['channel-id'] === account.id;
       }),
       viewer.goto(home + '#/' + route, { waitUntil: 'domcontentloaded' }),
     ]);
@@ -49,14 +49,15 @@ export async function checkUploadSearch({
     assert.equal(result.status, 200);
     const reply = await response.json();
     result.ids = (reply.body ?? reply).ids;
-    const where = JSON.parse(body.where);
-    assert.equal(where.nsfw, 0);
+    const not = JSON.parse(body.not);
+    assert.equal(not.nsfw, '1');
+    assert(not.tags.includes('mature'));
     if (text) {
-      assert.deepEqual(where.media, ['audio', 'video']);
+      assert.deepEqual(not.media, ['text', 'image', 'application']);
+      assert.deepEqual(not.stream_type, ['image', 'document']);
     } else {
       assert.equal(body.sort, 'newest');
-      assert(where['not-tag'].includes('mature'));
-      assert(where.until >= release);
+      assert(body.until >= release);
     }
     assert.deepEqual([...result.ids].sort(), [...unrestricted].sort());
     const tile = viewer.locator(card);

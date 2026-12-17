@@ -64,8 +64,8 @@ jq --arg bundler "$bundler" --arg image "$image" --arg claims "$claims" --arg lo
 
 start_node src scripts odysee-frontend _checkouts
 curl -fsS -H 'accept: application/json' -H 'accept-bundle: true' \
-    -H 'cache-control: no-cache, no-store' "$url/~search-index@1.0/query?type=stream&limit=1" |
-    jq -e '.ids | type == "array"' >/dev/null || die "Search image unavailable"
+    -H 'cache-control: no-cache, no-store' "$url/~search-index@1.0/query?since=0&limit=1" |
+    jq -e '.ids | length == 1' >/dev/null || die "Search image unavailable"
 (
     ids=$(cd "$dir" && scripts/load-homepage.sh "$dir/stdin")
     read -r HOMEPAGE_SCRIPT_ID HOMEPAGE_PLAN_ID <<< "$ids"

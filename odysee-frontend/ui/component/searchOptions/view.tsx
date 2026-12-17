@@ -16,6 +16,7 @@ import { selectSearchOptions } from 'redux/selectors/search';
 import { doToggleSearchExpanded } from 'redux/actions/app';
 import { selectSearchOptionsExpanded } from 'redux/selectors/app';
 import { selectClientSetting } from 'redux/selectors/settings';
+import { SEARCH_FILTERS } from 'util/hyperbeamSearch';
 const CLAIM_TYPES = {
   [SEARCH_OPTIONS.INCLUDE_FILES]: 'Files',
   [SEARCH_OPTIONS.INCLUDE_CHANNELS]: 'Channels',
@@ -122,7 +123,7 @@ const SearchOptions = (props: Props) => {
       if (selectedMediaTypes.length > 0 && selectedMediaTypes.length < typeOptionKeys.length) {
         selectedMediaTypes.forEach((option) => labels.push(__(SEARCH_FILTER_OPTION_LABELS[option])));
       }
-    } else if (claimType === SEARCH_OPTIONS.INCLUDE_CHANNELS) {
+    } else if (claimType === SEARCH_OPTIONS.INCLUDE_CHANNELS && SEARCH_FILTERS.claimType) {
       labels.push(__('Channels'));
     }
 
@@ -138,11 +139,11 @@ const SearchOptions = (props: Props) => {
       labels.push(__('Exact match'));
     }
 
-    if (minDurationMinutes) {
+    if (minDurationMinutes && SEARCH_FILTERS.duration) {
       labels.push(__('Min %value%m', { value: minDurationMinutes }));
     }
 
-    if (maxDurationMinutes) {
+    if (maxDurationMinutes && SEARCH_FILTERS.duration) {
       labels.push(__('Max %value%m', { value: maxDurationMinutes }));
     }
 
@@ -165,7 +166,10 @@ const SearchOptions = (props: Props) => {
           {Object.entries(CLAIM_TYPES).map((t) => {
             const option = t[0];
 
-            if (option === SEARCH_OPTIONS.INCLUDE_FILES_AND_CHANNELS) {
+            if (
+              option === SEARCH_OPTIONS.INCLUDE_FILES_AND_CHANNELS ||
+              (option === SEARCH_OPTIONS.INCLUDE_CHANNELS && !SEARCH_FILTERS.claimType)
+            ) {
               return null;
             }
 
@@ -348,7 +352,7 @@ const SearchOptions = (props: Props) => {
             {addRow(__('Type'), typeElem)}
             {addRow(uploadDateLabel, uploadDateElem)}
             {addRow(__('Sort By'), sortByElem)}
-            {addRow(__('Duration'), durationElem)}
+            {SEARCH_FILTERS.duration && addRow(__('Duration'), durationElem)}
             {addRow(__('Other Options'), otherOptionsElem)}
           </tbody>
         </table>
