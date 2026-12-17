@@ -105,6 +105,47 @@ Keep the manifest and node on the same origin for Gateway Wallet cookies.
 - Do not reintroduce email, password, verified-email, Odysee-token, or LBRY
   channel-signature gates for native writes.
 
+## Legacy account migration
+
+See [the decision](../decisions/legacy-migration.md).
+
+- `ui/util/legacyWallet.ts` is the only module that calls the legacy API
+  (`POST sync/get`, `POST <proxy>?m=channel_list`; the fetch guard lets
+  through exactly these, `legacyMigrationRequest`) and the only one that
+  exports a Gateway Wallet (`~secret@1.0/export`). The token goes in the
+  body or a header, never a URL.
+- A channel key is kept only when the node's claim for that channel holds
+  its public key. Keys are certificate PEMs or the account's `m/2/<n>`
+  children; `channel_list` only names claims.
+- A legacy channel is an account: its owner is the base64url SHA-256 of its
+  claim's compressed key, as for any type-3 signer (`ownerAddress`).
+  `fetchNativeChannel` reads a 40-hex ID as a claim.
+- `component/legacyMigration` asks once per load (`util/legacyMigration.ts`
+  decides), imports with the wallet's `importKey`, signs in with
+  `recoverHyperbeamAccount(choice, profile)`, and offers the kit
+  (`util/recoveryKit.ts`). The embedded web wallet joins with
+  `setEmbeddedKeyImporter`.
+- `tools/recovery-kit-email.mjs` writes the welcome email as an .eml and
+  never sends it.
+
+Browser run (ports 19650 to 19652; stop all three afterwards):
+
+```sh
+F=$PWD/../_build/legacy-fixture.json
+node tests/scripts/legacy-standin.mjs fixture $F --password 'migrate me'
+(cd .. && LEGACY_FIXTURE=$F scripts/legacy-node.sh start "$PWD" 19650)
+node tests/scripts/legacy-standin.mjs serve $F --port 19651 --origin http://localhost:19652 &
+WEB_SERVER_PORT=19652 HYPERBEAM_BASE_URL=http://127.0.0.1:19650 \
+  LBRY_API_URL=http://127.0.0.1:19651 LBRY_WEB_API=http://127.0.0.1:19651 pnpm dev &
+BASE_URL=http://localhost:19652 LEGACY_STANDIN_FIXTURE=$F LEGACY_STANDIN_URL=http://127.0.0.1:19651 \
+  pnpm exec playwright test --project=chromium tests/specs/legacyMigration
+(cd .. && scripts/legacy-node.sh stop "$PWD" 19650)
+```
+
+By hand, open http://localhost:19652 with the cookie `auth_token` set to the
+fixture's `token` (path `/`), and a wallet whose `window.permawebConnect`
+has `importKey`. The wallet password is the fixture's `password`.
+
 ## Reads, playback, and hydration
 
 A native channel is a stock `reference@1.0` whose value is a signed profile
@@ -412,6 +453,7 @@ pnpm run test:native-preferences
 pnpm run test:native-notifications
 pnpm run test:manifest-homepage
 pnpm run test:static-manifest
+pnpm run test:legacy-migration
 pnpm run build:manifest
 ```
 

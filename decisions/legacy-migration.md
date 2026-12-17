@@ -75,3 +75,29 @@ are not in it as PEMs.
 6. **Gateway Wallet.** The page cannot see the HttpOnly cookie. It offers the
    move when the page's saved account record has no `wallet` (a beta
    Gateway account) and exports only after the user agrees.
+
+7. **The prompt.** One dialog on load when no wallet account is signed in
+   and a legacy session (or a beta Gateway account record) is present. The
+   wallet is the PermawebOS extension when it has `importKey`, else the
+   embedded wallet once wired (`setEmbeddedKeyImporter`), else the kits
+   alone. Keys go in one approval each, the sign-in channel last so it is
+   active. A key already active, or already imported from this browser, is
+   not asked for again. "Not now" puts the prompt off seven days; a
+   finished move ends it.
+
+8. **The test node.** Stock v0.11.1 with LMDB stores only: the claim table
+   from `scripts/build-claim-table.escript`, and the transactions written
+   into the cache by `lbry@1.0` from the node's shell
+   (`scripts/legacy-claims.script`). No kernel or device change.
+
+## Evidence
+
+- `pnpm run test:legacy-migration`: every case of the importer's sweep of
+  genuine `Wallet.pack` payloads, lbry-sdk's own payload, the Erlang
+  corpus key, both PEM forms, encrypted accounts, BIP-32 children checked
+  against node:crypto, claim matching against served claim transactions,
+  the kit, and the email script.
+- `ui/util/legacyChannels.test.ts`: the binding (type-3 owner, comments,
+  sign-in).
+- `tests/specs/legacyMigration/migration.spec.ts`: 4 of 4 in Chromium
+  against `legacy-standin.mjs` and `scripts/legacy-node.sh`.

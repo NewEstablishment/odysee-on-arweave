@@ -121,3 +121,23 @@ and real lbry-sdk fixtures exist (port repo `23dff26:importer/`).
 - That bundlers accept a nested bundle from `dispatch`, and that gateways
   index the inner item.
 - A browser run of every step above.
+
+## Evidence: legacy migration (`feat/legacy-migration`)
+
+- Decision 4: a type-3 item's owner is the base64url SHA-256 of its
+  compressed key, and a legacy channel's owner is the same address of the
+  key in its claim. Comments signed by the claim's key show as the channel;
+  the same comment signed by another key shows no channel; sign-in verifies
+  only with the claim's key (`ui/util/legacyChannels.test.ts`).
+- Decision 5: in Chromium, against a stand-in for `sync/get` and
+  `channel_list` and a local stock node holding three channel claims, the
+  page opened a password-locked wallet, found two `m/2/<n>` keys and one
+  certificate key, imported all three with `importKey` (the chosen channel
+  last), and signed in as it after a reload. The token was in no URL; the
+  two calls were the only legacy requests. A rerun imported nothing twice.
+  The Gateway export returned the node-held RSA key with its address.
+  Not shown: `sync/get` against the production service, and a write signed
+  by the channel key (the signer accepts only type 1 on this branch).
+- Decision 6: the kit downloads from the page with the `0x` key and its
+  JWK; `tools/recovery-kit-email.mjs` writes the .eml with one kit per
+  channel and sends nothing.
