@@ -17,7 +17,7 @@ const laterSave = playlist({
   id: id('b'),
   owner,
   createdAt: 110,
-  items: [id('2'), `${id('t')}/outputs/2`],
+  items: [id('2'), 'e'.repeat(40)],
   title: 'Later saved snapshot',
 });
 
@@ -68,19 +68,20 @@ assert.equal(
 );
 
 assert.equal(validNativePlaylistItem(id('i')), true);
-assert.equal(validNativePlaylistItem(`${id('t')}/outputs/0`), true, 'a legacy claim is named by its path');
-assert.equal(validNativePlaylistItem(`${'b'.repeat(64)}:0`), false, 'hex outpoints are not playlist locators');
+assert.equal(validNativePlaylistItem('c'.repeat(40)), true, 'a legacy claim is named by its claim ID');
+assert.equal(validNativePlaylistItem('C'.repeat(40)), false, 'a legacy claim ID is lower case');
+assert.equal(validNativePlaylistItem(`${id('t')}/outputs/0`), true, 'an older item path is still read by its ID');
+assert.equal(validNativePlaylistItem(`${'b'.repeat(64)}:0`), false, 'hex outpoints are not playlist items');
 assert.equal(validNativePlaylistItem(`${id('t')}/outputs/01`), false);
-assert.equal(validNativePlaylistItem('c'.repeat(40)), false, 'mutable legacy claim IDs are not playlist locators');
 assert.equal(
   normalizeNativePlaylist({
     ...first,
-    'items-json': JSON.stringify(['d'.repeat(40)]),
+    'items-json': JSON.stringify(['lbry://@channel#1/video#2']),
     items: undefined,
     item_count: 1,
   }),
   null,
-  'mutable IDs must be rejected during normalization'
+  'names and URIs must be rejected during normalization'
 );
 assert.equal(
   normalizeNativePlaylist({ ...first, title: 'x'.repeat(201) }),

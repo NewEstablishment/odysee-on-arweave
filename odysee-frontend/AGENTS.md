@@ -268,9 +268,8 @@ logical comment links. Exact historical message reads remain unchanged.
   playlists are generic `odysee-private-playlist@1.0` ciphertext messages,
   both written through the selected signer; do not call
   `collection_*` or add a playlist write device.
-- Store a complete ordered immutable item list in every snapshot. Native IDs
-  and legacy claim paths (`<TxID>/outputs/<nout>`) are allowed; mutable claim
-  IDs, names, and URIs are not.
+- Store the complete ordered item list in every snapshot, each item a stable
+  ID: a native reference ID or a legacy claim ID, never a name or URI.
 - The pinned external `reference@1.0` init commitment is the stable public
   playlist ID. Every later save writes a new full snapshot and then a strictly newer
   same-owner reference set; it never mutates an earlier snapshot.

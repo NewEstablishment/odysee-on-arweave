@@ -243,9 +243,7 @@ Playlists:
 - Public playlists are generic `odysee-playlist@1.0` messages. Private
   playlists are generic `odysee-private-playlist@1.0` ciphertext messages.
   Neither is an LBRY collection claim or custom playlist write device.
-- Store ordered immutable native IDs or legacy claim paths
-  (`<TxID>/outputs/<nout>`) only. Resolve local
-  browser URIs before save; never persist mutable claim IDs as item identity.
+- Name each item by its stable ID, a native reference ID or a legacy claim ID.
 - The pinned external `reference@1.0` init commitment supplies the stable
   public playlist ID. Every later save writes a new immutable full snapshot and a
   strictly newer same-owner set message while preserving the public URL.
@@ -376,9 +374,7 @@ and hydration happens afterward. Indexing a message must not mutate it.
 - Public playlists are immutable `odysee-playlist@1.0` snapshots written through
   the generic committed-message path, not LBRY collection claims or a custom
   device.
-- Playlist items are ordered immutable native IDs or legacy claim paths
-  (`<TxID>/outputs/<nout>`). Resolve
-  browser URIs before saving and reject mutable claim IDs as stored identity.
+- Playlist items are stable IDs: a native reference ID or a legacy claim ID.
 - Creating or saving a user playlist commits a new immutable snapshot
   automatically. The canonical `reference@1.0` init ID stays stable and later
   same-owner set messages advance its head without changing the share URL.
