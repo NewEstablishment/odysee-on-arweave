@@ -171,8 +171,8 @@ publish. If you intentionally reuse a name, show the collision warning first.
 
 After publish, open the result and then the channel's **Content** tab.
 
-What to say: the file bytes receive one immutable ID, and a second generic
-`odysee-upload@1.0` record links presentation metadata to those bytes. A native
+What to say: the file bytes receive one immutable ID, a signed item carries
+the presentation metadata, and a stock `reference@1.0` names that item. A native
 upload takes precedence over a historical name collision without changing
 immutable identity.
 

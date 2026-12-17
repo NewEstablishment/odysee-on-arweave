@@ -83,9 +83,8 @@ The application minimizes custom device surface:
 
 There are no `odysee-claim@1.0`, `odysee-stream@1.0`,
 `odysee-upload@1.0`, or `odysee-comment@1.0` application devices in the active
-architecture. Strings such as `odysee-upload@1.0` and
-`odysee-comment@1.0` are message schemas used for generic writes and queries,
-not executable device endpoints.
+architecture. Strings such as `odysee-comment@1.0` are message schemas used
+for generic writes and queries, not executable device endpoints.
 
 ### Stores
 
@@ -190,11 +189,12 @@ retain the single-file upload and download path.
 
 Gateway Wallet submits a whole video as a multipart `payload` and appends
 `/id&committers=all` to the commit sequence to avoid echoing the file.
-Each signer then writes an `odysee-upload@1.0` index record that links
-the name and metadata to the immutable data ID. Bare `lbry://<name>`
-resolution queries that record and hydrates the immutable object before
-any historical claim of the same name.
-The uploads page queries the same records. A native record's signing profile
+Each signer then writes the name and metadata as a signed ANS-110 item and
+a stock `reference@1.0` init naming it; the init's ID is the upload's ID, and
+an edit or delete sets the reference. Bare `lbry://<name>` resolution shows a
+native upload of that name, at its reference's head, before any historical
+claim of the same name.
+The uploads page lists the same references. A native record's signing profile
 is exposed as its channel only when both exact messages verify under the same
 committer. This also drives publisher selection, channel routing and
 creator controls.
