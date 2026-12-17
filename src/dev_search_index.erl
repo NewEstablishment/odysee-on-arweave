@@ -358,6 +358,21 @@ reindex_test() ->
     {ok, [Row]} = hb_store:list(Store, Live, Opts),
     ?assertEqual(ID, binary:part(Row, byte_size(Row), -byte_size(ID))).
 
+%% @doc A write cut short after its place was recorded completes at that
+%% place, and only there.
+resume_test() ->
+    Opts = #{ <<"search-index-store">> := [Store] } = test_opts(),
+    Signed = hb_message:commit(#{ <<"headline">> => <<"interrupted write">> }, Opts),
+    ID = hb_message:id(Signed, signed, Opts),
+    Seen = <<"~search-index@1.0/s1/i/", (hb_util:encode(ID))/binary>>,
+    ok = hb_store:write(Store, #{ Seen => <<"42">> }, Opts),
+    ?assertEqual([], search(#{ <<"q">> => <<"interrupted">> }, Opts)),
+    {ok, _} = hb_cache:write(Signed, Opts),
+    {ok, _} = hb_cache:write(Signed, Opts),
+    Q = #{ <<"q">> => <<"interrupted">> },
+    ?assertEqual([ID], search(Q#{ <<"until">> => 42 }, Opts)),
+    ?assertEqual([], search(Q#{ <<"since">> => 43 }, Opts)).
+
 %% @doc A message whose commitments name no committer is found under them.
 %% A message without a commitment, such as a part of a larger message that
 %% the cache writes separately, is not a document. A node without a store
@@ -537,6 +552,29 @@ filters_test() ->
         request(where(#{ <<"signer">> => Signer }), Opts)
     ).
 
+%% @doc Each `any' object needs one of its pairs, whatever their keys,
+%% and every object must match.
+any_test() ->
+    Opts = test_opts(),
+    Shelf = write(#{ <<"shelf">> => <<"left">>, <<"shade">> => [<<"red">>, <<"blue">>] }, Opts),
+    Rack = write(#{ <<"rack">> => <<"left">>, <<"shade">> => <<"red">> }, Opts),
+    _ = write(#{ <<"shelf">> => <<"right">>, <<"shade">> => <<"red">> }, Opts),
+    Either = #{ <<"shelf">> => <<"left">>, <<"rack">> => <<"left">> },
+    Any = fun(Objects) -> #{ <<"any">> => hb_util:bin(json:encode(Objects)) } end,
+    ?assertEqual(lists:sort([Shelf, Rack]), lists:sort(search(Any(Either), Opts))),
+    ?assertEqual([Shelf], search(Any([Either, #{ <<"shade">> => <<"blue">> }]), Opts)),
+    ?assertEqual(
+        [Shelf],
+        search(Any([#{ <<"shade">> => <<"red">> }, #{ <<"shade">> => <<"blue">> }]), Opts)
+    ),
+    ?assertEqual([Rack], search((Any(Either))#{ <<"where">> => <<"{\"rack\":\"left\"}">> }, Opts)),
+    ?assertEqual([Shelf], search((Any(Either))#{ <<"q">> => <<"blue">> }, Opts)),
+    [
+        ?assertMatch({error, #{ <<"status">> := 400 }}, request(Any(Bad), Opts))
+    ||
+        Bad <- [[#{}], #{ <<"signer">> => <<"x">> }, lists:duplicate(65, Either), [<<"left">>]]
+    ].
+
 %% @doc Neither a partial publication nor an interrupted generation is
 %% a complete result. A configured incomplete segment fails the page.
 publication_test() ->
@@ -614,7 +652,7 @@ input_bounds_test() ->
             #{ <<"cursor">> => <<"bad">> },
             #{ <<"since">> => -1 },
             #{ <<"until">> => <<"soon">> },
-            where(#{ <<"shade">> => binary:copy(<<"x">>, 129) }),
+            where(#{ <<"shade">> => binary:copy(<<"x">>, 65) }),
             where(#{ <<"shade">> => <<>> }),
             where(#{ <<"commitments">> => <<"x">> })
         ]

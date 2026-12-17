@@ -57,15 +57,21 @@ local(Opts) ->
         <<"access-remote-cache-for-client">> => false
     }.
 
-%% @doc A message written again keeps its first place in the order.
+%% @doc A message written again keeps its first place in the order. The
+%% place is recorded before the postings, so a later write completes an
+%% index that was cut short at the same place.
 index(Store, ID, Terms, Text, Opts) ->
     Seen = dev_search_index_block:path(<<"s1/i/", (hb_util:encode(ID))/binary>>),
-    case hb_store:read(Store, Seen, Opts) of
-        {ok, _} -> ok;
+    T = case hb_store:read(Store, Seen, Opts) of
+        {ok, First} -> hb_util:int(First);
         _ ->
-            T = os:system_time(second),
-            ok = publish(Store, T, ID, Terms, Text, Opts),
-            ok = hb_store:write(Store, #{ Seen => hb_util:bin(T) }, Opts)
+            Now = os:system_time(second),
+            ok = hb_store:write(Store, #{ Seen => hb_util:bin(Now) }, Opts),
+            Now
+    end,
+    case hb_store:read(Store, record_key(row(T, ID)), Opts) of
+        {ok, _} -> ok;
+        _ -> publish(Store, T, ID, Terms, Text, Opts)
     end.
 
 %% @doc One time key per term, one impact key per word and one

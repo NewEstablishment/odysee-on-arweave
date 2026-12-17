@@ -7,8 +7,9 @@
 -define(MAX, 281474976710655).
 
 %% @doc Validate the whole request before looking up a word. `where'
-%% and `not' map any key to one value or a list of values. Share one
-%% value limit.
+%% and `not' map any key to one value or a list of values. `any' is one
+%% such object or a list of them, and each object needs one of its pairs.
+%% Share one value limit.
 parse(Req) ->
     Q = scalar(maps:get(<<"q">>, Req, <<>>), 2048),
     Words = dev_search_index_text:split(Q),
@@ -21,14 +22,21 @@ parse(Req) ->
     valid(Mode =:= <<"all">> orelse Words =/= []),
     Where = object(maps:get(<<"where">>, Req, #{})),
     Not = object(maps:get(<<"not">>, Req, #{})),
+    Any = objects(maps:get(<<"any">>, Req, [])),
     Signer = maps:with([<<"signer">>], Req),
     [valid(is_binary(V)) || V <- maps:values(Signer)],
-    valid(not maps:is_key(<<"signer">>, Where)),
+    valid(not lists:any(fun(O) -> maps:is_key(<<"signer">>, O) end, [Where | Any])),
     Args = maps:merge(Where, Signer),
-    valid(lists:sum([count(V) || V <- maps:values(Args) ++ maps:values(Not)]) =< 2048),
+    Counts = [count(V) || O <- [Args, Not | Any], V <- maps:values(O)],
+    valid(lists:sum(Counts) =< 2048),
     Positive = maps:fold(
         fun(K, V, P = #{groups := G}) -> P#{groups := [values(K, V) | G]} end,
-        #{groups => [], exclude => [], sort => Sort, mode => Mode},
+        #{
+            groups => [lists:usort(lists:append([values(K, V) || K := V <- O])) || O <- Any],
+            exclude => [],
+            sort => Sort,
+            mode => Mode
+        },
         Args
     ),
     Plan = maps:fold(
@@ -59,6 +67,14 @@ object(M) when is_map(M) ->
     valid(map_size(M) =< 64),
     M;
 object(B) -> object(decode(scalar(B, 128 * 1024))).
+
+objects(L) when is_list(L) ->
+    valid(length(L) =< 64),
+    Objects = [object(X) || X <- L],
+    valid(not lists:member(#{}, Objects)),
+    Objects;
+objects(M) when is_map(M) -> objects([M]);
+objects(B) -> objects(decode(scalar(B, 128 * 1024))).
 
 count(L) when is_list(L) -> length(L);
 count(_) -> 1.
@@ -92,7 +108,7 @@ values(K, V) ->
 exact(K, N) when is_integer(N), abs(N) < 1 bsl 64; is_float(N); is_boolean(N) ->
     exact(K, hb_util:bin(N));
 exact(K, V) ->
-    valid(scalar(V, 128) =/= <<>>),
+    valid(scalar(V, 64) =/= <<>>),
     dev_search_index_text:filter(K, V).
 
 decode(Bin) ->

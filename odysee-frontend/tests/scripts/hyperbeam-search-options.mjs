@@ -25,6 +25,8 @@ const files = ['stream', 'repost'];
 const blocked = ['b'.repeat(40), 'X'.repeat(43)];
 // Excluding a channel names it under the key its kind of message holds.
 const blockedBy = { 'signing-channel-id': blocked[0], 'channel-id': blocked[1] };
+// A scope over both kinds is one `any` object, whose pairs are alternatives.
+const either = { 'signing-channel-id': channel, 'channel-id': profile };
 const related = { mode: 'any', video: true, free_only: true, nsfw: false, language: 'en', related_to: 'current' };
 // Unlisted and private claims stay out of every list that does not ask for their tags.
 const visibility = ['c:unlisted', 'c:private'];
@@ -42,7 +44,7 @@ const paid = ['c:purchase', 'c:rental'];
 const newest = { sort: 'newest', until: now };
 const text = (query, options) => hyperbeamSearchRequest(query, options, now);
 const list = (options) => hyperbeamClaimSearchRequest(options, now);
-const BODY = ['q', 'mode', 'where', 'not', 'signer', 'sort', 'since', 'until', 'limit', 'cursor'];
+const BODY = ['q', 'mode', 'where', 'any', 'not', 'signer', 'sort', 'since', 'until', 'limit', 'cursor'];
 const KEYS = [
   'signing-channel-id',
   'channel-id',
@@ -58,21 +60,28 @@ const KEYS = [
 
 // Compare the entire POST body, allowing only the order of keys inside the JSON strings to vary.
 function check(request, expected) {
-  const { where, not, ...body } = request;
+  const { where, any, not, ...body } = request;
   assert.deepEqual(
     Object.keys(request).filter((key) => !BODY.includes(key)),
     []
   );
-  for (const filter of [where, not]) {
+  for (const filter of [where, any, not]) {
     if (filter === undefined) continue;
     assert.equal(typeof filter, 'string');
-    assert.deepEqual(
-      Object.keys(JSON.parse(filter)).filter((key) => !KEYS.includes(key)),
-      []
-    );
+    for (const object of [JSON.parse(filter)].flat()) {
+      assert.deepEqual(
+        Object.keys(object).filter((key) => !KEYS.includes(key)),
+        []
+      );
+    }
   }
   assert.deepEqual(
-    { ...body, ...(where && { where: JSON.parse(where) }), ...(not && { not: JSON.parse(not) }) },
+    {
+      ...body,
+      ...(where && { where: JSON.parse(where) }),
+      ...(any && { any: JSON.parse(any) }),
+      ...(not && { not: JSON.parse(not) }),
+    },
     expected
   );
 }
@@ -252,11 +261,8 @@ test('L1 Discover intersects groups and both bounds', () => {
     },
     24,
     {
-      where: {
-        'signing-channel-id': channels,
-        languages: ['en', 'es'],
-        tags: ['c:purchase', 'tutorial'],
-      },
+      where: { languages: ['en', 'es'], tags: ['science', 'tea'] },
+      any: [either, { tags: 'c:purchase' }, { tags: 'tutorial' }],
       not: { ...only.av, ...safe('mature', 'hidden') },
     },
     { sort: 'newest', since: 501, until: 899 }
@@ -318,7 +324,7 @@ test('L6 active subscriptions before the minute', () => {
   listing(
     { page_size: 10, claim_type: files, channel_ids: channels, release_time: '<999960', limit_claims_per_channel: 1 },
     10,
-    { where: { 'signing-channel-id': channels }, not: hidden },
+    { any: [either], not: hidden },
     { sort: 'newest', until: 999959 }
   );
 });
@@ -336,7 +342,7 @@ test('L7 upcoming live and scheduled rows', () => {
         release_time: '>999900',
       },
       50,
-      { where: { 'signing-channel-id': channels, tags: tag }, not: safe('mature') },
+      { where: { tags: tag }, any: [either], not: safe('mature') },
       { sort: 'oldest', since: 999901 }
     );
   }
@@ -371,12 +377,12 @@ test('L10 channel Shorts', () => {
 
 test('L11 library', () => {
   const own = { claim_type: ['stream'], channel_ids: channels, order_by: ['height'], page_size: 20 };
-  listing({ ...own, any_tags: paid }, 20, { where: { 'signing-channel-id': channels, tags: paid }, not: hidden });
-  listing({ ...own, fee_amount: '>0' }, 20, { where: { 'signing-channel-id': channels }, not: hidden });
+  listing({ ...own, any_tags: paid }, 20, { where: { tags: paid }, any: [either], not: hidden });
+  listing({ ...own, fee_amount: '>0' }, 20, { any: [either], not: hidden });
   listing(
     { ...own, any_tags: ['c:scheduled:show'], order_by: ['^release_time'], release_time: '>1000000' },
     20,
-    { where: { 'signing-channel-id': channels, tags: 'c:scheduled:show' }, not: hidden },
+    { where: { tags: 'c:scheduled:show' }, any: [either], not: hidden },
     { sort: 'oldest', since: 1000001 }
   );
 });
@@ -393,14 +399,15 @@ test('L12 hidden and scheduled', () => {
 
 test('L13 recent publish filters', () => {
   listing({ page_size: 100, claim_type: 'stream', channel_ids: channels, any_tags: ['c:unlisted'] }, 100, {
-    where: { 'signing-channel-id': channels, tags: 'c:unlisted' },
+    where: { tags: 'c:unlisted' },
+    any: [either],
     not: { tags: ['c:private', ...MATURE_TAGS], nsfw: '1' },
   });
 });
 
 test('L14 name check looks the name up in own channels', () => {
   listing({ name: 'candidate', channel_ids: channels, page_size: 50 }, 50, {
-    where: { 'signing-channel-id': channels, 'claim-name': 'candidate' },
+    any: [either, { 'claim-name': 'candidate', name: 'candidate' }],
     not: hidden,
   });
   listing({ name: 'candidate', channel_ids: [profile], page_size: 50 }, 50, {
@@ -441,7 +448,8 @@ test('L17 dynamic tiles', () => {
     },
     8,
     {
-      where: { languages: 'en', 'signing-channel-id': channels, tags: 'music' },
+      where: { languages: 'en', tags: 'music' },
+      any: [either],
       not: { ...only.video, tags: ['hidden', ...visibility] },
     }
   );
@@ -475,7 +483,7 @@ test('unlisted and private claims are excluded unless a list requests their tags
     not: { tags: ['c:private', ...MATURE_TAGS], nsfw: '1' },
   });
   listing({ all_tags: ['c:private'] }, 20, {
-    where: { tags: 'c:private' },
+    any: [{ tags: 'c:private' }],
     not: { tags: ['c:unlisted', ...MATURE_TAGS], nsfw: '1' },
   });
   listing({ not_tags: ['mature'] }, 20, { not: safe('mature') });

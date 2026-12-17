@@ -17,6 +17,7 @@ export type HyperbeamSearchRequest = {
   q?: string;
   mode?: 'phrase' | 'any' | 'prefix';
   where?: string;
+  any?: string;
   not?: string;
   sort?: 'newest' | 'oldest';
   since?: number;
@@ -34,9 +35,9 @@ const STREAM_TYPES = ['audio', 'video', 'image', 'document'];
 const MAX_FILTER_VALUES = 2048;
 const MAX_FILTER_BYTES = 128 * 1024;
 const LBRY_CLAIM_ID = /^[0-9a-f]{40}$/i;
-// `where` needs every key, so it names the keys of one kind of message: the
-// page's uploads when every channel in scope is a page profile, and decoded
-// LBRY claims otherwise. `not` names both kinds.
+// Decoded LBRY claims and the page's uploads name channels and names under
+// different keys. `where` needs every key, so a scope over both kinds puts
+// each pair of keys in one `any` object. `not` names both kinds.
 const LBRY_KEYS = { channel: 'signing-channel-id', name: 'claim-name' };
 const UPLOAD_KEYS = { channel: 'channel-id', name: 'name' };
 // LBRY streams name their kind, the page's uploads their MIME major type.
@@ -54,14 +55,19 @@ export class SearchLimitError extends Error {
   }
 }
 
-// Each of `where` and `not` is one JSON string. Only add a partial list for
-// channels the caller also hides when rendering.
-export function encodeSearchFilters(where: Filter, not: Filter = {}, hiddenChannelIds: Array<string> = []) {
-  const remaining = MAX_FILTER_VALUES - valueCount(where) - valueCount(not);
+// Each of `where`, `any` and `not` is one JSON string. Only add a partial
+// list for channels the caller also hides when rendering.
+export function encodeSearchFilters(
+  where: Filter,
+  not: Filter = {},
+  hiddenChannelIds: Array<string> = [],
+  any: Array<Filter> = []
+) {
+  const remaining = [where, not, ...any].reduce((count, filter) => count - valueCount(filter), MAX_FILTER_VALUES);
   if (remaining < 0) throw new SearchLimitError();
 
   const encoder = new TextEncoder();
-  const fits = (filter: Filter) => {
+  const fits = (filter: Filter | Array<Filter>) => {
     const json = JSON.stringify(filter);
     return encoder.encode(json).length <= MAX_FILTER_BYTES ? json : undefined;
   };
@@ -82,9 +88,11 @@ export function encodeSearchFilters(where: Filter, not: Filter = {}, hiddenChann
   }
   const excluded = encode(low);
   const required = fits(where);
-  if (!required || !excluded) throw new SearchLimitError();
+  const either = fits(any);
+  if (!required || !either || !excluded) throw new SearchLimitError();
   return {
     ...(Object.keys(where).length && { where: required }),
+    ...(any.length && { any: either }),
     ...(excluded !== '{}' && { not: excluded }),
   };
 }
@@ -95,13 +103,13 @@ export function hyperbeamSearchRequest(
   nowSeconds = Math.floor(Date.now() / 1000)
 ): HyperbeamSearchRequest {
   const where: Filter = {};
+  const any: Array<Filter> = [];
   const not: Filter = {};
-  const keys = scopeKeys(options.channel_ids);
   const media = MEDIA_TYPES.filter((type) => options[type]);
   if (normalizedClaimTypes(options.claimType).join() !== 'channel') excludeMedia(not, media);
   if (options.related_to) not['claim-id'] = options.related_to;
   alternatives(where, 'claim-id', options.claim_ids);
-  alternatives(where, keys.channel, options.channel_ids);
+  scope(where, any, options.channel_ids);
   excludeChannels(not, stringList(options.not_channel_ids));
   alternatives(where, 'languages', options.language);
   excludeTags(not, options.free_only ? { not_tags: [PURCHASE_TAG, RENTAL_TAG] } : {}, options.nsfw === false);
@@ -111,7 +119,7 @@ export function hyperbeamSearchRequest(
     options.sort_by === '^release_time' ? 'oldest' : options.sort_by === 'release_time' ? 'newest' : undefined;
   return {
     ...searchText(query, options.mode, options.exact),
-    ...encodeSearchFilters(where, not, options.hidden_channel_ids),
+    ...encodeSearchFilters(where, not, options.hidden_channel_ids, any),
     ...(sort && { sort }),
     ...(since !== null && { since }),
     ...(sort === 'newest' && { until: nowSeconds }),
@@ -143,8 +151,8 @@ export function hyperbeamChannelSearchRequest(
   nowSeconds = Math.floor(Date.now() / 1000)
 ): HyperbeamSearchRequest {
   const request: HyperbeamSearchRequest = { ...searchText(query), limit: searchLimit(params.limit) };
-  const keys = scopeKeys(params.channelId);
-  const where: Filter = { [keys.channel]: params.channelId };
+  const where: Filter = {};
+  scope(where, [], params.channelId);
   const not: Filter = {};
   if (params.mediaType) excludeMedia(not, [params.mediaType]);
   excludeTags(not, {}, !params.showMature);
@@ -161,25 +169,24 @@ export function hyperbeamClaimSearchRequest(
   nowSeconds = Math.floor(Date.now() / 1000)
 ): HyperbeamSearchRequest {
   const where: Filter = {};
+  const any: Array<Filter> = [];
   const not: Filter = {};
   const channels = options.channel_ids || options.channelIds || options.channel_id || options['channel-id'];
-  const keys = scopeKeys(channels);
   excludeMedia(not, stringList(options.stream_types || options.media_type));
   excludeTags(not, options, options.nsfw !== true);
   alternatives(where, 'languages', options.any_languages || options.language);
-  alternatives(where, keys.channel, channels);
+  scope(where, any, channels, options.name);
   excludeChannels(not, stringList(options.not_channel_ids));
   alternatives(where, 'claim-id', options.claim_ids);
-  alternatives(where, keys.name, options.name);
-  // One key holds alternatives, so a required tag replaces the any-of list.
-  alternatives(where, 'tags', stringList(options.all_tags).length ? options.all_tags : options.any_tags);
+  alternatives(where, 'tags', options.any_tags);
+  for (const tag of stringList(options.all_tags)) any.push({ tags: tag });
 
   const sort = stringList(options.order_by)[0] === '^release_time' ? 'oldest' : 'newest';
   const bounds: Bounds = sort === 'newest' ? { until: nowSeconds } : {};
   applyRange(bounds, options.release_time);
   applyRange(bounds, options.timestamp);
   return {
-    ...encodeSearchFilters(where, not, options.hidden_channel_ids),
+    ...encodeSearchFilters(where, not, options.hidden_channel_ids, any),
     sort,
     ...bounds,
     limit: searchLimit(options.page_size),
@@ -199,9 +206,18 @@ function excludeTags(not: Filter, options: Record<string, any>, hideMature: bool
   if (hideMature) not.nsfw = '1';
 }
 
-function scopeKeys(channelIds: any) {
+// Without a page profile in scope, names are those of LBRY claims.
+function scope(where: Filter, any: Array<Filter>, channelIds: any, names?: any) {
   const ids = stringList(channelIds);
-  return ids.length && !ids.some((id) => LBRY_CLAIM_ID.test(id)) ? UPLOAD_KEYS : LBRY_KEYS;
+  const kinds = [LBRY_KEYS, UPLOAD_KEYS]
+    .map((keys) => ({ keys, channels: ids.filter((id) => LBRY_CLAIM_ID.test(id) === (keys === LBRY_KEYS)) }))
+    .filter(({ keys, channels }) => channels.length || (keys === LBRY_KEYS && ids.length === 0));
+  for (const field of ['channel', 'name'] as const) {
+    const either: Filter = {};
+    for (const { keys, channels } of kinds) alternatives(either, keys[field], field === 'channel' ? channels : names);
+    if (kinds.length > 1 && Object.keys(either).length) any.push(either);
+    else Object.assign(where, either);
+  }
 }
 
 function excludeChannels(not: Filter, ids: Array<string>) {
