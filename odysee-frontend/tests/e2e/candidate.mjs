@@ -207,7 +207,7 @@ context.on('response', (res) => {
   if (url.origin !== origin) return;
   if (res.headers()['content-range']) entry.contentRange = res.headers()['content-range'];
   const id = url.searchParams.get('read');
-  if (step.name === 'native-play' && (id === upload?.data['data-id'] || pieces?.includes(id))) {
+  if (step.name === 'native-play' && (id === upload?.item.id || pieces?.includes(id))) {
     capture(
       res.body().then((bytes) => {
         entry.bytes = bytes.length;
