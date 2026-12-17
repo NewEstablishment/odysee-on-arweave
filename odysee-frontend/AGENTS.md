@@ -120,10 +120,11 @@ For page-written records, including references, request `application/ans104`.
 Verify the signature, requested ID and owner in `nativeMessageVerification.ts`.
 Both signers encode structured fields as JSON text in the item. Use signed
 fields only and reject any record containing an unresolved AO link.
-Legacy LBRY data is read by ID through the same `~cache@1.0/read`: a
-transaction by its TxID, a claim's current transaction through
-`~lbry@1.0/claims/<claim-id>`, descriptors and blobs by the SHA-256 of their
-SHA-384. Names resolve through exact `~search-index@1.0` filters; the URI's
+Legacy LBRY data is read by ID: a transaction by its TxID, a claim's current
+transaction through `~cache@1.0/read?read=~lbry@1.0/claims/<claim-id>`,
+descriptors and blobs by the SHA-256 of their SHA-384. `ui/util/hyperbeamRead.ts`
+picks the form: `GET /<ID>` on the node serving the page under
+`/<ManifestID>/`, `~cache@1.0/read` anywhere else. Names resolve through exact `~search-index@1.0` filters; the URI's
 claim ID decides. `ui/util/lbryUnits.ts` checks the TxID, decodes the claim
 and verifies its channel signature against the channel's own transaction.
 Other permaweb items show their own ANS-110 tags.

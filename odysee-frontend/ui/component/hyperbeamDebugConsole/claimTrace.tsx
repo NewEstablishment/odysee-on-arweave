@@ -4,8 +4,8 @@ import Hex from 'crypto-js/enc-hex.js';
 import sha256 from 'crypto-js/sha256.js';
 import { sanitizeHyperbeamDebugValue, sanitizeHyperbeamDebugUrl, type HyperbeamDebugEvent } from 'util/hyperbeamDebug';
 import Lbry from 'lbry';
-import { hyperbeamStoreReadPath } from 'util/hyperbeam';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
+import { hyperbeamReadUrl } from 'util/hyperbeamRead';
 import { txIdFromTxid } from 'util/lbryClaim';
 import { getAuthToken } from 'util/saved-passwords';
 
@@ -154,12 +154,12 @@ export default function ClaimTrace({
 
     const txId = txIdFromTxid(selectedClaim.txid || '');
     if (nodeBase && !nativeUpload && txId && !cachedSourceObservation(events, txId)) {
-      enqueue(`tx:${selectedClaim.txid}`, `${nodeBase}/${hyperbeamStoreReadPath(txId)}`);
+      enqueue(`tx:${selectedClaim.txid}`, hyperbeamReadUrl(nodeBase, txId, 'raw'));
     }
 
     const descriptorId = selectedClaim.valueType === 'stream' ? hashedUnitId(selectedClaim.sdHash) : undefined;
     if (nodeBase && !nativeUpload && descriptorId && !cachedSourceObservation(events, descriptorId)) {
-      enqueue(`descriptor:${selectedClaim.sdHash}`, `${nodeBase}/${hyperbeamStoreReadPath(descriptorId)}`);
+      enqueue(`descriptor:${selectedClaim.sdHash}`, hyperbeamReadUrl(nodeBase, descriptorId, 'raw'));
     }
 
     if (requests.length !== 0) Promise.allSettled(requests);
@@ -1748,7 +1748,7 @@ function cachedSourceObservation(events: Array<HyperbeamDebugEvent>, id: string 
     if (event.label !== 'response') return false;
     const data = event.data || {};
     const path = String(data.devicePath || data.url || '').toLowerCase();
-    return path.includes('/~cache@1.0/read') && (path.includes(encodedId) || path.includes(cleanId));
+    return path.includes(encodedId) || path.includes(cleanId);
   });
 }
 

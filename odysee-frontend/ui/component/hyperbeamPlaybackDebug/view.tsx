@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { legacyPlaybackUrl, requirePlaybackWorker } from 'util/hyperbeam-playback';
 import { hyperbeamStoreReadPath } from 'util/hyperbeam';
+import { hyperbeamReadUrl } from 'util/hyperbeamRead';
 import { txIdFromTxid } from 'util/lbryClaim';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import './style.lazy.scss';
@@ -86,7 +87,7 @@ export default function HyperbeamPlaybackDebug({ uri, claim, accessStatus }: Pro
   const baseUrl = hyperbeamNodeBase();
   const outpoint = `${claim?.txid}:${claim?.nout}`;
   const playbackRequestUrl = legacyPlaybackUrl(baseUrl, outpoint)
-    ? `${baseUrl}/${hyperbeamStoreReadPath(txIdFromTxid(claim.txid))}`
+    ? hyperbeamReadUrl(baseUrl, txIdFromTxid(claim.txid), 'raw')
     : '';
   const [state, setState] = React.useState<FetchState>({ loading: false, requests: {} });
   const [open, setOpen] = React.useState(true);

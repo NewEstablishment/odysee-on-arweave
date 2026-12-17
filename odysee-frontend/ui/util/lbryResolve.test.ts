@@ -40,8 +40,10 @@ function serve() {
       return Response.json({ ids: store.hits(JSON.parse(body.where)) });
     if (pathname === '/~query@1.0/only') return Response.json([]);
     if (read && read === store.restricted) return Response.json({ body: 'Restricted by this node' }, { status: 451 });
-    const bytes =
-      pathname === '/~cache@1.0/read/raw'
+    const plain = pathname.match(/^\/([\w-]{43})\/raw$/)?.[1];
+    const bytes = plain
+      ? store.units.get(plain)
+      : pathname === '/~cache@1.0/read/raw'
         ? read?.startsWith('~lbry@1.0/claims/')
           ? store.table.get(read.slice('~lbry@1.0/claims/'.length))
           : store.units.get(read)
@@ -90,6 +92,21 @@ describe('legacy claims read by ID', () => {
     // Only reads by ID: the transaction, then the channel through the claim table.
     expect(requests.map(({ path, read }) => `${path}?${read}`)).toEqual([
       `/~cache@1.0/read/raw?${txIdFromTxid(stream.txid)}`,
+      `/~cache@1.0/read/raw?~lbry@1.0/claims/${channel['claim-id']}`,
+    ]);
+  });
+
+  it.each([
+    ['serves this page under its manifest', `${node}/${'M'.repeat(43)}/`, true],
+    ['serves this page at its root', `${node}/`, false],
+    ['is another node', `http://127.0.0.1:19761/${'M'.repeat(43)}/`, false],
+  ])('reads a unit by plain ID only on a node that %s', async (_, page, plain) => {
+    vi.stubGlobal('location', new URL(page));
+    const uri = `lbry://out_${stream.txid}_0`;
+    expect((await resolve(uri))[uri].is_channel_signature_valid).toBe(true);
+    const txId = txIdFromTxid(stream.txid);
+    expect(requests.map(({ path, read }) => (read ? `${path}?${read}` : path))).toEqual([
+      plain ? `/${txId}/raw` : `/~cache@1.0/read/raw?${txId}`,
       `/~cache@1.0/read/raw?~lbry@1.0/claims/${channel['claim-id']}`,
     ]);
   });

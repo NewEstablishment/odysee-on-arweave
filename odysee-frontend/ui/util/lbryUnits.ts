@@ -1,4 +1,4 @@
-import { hyperbeamStoreReadPath } from './hyperbeamRead.ts';
+import { hyperbeamReadUrl } from './hyperbeamRead.ts';
 import { bytesToBase64Url, bytesToHex, hexToBytes, parseTransaction, verifiedTransaction } from './lbryClaim.ts';
 import { decodeClaim, signedBy, type LbryClaim } from './lbryV1.ts';
 
@@ -17,7 +17,7 @@ export class LbryReadError extends Error {
 
 // Always a whole object. Never send credentials or follow a redirect.
 async function readUnit(node: string, key: string, field: string, signal?: AbortSignal) {
-  const response = await fetch(`${node}/${hyperbeamStoreReadPath(key, field)}`, {
+  const response = await fetch(hyperbeamReadUrl(node, key, field), {
     credentials: 'omit',
     redirect: 'error',
     signal: signal || AbortSignal.timeout(15000),
