@@ -5,8 +5,6 @@
   "rate-limit-period": 60,
   "rate-limit-max": 10000,
   "rate-limit-min": 0,
-  "lbry-proxy-timeout": 5000,
-  "lbry-proxy-retries": 0,
   "hook-auth-ignored-keys": [
     "secret",
     "cookie",
@@ -32,10 +30,7 @@
     "sec-fetch-site",
     "sec-ch-ua",
     "sec-ch-ua-mobile",
-    "sec-ch-ua-platform",
-    "odysee-auth-token",
-    "x-odysee-auth-token",
-    "x-lbry-auth-token"
+    "sec-ch-ua-platform"
   ],
   "search-index-store": {
     "store-module": "hb_store_lmdb",
@@ -59,6 +54,8 @@
       "ao-types": "atom=(\"store-module\")",
       "device": "odysee-store@1.0",
       "access": ["read"],
+      "lbry-proxy-timeout": 5000,
+      "lbry-proxy-retries": 0,
       "index-store": [
         {
           "store-module": "hb_store_lmdb",

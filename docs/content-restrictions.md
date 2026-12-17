@@ -19,7 +19,7 @@ request -> blacklist@1.0 request hook -> store read -> response hook -> 200, 451
 ```
 
 The request hook catches identifiers already present in a route. The response
-hook catches claim, signing-channel, outpoint, descriptor, stream, and generic
+hook catches claim, signing-channel, transaction, descriptor, blob and other
 HyperBEAM identifiers that become visible only after resolution. For each
 subject the device checks global providers first. Only when no global rule
 matches and a geographic rule or country-bound source contains that subject
@@ -47,7 +47,7 @@ HyperBEAM IDs. A structured provider is a generic message with a `rules` list:
     },
     {
       "effect": "deny",
-      "subject": { "type": "lbry-outpoint", "value": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:0" },
+      "subject": { "type": "hyperbeam", "value": "MLIQTPszMk9gwbiYztriTZBCMyCXc2jo9EwWZJY3jFc" },
       "groups": ["EU"],
       "reason": "eu-only"
     }
@@ -56,10 +56,10 @@ HyperBEAM IDs. A structured provider is a generic message with a `rules` list:
 ```
 
 Supported Odysee/LBRY subject types are `lbry-claim`, `lbry-channel`,
-`lbry-id`, `lbry-outpoint`, and `lbry-hash`. `hyperbeam` remains the generic
-message-ID namespace. Untyped 40-hex, 96-hex, outpoint, and HyperBEAM values
-are inferred, but typed subjects are preferred where a claim and channel might
-share the same 40-hex value.
+`lbry-id`, and `lbry-hash`. `hyperbeam` remains the generic message-ID
+namespace; an LBRY transaction, descriptor or blob is a HyperBEAM ID.
+Untyped 40-hex, 96-hex, and HyperBEAM values are inferred, but typed subjects
+are preferred where a claim and channel might share the same 40-hex value.
 
 `countries` uses ISO 3166-1 alpha-2 codes. `continents` uses the MMDB continent
 code. `groups: ["EU"]` uses DB-IP's explicit European Union membership flag;
@@ -168,9 +168,9 @@ adjust attribution.
   evaluated. Other content is not blocked by that failure.
 - Policy data can identify content, but must never contain viewer IPs,
   credentials, cookies, or other request-private values.
-- The player starts from a stream record by outpoint. A rule on the claim
-  or signing channel can apply to that record. The subsequent whole-object
-  reads identify only a descriptor or blob hash.
+- The player starts from the claim's transaction, read by its TxID. A rule
+  on the claim or signing channel can apply to that transaction. The
+  subsequent whole-object reads identify only a descriptor or blob ID.
 - Native uploads can be restricted by their generic HyperBEAM immutable ID.
 - Frontend rendering reflects the node result; it is not a second enforcement
   layer. A different node may deliberately select another policy.
@@ -184,4 +184,4 @@ adjust attribution.
 5. Configure providers, trusted signers, database path, proxy trust, and both
    hooks.
 6. Verify allowed, country-denied, EU-group-denied, global-denied, unavailable
-   location, claim, channel, outpoint, and media-read cases before production.
+   location, claim, channel, transaction, and media-read cases before production.

@@ -74,9 +74,8 @@ categories use `/$/<category-name>` alongside it.
 
 The built SPA is published with `pnpm run publish:manifest` and served through
 the node's generic `manifest@1.0` request hook. Production does not require the
-repository's SSR server or same-origin API bridge. SSR files may remain for
-development or inherited application tooling, but they are not a second
-product-data architecture.
+repository's SSR server. It serves meta tags and forwards device paths to the
+node unchanged; it is not a second product-data architecture.
 
 Keep the manifest and node on the same origin for Gateway Wallet cookies.
 `DEPLOY.md` covers publishing the inputs and frontend locally or on Arweave.
@@ -115,7 +114,11 @@ channel check compares the init's committer. A profile edit writes a new item
 with the same handle and sets the reference. Do not route edits to legacy
 channel updates or modify Google authentication for this feature.
 
-Read native IDs through `~cache@1.0/read` on plain and named hosts.
+Read every unit by its ID with `hyperbeamReadUrl` (`ui/util/hyperbeamRead.ts`):
+`GET /<ID>` on the node serving the page under `/<ManifestID>/`, and
+`~cache@1.0/read?read=<ID>` at an origin root (a name host, where `GET /<ID>`
+is the page) or on a node named by `?hb-node=`. A store path that is not an
+ID, such as the claim table's, uses `hyperbeamStoreReadPath`.
 For page-written records, including references, request `application/ans104`.
 Verify the signature, requested ID and owner in `nativeMessageVerification.ts`.
 Both signers encode structured fields as JSON text in the item. Use signed
@@ -126,14 +129,13 @@ names (`resolveImmutableClaimById`). A message committed by `lbry@1.0` is an
 LBRY transaction, held to that codec's rule: its `raw` part hashes to the ID.
 A cache read replaces that commitment with the node's own httpsig, so a
 multipart reply with no other device is held to the same rule. Every other
-message goes to `verifyNativeMessage`; one it cannot check shows unverified,
-unless it claims to be an Odysee record (a schema, a reference, an upload or
-channel item). A 40-digit hex string is a claim ID and reads the claim table,
-`~lbry@1.0/claims/<claim-id>`; descriptors and blobs are read by the SHA-256
-of their SHA-384. `ui/util/hyperbeamRead.ts` picks the form of every read
-and media URL: `GET /<ID>` on the node serving the page under
-`/<ManifestID>/`, `~cache@1.0/read` anywhere else. Names resolve through
-exact `~search-index@1.0` filters; the URI's claim ID decides.
+message goes to `verifyNativeMessage`, reading through the same URL; one it
+cannot check shows unverified, unless it claims to be an Odysee record (a
+schema, a reference, an upload or channel item). A 40-digit hex string is a
+claim ID and reads the claim table, `~lbry@1.0/claims/<claim-id>`;
+descriptors and blobs are read by the SHA-256 of their SHA-384. Media URLs
+are read URLs of the data's ID. Names resolve through exact
+`~search-index@1.0` filters; the URI's claim ID decides.
 `ui/util/lbryUnits.ts` checks the TxID, decodes the claim and verifies its
 channel signature against the channel's own transaction. Any other message
 shows by its own fields: a `title` or `name`, else its ID, and its data by
@@ -338,9 +340,8 @@ logical comment links. Exact historical message reads remain unchanged.
   sharing choice, and announcement state. Exclude subscriptions/follows,
   blocked/moderation state, coin-swap state, and private/local collections so
   their authoritative domains cannot be overwritten during hydration.
-- The manifest calls the node directly with cookie credentials. The
-  same-origin SSR auth/write bridges are development transport boundaries, not
-  a second preference architecture.
+- The page calls the node's `~seal@1.0` directly with cookie credentials, from
+  a manifest and from the web server alike.
 - During startup, restore a native user only after the cookie owner and exact
   profile committer match, then hydrate shared preferences. Native Retry repeats
   this preference read and never starts the legacy sync loop.

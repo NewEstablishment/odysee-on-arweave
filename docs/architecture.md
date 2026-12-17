@@ -121,11 +121,12 @@ and on the node for the codec's answer.
 
 ## Trust model
 
-Legacy SDK/CDN endpoints are **untrusted locators and transports**. The SDK
-proxy may lie about which claim a name resolves to or which outpoint is
-current — that is a liveness/currentness concern, not an integrity one
+Legacy SDK/CDN endpoints are **untrusted transports**, and the search image
+and claim table built from the offline export are **untrusted locators**. They
+may be stale about which claim a name resolves to or which transaction holds a
+claim's current output — a liveness/currentness concern, not an integrity one
 (see the ClaimTrie gap in [lbry-data-model.md](lbry-data-model.md#known-gaps)).
-It cannot forge content: every fact in an evidence message is re-derived from
+None of them can forge content: every fact in an evidence message is re-derived from
 committed raw bytes (raw transaction, raw claim protobuf, raw blob), and the
 channel public key is always extracted from the raw channel claim — never
 taken from SDK JSON.

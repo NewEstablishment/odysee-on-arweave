@@ -62,7 +62,7 @@ and remaining environment limits.
 
 The local 18812 validation node has local stores only, with no running populated
 search backend or legacy source stack. Full mixed-source acceptance requires a
-configured node and search index containing known legacy channels/outpoints and
+configured node and search index containing known legacy channels and claims and
 verified native upload projections. Rehearse follow both, newest/oldest ordering,
 multiple pages, unfollow each, reload, missing-source recovery and index lag on
 that exact release manifest. Do not label controlled fixtures a completed legacy

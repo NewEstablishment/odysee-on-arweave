@@ -29,12 +29,12 @@ export async function walletCookie(node) {
   return cookies.join('; ');
 }
 
-export async function writeMessage(node, message, cookie, bridge) {
+export async function writeMessage(node, message, cookie) {
   cookie ||= await walletCookie(node);
   const bytes = message instanceof Blob;
   if (!bytes) message = flatMessage(message);
-  const body = bytes ? bytePayload(message) : JSON.stringify(bridge ? message : { payload: message });
-  const response = await fetch(bridge || node + (bytes ? BYTE_WRITE_PATH : NATIVE_WRITE_PATH), {
+  const body = bytes ? bytePayload(message) : JSON.stringify({ payload: message });
+  const response = await fetch(node + (bytes ? BYTE_WRITE_PATH : NATIVE_WRITE_PATH), {
     method: 'POST',
     headers: {
       cookie,

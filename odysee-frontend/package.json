@@ -89,6 +89,8 @@
     "@emotion/styled": "^11.6.0",
     "@hello-pangea/dnd": "^18.0.1",
     "@mui/material": "^7.3.9",
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0",
     "@permaweb/aoconnect": "^0.0.63",
     "@reduxjs/toolkit": "^2.11.2",
     "@sentry/react": "^10.45.0",

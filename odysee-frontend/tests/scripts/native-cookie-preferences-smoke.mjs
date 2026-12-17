@@ -19,7 +19,6 @@ const nodeBase = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:1880
 const write = stock.writeMessage.bind(null, nodeBase);
 const verified = stock.verified.bind(null, nodeBase);
 const committer = stock.committer.bind(null, nodeBase);
-const preferenceBridgeBase = String(process.env.HYPERBEAM_PREFERENCE_BRIDGE_BASE || '').replace(/\/+$/, '');
 const now = Date.now();
 const profileA = await stock.writeChannel(nodeBase, `preference-a-${now}`);
 const profileB = await stock.writeChannel(nodeBase, `preference-b-${now}`);
@@ -51,10 +50,7 @@ const firstSeal = await seal(firstPreferences, profileA.cookie);
 assert.equal(firstSeal.response.headers.get('cache-control'), 'no-store, private');
 assert.equal(firstSeal.text.includes('science'), false, 'sealed responses must not echo preference plaintext');
 
-const firstSnapshot = await writePreference(
-  nativePreferenceSnapshotMessage(envelope(firstSeal.payload), now),
-  profileA.cookie
-);
+const firstSnapshot = await write(nativePreferenceSnapshotMessage(envelope(firstSeal.payload), now), profileA.cookie);
 assert.equal(await verified(firstSnapshot.id), true);
 assert.equal(await committer(firstSnapshot.id), ownerA);
 const firstSnapshotRecord = await hydrateSnapshot(firstSnapshot.id);
@@ -63,10 +59,7 @@ const firstSnapshotPayload = unwrap(await read(firstSnapshot.id));
 assert.equal(firstSnapshotPayload.plaintext, undefined);
 assert.equal(firstSnapshotPayload.shared, undefined);
 
-const referenceInit = await writePreference(
-  nativePreferenceReferenceInitMessage(firstSnapshot.id, now, ownerA),
-  profileA.cookie
-);
+const referenceInit = await write(nativePreferenceReferenceInitMessage(firstSnapshot.id, now, ownerA), profileA.cookie);
 assert.equal(await verified(referenceInit.id), true);
 assert.equal(await committer(referenceInit.id), ownerA);
 
@@ -99,11 +92,11 @@ const secondPreferences = {
   'enable-sync': true,
 };
 const secondSeal = await seal(secondPreferences, profileA.cookie);
-const secondSnapshot = await writePreference(
+const secondSnapshot = await write(
   nativePreferenceSnapshotMessage(envelope(secondSeal.payload), now + 1),
   profileA.cookie
 );
-const referenceSet = await writePreference(
+const referenceSet = await write(
   nativePreferenceReferenceSetMessage(referenceInit.id, secondSnapshot.id, now + 1, ownerA),
   profileA.cookie
 );
@@ -113,11 +106,11 @@ assert.equal(await committer(secondSnapshot.id), ownerA);
 assert.equal(await committer(referenceSet.id), ownerA);
 
 const foreignSeal = await seal(firstPreferences, profileB.cookie);
-const foreignSnapshot = await writePreference(
+const foreignSnapshot = await write(
   nativePreferenceSnapshotMessage(envelope(foreignSeal.payload), now + 2),
   profileB.cookie
 );
-const foreignReference = await writePreference(
+const foreignReference = await write(
   nativePreferenceReferenceInitMessage(foreignSnapshot.id, now + 2, ownerB),
   profileB.cookie
 );
@@ -233,10 +226,7 @@ async function hydrateReference(id) {
 }
 
 async function preferenceRequest(method, body, cookie) {
-  const url = preferenceBridgeBase
-    ? `${preferenceBridgeBase}/$/api/hyperbeam-auth-device/v1/~seal@1.0/${method}`
-    : `${nodeBase}/~seal@1.0/${method}`;
-  const response = await fetch(url, {
+  const response = await fetch(`${nodeBase}/~seal@1.0/${method}`, {
     method: 'POST',
     headers: {
       accept: 'application/json',
@@ -248,11 +238,6 @@ async function preferenceRequest(method, body, cookie) {
   const text = await response.text();
   const payload = unwrap(parse(text));
   return { response, text, payload: payload && typeof payload === 'object' ? payload : { body: payload } };
-}
-
-function writePreference(message, cookie) {
-  const url = preferenceBridgeBase ? `${preferenceBridgeBase}/$/api/hyperbeam-native-message/v1/write` : undefined;
-  return write(message, cookie, url);
 }
 
 async function read(id) {

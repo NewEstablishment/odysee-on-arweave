@@ -168,7 +168,6 @@ async function verifyManifestIndex(nodeUrl, manifestId, expectedIndex, fetchImpl
 export async function publishStaticManifest({
   directory,
   nodeUrl,
-  authToken = '',
   concurrency = 1,
   verify = true,
   fetchImpl = globalThis.fetch,
@@ -190,7 +189,7 @@ export async function publishStaticManifest({
     .map((line) => line.split(';', 1)[0])
     .join('; ');
   if (!cookie) throw new Error('Missing manifest wallet cookie');
-  const headers = { accept: 'application/json', cookie, ...(authToken ? { 'x-odysee-auth-token': authToken } : {}) };
+  const headers = { accept: 'application/json', cookie };
   const workerCount = Math.max(1, Math.min(Number(concurrency) || 1, files.length));
   const fileIds = new Map();
   let nextIndex = 0;
@@ -243,7 +242,7 @@ async function main() {
   if (args.includes('--help')) {
     process.stdout.write(
       'Usage: pnpm publish:manifest [-- --dir web/dist/public --node http://127.0.0.1:10000 --concurrency 1 --no-verify]\n' +
-        'Environment: HYPERBEAM_BASE_URL or ODYSEE_HYPERBEAM_NODE_API, and optional ODYSEE_AUTH_TOKEN.\n'
+        'Environment: HYPERBEAM_BASE_URL or ODYSEE_HYPERBEAM_NODE_API.\n'
     );
     return;
   }
@@ -255,13 +254,11 @@ async function main() {
     process.env.HYPERBEAM_BASE_URL || process.env.ODYSEE_HYPERBEAM_NODE_API || ''
   );
   const concurrency = Number(argumentValue(args, '--concurrency', '1'));
-  const authToken = process.env.ODYSEE_AUTH_TOKEN || process.env.LBRY_AUTH_TOKEN || '';
   let lastReported = 0;
 
   const result = await publishStaticManifest({
     directory,
     nodeUrl,
-    authToken,
     concurrency,
     verify: !args.includes('--no-verify'),
     onProgress({ completed, total }) {

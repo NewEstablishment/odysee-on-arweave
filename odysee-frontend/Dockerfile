@@ -102,6 +102,8 @@ COPY --from=build --chown=odysee:odysee /app/node_modules/inherits node_modules/
 COPY --from=build --chown=odysee:odysee /app/node_modules/minimalistic-assert node_modules/minimalistic-assert
 COPY --from=build --chown=odysee:odysee /app/node_modules/safer-buffer node_modules/safer-buffer
 COPY --from=build --chown=odysee:odysee /app/node_modules/base64-js node_modules/base64-js
+COPY --from=build --chown=odysee:odysee /app/node_modules/@noble/curves node_modules/@noble/curves
+COPY --from=build --chown=odysee:odysee /app/node_modules/@noble/hashes node_modules/@noble/hashes
 
 # Built frontend assets from build stage
 COPY --from=build --chown=odysee:odysee /app/web/dist web/dist

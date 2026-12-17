@@ -147,7 +147,7 @@ are not sent.
   IDs and source-based homepage selections use their own paths.
 
 An anonymous GET snapshot with unchanged index metadata contained
-651,306 rows. Only 649,090 had a legacy outpoint and the legacy import
-source. These comprised 630,403 streams, 15,485 channels and 3,202
+651,306 rows. Only 649,090 named a legacy claim output and the legacy
+import source. These comprised 630,403 streams, 15,485 channels and 3,202
 claim lists. The rest included 158 comments, 33 playlists, four native
 projections and 2,021 other records. None belong in the frozen legacy image.

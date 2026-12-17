@@ -90,7 +90,7 @@ test('publishes assets and the manifest through generic signed writes', async (t
       record.url,
       '/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store/id&committers=all'
     );
-    assert.equal(headers.get('x-odysee-auth-token'), 'test-token');
+    assert.equal(headers.get('x-odysee-auth-token'), null);
 
     if (file.type === MANIFEST_CONTENT_TYPE) {
       return Response.json({ body: manifestId });
@@ -105,7 +105,6 @@ test('publishes assets and the manifest through generic signed writes', async (t
   const result = await publishStaticManifest({
     directory,
     nodeUrl: 'http://manifest.test',
-    authToken: 'test-token',
     concurrency: 2,
     fetchImpl,
     onProgress: (entry) => progress.push(entry),

@@ -1,11 +1,19 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from '@voidzero-dev/vite-plus-test';
 import { ArweaveSigner, createData, DataItem } from 'warp-arbundles';
 import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
 import { uploadHls } from '../services/hlsUpload';
 import { flatMessage } from './nativeWrite.mjs';
-import { committerAddress, committerUri, verifyNativeMessage } from './nativeMessageVerification';
+import {
+  committerAddress,
+  committerUri,
+  type MessageReader,
+  verifyMessage,
+  verifyNativeMessage,
+} from './nativeMessageVerification';
 import { NATIVE_UPLOAD_TYPES, nativeUploadItem, normalizeNativeUpload } from './nativeUploads';
+import { base64UrlToBytes, bytesToBase64Url } from './lbryClaim';
 import { referenceInitMessage, referenceSetMessage } from './nativeReferences';
 import { nativeCommentItem } from './nativeComments';
 import { nativeChannelItem } from './nativeChannels';
@@ -131,6 +139,219 @@ describe('native message verification', () => {
 
   it('requires the original bytes', async () => {
     expect(await verify(null)).toBeNull();
+  });
+});
+
+// A stock node's replies through `~cache@1.0/read` for messages of each format
+// that it serves by ID, signed on a local node or read from Arweave through
+// it: to `application/ans104` (`.ans104`), `application/tx` (`.tx`) and `*/*`
+// (`.http`, the whole response).
+const FORMS = { 'application/ans104': 'ans104', 'application/tx': 'tx', '*/*': 'http' };
+
+function recorded(id: string, form: string): Buffer | null {
+  for (const name of [`${id}.${form}`, `${id}.${form}.gz`]) {
+    const url = new URL(`../../tests/fixtures/native/${name}`, import.meta.url);
+    if (existsSync(url)) return name.endsWith('.gz') ? gunzipSync(readFileSync(url)) : readFileSync(url);
+  }
+  return null;
+}
+
+// Serve the recorded replies, each passed through `change` first.
+function recordedReader(reads: Array<string> = [], change = (_form: string, bytes: Buffer) => bytes): MessageReader {
+  return async (id, accept) => {
+    reads.push(accept);
+    const form = FORMS[accept];
+    const bytes = recorded(id, form) && change(form, recorded(id, form));
+    if (!bytes) return new Response(null, { status: 404 });
+    if (form !== 'http') return new Response(new Uint8Array(bytes));
+    const end = bytes.indexOf('\r\n\r\n');
+    const lines = bytes.subarray(0, end).toString('latin1').split('\r\n').slice(1);
+    const headers = lines.map((line) => [line.slice(0, line.indexOf(':')), line.slice(line.indexOf(':') + 1).trim()]);
+    return new Response(new Uint8Array(bytes.subarray(end + 4)), { headers: headers as Array<[string, string]> });
+  };
+}
+
+function flipLast(bytes: Buffer): Buffer {
+  const changed = Buffer.from(bytes);
+  changed[changed.length - 1] ^= 1;
+  return changed;
+}
+
+function replace(form: string, from: string, to: string) {
+  return (replyForm: string, bytes: Buffer) =>
+    replyForm === form ? Buffer.from(bytes.toString('latin1').replace(from, to), 'latin1') : bytes;
+}
+
+function changeTx(change: (tx: Record<string, any>) => void) {
+  return (form: string, bytes: Buffer) => {
+    if (form !== 'tx') return bytes;
+    const tx = JSON.parse(bytes.toString());
+    change(tx);
+    return Buffer.from(JSON.stringify(tx));
+  };
+}
+
+describe('permaweb message verification', () => {
+  const item = 'J-AF0M1g2Bysy2q60Hsm68RjTuTKbo3HV2wG3QiUhXE';
+  const transaction = 'jXoWBMYSH0QJzA6vWC_y0ZS1gjJYbxsHZrZPNxa02Ro';
+  const httpsig = '8E1Vv60rd-HFCPA5E3QDxHtt7WnBODU0fGq1BQFtO5g';
+  const unsigned = 'RXTREv0ELsXxsU5PL5xQrp8HSD4KjAAyYQUNSk5ubzk';
+
+  // Each committer as the node names it in the message's HTTP form.
+  it.each([
+    [
+      'RSA',
+      'B7xNgTYec34X2CrGUPGZHKAr9uGeUGL4n8FZwv8gB6c',
+      'uri-did-ar-6cvmxrxrdqzeoqgwuxsthnthvdxl7vx8-3bwsyymaba5h0ggd9iw',
+    ],
+    [
+      'Ed25519',
+      'ypzf9ALeVu6rW4o0KOa3AUUzQFxExkEUee2ZPa2XD2M',
+      'uri-did-ar-vb9zbq08cquqdkrsfahd-rnwbik89jvnrwvyr0tmxw42eokir9f4',
+    ],
+    [
+      'Ethereum',
+      'SishpyoddOIDb7n5VaetK5QqDzrBVxIeZQBffDoGISU',
+      'uri-did-pkh-eip155-1-0xb0eae8bc4e91803b07d612fa7b8c170486a1b3c1',
+    ],
+    ['Ethereum, from Arweave', item, 'uri-did-pkh-eip155-1-0xa27b3ede035de132da35f115bb5614d421f3201f'],
+    [
+      'Solana, from Arweave',
+      'hXKqH_9rkYZ7LwvVps81uKNZd_i36WZjlp4Wnc5BkiE',
+      'uri-did-pkh-solana-gguachp2fbtb4wwt5tmpcu6w5fga3wb1vqno4gsksxhz5df64lvrm',
+    ],
+    [
+      'typed Ethereum',
+      '9lLtZcFf6wZFxxQCbdZtdaRA1YrRXYzwUxq57Xry7BI',
+      'uri-did-pkh-eip155-1-0x2c7536e3605d9c16a7a3d7b1898e529396a65c23',
+    ],
+  ])('verifies an ANS-104 item signed with %s from one read', async (_type, id, uri) => {
+    const committer = committerAddress(uri);
+    const reads = [];
+    expect(await verifyMessage(id, { read: recordedReader(reads) })).toMatchObject({
+      verified: true,
+      format: 'ans104',
+      committers: [committer],
+      owner: committer,
+    });
+    expect(reads).toEqual(['application/ans104']);
+    const changed = recordedReader([], (form, bytes) => (form === 'ans104' ? flipLast(bytes) : bytes));
+    expect(await verifyMessage(id, { read: changed })).toMatchObject({
+      verified: false,
+      format: 'ans104',
+      committers: [],
+    });
+  });
+
+  it.each([
+    [
+      'format 2 in one chunk, from Arweave',
+      transaction,
+      'uri-did-ar-wvzpvbiqae1bh80qtcqmuw552naovnbgqntikxnmzce1mzdr161k',
+    ],
+    [
+      'format 1, from Arweave',
+      'pKBTNMaseBz9BSi3IXTQb8Eny-3yMJPzDQkywfKq5nU',
+      'uri-did-ar-c8g-ndqlkt1t-qxxmdnxzwdogv3iu84ybdc6las06a0fgcx9vz7k',
+    ],
+    [
+      'two balanced chunks',
+      'gWOwD01U79rOr1ertLPzTf5zCAnSm_VGDSdLS1DXLa0',
+      'uri-did-ar-9y-jeptcr3zzkbspvwdr4zpidrpl6odlafzhpt29sm841owxlatc',
+    ],
+    [
+      'a fixed-size last chunk',
+      'pRATOOT-sfA0K8KXfbwEuDCw9-HLyGIT6DszjMBQzcQ',
+      'uri-did-ar-0et-tbwtqs8be63x4yi8tldqgnvjhoxpqjw6oxgdvz4bve5hngz4',
+    ],
+    [
+      'no empty last chunk',
+      'vsmuBSAkXslzH8iY_RPknX4D0PrGJJC6Rv6rCSl0XFE',
+      'uri-did-ar-1aaaxondyki1karbimejponiv-qctv0fknulmmejqvk4b9zjvy34',
+    ],
+  ])('verifies an Arweave transaction, %s, from its JSON', async (_kind, id, uri) => {
+    const reads = [];
+    const verified = await verifyMessage(id, { read: recordedReader(reads) });
+    expect(verified).toMatchObject({ verified: true, format: 'tx', committers: [committerAddress(uri)] });
+    expect(reads).toEqual(['application/ans104', '*/*', 'application/tx']);
+    const tx = JSON.parse(recorded(id, 'tx').toString());
+    expect(bytesToBase64Url(verified.rawData)).toBe(tx.data);
+    const flip = (value: string) => bytesToBase64Url(flipLast(Buffer.from(base64UrlToBytes(value))));
+    for (const change of [
+      (fields: Record<string, any>) => (fields.tags[0].value = flip(fields.tags[0].value)),
+      (fields: Record<string, any>) => (fields.data = flip(fields.data)),
+      (fields: Record<string, any>) => (fields.reward = String(BigInt(fields.reward) + 1n)),
+    ]) {
+      const changed = await verifyMessage(id, { read: recordedReader([], changeTx(change)) });
+      expect.soft(changed).toMatchObject({ verified: false, format: 'tx', committers: [] });
+    }
+  });
+
+  it('does not verify an ECDSA transaction, whose signature recovers a key for any fields', async () => {
+    const id = 'cSM9HVwnH0dC0HeJrhIqR37YRSqa89-3DPE3GJ6VTmU';
+    expect(await verifyMessage(id, { read: recordedReader() })).toEqual({
+      messageId: id,
+      verified: false,
+      format: 'tx',
+      committers: [],
+    });
+  });
+
+  it('verifies an HTTP message signature over its headers and body', async () => {
+    const reads = [];
+    const committer = committerAddress('uri-did-ar--t-5wy527gefcw282r00ecf3y-kxikmxjajeq5iyhescvef6usq8');
+    expect(await verifyMessage(httpsig, { read: recordedReader(reads) })).toMatchObject({
+      verified: true,
+      format: 'httpsig',
+      committers: [committer],
+      payload: {
+        'app-name': 'any-commitment-fixture',
+        'content-type': 'text/plain',
+        title: 'Any commitment: httpsig RSA',
+        body: 'Signed as an HTTP message: httpsig RSA',
+      },
+    });
+    expect(reads).toEqual(['application/ans104', '*/*']);
+    for (const change of [
+      replace('http', 'title: Any commitment: httpsig RSA', 'title: Any commitment: httpsig RSa'),
+      (form: string, bytes: Buffer) => (form === 'http' ? flipLast(bytes) : bytes),
+    ]) {
+      const changed = await verifyMessage(httpsig, { read: recordedReader([], change) });
+      expect.soft(changed).toEqual({ messageId: httpsig, verified: false, format: 'httpsig', committers: [] });
+    }
+  });
+
+  it('reports an unsigned message as unsigned, and whether its ID is the ID of its fields', async () => {
+    expect(await verifyMessage(unsigned, { read: recordedReader() })).toMatchObject({
+      verified: false,
+      format: 'unsigned',
+      committers: [],
+      idMatches: true,
+      payload: { title: 'Any commitment: unsigned', body: 'Not signed by anyone: unsigned' },
+    });
+    for (const change of [
+      replace('http', 'title: Any commitment: unsigned', 'title: Any commitment: unsignee'),
+      (form: string, bytes: Buffer) => (form === 'http' ? flipLast(bytes) : bytes),
+    ]) {
+      const changed = await verifyMessage(unsigned, { read: recordedReader([], change) });
+      expect.soft(changed).toEqual({
+        messageId: unsigned,
+        verified: false,
+        format: 'unsigned',
+        committers: [],
+        idMatches: false,
+      });
+    }
+  });
+
+  it('gives the page signed messages of every format, and items alone without a reader', async () => {
+    for (const id of [item, transaction, httpsig]) {
+      expect.soft(await verifyNativeMessage(id, { read: recordedReader() })).toMatchObject({ messageId: id });
+    }
+    expect(await verifyNativeMessage(unsigned, { read: recordedReader() })).toBeNull();
+    const loadItem = async (id: string) => new Uint8Array(recorded(id, 'ans104')).buffer;
+    expect(await verifyNativeMessage(item, { loadItem })).toMatchObject({ messageId: item });
+    expect(await verifyNativeMessage(transaction, { loadItem })).toBeNull();
   });
 });
 
