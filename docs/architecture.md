@@ -267,7 +267,7 @@ only locators whose indexed preference owner is the authenticated cookie
 owner, hydrate and verify every exact reference/snapshot commitment, bind the
 indexed owner to the verified committer, and fail closed on foreign ownership,
 stale changes, or conflicting tied heads. The narrow
-`odysee-preference@1.0` device is not a write device: it
+`seal@1.0` device is not a write device: it
 authenticates the cookie wallet and seals or opens owner-bound
 ciphertext without storing preference state. Its private/no-store response is
 the only plaintext boundary; credentials and key material never enter public
@@ -334,10 +334,10 @@ match stores enabled. The [caller inventory](search-requests.md)
 documents the requests. See the [page contract](search-index.md#page-request-contract)
 and the [earlier policy's coverage](search-parity.md).
 
-The player sends one qualified playback to `odysee-file@1.0/view`.
-The device stores a distinct marker per file, UTC day and viewer.
-Its batch `view-count` key adds the [historical snapshot](views.md#cutover)
-for legacy claims. Native IDs skip the historical read. These totals are
+The player sends one qualified playback to `views@1.0/view`.
+The device stores a distinct marker per subject ID, UTC day and viewer.
+Its batch `view-count` key adds the [frozen baseline](views.md#cutover)
+of each subject, which only legacy claims have. These totals are
 observational and do not affect verification. See the [store layout and
 roll-up decision](../decisions/view-counter.md).
 

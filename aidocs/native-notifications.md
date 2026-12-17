@@ -38,7 +38,7 @@ AES-GCM envelope, owner selector, and update time. Plaintext contains the same
 schema, active profile ID, operation, and notification IDs. Stable IDs are
 `reply:<comment-reference-ID>` and `upload:<immutable-upload-ID>`.
 
-The existing authenticated `odysee-preference@1.0` seal/open boundary supplies
+The existing authenticated `seal@1.0` seal/open boundary supplies
 cryptography only. Receipts are ordinary cookie-signed messages written through
 `/~message@1.0/commit`; they are separate from the shared preferences
 blob. Exact readback verifies the committer, envelope, profile, and plaintext

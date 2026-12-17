@@ -7,7 +7,7 @@ import Lbry from 'lbry';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
 import { hyperbeamReadUrl } from 'util/hyperbeamRead';
 import { txIdFromTxid } from 'util/lbryClaim';
-import { getAuthToken } from 'util/saved-passwords';
+import { getHyperbeamAccount } from 'util/hyperbeamAccount';
 
 type TraceStatus = 'pending' | 'running' | 'ok' | 'warn' | 'failed' | 'skipped';
 type TraceKind = 'input' | 'locator' | 'source' | 'facade' | 'transport';
@@ -24,7 +24,9 @@ type TraceStep = {
   response?: any;
 };
 
-const AUTH_TRACE_TARGET = 'auth:~odysee-account@1.0/preference-get:enable-sync';
+const AUTH_TRACE_TARGET = 'auth:~seal@1.0/open:enable-sync';
+const SEAL_OPEN_PATH = '/~seal@1.0/open';
+const WALLET_OWNER_PATH = '/~secret@1.0/commit/committers';
 const SEARCH_TRACE_TARGET = 'search:~search-index@1.0/query';
 
 export type TraceFocus = {
@@ -169,8 +171,9 @@ export default function ClaimTrace({
     let cancelled = false;
     setProfile({ status: 'running', detail: 'requesting authenticated account preference' });
 
-    if (!getAuthToken()) {
-      setProfile({ status: 'skipped', detail: 'no auth token available' });
+    const account = getHyperbeamAccount();
+    if (!account || account.wallet) {
+      setProfile({ status: 'skipped', detail: account ? 'private settings need the Gateway Wallet' : 'not signed in' });
       return () => {
         cancelled = true;
       };
@@ -422,8 +425,7 @@ function authTraceFocus(status: TraceStatus): TraceFocus {
     kind: 'auth',
     label: `auth preference_get enable-sync · ${status}`,
     target: AUTH_TRACE_TARGET,
-    devicePath: '/~odysee-account@1.0/preference-get',
-    requestKey: 'enable-sync',
+    devicePath: SEAL_OPEN_PATH,
   };
 }
 
@@ -1532,62 +1534,60 @@ function authTraceSteps(
   },
   events: Array<HyperbeamDebugEvent>
 ): Array<TraceStep> {
-  const authEvents = accountPreferenceAuthEvents(events);
-  const requestEvent = authEvents.find((event) => event.label === 'request');
-  const responseEvent = [...authEvents].reverse().find((event) => event.label === 'response');
-  const authSourceEvent = [...events]
+  const openEvents = sealOpenEvents(events);
+  const requestEvent = [...openEvents].reverse().find((event) => event.label === 'request');
+  const responseEvent = [...openEvents].reverse().find((event) => event.label === 'response');
+  const ownerEvent = [...events]
     .reverse()
-    .find((event) => event.label === 'auth source' && event.data?.devicePath === '/~odysee-account@1.0/preference-get');
-  const authRequestEvent = [...events]
-    .reverse()
-    .find(
-      (event) => event.label === 'auth request' && event.data?.devicePath === '/~odysee-account@1.0/preference-get'
-    );
+    .find((event) => event.label === 'response' && event.data?.devicePath === WALLET_OWNER_PATH);
   const responseData = responseEvent?.data || {};
+  const settled = profile.status !== 'pending' && profile.status !== 'running';
 
   return [
     {
       key: 'auth-target',
-      label: 'Select authenticated account request',
+      label: 'Select sealed preference read',
       kind: 'input',
       status: 'ok',
       detail: 'preference_get key enable-sync',
       response: sanitizeHyperbeamDebugValue({
         target: AUTH_TRACE_TARGET,
-        devicePath: '/~odysee-account@1.0/preference-get',
+        devicePath: SEAL_OPEN_PATH,
         authRequired: true,
       }),
     },
     {
-      key: 'auth-source',
-      label: 'Resolve auth token source',
+      key: 'auth-owner',
+      label: 'Resolve the cookie wallet owner',
       kind: 'transport',
-      status: authSourceEvent?.data?.authPresent ? 'ok' : authSourceEvent ? 'warn' : 'pending',
-      detail: authSourceEvent?.data?.authSource || 'waiting for auth source event',
-      response: sanitizeHyperbeamDebugValue(authSourceEvent?.data),
+      status: ownerEvent ? (ownerEvent.data?.ok ? 'ok' : 'warn') : settled ? 'skipped' : 'pending',
+      detail: ownerEvent ? WALLET_OWNER_PATH : settled ? 'no owner request observed' : 'waiting for owner request',
+      url: ownerEvent?.data?.url,
+      statusCode: ownerEvent?.data?.status,
+      response: sanitizeHyperbeamDebugValue(ownerEvent?.data),
     },
     {
-      key: 'auth-request-body',
-      label: 'Build server-side auth request body',
+      key: 'auth-open-request',
+      label: 'Send the sealed snapshot with the wallet cookie',
       kind: 'transport',
-      status: authRequestEvent?.data?.authPresent ? 'ok' : authRequestEvent ? 'warn' : 'pending',
-      detail: authRequestEvent?.data?.authTransport || 'waiting for auth request event',
-      response: sanitizeHyperbeamDebugValue(authRequestEvent?.data),
-    },
-    {
-      key: 'auth-proxy-request',
-      label: 'Send request through same-origin auth bridge',
-      kind: 'transport',
-      status: requestEvent ? 'ok' : 'pending',
-      detail: requestEvent?.data?.requestKey || 'waiting for request event',
+      status: requestEvent ? 'ok' : settled ? 'skipped' : 'pending',
+      detail: requestEvent ? SEAL_OPEN_PATH : settled ? 'no open request observed' : 'waiting for open request',
       url: requestEvent?.data?.url,
       response: sanitizeHyperbeamDebugValue(requestEvent?.data),
     },
     {
       key: 'auth-device-response',
-      label: 'Read account device response',
+      label: 'Read seal device response',
       kind: 'facade',
-      status: responseEvent ? (responseData.ok ? 'ok' : 'failed') : profile.status === 'failed' ? 'failed' : 'pending',
+      status: responseEvent
+        ? responseData.ok
+          ? 'ok'
+          : 'failed'
+        : profile.status === 'failed'
+          ? 'failed'
+          : settled
+            ? 'skipped'
+            : 'pending',
       detail: responseEvent
         ? `${responseData.status || 'unknown status'} · ${responseData.contentType || 'unknown content-type'}`
         : profile.detail,
@@ -1599,14 +1599,10 @@ function authTraceSteps(
   ];
 }
 
-function accountPreferenceAuthEvents(events: Array<HyperbeamDebugEvent>) {
+function sealOpenEvents(events: Array<HyperbeamDebugEvent>) {
   return events.filter((event) => {
     const data = event.data || {};
-    return (
-      data.authRequired === true &&
-      data.devicePath === '/~odysee-account@1.0/preference-get' &&
-      String(data.requestKey || '').includes('enable-sync')
-    );
+    return data.authRequired === true && data.devicePath === SEAL_OPEN_PATH;
   });
 }
 

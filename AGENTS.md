@@ -154,7 +154,7 @@ Use this ownership table before implementing a fix:
 | Historical lookup, playback bytes, cache warming, or source normalization | `src/dev_odysee_store*.erl` and `src/lib_odysee_*.erl`. Use stock HyperBEAM. |
 | Node store stack, cookie hook, match index, or manifest publishing | `src/hb_odysee_node.erl`, `src/hb_odysee_ui.erl`, and `config.json`. |
 | Generic full-text search | `src/dev_search_index*.erl`, [offline measurements](scripts/search/README.md) and [device contract](docs/search-index.md). The device names no application key and has no node policy. Page filters and the message keys they name belong in `odysee-frontend/ui/util/hyperbeamSearch.ts` ([page requests](docs/search-requests.md)). The legacy image's messages belong in `scripts/search/search_legacy.erl`. |
-| Authenticated preference encryption/decryption | `src/dev_odysee_preference.erl`; persistence and reference projection remain generic writes plus frontend hydration. |
+| Authenticated preference encryption/decryption | `src/dev_seal.erl` (`seal@1.0`); persistence and reference projection remain generic writes plus frontend hydration. |
 | Private-playlist envelope encryption | Shared WeaveMail client primitives in `odysee-frontend/ui/util/weavemail.ts` (vendored from PermawebOS-Browser), keyed to the owner's Gateway Wallet via `~secret@1.0/export`; persistence and reference projection remain generic writes plus frontend hydration. Do not add a private-playlist or WeaveMail HTTP device, and do not reimplement the envelope. |
 | Browser routing, hydration, upload/comment messages, and SDK-shaped Redux adaptation | `odysee-frontend/ui/lbry.ts`, `ui/util/hyperbeam.ts`, and related services. |
 | Rendering only | React components. |
@@ -163,9 +163,9 @@ Use this ownership table before implementing a fix:
 Do not fix a store or identity defect in a page component. Search for existing
 helpers before creating another transport or normalization path.
 
-The player reports one view at 30 seconds through `odysee-file@1.0/view`.
+The player reports one view at 30 seconds through `views@1.0/view`.
 Keep distinct viewer markers in the standard store. Batch totals through
-`odysee-file@1.0/view-count` and add the [read-only snapshot](docs/views.md#cutover).
+`views@1.0/view-count` and add the [read-only snapshot](docs/views.md#cutover).
 Never import counts on demand or contact the legacy view service.
 
 ## Native identity and writes
@@ -273,7 +273,7 @@ User preferences:
   verified committer, and verify every reference and snapshot. Reject foreign,
   stale, tied, or owner-mismatched state. Retain the newest exact-verified state
   per owner while the query index catches up so queued saves advance one chain.
-- `odysee-preference@1.0` is a seal/open/owner crypto boundary only. It must
+- `seal@1.0` is a seal/open/owner crypto boundary only. It must
   authenticate through the cookie wallet, return `no-store, private`,
   and never persist plaintext, credentials, or wallet material.
 - Do not let the preference blob shadow native follows, moderation/blocked

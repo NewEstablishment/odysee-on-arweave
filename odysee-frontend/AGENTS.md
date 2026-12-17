@@ -308,7 +308,7 @@ logical comment links. Exact historical message reads remain unchanged.
   commitment committers, never local profile metadata or query order. Fail
   closed on foreign writers, foreign-owned snapshots, stale updates, and
   conflicting timestamp ties.
-- `odysee-preference@1.0` only derives the authenticated owner and seals/opens
+- `seal@1.0` only derives the authenticated owner and seals/opens
   AES-GCM envelopes. Its responses are private/no-store; plaintext, cookies,
   and wallet keys must never appear in public messages or browser storage.
 - The native shared blob includes settings, tags, welcome state, analytics
@@ -349,9 +349,9 @@ logical comment links. Exact historical message reads remain unchanged.
 
 - Use `ui/util/views.ts` for one bodyless POST after 30 seconds of active
   playback. The stock node resolves the peer and supplies the user agent.
-- Read batches of up to 100 totals from `odysee-file@1.0/view-count`.
-  The device adds the frozen historical count. Keep all view requests
-  on the node and preserve native ID case.
+- Read batches of up to 100 totals from `views@1.0/view-count`.
+  The device adds the frozen baseline. Keep all view requests on the
+  node, send legacy claim IDs in lowercase and preserve native ID case.
 - Views must never affect identity, verification, ordering or access.
 
 ## Publish and route guards

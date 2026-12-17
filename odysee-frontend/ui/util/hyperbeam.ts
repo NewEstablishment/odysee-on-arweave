@@ -169,7 +169,7 @@ const NATIVE_COMMENT_QUERY_CACHE_MS = HYPERBEAM_READ_CACHE_MS;
 const NATIVE_COMMENT_TARGET_OWNER_CACHE_MS = 30 * 1000;
 const NATIVE_COMMENT_READ_CONCURRENCY = 4;
 const QUERY_DEVICE = '~query@1.0';
-const PREFERENCE_DEVICE = '~odysee-preference@1.0';
+const SEAL_DEVICE = '~seal@1.0';
 const SECRET_DEVICE = '~secret@1.0';
 const LEGACY_UNSET_RELEASE_TIME = 2_147_483_647;
 const HYPERBEAM_AUTH_DEVICE_PROXY_BASE = '/$/api/hyperbeam-auth-device/v1';
@@ -2404,7 +2404,7 @@ async function fetchPublicDeviceJson(path: string, body: Record<string, any>): P
 
 function fetchPreferenceDeviceJson(method: 'seal' | 'open', body: Record<string, any>): Promise<any> {
   if (getHyperbeamAccount()?.wallet) throw new Error('Private settings require Gateway Wallet.');
-  return fetchAuthDeviceJson(PREFERENCE_DEVICE, method, body);
+  return fetchAuthDeviceJson(SEAL_DEVICE, method, body);
 }
 
 // The signed-in owner's Gateway Wallet, exported through the cookie-authenticated
