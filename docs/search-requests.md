@@ -61,7 +61,7 @@ follow cursors, including short pages. Hydration preserves locator order.
 | L15 | Latest link, `redux/actions/claims.ts:1404–1415`, `page/claim/internal/claimPageComponent/view.tsx:175` | List, first 20, optionally audio/video in embed mode. A URI needs separate resolution. | Empty text and media IN |
 | L16 | No-source setup and quick create, `redux/actions/claims.ts:1431–1444` | List, stream in one channel, first 20. No source-presence predicate. | Channel and type equality |
 | L17 | Dynamic home tiles, `page/home/view.tsx:288`, `component/claimTilesDiscover/view.tsx:200–216,303,492` | List, first configured size (default 8), optional languages, channels, media, types, any/excluded tags, explicit mature setting. Only when neither explicit URIs nor homepage eligibility takes over. | Combined facets and date sort |
-| L18 | Lua local category, `../homepage/homepage.lua:591–615` | Source discovery in the migrated program. The earlier empty text, stream, nsfw=0 request remains a control in the replay. | No search request |
+| L18 | Home page rows, `../homepage/homepage.lua` (`category_filters`, `fill`, `find_channel`) | List per category: the plan's channels, tags and languages as exact filters, excluded tags as exclusions; a featured channel by its exact name, then its streams. Hits are transactions read by ID. | Exact filters and cursor |
 
 ## Index writers
 

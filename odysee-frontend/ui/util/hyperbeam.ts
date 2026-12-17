@@ -190,7 +190,8 @@ type HomepageContinuationState = {
   pages: Array<Array<Claim>>;
   queued: Array<Claim>;
   discovered: Set<string>;
-  sourceCursor?: string;
+  request?: HyperbeamSearchRequest;
+  cursor?: string;
   sourceExhausted: boolean;
   pending: Promise<void>;
 };
@@ -3203,17 +3204,12 @@ async function appendHomepageContinuationBatch(
   state: HomepageContinuationState,
   params: ClaimSearchOptions
 ): Promise<void> {
-  // A snapshot's rows end at its creation time.
-  const createdAt = toNumber((params as any).homepage_snapshot_created_at, 0);
-  const request = hyperbeamClaimSearchRequest({
-    ...params,
-    ...(createdAt > 0 && { timestamp: undefined, release_time: `<${Math.floor(createdAt)}` }),
-    page_size: HOMEPAGE_CONTINUATION_BATCH_SIZE,
-  });
+  // A cursor continues only the request that gave it, so the time bound is fixed once.
+  state.request ??= homepageContinuationRequest(params);
   const { ids, cursor } = await fetchSearchLocators(
-    state.sourceCursor ? { ...request, cursor: state.sourceCursor } : request
+    state.cursor ? { ...state.request, cursor: state.cursor } : state.request
   );
-  state.sourceCursor = cursor;
+  state.cursor = cursor;
   if (!cursor) state.sourceExhausted = true;
   if (!ids.length) return;
 
@@ -3226,6 +3222,17 @@ async function appendHomepageContinuationBatch(
     state.discovered.add(identity);
     state.queued.push(claim);
   });
+}
+
+// A home row continues with what was released before its snapshot hour.
+function homepageContinuationRequest(params: ClaimSearchOptions): HyperbeamSearchRequest {
+  const snapshotCreatedAt = Math.floor(toNumber((params as any).homepage_snapshot_created_at, 0));
+  const options =
+    snapshotCreatedAt > 0 ? { ...params, timestamp: undefined, release_time: `<${snapshotCreatedAt}` } : params;
+  return {
+    ...hyperbeamClaimSearchRequest(options, snapshotCreatedAt || undefined),
+    limit: HOMEPAGE_CONTINUATION_BATCH_SIZE,
+  };
 }
 
 function homepageClaimMatchesChannelConstraints(claim: Claim, params: ClaimSearchOptions): boolean {

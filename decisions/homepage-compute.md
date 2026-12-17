@@ -95,3 +95,32 @@ can grant storage. A caller can create distinct stored computations beyond
 this program. The script's guards bound its ordinary inputs only. Operators
 need to account for general compute storage separately from signed message
 storage and evidence warming.
+
+## Rows from the generic API
+
+Nothing on the node knows about a home page. The script lists with
+`~search-index@1.0/query` and reads by ID with `~cache@1.0/read`, as any
+application on the node could.
+
+- A category is one listing, newest first, of what was released in its
+  days before the hour (`sort=newest`, `since`, `until`); a short row goes
+  on to the year before. `where` holds the plan's channels
+  (`signing-channel-id`), tags (`tags`) and languages (`languages`), and the
+  kinds of stream a row shows (`stream_type`); `not` holds the excluded tags,
+  which stay in the script, and the plan's excluded channels.
+- Each hit is an LBRY transaction, read by its ID. Its one stream output
+  must have a playable media type and a thumbnail, no excluded tag, must not
+  be a portrait short, and must have been released before the hour and
+  within the category's days. A row takes one stream per channel.
+- A row's channel and a pinned claim are read through the claim table
+  (`~lbry@1.0/claims/<claim-id>`). Lua is not given the unsigned `lbry@1.0`
+  commitment, so the script derives the transaction's ID from its bytes
+  (double SHA-256 of `raw`, in display order).
+- A featured channel address (`@name:prefix`) is found by its exact
+  `claim-name` and claim ID prefix, then its streams by
+  `signing-channel-id`.
+
+Rows name transactions by ID; the page hydrates and verifies them as it
+does any other ID. Not available from generic data: the legacy trending and
+staked-amount orders, so every row is newest first. A transaction carries
+no time of its own, so a dated row needs the claim's `release_time`.
