@@ -196,10 +196,10 @@ their SHA-256 when they are not 32 bytes (the 48-byte sd-hash and blob-hash).
 
 ## Known gaps
 
-- **No ClaimTrie currentness proof.** Name → claim resolution, and
-  claim-id → *current* outpoint, are trusted-locator concerns: the SDK could
-  serve a stale or losing claim for a name. Everything in a transaction is
-  verified; which output is "the" current one is not.
+- **No ClaimTrie currentness proof.** Name → claim resolution (the search
+  image) and claim-id → *current* transaction (the claim table) come from an
+  offline export, which can be stale or name a losing claim. Everything in a
+  transaction is verified; which output is "the" current one is not.
 - **No block inclusion / SPV by default.** A verified transaction is
   internally consistent but not proven to be on the LBRY chain. An optional
   stronger tier exists: MMR commitments over block headers (peak bagging by

@@ -1,7 +1,7 @@
 # Data sourcing
 
-The legacy Odysee endpoints the seed stores consume, what each is trusted for,
-and the exact verification obligations of the source device. The governing
+The legacy Odysee endpoints the legacy store consumes, what each is trusted
+for, and the exact verification obligations of the store. The governing
 principle (see [architecture.md](architecture.md#trust-model)): legacy
 infrastructure is an **untrusted locator and transport**. It may point us at
 data and carry bytes; it may not assert facts. Every served fact is re-derived
@@ -9,23 +9,16 @@ from raw bytes per the recipes in [lbry-data-model.md](lbry-data-model.md).
 
 ## Legacy endpoints
 
-### SDK proxy — locator only
+The store calls two endpoints. Neither is trusted for anything the bytes do
+not prove.
 
-`POST https://api.na-backend.odysee.com/api/v1/proxy?m=<method>`, JSON-RPC 2.0.
-Methods used:
+### SDK proxy: transactions
 
-- `resolve` (by `lbry://` URL) and `claim_search` (by claim IDs / channel ID)
-  — return pre-digested claim JSON. Trusted **only** for hints: `txid`,
-  `nout`, the `sd_hash` hint, and the signing channel's claim-id hint. Every
-  one of these is subsequently proven or contradicted by raw bytes. The
-  decoded `value` JSON is never served from this source.
-- `transaction_show` (by txid) — returns `{hex: <raw_tx_hex>}`. The one SDK
-  method whose payload **is** trustlessly verifiable: raw bytes, checked by
-  txid recomputation. This is the backbone of the system.
+`POST https://api.na-backend.odysee.com/api/v1/proxy?m=transaction_show`,
+JSON-RPC 2.0, with the txid. It returns `{hex: <raw_tx_hex>}`: raw bytes,
+checked by recomputing the txid. No other SDK method is called.
 
-Odysee web URLs convert to `lbry://` form before resolution (`:` → `#`).
-
-### Blob CDN — fully verifiable
+### Blob CDN: descriptors and blobs
 
 `GET http://blobcache-eu.odycdn.com:5569/blob?hash=<sha384hex>`; alternate
 bases `blobcache-us.odycdn.com`, `blobcache.lbry.com`. Optional `edge_token`
@@ -33,46 +26,13 @@ query parameter; HTTP 403 signals a protected blob. The transport is
 irrelevant to trust: blobs are self-addressing (`sha384(bytes)` must equal the
 requested hash), so any mirror — or cache, or peer — is as good as the origin.
 
-### Player CDN — not used on the trustless path
-
-`player.odycdn.com` serves transcoded/progressive media
-(`/api/v3/streams/free/<name>/<claim_id>/<sd6>.mp4`). The bytes it returns are
-not, in general, the descriptor plaintext, and nothing binds them to any
-commitment. It is an opaque, unverifiable fallback for legacy playback and is
-excluded from the trustless serving path; verified playback reconstructs media
-from hash-checked blobs.
-
-### Commentron — legacy comments, per-item verifiable
-
-`POST https://comments.odysee.tv/api/v2?m=<method>` (JSON-RPC:
-`comment.List`, `comment.ByID`, `reaction.List`). Historical comments carry
-their channel signature and signing timestamp, so each comment is
-individually verifiable given the channel's committed public key:
-
-```
-digest = sha256( signing_ts_utf8 || reverse(channel_id_bytes) || comment_bytes )
-```
-
-64-byte compact secp256k1 signature (hex), verified as ECDSA/SHA-256 against
-the channel key from raw channel evidence. Comments failing the check are
-labeled or dropped by the reader. Legacy comment *writes* and moderation
-methods are not part of this system; native writes replace them
-([architecture.md](architecture.md#writes)).
-
-### internal-apis — unverifiable aggregates
-
-`https://api.odysee.com` (`/reaction/list`,
-`/subscription/sub_count`, account flows). Server-side counters with no
-verifiable representation. Progressive enhancement only: the UI may display
-them; nothing depends on them, and no store commits them.
-
 ### Historical discovery
 
-An offline Chainquery export supplies outpoints and metadata for the
-[frozen image](search-index.md). Discovery suggests an outpoint to read.
-Verify the transaction and output independently. Native writes enter
-the live search tail through the cache hook. Use `query@1.0` for exact
-structured reads.
+An offline Chainquery export supplies the
+[frozen search image](search-index.md#the-legacy-image) and the claim table.
+A search hit on a legacy claim is the TxID of its transaction, read and
+verified like any other unit. Native writes enter the live search tail
+through the cache hook. Use `query@1.0` for exact structured reads.
 
 ## Sources in `odysee-store@1.0`
 
@@ -84,7 +44,8 @@ See [LBRY units](lbry-units.md).
 ### Transactions
 
 - **Read by**: the base64url of the display-order txid.
-- **Fetches**: `transaction_show` via the SDK proxy (`lbry-proxy-node`). An
+- **Fetches**: `transaction_show` via the SDK proxy (the store's
+  `lbry-proxy-node`, `lbry-proxy-timeout` and `lbry-proxy-retries`). An
   unknown txid is not found.
 - **Checks**: the codec's ID for the bytes, `reverse(sha256d(raw))`, is the ID
   read.

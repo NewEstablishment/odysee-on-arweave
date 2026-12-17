@@ -71,7 +71,6 @@ curl -fsS -H 'accept: application/json' -H 'accept-bundle: true' \
     read -r HOMEPAGE_SCRIPT_ID HOMEPAGE_PLAN_ID <<< "$ids"
     export HOMEPAGE_SCRIPT_ID HOMEPAGE_PLAN_ID
     cd odysee-frontend
-    unset ODYSEE_AUTH_TOKEN LBRY_AUTH_TOKEN
     export HYPERBEAM_BASE_URL="$url" ODYSEE_HYPERBEAM_NODE_API="$url"
     pnpm install --frozen-lockfile
     pnpm run build:manifest

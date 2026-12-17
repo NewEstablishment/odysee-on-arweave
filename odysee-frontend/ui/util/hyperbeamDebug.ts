@@ -232,7 +232,6 @@ function isFileResourceUrl(url: string, initiatorType: string, nodeBase: string)
       return false;
     }
 
-    if (path.startsWith('/$/api/hyperbeam-upload/v1/read/')) return true;
     if (path.includes('/~cache@1.0/read')) return true;
     if (isLegacyPlaybackUrl(url)) return true;
     if (nodeBase && url.startsWith(nodeBase) && mediaInitiator(initiatorType)) return true;
@@ -438,9 +437,6 @@ function resourceNativePath(url: string, initiatorType: string) {
   try {
     const parsed = new URL(url, window.location.origin);
     const path = parsed.pathname;
-    if (path.startsWith('/$/api/hyperbeam-upload/v1/read/')) {
-      return `media:${decodeURIComponent(path.split('/').filter(Boolean).pop() || '')}`;
-    }
     if (path.includes('/~cache@1.0/read')) {
       return `cache:${parsed.searchParams.get('id') || parsed.searchParams.get('path') || parsed.searchParams.get('key') || 'read'}`;
     }
@@ -550,12 +546,6 @@ function nativeSourceParts(url: string) {
   try {
     const parsed = new URL(url, window.location.origin);
     const path = parsed.pathname;
-    if (path.startsWith('/$/api/hyperbeam-upload/v1/read/')) {
-      return {
-        kind: 'media',
-        value: decodeURIComponent(path.split('/').filter(Boolean).pop() || '') || undefined,
-      };
-    }
     if (path.includes('/~cache@1.0/read')) {
       return {
         kind: 'cache',

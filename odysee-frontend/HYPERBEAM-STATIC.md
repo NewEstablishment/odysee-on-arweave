@@ -188,10 +188,9 @@ The static bundle boots and runs without any of these; they light up only
 when the app is served by the Koa server in `web/`:
 
 - SSR meta/OG/oEmbed/RSS endpoints and the `index-web.html` template.
-- `/$/api/*` routes: homepage content (`content/v2/get`), auth-token
-  bridging, HyperBEAM upload/thumbnail write proxies (`hyperbeam-upload`,
-  `hyperbeam-thumbnail`, `hyperbeam-auth-device`). Signed-in account
-  features and native-message writes route through these proxies.
+- `/$/api/*` routes: homepage content (`content/v1/get`, `content/v2/get`).
+  Device paths (`/~...`) go to the node unchanged, as they do from a
+  manifest.
 - `/sw.js` service worker + Firebase push notifications.
 - `/$/minVersion/v1/get` version nag (fetched from the configured `URL`
   origin; failure is caught and ignored).

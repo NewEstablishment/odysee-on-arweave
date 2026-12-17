@@ -15,7 +15,6 @@ services:
       WEB_SERVER_PORT: 1337
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-8}
       CUSTOM_HOMEPAGE: 'true'
-      CHAINQUERY_MYSQL_PASSWORD: ${CHAINQUERY_MYSQL_PASSWORD:?set CHAINQUERY_MYSQL_PASSWORD}
       LBRY_WEB_API: ${LBRY_WEB_API:-https://api.odysee.com}
     volumes:
       - ${HOMEPAGES_DIR:-./custom/homepages}:/app/custom/homepages:ro

@@ -43,7 +43,7 @@ Analytics / policy enabled: yes/no + operator config reference
 - Prepare a real playable 40–90 second MP4, audio file, PNG/JPEG/WebP image,
   invalid image file and Markdown sample if that upload type is exposed.
 - A and B each create a native profile and at least one real upload. Prepare an
-  A video for comments, native channel URLs, a known legacy video **outpoint**
+  A video for comments, native channel URLs, a known legacy video **claim ID**
   and full legacy channel ID supplied by the operator. Do not guess live fixtures.
 - For real pagination: a populated index with at least 60 eligible uploads across
   native and legacy followed channels, spanning three pages with known dates.

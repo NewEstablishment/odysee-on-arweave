@@ -6,7 +6,6 @@ import { hyperbeamStoreReadPath } from 'util/hyperbeamRead';
 export { hyperbeamStoreReadPath } from 'util/hyperbeamRead';
 import { LbryReadError, readClaim, readSigningChannel, readTransaction, transactionClaims } from 'util/lbryUnits';
 import { decodeClaim, type LbryClaim } from 'util/lbryV1';
-import { isServedFromManifest } from 'util/manifest-prefix';
 import {
   encodeSearchFilters,
   SEARCH_HEADERS,
@@ -173,8 +172,6 @@ const QUERY_DEVICE = '~query@1.0';
 const SEAL_DEVICE = '~seal@1.0';
 const SECRET_DEVICE = '~secret@1.0';
 const LEGACY_UNSET_RELEASE_TIME = 2_147_483_647;
-const HYPERBEAM_AUTH_DEVICE_PROXY_BASE = '/$/api/hyperbeam-auth-device/v1';
-const HYPERBEAM_PUBLIC_DEVICE_PROXY_BASE = '/$/api/hyperbeam-public-device/v1';
 const nativeCommentQueryCache = new Map<string, { expiresAt: number; promise: Promise<Array<any>> }>();
 const nativeReferenceStateCache = new Map<
   string,
@@ -2069,11 +2066,7 @@ async function fetchAuthDeviceJson(
 ): Promise<any> {
   const baseUrl = hyperbeamBaseUrl();
   if (!baseUrl) throw new Error('HyperBEAM node is not configured');
-  const direct = typeof window === 'undefined' || isServedFromManifest();
-  const url = direct
-    ? buildDeviceUrl(baseUrl, `${device}/${method}`)
-    : `${HYPERBEAM_AUTH_DEVICE_PROXY_BASE}/${device}/${method}`;
-  const response = await fetch(url, {
+  const response = await fetch(buildDeviceUrl(baseUrl, `${device}/${method}`), {
     method: 'POST',
     credentials: 'include',
     headers: {
@@ -2762,12 +2755,11 @@ function sortClaimSearchItems(items: Array<Claim>, params: ClaimSearchOptions): 
 }
 
 async function fetchSearchLocators(request: HyperbeamSearchRequest) {
-  const direct = isServedFromManifest();
-  const base = direct ? hyperbeamBaseUrl() : HYPERBEAM_PUBLIC_DEVICE_PROXY_BASE;
+  const base = hyperbeamBaseUrl();
   if (!base) throw new Error('HyperBEAM node is not configured');
   const response = await fetch(base + SEARCH_PATH, {
     method: 'POST',
-    credentials: direct ? hyperbeamFetchCredentials(base) : 'same-origin',
+    credentials: hyperbeamFetchCredentials(base),
     headers: SEARCH_HEADERS,
     body: JSON.stringify(request),
     signal: timeoutSignal(HYPERBEAM_TIMEOUT_MS),
@@ -3558,7 +3550,7 @@ function toBoolean(value: any): boolean | undefined {
   return Boolean(value);
 }
 
-// --- Generic-path upload/read-by-id support (ported from bhavyagor/auth-upload) ---
+// --- Generic-path upload/read-by-id support ---
 
 async function fetchHyperbeamImmutableResolve(uri: string): Promise<any | null> {
   const immutableId = immutableRouteIdFromUri(uri);
