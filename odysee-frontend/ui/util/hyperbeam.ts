@@ -3819,8 +3819,6 @@ function sdkClaimFromHyperbeam(result: any, requestedClaimId?: string): any {
       ? {
           outpoint,
           immutable_id: outpoint,
-          immutable_store_path:
-            value(claim, 'claim-output-store-path', 'claim-proof-store-path') || `odysee/claim-output/${txid}/${nout}`,
         }
       : {}),
     name: value(claim, 'name', 'claim-name') || claim.name,
