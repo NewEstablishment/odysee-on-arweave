@@ -1,268 +1,190 @@
-import { compact, field, numberField, stableJson } from './nativeMessageFields.ts';
+// A content owner's comment controls are `reference@1.0`s (see
+// `nativeReferences.ts`), each found by its init's keys with `~query@1.0`:
+// - one per content: the comments the owner hides, pins and hearts there;
+// - one per owner: the channels the owner blocks from all of their content,
+//   each until an optional time.
+// Each value is a signed item whose body is the current list. A change writes
+// a new item and a `set`. The init's signer must be the content's owner.
 
 export const NATIVE_COMMENT_CONTROL_SCHEMA = 'odysee-comment-control@1.0';
-export const NATIVE_COMMENT_CONTROL_TYPE = 'comment-control';
-export const NATIVE_COMMENT_CONTROL_SIGNATURE_SCOPE = 'native-comment-control-v1';
+export const NATIVE_COMMENT_CONTROLS_TYPE = 'comment-controls';
+export const NATIVE_COMMENT_BLOCKS_TYPE = 'comment-blocks';
+export const NATIVE_COMMENT_CONTROLS_REFERENCE_TYPE = 'odysee-comment-controls';
+export const NATIVE_COMMENT_BLOCKS_REFERENCE_TYPE = 'odysee-comment-blocks';
+const CONTENT_TYPE = 'application/json';
+const idPattern = /^[A-Za-z0-9_-]{43}$/;
 
-export type NativeCommentControl = {
-  hyperbeam_message_id?: string;
-  hyperbeam_owner?: string;
-  hyperbeam_committers?: Array<string>;
-  hyperbeam_commitment_verification?: string;
-  schema?: string;
-  type?: string;
-  control?: string;
-  action?: string;
-  authority?: string;
-  target?: string;
-  comment_id?: string;
-  subject?: string;
-  owner?: string;
-  actor?: string;
-  actor_name?: string;
-  source_system?: string;
-  event_timestamp?: number;
-  expires_at?: number;
-  signature_scope?: string;
-  signature?: string;
-  signing_ts?: string;
-  [key: string]: any;
-};
-
-export type NativeCommentControlContext = {
-  target: string;
-  owner: string | null;
-  comment?: Record<string, any>;
-};
+export type NativeCommentControlKind = 'hidden' | 'pinned' | 'hearted';
+export type NativeCommentControls = Record<NativeCommentControlKind, Array<string>>;
+export type NativeCommentBlock = { channel: string; name: string; expires_at?: number };
 
 export type NativeCommentControlProjection = {
-  removed: boolean;
   hidden: boolean;
   blocked: boolean;
   is_pinned: boolean;
   creator_liked: boolean;
 };
 
-export type NativeCommentBlockImport = {
-  subject: string;
-  subject_name: string;
-  expires_at?: number;
-};
+const KINDS: Array<NativeCommentControlKind> = ['hidden', 'pinned', 'hearted'];
 
-export function nativeCommentControlSignatureData(control: NativeCommentControl): string {
-  return `odysee-native-comment-control-v1:${stableJson(
-    compact({
-      schema: field(control, 'schema'),
-      type: field(control, 'type'),
-      control: field(control, 'control'),
-      action: field(control, 'action'),
-      authority: field(control, 'authority'),
-      target: field(control, 'target-id', 'target_id', 'target'),
-      'comment-id': field(control, 'comment-id', 'comment_id'),
-      subject: field(control, 'subject'),
-      owner: field(control, 'owner'),
-      actor: field(control, 'actor', 'channel-id', 'channel_id'),
-      'actor-name': field(control, 'actor-name', 'actor_name', 'channel-name', 'channel_name'),
-      'source-system': field(control, 'source-system', 'source_system'),
-      'event-timestamp': numberField(control, 'event-timestamp', 'event_timestamp'),
-      'expires-at': numberField(control, 'expires-at', 'expires_at'),
-      'signature-scope': field(control, 'signature-scope', 'signature_scope'),
-    })
-  )}`;
-}
-export function normalizeNativeCommentControl(source: NativeCommentControl): NativeCommentControl {
-  return compact({
-    ...source,
-    hyperbeam_message_id: field(source, 'message_id', 'hyperbeam_message_id', 'id'),
-    hyperbeam_owner: field(source, 'hyperbeam-owner', 'hyperbeam_owner'),
-    hyperbeam_committers: field(source, 'hyperbeam-committers', 'hyperbeam_committers'),
-    hyperbeam_commitment_verification: field(
-      source,
-      'hyperbeam-commitment-verification',
-      'hyperbeam_commitment_verification'
-    ),
-    schema: field(source, 'schema'),
-    type: field(source, 'type'),
-    control: field(source, 'control'),
-    action: field(source, 'action'),
-    authority: field(source, 'authority'),
-    target: field(source, 'target-id', 'target_id', 'target'),
-    comment_id: field(source, 'comment-id', 'comment_id'),
-    subject: field(source, 'subject'),
-    owner: field(source, 'owner'),
-    actor: field(source, 'actor', 'channel-id', 'channel_id'),
-    actor_name: field(source, 'actor-name', 'actor_name', 'channel-name', 'channel_name'),
-    source_system: field(source, 'source-system', 'source_system'),
-    event_timestamp: numberField(source, 'event-timestamp', 'event_timestamp'),
-    expires_at: numberField(source, 'expires-at', 'expires_at'),
-    signature_scope: field(source, 'signature-scope', 'signature_scope'),
-    signature: field(source, 'channel-signature', 'signature'),
-    signing_ts: field(source, 'signing-ts', 'signing_ts'),
-  });
+export function emptyNativeCommentControls(): NativeCommentControls {
+  return { hidden: [], pinned: [], hearted: [] };
 }
 
-export function latestNativeCommentControls(controls: Array<NativeCommentControl>): Map<string, NativeCommentControl> {
-  const latest = new Map<string, NativeCommentControl>();
-  controls.map(normalizeNativeCommentControl).forEach((control) => {
-    const key = nativeCommentControlKey(control);
-    if (!key) return;
-    const current = latest.get(key);
-    if (!current || compareNativeCommentControls(current, control) < 0) latest.set(key, control);
-  });
-  return latest;
+export function nativeCommentControlsReferenceKeys(target: string): Record<string, string> {
+  return { 'reference-type': NATIVE_COMMENT_CONTROLS_REFERENCE_TYPE, target };
 }
 
-export function nativeCommentControlKey(control: NativeCommentControl): string | null {
-  const normalized = normalizeNativeCommentControl(control);
-  if (normalized.control === 'visibility' && normalized.comment_id && normalized.authority) {
-    return `visibility:${normalized.authority}:${normalized.comment_id}`;
-  }
-  if ((normalized.control === 'pin' || normalized.control === 'creator-like') && normalized.comment_id) {
-    return `${normalized.control}:${normalized.comment_id}`;
-  }
-  if (normalized.control === 'block' && normalized.owner && normalized.subject) {
-    return `block:${normalized.owner}:${normalized.subject}`;
-  }
-  return null;
+export function nativeCommentBlocksReferenceKeys(owner: string): Record<string, string> {
+  return { 'reference-type': NATIVE_COMMENT_BLOCKS_REFERENCE_TYPE, 'content-owner': owner };
 }
 
-export function isNativeCommentControlEnabled(control: NativeCommentControl | undefined, now = Date.now()): boolean {
-  if (!control) return false;
-  const normalized = normalizeNativeCommentControl(control);
-  if (normalized.control === 'visibility') return normalized.action === 'hidden';
-  if (normalized.control === 'pin') return normalized.action === 'pinned';
-  if (normalized.control === 'creator-like') return normalized.action === 'liked';
-  if (normalized.control !== 'block' || normalized.action !== 'blocked') return false;
-  return !normalized.expires_at || normalized.expires_at * 1000 > now;
-}
-
-export function hasNativeCommentControlAuthority(
-  control: NativeCommentControl,
-  context: NativeCommentControlContext
-): boolean {
-  const normalized = normalizeNativeCommentControl(control);
-  const { target, owner, comment } = context;
-  if (normalized.control === 'block') {
-    return Boolean(
-      owner &&
-      normalized.target === owner &&
-      normalized.owner === owner &&
-      normalized.actor === owner &&
-      normalized.authority === 'owner' &&
-      normalized.subject &&
-      ['blocked', 'unblocked'].includes(String(normalized.action))
-    );
-  }
-
-  const commentId = field(comment, 'comment-id', 'comment_id');
-  const commentTarget = field(comment, 'claim-id', 'claim_id', 'target');
-  const commentAuthor = field(comment, 'channel-id', 'channel_id', 'author');
-  if (!comment || normalized.comment_id !== commentId || normalized.target !== target || commentTarget !== target) {
-    return false;
-  }
-  if (normalized.control === 'visibility') {
-    if (!['hidden', 'visible'].includes(String(normalized.action))) return false;
-    if (normalized.authority === 'author') return normalized.actor === commentAuthor;
-    return Boolean(
-      owner && normalized.owner === owner && normalized.authority === 'owner' && normalized.actor === owner
-    );
-  }
-  if (normalized.control === 'pin') {
-    const parent = field(comment, 'parent-id', 'parent_id', 'parent');
-    return Boolean(
-      owner &&
-      normalized.owner === owner &&
-      normalized.authority === 'owner' &&
-      normalized.actor === owner &&
-      (!parent || parent === 'root') &&
-      ['pinned', 'unpinned'].includes(String(normalized.action))
-    );
-  }
-  if (normalized.control === 'creator-like') {
-    return Boolean(
-      owner &&
-      normalized.owner === owner &&
-      normalized.authority === 'owner' &&
-      normalized.actor === owner &&
-      ['liked', 'unliked'].includes(String(normalized.action))
-    );
-  }
-  return false;
-}
-
-export function hasNativeCommentControlCommitterAuthority(
-  control: NativeCommentControl,
-  context: { targetOwner: string | null; comment?: Record<string, any> }
-): boolean {
-  const normalized = normalizeNativeCommentControl(control);
-  const committer = normalized.hyperbeam_owner;
-  if (!committer || normalized.hyperbeam_commitment_verification !== 'verified') return false;
-
-  if (normalized.authority === 'author') {
-    return Boolean(context.comment && committer === field(context.comment, 'hyperbeam-owner', 'hyperbeam_owner'));
-  }
-  if (normalized.authority === 'owner') return Boolean(context.targetOwner && committer === context.targetOwner);
-  return false;
-}
-
-export function projectNativeCommentControlState(
-  comment: Record<string, any>,
-  owner: string | null,
-  controls: Map<string, NativeCommentControl>
-): NativeCommentControlProjection {
-  const commentId = String(field(comment, 'comment-id', 'comment_id') || '');
-  const author = String(field(comment, 'channel-id', 'channel_id', 'author') || '');
-  const removed = isNativeCommentControlEnabled(controls.get(`visibility:author:${commentId}`));
-  const hidden = isNativeCommentControlEnabled(controls.get(`visibility:owner:${commentId}`));
-  const blocked = Boolean(owner && author && isNativeCommentControlEnabled(controls.get(`block:${owner}:${author}`)));
-  const suppressed = removed || hidden || blocked;
+export function nativeCommentControlsItem(target: string, controls: NativeCommentControls): Record<string, any> {
   return {
-    removed,
-    hidden,
-    blocked,
-    is_pinned: !suppressed && isNativeCommentControlEnabled(controls.get(`pin:${commentId}`)),
-    creator_liked: isNativeCommentControlEnabled(controls.get(`creator-like:${commentId}`)),
+    schema: NATIVE_COMMENT_CONTROL_SCHEMA,
+    type: NATIVE_COMMENT_CONTROLS_TYPE,
+    target,
+    'content-type': CONTENT_TYPE,
+    body: JSON.stringify(controls),
   };
 }
 
-export function legacyBlockControlsToImport(
-  legacyChannels: Array<Record<string, any>>,
-  nativeStates: Array<Record<string, any>>,
-  now = Date.now()
-): Array<NativeCommentBlockImport> {
-  const nativeSubjects = new Set(nativeStates.map((entry) => String(entry?.blocked_channel_id || '')).filter(Boolean));
-  return legacyChannels.flatMap((entry) => {
-    const subject = String(entry?.blocked_channel_id || '');
-    if (!subject || entry?.blocked === false || nativeSubjects.has(subject)) return [];
-    nativeSubjects.add(subject);
-    return [
-      compact({
-        subject,
-        subject_name: String(entry?.blocked_channel_name || subject),
-        expires_at: legacyBlockExpiresAt(entry, now),
-      }),
-    ];
-  });
+export function nativeCommentBlocksItem(owner: string, blocks: Array<NativeCommentBlock>): Record<string, any> {
+  return {
+    schema: NATIVE_COMMENT_CONTROL_SCHEMA,
+    type: NATIVE_COMMENT_BLOCKS_TYPE,
+    'content-owner': owner,
+    'content-type': CONTENT_TYPE,
+    body: JSON.stringify(
+      blocks.map((block) => ({
+        channel: block.channel,
+        name: block.name,
+        ...(block.expires_at !== undefined && { 'expires-at': block.expires_at }),
+      }))
+    ),
+  };
 }
 
-function compareNativeCommentControls(left: NativeCommentControl, right: NativeCommentControl): number {
-  const timestampDifference = Number(left.event_timestamp || 0) - Number(right.event_timestamp || 0);
-  if (timestampDifference) return timestampDifference;
-  return String(left.hyperbeam_message_id || '').localeCompare(String(right.hyperbeam_message_id || ''));
-}
-
-function legacyBlockExpiresAt(entry: Record<string, any>, now: number): number | undefined {
-  const nowSeconds = Math.floor(now / 1000);
-  const remaining = Number(entry?.ban_remaining);
-  if (Number.isFinite(remaining) && remaining > 0) return nowSeconds + Math.ceil(remaining);
-
-  const duration = Number(entry?.banned_for);
-  if (!Number.isFinite(duration) || duration <= 0) return undefined;
-  const source = entry?.blocked_at;
-  const numeric = Number(source);
-  if (Number.isFinite(numeric) && numeric > 0) {
-    return Math.floor(numeric > 1e12 ? numeric / 1000 : numeric) + duration;
+// Inputs must already have exact commitment verification. Null when the item
+// is not the controls of that content.
+export function normalizeNativeCommentControls(
+  payload: Record<string, any>,
+  target: string
+): NativeCommentControls | null {
+  if (
+    payload?.schema !== NATIVE_COMMENT_CONTROL_SCHEMA ||
+    payload.type !== NATIVE_COMMENT_CONTROLS_TYPE ||
+    payload.target !== target
+  )
+    return null;
+  const value = parseBody(payload);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const controls = emptyNativeCommentControls();
+  for (const kind of KINDS) {
+    const ids = value[kind] ?? [];
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string' && idPattern.test(id))) return null;
+    controls[kind] = Array.from(new Set<string>(ids));
   }
-  const parsed = Date.parse(String(source || ''));
-  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) + duration : undefined;
+  return controls;
+}
+
+// Null when the item is not that owner's block list.
+export function normalizeNativeCommentBlocks(
+  payload: Record<string, any>,
+  owner: string
+): Array<NativeCommentBlock> | null {
+  if (
+    payload?.schema !== NATIVE_COMMENT_CONTROL_SCHEMA ||
+    payload.type !== NATIVE_COMMENT_BLOCKS_TYPE ||
+    payload['content-owner'] !== owner
+  )
+    return null;
+  const value = parseBody(payload);
+  if (!Array.isArray(value)) return null;
+  const blocks: Array<NativeCommentBlock> = [];
+  for (const entry of value) {
+    const expiresAt = entry?.['expires-at'];
+    if (
+      typeof entry?.channel !== 'string' ||
+      !idPattern.test(entry.channel) ||
+      typeof entry.name !== 'string' ||
+      (expiresAt !== undefined && !(Number.isSafeInteger(expiresAt) && expiresAt > 0))
+    )
+      return null;
+    if (blocks.some((block) => block.channel === entry.channel)) continue;
+    blocks.push({
+      channel: entry.channel,
+      name: entry.name,
+      ...(expiresAt !== undefined && { expires_at: expiresAt }),
+    });
+  }
+  return blocks;
+}
+
+export function withNativeCommentControl(
+  controls: NativeCommentControls,
+  kind: NativeCommentControlKind,
+  commentId: string,
+  enabled: boolean
+): NativeCommentControls {
+  const others = controls[kind].filter((id) => id !== commentId);
+  return { ...controls, [kind]: enabled ? [...others, commentId] : others };
+}
+
+export function withNativeCommentBlock(
+  blocks: Array<NativeCommentBlock>,
+  channel: string,
+  block: NativeCommentBlock | null
+): Array<NativeCommentBlock> {
+  const others = blocks.filter((entry) => entry.channel !== channel);
+  return block ? [...others, block] : others;
+}
+
+export function sameNativeCommentBlocks(left: Array<NativeCommentBlock>, right: Array<NativeCommentBlock>): boolean {
+  return blocksKey(left) === blocksKey(right);
+}
+
+// A block ends at its time, in seconds.
+export function isNativeCommentBlockActive(block: NativeCommentBlock | undefined, now = Date.now()): boolean {
+  return Boolean(block && (!block.expires_at || block.expires_at * 1000 > now));
+}
+
+// Pins apply to top-level comments only, and not while a comment is hidden or
+// its author blocked.
+export function projectNativeCommentControlState(
+  comment: Record<string, any>,
+  controls: NativeCommentControls,
+  blocks: Array<NativeCommentBlock>,
+  now = Date.now()
+): NativeCommentControlProjection {
+  const commentId = String(comment?.comment_id || '');
+  const author = String(comment?.channel_id || '');
+  const hidden = controls.hidden.includes(commentId);
+  const blocked = Boolean(
+    author &&
+    isNativeCommentBlockActive(
+      blocks.find((block) => block.channel === author),
+      now
+    )
+  );
+  return {
+    hidden,
+    blocked,
+    is_pinned: !hidden && !blocked && !comment?.parent_id && controls.pinned.includes(commentId),
+    creator_liked: controls.hearted.includes(commentId),
+  };
+}
+
+function blocksKey(blocks: Array<NativeCommentBlock>): string {
+  return JSON.stringify([...blocks].sort((left, right) => left.channel.localeCompare(right.channel)));
+}
+
+function parseBody(payload: Record<string, any>): any {
+  const body = payload.data ?? payload.body;
+  if (typeof body !== 'string') return null;
+  try {
+    return JSON.parse(body);
+  } catch {
+    return null;
+  }
 }

@@ -38,6 +38,7 @@ import {
   type NativeUploadMetadata,
 } from 'util/nativeUploads';
 import {
+  newerReference,
   nextReferenceTimestamp,
   normalizeReferenceMessage,
   referenceAuthority,
@@ -61,17 +62,15 @@ import {
 } from 'util/nativeComments';
 import {
   isNativeMessageId,
-  nativeMessageVersionRef,
   verifiedNativeOwnerMatches,
   verifyNativeMessage,
   type VerifiedNativeMessage,
 } from 'util/nativeMessageVerification';
 import { sha256 } from 'util/nativeHls';
 import {
-  NATIVE_REACTION_SCHEMA,
-  NATIVE_REACTION_SIGNATURE_SCOPE,
-  NATIVE_REACTION_TYPE,
-  nativeReactionToggleRemoves,
+  nativeReactionItem,
+  nativeReactionReferenceKeys,
+  nextNativeReaction,
   normalizeNativeReaction,
   projectNativeReactions,
   validNativeReactionTarget,
@@ -132,31 +131,33 @@ import {
   type NativePreferenceState,
 } from 'util/nativePreferences';
 import {
-  NATIVE_SUBSCRIPTION_SCHEMA,
-  NATIVE_SUBSCRIPTION_SIGNATURE_SCOPE,
-  NATIVE_SUBSCRIPTION_TYPE,
-  activeNativeSubscriptions,
-  collapseNativeSubscriptionStates,
-  isNextNativeSubscriptionRevision,
-  nativeSubscriptionChannelRef,
+  nativeSubscriptionChannelId,
+  nativeSubscriptionItem,
   nativeSubscriptionNotificationsDisabled,
-  nativeSubscriptionRef,
-  normalizeNativeSubscription,
-  type NativeSubscription,
-  type NativeSubscriptionOperation,
+  nativeSubscriptionReferenceKeys,
+  normalizeNativeSubscriptions,
+  sameNativeFollows,
+  withNativeFollow,
+  withoutNativeFollow,
+  type NativeFollow,
 } from 'util/nativeSubscriptions';
 import { activeWalletSigner, getHyperbeamAccount } from 'util/hyperbeamAccount';
 import { normalizeContentRestrictionResponse } from 'util/hyperbeamContentRestriction';
 import {
-  hasNativeCommentControlAuthority,
-  hasNativeCommentControlCommitterAuthority,
-  latestNativeCommentControls,
-  NATIVE_COMMENT_CONTROL_SCHEMA,
-  NATIVE_COMMENT_CONTROL_SIGNATURE_SCOPE,
-  NATIVE_COMMENT_CONTROL_TYPE,
-  normalizeNativeCommentControl,
+  emptyNativeCommentControls,
+  nativeCommentBlocksItem,
+  nativeCommentBlocksReferenceKeys,
+  nativeCommentControlsItem,
+  nativeCommentControlsReferenceKeys,
+  normalizeNativeCommentBlocks,
+  normalizeNativeCommentControls,
   projectNativeCommentControlState,
-  type NativeCommentControl,
+  sameNativeCommentBlocks,
+  withNativeCommentBlock,
+  withNativeCommentControl,
+  type NativeCommentBlock,
+  type NativeCommentControlKind,
+  type NativeCommentControls,
 } from 'util/nativeCommentControls';
 import { FF_MAX_CHARS_IN_COMMENT } from 'constants/form-field';
 import { withRsaPrimes } from 'util/rsaJwk';
@@ -175,12 +176,12 @@ const LEGACY_UNSET_RELEASE_TIME = 2_147_483_647;
 const HYPERBEAM_AUTH_DEVICE_PROXY_BASE = '/$/api/hyperbeam-auth-device/v1';
 const HYPERBEAM_PUBLIC_DEVICE_PROXY_BASE = '/$/api/hyperbeam-public-device/v1';
 const nativeCommentQueryCache = new Map<string, { expiresAt: number; promise: Promise<Array<any>> }>();
-const nativeCommentControlQueryCache = new Map<
+const nativeReferenceStateCache = new Map<
   string,
-  { expiresAt: number; promise: Promise<Array<NativeCommentControl>> }
+  { expiresAt: number; promise: Promise<Map<string, ReferenceState>> }
 >();
-const nativeReactionQueryCache = new Map<string, { expiresAt: number; promise: Promise<Array<NativeReaction>> }>();
-const recentNativeReactionWrites = new Map<string, Map<string, NativeReaction>>();
+// Inits this page wrote, by their keys, until the query index lists them.
+const recentReferenceInits = new Map<string, Array<string>>();
 const nativePlaylistQueryCache = new Map<string, { expiresAt: number; promise: Promise<Array<NativePlaylist>> }>();
 const nativePlaylistReferenceQueryCache = new Map<
   string,
@@ -191,10 +192,6 @@ const nativePreferenceReferenceQueryCache = new Map<
   { expiresAt: number; promise: Promise<Array<NativePreferenceReference>> }
 >();
 const nativePreferenceStateByOwner = new Map<string, NativePreferenceState>();
-const nativeSubscriptionQueryCache = new Map<
-  string,
-  { expiresAt: number; promise: Promise<Array<NativeSubscription>> }
->();
 const nativeCommentTargetOwnerCache = new Map<string, { expiresAt: number; promise: Promise<string | null> }>();
 const activeAccountOwnerCache = new Map<string, { expiresAt: number; promise: Promise<string | null> }>();
 const nativePreferenceOwnerCache = new Map<string, { expiresAt: number; promise: Promise<string | null> }>();
@@ -223,12 +220,7 @@ const nativeNotificationInbox = createNativeNotificationInbox({
   },
   query: fetchHyperbeamQueryPaths,
   read: fetchVerifiedNativeMessage,
-  subscriptions: (profile) =>
-    fetchNativeSubscriptionCollection({
-      schema: NATIVE_SUBSCRIPTION_SCHEMA,
-      type: NATIVE_SUBSCRIPTION_TYPE,
-      'profile-id': profile,
-    }),
+  follows: async (identity) => (await fetchNativeFollows(identity.id, identity.owner)).follows,
   ownComments: (profile) =>
     fetchNativeCommentCollection({ schema: NATIVE_COMMENT_SCHEMA, type: NATIVE_COMMENT_TYPE, author: profile }),
   comments: async (target) =>
@@ -1410,17 +1402,11 @@ export async function fetchHyperbeamSubscriptions(): Promise<Array<Subscription>
   const account = getHyperbeamAccount();
   const owner = await activeHyperbeamAccountOwner();
   if (!account || !owner) return [];
-
-  const subscriptions = activeNativeSubscriptions(
-    await fetchNativeSubscriptionCollection({
-      schema: NATIVE_SUBSCRIPTION_SCHEMA,
-      type: NATIVE_SUBSCRIPTION_TYPE,
-      'profile-id': account.id,
-    })
-  ).filter((subscription) => subscription.owner === owner);
-  return subscriptions.map(nativeSubscriptionForRedux);
+  return (await fetchNativeFollows(account.id, owner)).follows.map(nativeSubscriptionForRedux);
 }
 
+// A follow, a bell change or an unfollow writes the whole new list, then sets
+// the account's follow reference (or inits it at the first follow).
 export async function fetchHyperbeamSubscriptionUpdate(
   params: NativeSubscriptionWriteParams,
   unfollow = false
@@ -1430,220 +1416,56 @@ export async function fetchHyperbeamSubscriptionUpdate(
   if (!account || !owner) throw new Error('Create or log in to a HyperBEAM account before following channels');
 
   const target = nativeSubscriptionTarget(params);
-  const subscriptionRef = nativeSubscriptionRef(owner, target.channelRef);
-  const current = await fetchNativeSubscriptionHead(subscriptionRef);
-  const notificationsDisabled = nativeSubscriptionNotificationsDisabled(params.notificationsDisabled);
-
-  if (unfollow && (!current || current.state === 'removed')) return fetchHyperbeamSubscriptions();
-  if (
-    !unfollow &&
-    current?.state === 'active' &&
-    current.channel_uri === target.channelUri &&
-    current.channel_name === target.channelName &&
-    current.notifications_disabled === notificationsDisabled
-  ) {
-    return fetchHyperbeamSubscriptions();
-  }
-
-  const timestamp = Date.now();
-  const operation: NativeSubscriptionOperation = unfollow
-    ? 'unfollow'
-    : current?.state === 'active'
-      ? 'update'
-      : 'follow';
-  const message = nativeSubscriptionMessage({
-    subscriptionRef,
-    channelRef: target.channelRef,
-    channelUri: target.channelUri,
-    channelName: target.channelName,
-    profileId: account.id,
-    profileName: account.name,
-    notificationsDisabled,
-    state: unfollow ? 'removed' : 'active',
-    operation,
-    origin: current?.origin || 'native',
-    importedAt: current?.imported_at,
-    revision: current ? current.revision + 1 : 0,
-    revisionOf: current ? subscriptionRef : undefined,
-    previousVersion: current?.version_ref,
-    versionRef: nativeMessageVersionRef(),
-    createdAt: current?.created_at || timestamp,
-    updatedAt: timestamp,
-  });
-  validateNativeSubscriptionWrite(message, owner);
-
-  const messageId = await activeWalletSigner().write(message, `channel ${operation}`);
-  nativeSubscriptionQueryCache.clear();
-  const written = await fetchNativeSubscriptionById(messageId);
-  const validWrite = current
-    ? written &&
-      isNextNativeSubscriptionRevision(
-        current.revision_of ? await subscriptionRoot(current) : current,
-        current,
-        written
-      )
-    : written && !written.revision_of && written.subscription_ref === subscriptionRef;
-  if (!written || !validWrite || written.owner !== owner) {
-    throw new Error('HyperBEAM subscription update failed commitment or ownership verification');
-  }
-
-  return fetchHyperbeamSubscriptions();
-}
-
-async function subscriptionRoot(current: NativeSubscription): Promise<NativeSubscription> {
-  const versions = await fetchNativeSubscriptionCollection({
-    schema: NATIVE_SUBSCRIPTION_SCHEMA,
-    type: NATIVE_SUBSCRIPTION_TYPE,
-    'subscription-ref': current.subscription_ref,
-  });
-  const root = versions.find(
-    (subscription) => subscription.subscription_ref === current.subscription_ref && !subscription.revision_of
-  );
-  if (!root) throw new Error('HyperBEAM subscription root is unavailable');
-  return root;
-}
-
-async function fetchNativeSubscriptionHead(subscriptionRef: string): Promise<NativeSubscription | null> {
-  const current = collapseNativeSubscriptionStates(
-    await fetchNativeSubscriptionCollection({
-      schema: NATIVE_SUBSCRIPTION_SCHEMA,
-      type: NATIVE_SUBSCRIPTION_TYPE,
-      'subscription-ref': subscriptionRef,
-    })
-  );
-  return current.find((subscription) => subscription.subscription_ref === subscriptionRef) || null;
-}
-
-async function fetchNativeSubscriptionCollection(selectors: Record<string, any>): Promise<Array<NativeSubscription>> {
-  const request = nativeQueryRequest(selectors);
-  const key = stableJson(request);
-  return cachedNativeQuery(nativeSubscriptionQueryCache, key, async () => {
-    const paths = uniquePaths(queryPaths(await fetchPublicQueryJson(request)));
-    const subscriptions = await resolveNativeSubscriptionPaths(paths);
-    return subscriptions.filter((subscription) =>
-      Object.entries(selectors).every(([selector, expected]) => {
-        const fieldName = selector.replace(/-([a-z])/g, (_, character) => `_${character}`);
-        return subscription[fieldName] === expected;
-      })
-    );
-  });
-}
-
-async function resolveNativeSubscriptionPaths(paths: Array<string>): Promise<Array<NativeSubscription>> {
-  const subscriptions: Array<NativeSubscription | null> = Array.from({ length: paths.length }, () => null);
-  let cursor = 0;
-  const workers = Array.from({ length: Math.min(paths.length, NATIVE_COMMENT_READ_CONCURRENCY) }, async () => {
-    while (cursor < paths.length) {
-      const index = cursor++;
-      subscriptions[index] = await fetchNativeSubscriptionById(paths[index]);
+  const keys = nativeSubscriptionReferenceKeys(account.id);
+  return serializeUploadWrite(referenceWriteKey(keys), async () => {
+    nativeReferenceStateCache.delete(stableJson(keys));
+    const { state, follows } = await fetchNativeFollows(account.id, owner);
+    const next = unfollow
+      ? withoutNativeFollow(follows, target.channel_id)
+      : withNativeFollow(follows, target, Date.now());
+    if (!sameNativeFollows(follows, next)) {
+      const item = nativeSubscriptionItem(account.id, next);
+      if (!normalizeNativeSubscriptions(item, account.id)) {
+        throw new Error('Native subscription fields are invalid or exceed their limits');
+      }
+      const label = unfollow ? 'channel unfollow' : 'channel follow';
+      const itemId = await activeWalletSigner().write(item, label);
+      await writeReferenceValue(keys, state, itemId, label);
     }
+    return fetchHyperbeamSubscriptions();
   });
-  await Promise.all(workers);
-  return subscriptions.filter((subscription): subscription is NativeSubscription => Boolean(subscription));
 }
 
-async function fetchNativeSubscriptionById(id: string): Promise<NativeSubscription | null> {
-  if (!isNativeMessageId(id)) return null;
-  const normalizedId = id.replace(/^\/+/, '');
-  const verified = await fetchVerifiedNativeMessage(normalizedId);
-  if (!verified) return null;
-  const subscription = normalizeNativeSubscription({
-    ...verified.payload,
-    message_id: normalizedId,
-    'hyperbeam-owner': verified.owner,
-  });
-  if (!subscription) return null;
-  const profile = await verifiedNativeSubscriptionProfile(subscription);
-  return profile ? { ...subscription, profile_name: profile.name } : null;
+// The account's follow list: the head of its follow reference, which the
+// account's owner must hold. Empty before the first follow.
+async function fetchNativeFollows(
+  profileId: string,
+  owner: string
+): Promise<{ state?: ReferenceState; follows: Array<NativeFollow> }> {
+  const state = (await fetchReferenceStates(nativeSubscriptionReferenceKeys(profileId))).get(owner);
+  return { state, follows: (state && normalizeNativeSubscriptions(state.item.payload, profileId)) || [] };
 }
 
-async function verifiedNativeSubscriptionProfile(subscription: NativeSubscription): Promise<{ name: string } | null> {
-  const channel = await fetchNativeChannel(subscription.profile_id);
-  if (
-    !channel ||
-    channel.owner !== subscription.owner ||
-    (subscription.profile_name && subscription.profile_name !== channel.name)
-  )
-    return null;
-  return { name: channel.name };
-}
-
-function nativeSubscriptionTarget(params: NativeSubscriptionWriteParams): {
-  channelRef: string;
-  channelUri: string;
-  channelName: string;
-} {
-  const channelUri = String(params.uri || '').trim();
-  const channelName = String(params.channelName || '').trim();
+function nativeSubscriptionTarget(params: NativeSubscriptionWriteParams): Omit<NativeFollow, 'enabled_at'> {
+  const uri = String(params.uri || '').trim();
   let channelClaimId;
   try {
-    ({ channelClaimId } = parseURI(channelUri));
+    ({ channelClaimId } = parseURI(uri));
   } catch {}
   if (!channelClaimId) throw new Error('Following requires a permanent channel URI with a full channel ID');
   return {
-    channelRef: nativeSubscriptionChannelRef(channelClaimId),
-    channelUri,
-    channelName,
+    channel_id: nativeSubscriptionChannelId(channelClaimId),
+    uri,
+    name: String(params.channelName || '').trim(),
+    notifications_disabled: nativeSubscriptionNotificationsDisabled(params.notificationsDisabled),
   };
 }
 
-function nativeSubscriptionMessage(params: {
-  subscriptionRef: string;
-  channelRef: string;
-  channelUri: string;
-  channelName: string;
-  profileId: string;
-  profileName: string;
-  notificationsDisabled: boolean;
-  state: 'active' | 'removed';
-  operation: NativeSubscriptionOperation;
-  origin: 'native' | 'legacy-import';
-  importedAt?: number;
-  revision: number;
-  revisionOf?: string;
-  previousVersion?: string;
-  versionRef: string;
-  createdAt: number;
-  updatedAt: number;
-}): Record<string, any> {
-  return compactParams({
-    schema: NATIVE_SUBSCRIPTION_SCHEMA,
-    type: NATIVE_SUBSCRIPTION_TYPE,
-    'subscription-ref': params.subscriptionRef,
-    'channel-ref': params.channelRef,
-    'channel-uri': params.channelUri,
-    'channel-name': params.channelName,
-    'profile-id': params.profileId,
-    'profile-name': params.profileName,
-    'notifications-disabled': params.notificationsDisabled,
-    state: params.state,
-    operation: params.operation,
-    'source-system': params.origin,
-    'imported-at': params.importedAt,
-    revision: params.revision,
-    'version-ref': params.versionRef,
-    'revision-of': params.revisionOf,
-    'previous-version': params.previousVersion,
-    'created-at': params.createdAt,
-    'updated-at': params.updatedAt,
-    'signature-scope': NATIVE_SUBSCRIPTION_SIGNATURE_SCOPE,
-  });
-}
-
-function validateNativeSubscriptionWrite(message: Record<string, any>, owner: string) {
-  const candidate = normalizeNativeSubscription({
-    ...message,
-    message_id: 's'.repeat(43),
-    'hyperbeam-owner': owner,
-  });
-  if (!candidate) throw new Error('Native subscription fields are invalid or exceed their limits');
-}
-
-function nativeSubscriptionForRedux(subscription: NativeSubscription): Subscription {
+function nativeSubscriptionForRedux(follow: NativeFollow): Subscription {
   return {
-    uri: subscription.channel_uri,
-    channelName: subscription.channel_name,
-    notificationsDisabled: subscription.notifications_disabled,
+    uri: follow.uri,
+    channelName: follow.name,
+    notificationsDisabled: follow.notifications_disabled,
   };
 }
 
@@ -1667,14 +1489,16 @@ async function nativeReactionList(
   subject: NativeReactionSubject
 ): Promise<ReactionListResponse> {
   const validTargets = Array.from(new Set(targets.filter(validNativeReactionTarget)));
-  const [collections, viewerOwner] = await Promise.all([
-    Promise.all(validTargets.map((target) => fetchNativeReactionCollection(target, subject))),
+  const [reactions, viewerOwner] = await Promise.all([
+    Promise.all(validTargets.map((target) => fetchNativeReactions(target, subject))),
     activeHyperbeamAccountOwner(),
   ]);
-  const projected = projectNativeReactions(collections.flat(), viewerOwner);
+  const projected = projectNativeReactions(reactions.flat(), viewerOwner);
   return reactionListResponse(validTargets, projected.my_reactions, projected.others_reactions);
 }
 
+// A switch or a clear writes the new state's item, then sets the reactor's
+// reference on the target (or inits it at the first reaction).
 async function writeNativeReaction(params: {
   target: string;
   subject: NativeReactionSubject;
@@ -1686,137 +1510,32 @@ async function writeNativeReaction(params: {
   if (params.reaction !== 'like' && params.reaction !== 'dislike') {
     throw new Error('This native reaction type is not implemented');
   }
-
-  const [owner, existing] = await Promise.all([
-    activeHyperbeamAccountOwner(),
-    fetchNativeReactionCollection(params.target, params.subject),
-  ]);
+  const owner = await activeHyperbeamAccountOwner();
   if (!owner) throw new Error('Sign up or log in with the HyperBEAM account before reacting');
 
-  const current = projectNativeReactions(existing, owner).current.find((reaction) => reaction.owner === owner);
-  const shouldRemove = Boolean(
-    params.remove || (params.toggle && nativeReactionToggleRemoves(current, params.reaction))
-  );
-  if (shouldRemove && (!current || current.state !== 'active' || current.reaction !== params.reaction)) {
-    return { success: true, ...(await nativeReactionList([params.target], params.subject)) };
-  }
-
-  const profile = getHyperbeamAccount();
-  const eventTimestamp = Date.now();
-  const operation = shouldRemove ? 'remove' : 'set';
-  const message = compactParams({
-    schema: NATIVE_REACTION_SCHEMA,
-    type: NATIVE_REACTION_TYPE,
-    'reaction-ref': current?.reaction_ref || nativeMessageVersionRef(),
-    target: params.target,
-    subject: params.subject,
-    reaction: params.reaction,
-    state: shouldRemove ? 'removed' : 'active',
-    operation,
-    revision: current ? current.revision + 1 : 0,
-    'version-ref': nativeMessageVersionRef(),
-    'revision-of': current ? current.reaction_ref : undefined,
-    'previous-version': current?.version_ref,
-    'event-timestamp': eventTimestamp,
-    author: profile?.id,
-    'profile-id': profile?.id,
-    'profile-name': profile?.name,
-    'signature-scope': NATIVE_REACTION_SIGNATURE_SCOPE,
-  });
-  const messageId = await activeWalletSigner().write(message, `${params.subject} reaction`);
-  nativeReactionQueryCache.clear();
-  const written = await fetchNativeReactionById(messageId);
-  if (!written || written.owner !== owner) {
-    throw new Error('HyperBEAM native reaction failed commitment or ownership verification');
-  }
-  rememberNativeReactionWrite(written);
-
-  // The committed message is already exact-read and verified above. Project
-  // it immediately instead of requiring the match index to expose it in the
-  // same event-loop turn. Query remains discovery only, never authority.
-  const projected = projectNativeReactions(mergeNativeReactionEvents(existing, [written]), owner);
-
-  return {
-    success: true,
-    message_id: messageId,
-    ...reactionListResponse([params.target], projected.my_reactions, projected.others_reactions),
-  };
-}
-
-async function fetchNativeReactionCollection(
-  target: string,
-  subject: NativeReactionSubject
-): Promise<Array<NativeReaction>> {
-  const selectors = {
-    schema: NATIVE_REACTION_SCHEMA,
-    type: NATIVE_REACTION_TYPE,
-    target,
-    subject,
-  };
-  const request = nativeQueryRequest(selectors);
-  const key = stableJson(request);
-  const discovered = await cachedNativeQuery(nativeReactionQueryCache, key, async () => {
-    const paths = uniquePaths(queryPaths(await fetchPublicQueryJson(request)));
-    const reactions = await resolveNativeReactionPaths(paths);
-    return reactions.filter(
-      (reaction) =>
-        reaction.schema === selectors.schema &&
-        reaction.type === selectors.type &&
-        reaction.target === target &&
-        reaction.subject === subject
-    );
-  });
-  return mergeNativeReactionEvents(discovered, recentNativeReactionWritesFor(target, subject));
-}
-
-function nativeReactionCollectionKey(target: string, subject: NativeReactionSubject): string {
-  return `${subject}\u0000${target}`;
-}
-
-function recentNativeReactionWritesFor(target: string, subject: NativeReactionSubject): Array<NativeReaction> {
-  return Array.from(recentNativeReactionWrites.get(nativeReactionCollectionKey(target, subject))?.values() || []);
-}
-
-function rememberNativeReactionWrite(reaction: NativeReaction): void {
-  const key = nativeReactionCollectionKey(reaction.target, reaction.subject);
-  const recent = recentNativeReactionWrites.get(key) || new Map<string, NativeReaction>();
-  recent.set(reaction.message_id, reaction);
-  while (recent.size > 100) recent.delete(recent.keys().next().value);
-  recentNativeReactionWrites.set(key, recent);
-}
-
-function mergeNativeReactionEvents(
-  discovered: Array<NativeReaction>,
-  recent: Array<NativeReaction>
-): Array<NativeReaction> {
-  const byId = new Map<string, NativeReaction>();
-  [...discovered, ...recent].forEach((reaction) => byId.set(reaction.message_id, reaction));
-  return Array.from(byId.values());
-}
-
-async function resolveNativeReactionPaths(paths: Array<string>): Promise<Array<NativeReaction>> {
-  const reactions: Array<NativeReaction | null> = Array.from({ length: paths.length }, () => null);
-  let cursor = 0;
-  const workers = Array.from({ length: Math.min(paths.length, NATIVE_COMMENT_READ_CONCURRENCY) }, async () => {
-    while (cursor < paths.length) {
-      const index = cursor++;
-      reactions[index] = await fetchNativeReactionById(paths[index]);
+  const keys = nativeReactionReferenceKeys(params.target, params.subject);
+  return serializeUploadWrite(referenceWriteKey(keys), async () => {
+    nativeReferenceStateCache.delete(stableJson(keys));
+    const state = (await fetchReferenceStates(keys)).get(owner);
+    const current = (state && normalizeNativeReaction(state.item.payload, owner, keys)?.reaction) || 'none';
+    const next = nextNativeReaction(current, params.reaction, params);
+    let written = state && { reference_id: state.init.id, message_id: state.item.messageId };
+    if (next !== current) {
+      const label = `${params.subject} reaction`;
+      const itemId = await activeWalletSigner().write(nativeReactionItem(params.target, params.subject, next), label);
+      written = { reference_id: await writeReferenceValue(keys, state, itemId, label), message_id: itemId };
     }
+    return { success: true, ...written, ...(await nativeReactionList([params.target], params.subject)) };
   });
-  await Promise.all(workers);
-  return reactions.filter((reaction): reaction is NativeReaction => Boolean(reaction));
 }
 
-async function fetchNativeReactionById(id: string): Promise<NativeReaction | null> {
-  if (!isNativeMessageId(id)) return null;
-  const normalizedId = id.replace(/^\/+/, '');
-  const verified = await fetchVerifiedNativeMessage(normalizedId);
-  if (!verified) return null;
-  return normalizeNativeReaction({
-    ...verified.payload,
-    message_id: normalizedId,
-    'hyperbeam-owner': verified.owner,
-  });
+// The current reaction of each committer on the target.
+async function fetchNativeReactions(target: string, subject: NativeReactionSubject): Promise<Array<NativeReaction>> {
+  const keys = nativeReactionReferenceKeys(target, subject);
+  const states = await fetchReferenceStates(keys);
+  return Array.from(states.values()).flatMap(
+    ({ item }) => normalizeNativeReaction(item.payload, item.owner, keys) || []
+  );
 }
 
 function reactionListResponse(
@@ -1846,7 +1565,7 @@ async function fetchNativeCommentSource(params: CommentListParams): Promise<Comm
 
   const comments = await fetchNativeCommentCollection(selectors);
   const projected = await projectNativeCommentCollection(comments);
-  let visibleComments = projected.items.filter((comment) => !comment.removed && !comment.hidden && !comment.blocked);
+  let visibleComments = projected.items.filter((comment) => !comment.hidden && !comment.blocked);
   // Drop replies whose ancestors are not visible (deleted or unverifiable
   // parents): they can never render, so counting them skews total_items.
   for (let size = -1; visibleComments.length !== size; ) {
@@ -1911,7 +1630,7 @@ function nativeCommentChildCounts(comments: Array<any>): Map<string, number> {
 function nativeCommentMatchesParams(comment: any, params: CommentListParams): boolean {
   if (params.claim_id && String(comment?.parent_id || 'root') !== String(params.parent_id || 'root')) return false;
   if (params.author_claim_id && String(comment?.channel_id || '') !== String(params.author_claim_id)) return false;
-  const isHidden = Boolean(comment?.removed || comment?.hidden || comment?.blocked);
+  const isHidden = Boolean(comment?.hidden || comment?.blocked);
   if (params.hidden) return isHidden;
   if (params.visible === false) return isHidden;
   return !isHidden;
@@ -2009,7 +1728,7 @@ async function fetchNativeCommentById(id: string): Promise<any | null> {
     parent = ancestor.parent_id;
   }
   const projected = await projectNativeCommentCollection(chain);
-  if (projected.items.some((item) => item.removed || item.hidden || item.blocked)) return null;
+  if (projected.items.some((item) => item.hidden || item.blocked)) return null;
   const children = await fetchNativeCommentSource({ claim_id: comment.claim_id, parent_id: comment.comment_id });
   return { ...projected.items[0], replies: children.totalFilteredItems };
 }
@@ -2071,34 +1790,30 @@ async function activeHyperbeamAccountOwner(): Promise<string | null> {
 
 type NativeCommentControlState = {
   owner: string | null;
-  controls: Map<string, NativeCommentControl>;
+  controls: NativeCommentControls;
+  blocks: Array<NativeCommentBlock>;
 };
 
 async function projectNativeCommentCollection(
   comments: Array<any>
 ): Promise<{ items: Array<any>; hasHiddenComments: boolean }> {
-  const groups = new Map<string, Array<any>>();
-  comments.forEach((comment) => {
-    const target = String(comment?.claim_id || '');
-    if (!target) return;
-    const group = groups.get(target) || [];
-    group.push(comment);
-    groups.set(target, group);
-  });
-
+  const targets = Array.from(new Set(comments.map((comment) => String(comment?.claim_id || '')).filter(Boolean)));
   const states = new Map<string, NativeCommentControlState>();
   await Promise.all(
-    Array.from(groups.entries()).map(async ([target, targetComments]) => {
-      states.set(target, await fetchNativeCommentControlState(target, targetComments));
+    targets.map(async (target) => {
+      states.set(target, await fetchNativeCommentControlState(target));
     })
   );
 
   let hasHiddenComments = false;
   const items = comments.map((comment) => {
     const state = states.get(String(comment?.claim_id || ''));
-    const controls = state?.controls || new Map<string, NativeCommentControl>();
-    const projection = projectNativeCommentControlState(comment, state?.owner || null, controls);
-    if (projection.removed || projection.hidden || projection.blocked) hasHiddenComments = true;
+    const projection = projectNativeCommentControlState(
+      comment,
+      state?.controls || emptyNativeCommentControls(),
+      state?.blocks || []
+    );
+    if (projection.hidden || projection.blocked) hasHiddenComments = true;
     return {
       ...comment,
       ...projection,
@@ -2109,56 +1824,34 @@ async function projectNativeCommentCollection(
   return { items, hasHiddenComments };
 }
 
-async function fetchNativeCommentControlState(
-  target: string,
-  comments: Array<any>
-): Promise<NativeCommentControlState> {
+// The content owner's controls on the target and the owner's blocks.
+async function fetchNativeCommentControlState(target: string): Promise<NativeCommentControlState> {
   const owner = await nativeCommentTargetOwner(target);
-  if (!owner) return { owner, controls: new Map() };
-
-  const authors = new Set(comments.map((comment) => String(comment?.channel_id || '')).filter(Boolean));
-  const controls = (
-    await fetchNativeCommentControls({
-      schema: NATIVE_COMMENT_CONTROL_SCHEMA,
-      type: NATIVE_COMMENT_CONTROL_TYPE,
-      owner,
-    })
-  ).filter(
-    (control) =>
-      control.target === target ||
-      (control.control === 'block' &&
-        control.target === owner &&
-        Boolean(control.subject && authors.has(control.subject)))
-  );
-  const byId = new Map<string, NativeCommentControl>();
-  controls.forEach((control) => {
-    if (control.hyperbeam_message_id) byId.set(control.hyperbeam_message_id, control);
-  });
-  const authorized = (
-    await Promise.all(
-      Array.from(byId.values()).map(async (control) =>
-        (await authorizeNativeCommentControl(control, target, owner, comments)) ? control : null
-      )
-    )
-  ).filter(Boolean);
-  return { owner, controls: latestNativeCommentControls(authorized) };
+  if (!owner) return { owner, controls: emptyNativeCommentControls(), blocks: [] };
+  const [{ controls }, { blocks }] = await Promise.all([
+    fetchNativeCommentControls(target, owner),
+    fetchNativeCommentBlocks(owner),
+  ]);
+  return { owner, controls, blocks };
 }
 
-async function fetchNativeCommentControls(selectors: Record<string, any>): Promise<Array<NativeCommentControl>> {
-  const request = nativeQueryRequest(selectors);
-  const key = stableJson(request);
-  return cachedNativeQuery(nativeCommentControlQueryCache, key, async () => {
-    const paths = uniquePaths(queryPaths(await fetchPublicQueryJson(request)));
-    const controls = await resolveNativeCommentControlPaths(paths);
-    return controls.filter((control) => nativeCommentControlMatchesSelectors(control, selectors));
-  });
+// The head of the owner's controls reference on the target, if any.
+async function fetchNativeCommentControls(
+  target: string,
+  owner: string
+): Promise<{ state?: ReferenceState; controls: NativeCommentControls }> {
+  const state = (await fetchReferenceStates(nativeCommentControlsReferenceKeys(target))).get(owner);
+  return {
+    state,
+    controls: (state && normalizeNativeCommentControls(state.item.payload, target)) || emptyNativeCommentControls(),
+  };
 }
 
-function nativeCommentControlMatchesSelectors(control: NativeCommentControl, selectors: Record<string, any>): boolean {
-  return Object.entries(selectors).every(([key, expected]) => {
-    const field = key === 'target-id' ? 'target' : key.replace(/-([a-z])/g, (_, char) => `_${char}`);
-    return control[field] === expected;
-  });
+async function fetchNativeCommentBlocks(
+  owner: string
+): Promise<{ state?: ReferenceState; blocks: Array<NativeCommentBlock> }> {
+  const state = (await fetchReferenceStates(nativeCommentBlocksReferenceKeys(owner))).get(owner);
+  return { state, blocks: (state && normalizeNativeCommentBlocks(state.item.payload, owner)) || [] };
 }
 
 function uniquePaths(paths: Array<string>): Array<string> {
@@ -2185,66 +1878,6 @@ function cachedNativeQuery<T>(
   return cachedNativeRead(cache, key, load, NATIVE_COMMENT_QUERY_CACHE_MS);
 }
 
-async function resolveNativeCommentControlPaths(paths: Array<string>): Promise<Array<NativeCommentControl>> {
-  const controls = Array.from({ length: paths.length });
-  let cursor = 0;
-  const workers = Array.from({ length: Math.min(paths.length, NATIVE_COMMENT_READ_CONCURRENCY) }, async () => {
-    while (cursor < paths.length) {
-      const index = cursor++;
-      controls[index] = await fetchNativeCommentControlById(paths[index]);
-    }
-  });
-  await Promise.all(workers);
-  return controls.filter(Boolean);
-}
-
-async function fetchNativeCommentControlById(id: string): Promise<NativeCommentControl | null> {
-  if (!isNativeMessageId(id)) return null;
-  const normalizedId = id.replace(/^\/+/, '');
-  const verified = await fetchVerifiedNativeMessage(normalizedId);
-  if (!verified) return null;
-  const control = normalizeNativeCommentControl({
-    ...verified.payload,
-    message_id: normalizedId,
-    'hyperbeam-owner': verified.owner,
-    'hyperbeam-committers': verified.committers,
-    'hyperbeam-commitment-verification': 'verified',
-  });
-  if (!isNativeCommentControl(control)) return null;
-  return control;
-}
-
-function isNativeCommentControl(control: NativeCommentControl): boolean {
-  return Boolean(
-    control.schema === NATIVE_COMMENT_CONTROL_SCHEMA &&
-    control.type === NATIVE_COMMENT_CONTROL_TYPE &&
-    control.signature_scope === NATIVE_COMMENT_CONTROL_SIGNATURE_SCOPE &&
-    control.control &&
-    control.action &&
-    control.target &&
-    control.owner &&
-    control.actor &&
-    control.actor_name &&
-    control.event_timestamp &&
-    control.hyperbeam_message_id &&
-    control.hyperbeam_owner &&
-    control.hyperbeam_commitment_verification === 'verified'
-  );
-}
-
-async function authorizeNativeCommentControl(
-  control: NativeCommentControl,
-  target: string,
-  owner: string | null,
-  comments: Array<any>
-): Promise<boolean> {
-  const comment = comments.find((item) => String(item?.comment_id || '') === String(control.comment_id || ''));
-  return (
-    hasNativeCommentControlAuthority(control, { target, owner, comment }) &&
-    hasNativeCommentControlCommitterAuthority(control, { targetOwner: owner, comment })
-  );
-}
-
 async function nativeCommentTargetOwner(target: string): Promise<string | null> {
   if (!isNativeMessageId(target)) return null;
   const now = Date.now();
@@ -2267,55 +1900,50 @@ async function nativeCommentTargetOwner(target: string): Promise<string | null> 
   return promise;
 }
 
-function nativeCommentControlMessage(params: {
-  control: string;
-  action: string;
-  authority: string;
-  target: string;
-  owner: string;
-  actor: string;
-  actorName: string;
-  sourceSystem?: string;
-  commentId?: string;
-  subject?: string;
-  subjectName?: string;
-  expiresAt?: number;
-}): Record<string, any> {
-  return compactParams({
-    schema: NATIVE_COMMENT_CONTROL_SCHEMA,
-    type: NATIVE_COMMENT_CONTROL_TYPE,
-    'control-ref': nativeMessageVersionRef(),
-    control: params.control,
-    action: params.action,
-    authority: params.authority,
-    'target-id': params.target,
-    owner: params.owner,
-    actor: params.actor,
-    'actor-name': params.actorName,
-    'channel-id': params.actor,
-    'channel-name': params.actorName,
-    'source-system': params.sourceSystem,
-    'comment-id': params.commentId,
-    subject: params.subject,
-    'subject-name': params.subjectName,
-    'event-timestamp': Date.now(),
-    'expires-at': params.expiresAt,
-    'signature-scope': NATIVE_COMMENT_CONTROL_SIGNATURE_SCOPE,
+// Hide, pin or heart a comment, or undo it: a new list for the content, then
+// a set on the owner's controls reference there (or its init). The caller
+// checks that the active account owns the content.
+async function writeNativeCommentControl(
+  target: string,
+  owner: string,
+  commentId: string,
+  kind: NativeCommentControlKind,
+  enabled: boolean,
+  label: string
+): Promise<void> {
+  const keys = nativeCommentControlsReferenceKeys(target);
+  await serializeUploadWrite(referenceWriteKey(keys), async () => {
+    nativeReferenceStateCache.delete(stableJson(keys));
+    const { state, controls } = await fetchNativeCommentControls(target, owner);
+    if (controls[kind].includes(commentId) === enabled) return;
+    const next = withNativeCommentControl(controls, kind, commentId, enabled);
+    const itemId = await activeWalletSigner().write(nativeCommentControlsItem(target, next), label);
+    await writeReferenceValue(keys, state, itemId, label);
+    clearNativeCommentCaches();
   });
 }
 
-async function writeNativeCommentControl(message: Record<string, any>, label: string): Promise<string> {
-  const id = await activeWalletSigner().write(message, label);
-  clearNativeCommentCaches();
-  if (!(await fetchNativeCommentControlById(id))) {
-    throw new Error(`HyperBEAM native ${label} failed commitment verification`);
-  }
-  return id;
+// Block a channel from the owner's content, or unblock it.
+async function writeNativeCommentBlock(
+  owner: string,
+  channel: string,
+  block: NativeCommentBlock | null,
+  label: string
+): Promise<void> {
+  const keys = nativeCommentBlocksReferenceKeys(owner);
+  await serializeUploadWrite(referenceWriteKey(keys), async () => {
+    nativeReferenceStateCache.delete(stableJson(keys));
+    const { state, blocks } = await fetchNativeCommentBlocks(owner);
+    const next = withNativeCommentBlock(blocks, channel, block);
+    if (sameNativeCommentBlocks(blocks, next)) return;
+    const itemId = await activeWalletSigner().write(nativeCommentBlocksItem(owner, next), label);
+    await writeReferenceValue(keys, state, itemId, label);
+    clearNativeCommentCaches();
+  });
 }
 
 function clearNativeCommentCaches() {
   nativeCommentQueryCache.clear();
-  nativeCommentControlQueryCache.clear();
   nativeCommentTargetOwnerCache.clear();
 }
 
@@ -2573,19 +2201,12 @@ export async function fetchHyperbeamCommentPin(params: CommentPinParams): Promis
   const activeOwner = await activeHyperbeamAccountOwner();
   if (!owner || activeOwner !== owner) throw new Error('Only the content owner can pin this native comment');
   if (comment.parent_id) throw new Error('Only top-level native comments can be pinned');
-  const account = getHyperbeamAccount();
-
   await writeNativeCommentControl(
-    nativeCommentControlMessage({
-      control: 'pin',
-      action: params.remove ? 'unpinned' : 'pinned',
-      authority: 'owner',
-      target: comment.claim_id,
-      owner,
-      actor: owner,
-      actorName: account?.name || owner,
-      commentId: comment.comment_id,
-    }),
+    comment.claim_id,
+    owner,
+    comment.comment_id,
+    'pinned',
+    !params.remove,
     params.remove ? 'comment unpin' : 'comment pin'
   );
   return { items: { ...comment, is_pinned: !params.remove } } as unknown as CommentPinResponse;
@@ -2593,21 +2214,16 @@ export async function fetchHyperbeamCommentPin(params: CommentPinParams): Promis
 
 export async function fetchHyperbeamCommentVisibility(commentId: string, hidden: boolean): Promise<void> {
   const comment = await fetchNativeComment(commentId);
-  if (!comment || comment.state === 'deleted') throw new Error('Native comment is unavailable');
+  if (!comment) throw new Error('Native comment is unavailable');
   const owner = await nativeCommentTargetOwner(comment.claim_id);
   const actor = await activeHyperbeamAccountOwner();
   if (!owner || actor !== owner) throw new Error('Only the content owner can hide or restore this comment');
   await writeNativeCommentControl(
-    nativeCommentControlMessage({
-      control: 'visibility',
-      action: hidden ? 'hidden' : 'visible',
-      authority: 'owner',
-      target: comment.claim_id,
-      owner,
-      actor,
-      actorName: getHyperbeamAccount()?.name || actor,
-      commentId: comment.comment_id,
-    }),
+    comment.claim_id,
+    owner,
+    comment.comment_id,
+    'hidden',
+    hidden,
     hidden ? 'comment hide' : 'comment restore'
   );
 }
@@ -2621,7 +2237,7 @@ export async function fetchHyperbeamHiddenComments(target: string, page = 1): Pr
   const projected = await projectNativeCommentCollection(
     await fetchNativeCommentCollection(nativeCommentSelectors(params))
   );
-  const items = projected.items.filter((comment) => comment.hidden && !comment.removed);
+  const items = projected.items.filter((comment) => comment.hidden);
   return paginateNativeComments(params, {
     items,
     totalItems: items.length,
@@ -2671,8 +2287,7 @@ export async function fetchHyperbeamReactionReact(params: ReactionReactParams): 
   if (params.type !== 'creator_like') throw new Error('This native reaction type is not implemented');
 
   const activeOwner = await activeHyperbeamAccountOwner();
-  const account = getHyperbeamAccount();
-  if (!activeOwner || !account) throw new Error('A HyperBEAM account is required for a creator heart');
+  if (!activeOwner) throw new Error('A HyperBEAM account is required for a creator heart');
   await Promise.all(
     native.map(async (comment) => {
       const owner = await nativeCommentTargetOwner(comment.claim_id);
@@ -2680,16 +2295,11 @@ export async function fetchHyperbeamReactionReact(params: ReactionReactParams): 
         throw new Error('Only the content owner can add a creator heart to this native comment');
       }
       await writeNativeCommentControl(
-        nativeCommentControlMessage({
-          control: 'creator-like',
-          action: params.remove ? 'unliked' : 'liked',
-          authority: 'owner',
-          target: comment.claim_id,
-          owner,
-          actor: activeOwner,
-          actorName: account.name,
-          commentId: comment.comment_id,
-        }),
+        comment.claim_id,
+        owner,
+        comment.comment_id,
+        'hearted',
+        !params.remove,
         params.remove ? 'creator heart removal' : 'creator heart'
       );
     })
@@ -2749,8 +2359,7 @@ async function writeNativeModerationBlock(params: ModerationBlockParams, unblock
 
   const owner = await nativeCommentTargetOwner(comment.claim_id);
   const activeOwner = await activeHyperbeamAccountOwner();
-  const account = getHyperbeamAccount();
-  if (!owner || !activeOwner || activeOwner !== owner || !account) {
+  if (!owner || !activeOwner || activeOwner !== owner) {
     throw new Error('Only the content owner can moderate native comments');
   }
   const subject = String(comment.channel_id || '');
@@ -2761,19 +2370,15 @@ async function writeNativeModerationBlock(params: ModerationBlockParams, unblock
     throw new Error('The blocked channel does not match the offending comment author');
   }
   const timeout = toNumber(value(params, 'time_out', 'time-out'), 0);
-  await writeNativeCommentControl(
-    nativeCommentControlMessage({
-      control: 'block',
-      action: unblock ? 'unblocked' : 'blocked',
-      authority: 'owner',
-      target: owner,
-      owner,
-      actor: owner,
-      actorName: account.name,
-      subject,
-      subjectName: String(comment.channel_name || subject),
-      expiresAt: !unblock && timeout > 0 ? Math.floor(Date.now() / 1000) + timeout : undefined,
-    }),
+  const block = {
+    channel: subject,
+    name: String(comment.channel_name || subject),
+    ...(timeout > 0 && { expires_at: Math.floor(Date.now() / 1000) + timeout }),
+  };
+  await writeNativeCommentBlock(
+    owner,
+    subject,
+    unblock ? null : block,
     unblock ? 'creator channel unblock' : 'creator channel block'
   );
   return { success: true };
@@ -3266,6 +2871,70 @@ async function fetchReferencesNaming(itemId: string): Promise<Array<ReferenceMes
     (init, index): init is ReferenceMessage =>
       Boolean(init) && inits.findIndex((other) => other?.id === init.id) === index
   );
+}
+
+// A reference's state: its init, its head and the item the head names,
+// signed by the reference's authority.
+type ReferenceState = { init: ReferenceMessage; head: ReferenceMessage; item: VerifiedNativeMessage };
+
+// Each signer's state of the reference whose init carries these keys: the
+// inits `~query@1.0` finds and those this page wrote that the index may not
+// list yet, each verified, checked against the keys and its own authority
+// (the init's signer). One signer's several inits (two first writes at once)
+// give the newest head.
+async function fetchReferenceStates(keys: Record<string, string>): Promise<Map<string, ReferenceState>> {
+  const key = stableJson(keys);
+  return cachedNativeQuery(nativeReferenceStateCache, key, async () => {
+    const ids = uniquePaths([...(await fetchHyperbeamQueryPaths(keys)), ...(recentReferenceInits.get(key) || [])]);
+    const states = await resolveNativeCommentPaths(ids, async (id): Promise<ReferenceState | null> => {
+      const init = await fetchReferenceMessage(id);
+      if (
+        !init?.is_init ||
+        referenceAuthority(init) !== init.owner ||
+        Object.entries(keys).some(([name, expected]) => init.payload[name] !== expected)
+      ) {
+        return null;
+      }
+      const current = await fetchReferenceItem(init);
+      return current && { init, head: current.head, item: current.item };
+    });
+    const latest = new Map<string, ReferenceState>();
+    for (const state of states) {
+      const best = latest.get(state.init.owner);
+      if (!best || newerReference(state, best)) latest.set(state.init.owner, state);
+    }
+    return latest;
+  });
+}
+
+// Point the reference with these keys at a new value: a set on the current
+// state, else an init that carries the keys. The head must read back as the
+// new value. Returns the reference's ID.
+async function writeReferenceValue(
+  keys: Record<string, string>,
+  current: ReferenceState | undefined,
+  value: string,
+  label: string
+): Promise<string> {
+  const key = stableJson(keys);
+  let referenceId = current?.init.id;
+  if (current) {
+    await setNativeReference(current, value, label);
+  } else {
+    referenceId = await activeWalletSigner().write(referenceInitMessage(value, Date.now(), keys), label);
+    const init = await fetchReferenceMessage(referenceId);
+    const written = init && (await fetchReferenceItem(init));
+    if (written?.item.messageId !== value || written.authority !== (await activeHyperbeamAccountOwner())) {
+      throw new Error(`HyperBEAM did not confirm the ${label}.`);
+    }
+    recentReferenceInits.set(key, [...(recentReferenceInits.get(key) || []), referenceId]);
+  }
+  nativeReferenceStateCache.delete(key);
+  return referenceId;
+}
+
+function referenceWriteKey(keys: Record<string, string>): string {
+  return `hyperbeam-reference:${hyperbeamBaseUrl()}:${stableJson(keys)}`;
 }
 
 type NativeUploadHead = {

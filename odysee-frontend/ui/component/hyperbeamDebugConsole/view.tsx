@@ -2492,7 +2492,7 @@ function isAggregateClaimRoute(data: Record<string, any>) {
 
 function isAuxiliaryClaimRoute(data: Record<string, any>) {
   const path = String(data.devicePath || data.nativePath || data.urlParts?.path || data.url || '').toLowerCase();
-  return path.includes('/~odysee-file-reaction@1.0/list') || path.includes('/~views@1.0/view-count');
+  return path.includes('/~views@1.0/view-count');
 }
 
 function isDebugTraceProbe(data: Record<string, any>) {
