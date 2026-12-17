@@ -1,12 +1,11 @@
 # The read path, step by step
 
-What executes when a browser asks this node for an Odysee video, with code
-references. Traced against the running demo, not from memory.
-
-The manifest worker starts with the selected output's stream record.
+What executes when a browser asks this node for a legacy transaction by its
+ID, with code references. Descriptors and blobs take the same path.
 
 ```
-GET /~odysee-store@1.0/read?read=odysee/stream-id/0e1b0b33...:0&accept-bundle=true
+GET /MLIQTPszMk9gwbiYztriTZBCMyCXc2jo9EwWZJY3jFc
+accept-bundle: true
 ```
 
 Paths below are relative to the repo root. HyperBEAM dependency sources are
@@ -14,55 +13,28 @@ under `_build/default/lib/hb/src`, shown as `hb/...`.
 
 ---
 
-## Layer 1: HTTP to the resolver
+## Layer 1: HTTP to the cache
 
 | # | What happens | Where |
 |---|---|---|
-| 1 | Cowboy dispatches every path to one catch-all handler. The node's whole config rides in the Cowboy env, so config can hot-swap without restarting the listener. | `hb/core/http/hb_http_server.erl:235` |
-| 2 | `init/2` answers OPTIONS with a CORS 204, otherwise reads the body and calls `handle_request/3`. | `hb_http_server.erl:400` |
-| 3 | The full relative ref is rebuilt as `<path>?<qs>`. **Headers and query keys merge into one flat message**, AO-Core treats them as the same namespace. | `hb/core/http/hb_http.erl:917` |
-| 4 | `from_path/1` percent-decodes, splits at the first depth-aware `?`, then splits the path on `/`. The `/` characters inside the encoded `read=` value survive as **one opaque store path**. This is why the store path must be a query value, not path segments. | `hb/core/resolver/hb_singleton.erl:170` |
-| 5 | A browser GET has no `content-type`, so the wire codec is `httpsig@1.0`. | `hb_http.erl:927` |
-| 6 | `dev_meta:handle/2` turns the singleton into an ordered list of executable steps. `~odysee-store@1.0` parses to `{as, odysee-store@1.0, ...}`. | `hb/preloaded/node/dev_meta.erl:86`, `hb_singleton.erl:137` |
-| 7 | Node `http-extra-opts` merge in. The demo sets `cache-control => [no-store]`, without it the resolution cache pins mutable objects at constant addresses. | `dev_meta.erl:241`, `src/hb_odysee_node.erl:149` |
-| 8 | `hb_ao:resolve_many/2` folds the steps. Stage 1 binds the device, stage 2 checks the resolution cache, the resolver executes `read` on the source device. | `hb/core/resolver/hb_ao.erl` |
+| 1 | Cowboy dispatches every path to one catch-all handler. The node's whole config rides in the Cowboy env. | `hb/core/http/hb_http_server.erl` |
+| 2 | The path is a single ID, so the node reads it from its stores with `hb_cache:read/2`; no device runs on the result. | `hb/core/resolver/hb_singleton.erl`, `hb/core/resolver/hb_cache.erl` |
+| 3 | `lookup/5` reads the local stores first (the LMDB cache, the claim table), then the others in order. | `hb_cache.erl` |
 
-## Layer 2. The source device classifies the key
+## Layer 2: the legacy store
 
-In `src/dev_odysee_store.erl`, the first source, `odysee`, classifies the
-key. Bare SHA-384 hashes address blobs, txids address transactions,
-40-hex claim IDs need a locator lookup and `txid:nout` names an immutable
-output. A fixture hit skips warming. On live reads, `read_live/3` dispatches
-by key. SDK lookups use
-`lib_odysee_client`. Native reads call helpers within the archive.
-Unknown keys return a miss. The device also serves whole checked objects
-via `/~odysee-store@1.0/descriptor?hash=<hash>` and
-`/~odysee-store@1.0/blob?hash=<hash>`.
+| # | What happens | Where |
+|---|---|---|
+| 4 | `hb_store_device` asks `odysee-store@1.0` to `read` the ID, with the store message as its base. | `hb/core/store/hb_store_device.erl` |
+| 5 | The device looks the ID up among the descriptor and blob IDs that it recorded, then asks the SDK for the transaction with that display-order txid. An unknown txid is not found. | `src/dev_odysee_store.erl`, `src/lib_odysee_client.erl` |
+| 6 | `lib_lbry_commitment:transaction_message/1` parses the bytes, decodes each claim output and gives the message one `lbry@1.0` commitment named by the txid. The device records each stream's descriptor ID in its `index-store`. | `src/lib_lbry_commitment.erl` |
+| 7 | `hb_store_device` keeps only committed keys and only a reply that has the ID read, with commitments that verify (`hb_store_remote_node:has_id/3`, which calls `lbry@1.0`'s `verify`). | `hb_store_device.erl` |
 
-## Layer 3: evidence
+## Layer 3: response
 
-- `dev_odysee_store_transaction` decodes the SDK transaction and checks
-  the txid against the reversed double SHA-256. `lib_lbry_commitment`
-  constructs a native commitment over `raw` and `txid`.
-- `dev_odysee_store_claim_output` parses the selected output.
-  `outpoint_evidence/5` attaches channel evidence for signed streams
-  and falls back to generic claim evidence on a sourceless stream.
-  Plain outpoint reads use `read_native_outpoint` and can omit attestation.
-- `evidence_result/2` calls `hb_message:verify` with `ids` set to `all`,
-  narrows to committed keys and writes locally. The verifier is `lbry@1.0`.
-- The [browser worker](decisions/legacy-playback.md) verifies the outpoint,
-  descriptor and each encrypted blob before decrypting and slicing locally.
-
-## Layer 4: caching, addressing, response
-
-`warm_addresses/5` writes live maps to the configured local store or local
-scope. Only bare outpoints get shortcut links, including the original
-`ao:` form when requested. `link_local/4` targets a commitment ID when
-available. A link by outpoint alone does not establish a proof.
-
-The HTTP response may encode values as headers, multipart fields or
-bundled JSON. Check which commitments are present before relying on a
-native proof. In the [read comparison](docs/store-device-validation.md),
-the transaction response exposed `raw` and `txid` with an HMAC signature.
-A reader can independently recompute the txid from the bytes. The node's
-response signature over `hashpath` is separate from LBRY verification.
+The reply carries the commitment in `signature` and `signature-input`
+(`alg="lbry@1.0/transaction"`), with `raw` and `outputs` in the multipart
+body. A reader loads `lbry@1.0` and calls `hb_message:verify/3`, which
+re-derives the whole unit from `raw`. A path through a device, such as
+`/~cache@1.0/read`, answers with the same keys but the node's own commitment
+in place of the `lbry@1.0` one; see [LBRY units](docs/lbry-units.md#reads).

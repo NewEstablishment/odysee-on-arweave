@@ -53,50 +53,34 @@ things. Every piece of LBRY-derived data in the system is an ordinary
 `message@1.0` map (readable via `GET /<ID>/key` with zero custom code) whose
 commitments carry `commitment-device => <<"lbry@1.0">>`.
 
-Commitment kinds are dispatched on the commitment's `evidence` field:
+Legacy data is three kinds of unit, each one message with one commitment,
+named by the commitment's `type`:
 
-| `evidence` | evidence message contains | proof |
+| `type` | the message | its ID |
 |---|---|---|
-| `transaction` | raw LBRY transaction bytes | txid = reverse(sha256d(raw)) |
-| `claim` | raw tx + parsed claim output | claim-id derivation from the claim script |
-| `channel` | as `claim`, + `channel-id`, `public-key` | claim proof + key extraction from raw protobuf |
-| `stream` | as `claim`, + `sd-hash` | claim proof + sd-hash extraction from raw protobuf |
-| `descriptor` | raw stream-descriptor JSON blob | sha384(bytes) = sd-hash + structural parse |
-| `blob` | raw encrypted blob bytes | sha384(bytes) = blob-hash |
-| `attestation` | (rides on claim/stream evidence) | secp256k1 channel-signature verification |
+| `transaction` | raw LBRY transaction bytes, and its claim outputs decoded under `outputs` | the txid, display order |
+| `stream-descriptor` | raw stream-descriptor JSON | SHA-256 of sha384(bytes) = sd-hash |
+| `blob` | raw encrypted blob bytes | SHA-256 of sha384(bytes) = blob-hash |
 
-The full commitment map layout, native-ID byte recipes, and anti-forgery rules
-are specified in [lbry-data-model.md](lbry-data-model.md). Two properties fall
-out of the single-device design: node operators pin exactly one
-`trusted-devices` entry, and multiple commitment kinds coexist on one evidence
-message under a single `commitment-device` (a stream claim typically carries a
-stream commitment and an attestation commitment), keeping message-ID
-computation well-defined.
+A claim is an output of the transaction that holds it. The messages, IDs
+and the verification rule are specified in [LBRY units](lbry-units.md);
+[lbry-data-model.md](lbry-data-model.md) gives the LBRY formats. `lbry@1.0`
+is a codec, as `ans104@1.0` is: `from` gives the unit and its commitment from
+its bytes, and `verify` re-derives both.
 
 Commitments are **content-addressed**: the commitment's `signature` is the
-native LBRY identifier itself (base64url of the outpoint/txid/hash bytes), not
+native LBRY identifier itself (base64url of the txid or hash bytes), not
 a signature by any wallet. No node vouches for the data; the data vouches for
 itself, and `verify` re-runs the byte recipe from the committed raw bytes.
 
-### 2. Read-only source device
+### 2. The legacy store
 
-The UI and the homepage computation resolve `odysee-store@1.0` explicitly.
-The Forge archive contains five readers.
-
-1. `odysee` owns the `odysee/...` namespace, classifies bare keys, looks
-   up names and claim IDs, and delegates to the native readers. It also
-   handles `list` for channel claims and outpoints.
-2. `claim-output` reads `<txid>:<nout>`, optionally walking update ancestry.
-3. `transaction` reads a 64-hex txid.
-4. `descriptor` parses descriptors by SHA-384.
-5. `blob` reads encrypted bytes by SHA-384.
-
-The public keys are `read`, `list`, `outpoint`, `descriptor` and `blob`. The last two
-serve whole bytes by hash. The device offers no match or write operation.
-Native reads use the kernel's usual stores and match index. The source
-and verifier archives each include private copies of the shared `lib_lbry_*`
-libraries. See [the decision](../decisions/store-devices.md) and
-[verification by source](data-sourcing.md).
+`odysee-store@1.0` is a store, behind `hb_store_device`, that the node lists
+after its LMDB cache and claim table. It answers a read of an ID with the
+unit that has it: the transaction with that txid, from the LBRY SDK, or a
+descriptor or blob that a transaction or descriptor read through it named,
+from the blob node. It has no other keys and no writes. See
+[LBRY units](lbry-units.md#stores) and [the decision](../decisions/store-devices.md).
 
 ### 3. The UI
 
@@ -108,14 +92,10 @@ client-side routing. No web server, proxy, or SSR tier exists.
 
 The UI talks to nodes over two channels:
 
-- **Reads** use `GET /~cache@1.0/read` for exact native IDs on plain and
-  named hosts and `/~odysee-store@1.0/` for legacy locators. Fetch the exact
-  legacy output and proof from local storage with a bundled JSON
-  `GET /~odysee-store@1.0/outpoint?outpoint-id=<ID>`. The browser checks the
-  transaction and outpoint hashes and asks `/~lbry@1.0/verify-outpoint`
-  to replay the proof against the selected fields. The manifest worker
-  independently verifies the stream record, descriptor and blobs for the
-  selected outpoint.
+- **Reads** use `GET /<ID>` for exact native IDs and for legacy
+  transactions, descriptors and blobs, and the claim table for a claim's
+  transaction ([reads](lbry-units.md#reads)). Each legacy unit verifies from
+  its own bytes.
 - **Writes** use the [selected signer](../decisions/wallet-signers.md) for
   Gateway Wallet commits or locally signed ANS-104 items.
 
@@ -128,9 +108,8 @@ contracts exist.
 
 ## Node roles
 
-**Seed nodes** preload the source and verifier on stock HyperBEAM. They
-need access to a legacy SDK proxy and blob sources. Nodes serving the web
-client need these device keys for fresh historical lookups too.
+**Seed nodes** list the legacy store among their stores and load
+`lbry@1.0`. They need access to a legacy SDK proxy and blob sources.
 
 **Replication-only nodes** may obtain existing messages by ID from seed
 peers. They cannot serve arbitrary fresh legacy paths via the stock cache.
@@ -151,20 +130,17 @@ committed raw bytes (raw transaction, raw claim protobuf, raw blob), and the
 channel public key is always extracted from the raw channel claim — never
 taken from SDK JSON.
 
-LBRY outpoint commitments carry no committer. Stock v0.11.1 removes
+LBRY commitments carry no committer. Stock v0.11.1 removes
 unsigned commitments on device invocation. A cache-device response can
 therefore contain only transport commitments. A further `/verify` step
 can see an empty set and return true. Require a specific commitment with
-`ids` where the commitment is present. For an outpoint, send the selected
-proof as data to the codec. See [the decision](../decisions/legacy-exact-id.md).
+`ids` where the commitment is present. `GET /<ID>` keeps the commitment that
+the ID names; elsewhere decode the unit's bytes with the codec.
 
-The source checks the [whole evidence message](lbry-data-model.md#anti-forgery-rules)
-before caching it. Each recipe in `hb_message:verify` sees only its own
-commitment. On read, the browser checks the transaction bytes against
-the txid and the txid and output index against the requested ID. The
-codec parses that output, re-derives claim metadata and checks embedded
-channel evidence when present. An outpoint alone
-does not establish channel attestation or current ownership of a name.
+The codec checks the whole unit: its keys and values, and the commitment's
+fields, must be what its bytes give. A transaction does not establish channel
+attestation or current ownership of a name: a signed claim's signature is
+checked against the channel's own transaction.
 
 ## Content-policy boundary
 
@@ -181,8 +157,8 @@ satisfies HyperBEAM's `?IS_ID` macro, which accepts binaries of byte size
 none of these, so `GET /9cc7f0e3de8db3b2ffd6dc0b4f1a0f0ca48a6b49` does not
 trigger single-ID resolution on a stock node.
 
-Use `/~odysee-store@1.0/read?read=odysee%2Fclaim-id%2F<40hex>` to locate
-the current outpoint, then read the exact AO ID.
+Use the claim table, `/~cache@1.0/read?read=~lbry@1.0/claims/<40hex>`, to
+find the transaction of the claim's current output.
 
 ## Writes
 
@@ -346,13 +322,11 @@ content uses live discovery and can include scheduled releases.
 
 The [candidate launcher](../scripts/candidate.sh) uses
 [`search-index@1.0`](search-index.md) over an offline image and a
-writable tail. Its cache hook admits committed upload versions and LBRY
-outpoints under [node policy](../config.json). The policy
+writable tail. Its cache hook admits committed upload versions under
+[node policy](../config.json); legacy claims are in the image. The policy
 names native fields, reference checks and version markers. The writer
 [signs the derived fields](search-index.md#what-the-page-writes).
-After checking the selected outpoint commitment, the hook resolves
-`~odysee-store@1.0/search-document` to flatten the decoded claim. Hook
-reads stay local even with the stock source and match stores enabled.
+Hook reads stay local even with the stock source and match stores enabled.
 The [caller inventory](search-requests.md) documents the input to the
 migration. See [measured coverage](search-parity.md) and the
 [page contract](search-index.md#page-request-contract).

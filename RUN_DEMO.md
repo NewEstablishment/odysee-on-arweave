@@ -47,8 +47,13 @@ The browser tests credit each signer before its first submission. A
 manual signup needs credit too. Stop both nodes with their matching
 commands.
 
+The claim table comes from the claim export:
+`scripts/build-claim-table.escript /absolute/path/to/claim-table RANGE.ndjson.gz...`
+(see [LBRY units](docs/lbry-units.md#reads)).
+
 ```sh
 export CANDIDATE_SEARCH_IMAGE=/absolute/path/to/legacy
+export CANDIDATE_CLAIM_TABLE=/absolute/path/to/claim-table
 scripts/candidate-bundler.sh start . 19541
 CANDIDATE_BUNDLER_URL=http://127.0.0.1:19541 scripts/candidate.sh start . 19540
 scripts/candidate.sh stop . 19540

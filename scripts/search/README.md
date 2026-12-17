@@ -43,6 +43,7 @@ python3 -B scripts/search/parity.py controls > "$SEARCH_BENCH/controls.json"
 run_search_benchmark -s search_controls run -s init stop
 export CANDIDATE_ROOT="$SEARCH_BENCH/runtime"
 export CANDIDATE_SEARCH_IMAGE="$SEARCH_BENCH/$IMAGE"
+export CANDIDATE_CLAIM_TABLE=/absolute/path/to/claim-table
 export CANDIDATE_BUNDLER_URL=http://127.0.0.1:19401
 export CANDIDATE_LOCAL_STORES=1
 BUNDLER_SINK_PORT=19419 scripts/candidate-bundler.sh start . 19401
@@ -98,7 +99,6 @@ mkdir -p "$before"
 git archive 9748f08 src scripts/search/odysee.json | tar -xf - -C "$before"
 rebar3 device preload --device-src "$before/src" --output-dir "$SEARCH_BENCH/before-devices"
 rebar3 device preload --output-dir "$SEARCH_BENCH/after-devices"
-erlc -DTEST -o "$SEARCH_BENCH/bin" src/lib_lbry_tx.erl
 export HB_PRELOADED_STORE="$SEARCH_BENCH/after-devices"
 run_search_benchmark -s search_hook prepare -s init stop
 for round in 1 2 3; do
@@ -118,10 +118,8 @@ The harness compares separate fresh LMDB source and tail pairs. It
 alternates hook-on and hook-off batches of 16 after 64 warmup writes,
 then reports the difference of the means over 1,024 cache writes per
 arm. It checks that on returns the intended documents and off has no
-hits. It excludes signing, shutdown and reading back results. No image
-is attached, so the legacy number excludes membership reads. The
-legacy case replays one genuine transaction output. The native case
-uses distinct signed ANS-104 metadata with an absent channel reference.
+hits. It excludes signing, shutdown and reading back results. It writes
+distinct signed ANS-104 metadata with an absent channel reference.
 See the [measurements](../../docs/search-parity.md#configured-hook).
 
 ### Live ranking

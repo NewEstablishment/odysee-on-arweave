@@ -81,10 +81,6 @@
         "replace": ["title", "description", "tags", "languages", "release-time", "nsfw"],
         "compare": ["revision-timestamp", "channel-name", "thumbnail-url", "license", "license-url"]
       }
-    },
-    {
-      "proof": {"commitment-device": "lbry@1.0", "native-id-type": "outpoint", "evidence": ["claim", "channel"]},
-      "projection": "~odysee-store@1.0/search-document"
     }
   ],
   "search-index-fields": ["title", "name", "channel-name", "description", "tag"],
@@ -99,6 +95,79 @@
     "ao-types": "atom=(\"store-module\")",
     "name": "search-tail"
   },
+  "store": [
+    {
+      "store-module": "hb_store_lmdb",
+      "ao-types": "atom=(\"store-module\")",
+      "name": "cache-mainnet/lmdb"
+    },
+    {
+      "store-module": "hb_store_lmdb",
+      "ao-types": "atom=(\"store-module\")",
+      "name": "claim-table",
+      "read-only": true
+    },
+    {
+      "store-module": "hb_store_device",
+      "ao-types": "atom=(\"store-module\")",
+      "device": "odysee-store@1.0",
+      "access": ["read"],
+      "index-store": [
+        {
+          "store-module": "hb_store_lmdb",
+          "ao-types": "atom=(\"store-module\")",
+          "name": "cache-mainnet/lmdb"
+        }
+      ]
+    },
+    {
+      "store-module": "hb_store_arweave",
+      "ao-types": "atom=(\"store-module\")",
+      "name": "cache-mainnet/arweave",
+      "index-store": [
+        {
+          "store-module": "hb_store_lmdb",
+          "ao-types": "atom=(\"store-module\")",
+          "name": "cache-mainnet/lmdb"
+        },
+        {
+          "store-module": "hb_store_arlmdb",
+          "ao-types": "atom=(\"store-module\")",
+          "name": "published-offset-index",
+          "root": "7vg2832WFsisEcBr1oBQ8ldc4EGOkjQdwW46hDvJsOs",
+          "prefix": "~arweave@2.9/offset=",
+          "to-key": "~base64url@1.0/decode/~bits@1.0/take=77",
+          "from-value": "~bits@1.0/from=_:77,start:49+integer,length:34+integer"
+        },
+        {
+          "store-module": "hb_store_arlmdb",
+          "ao-types": "atom=(\"store-module\")",
+          "name": "published-redstone-offset-index",
+          "root": "aOlX-irO0DEKk1U0dP4ZEoBNd2LyKVXFqaEUuxpihLI",
+          "prefix": "~arweave@2.9/offset=",
+          "to-key": "~base64url@1.0/decode/~bits@1.0/take=77",
+          "from-value": "~bits@1.0/from=_:77,start:49+integer,length:34+integer/set&codec=ans104@1.0"
+        },
+        {
+          "store-module": "hb_store_arlmdb",
+          "ao-types": "atom=(\"store-module\")",
+          "name": "published-l1-offset-index",
+          "root": "_BjLm7-qslpbSLcqNBQepUZMFoxgdeIbOdnRsaPAnuQ",
+          "prefix": "~arweave@2.9/offset=",
+          "to-key": "~base64url@1.0/decode/~bits@1.0/take=71",
+          "from-value": "~bits@1.0/from=_:71,start:49+integer,length:40+integer/set&codec=tx@1.0"
+        }
+      ],
+      "local-store": [
+        {
+          "store-module": "hb_store_lmdb",
+          "ao-types": "atom=(\"store-module\")",
+          "name": "cache-mainnet/lmdb"
+        }
+      ],
+      "remote-index": true
+    }
+  ],
   "http-extra-opts": {
     "force-message": true,
     "cache-control": []
