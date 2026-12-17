@@ -338,11 +338,28 @@ async function step(name, run) {
 }
 
 async function stored(kind) {
-  const find = () => current.writes.find((w) => w.kind === kind);
-  await expect.poll(find, { timeout: 20000, message: 'Missing committed ' + kind }).toBeTruthy();
+  return committed((write) => write.kind === kind, kind);
+}
+
+async function committed(match, label) {
+  const find = () => current.writes.find((w) => w.file && match(w));
+  await expect.poll(find, { timeout: 20000, message: 'Missing committed ' + label }).toBeTruthy();
   const write = find();
   assert(!write.error, write.error);
   return { ...write, data: JSON.parse(readFileSync(path.join(out, write.file))) };
+}
+
+// The reference@1.0 init that names an exact upload item, or a set of a reference.
+const json = (write) => JSON.parse(readFileSync(path.join(out, write.file)));
+async function referenceTo(item) {
+  return committed(
+    (write) => write.reference && json(write)['reference-value'] === item && !json(write)['reference-id'],
+    'reference to ' + item
+  );
+}
+
+async function setOf(reference) {
+  return committed((write) => write.reference && json(write)['reference-id'] === reference, 'set of ' + reference);
 }
 
 async function nativePage() {
@@ -526,26 +543,25 @@ try {
     await next.click();
     await next.click();
     await footer.getByRole('button', { name: 'Publish', exact: true }).click();
-    upload = await stored('odysee-upload@1.0');
+    // The upload is a reference@1.0 init naming its item, the signed playlist.
+    const item = await stored('video');
+    upload = { ...(await referenceTo(item.id)), item };
     evidence.id = upload.id;
     evidence.title = title;
-    evidence.media = upload.data['data-id'];
-    assert.equal(upload.data.title, title);
-    assert.equal(upload.data['channel-id'], account.id);
+    evidence.media = item.id;
+    assert.equal(item.data.title, title);
+    assert.equal(item.data['channel-id'], account.id);
+    assert.equal(upload.data.device, 'reference@1.0');
+    assert.equal(upload.signer, item.signer);
     await visible(page.getByText('Success', { exact: true }));
-    await expect.poll(() => current.writes.find((w) => w.id === evidence.media)?.file, { timeout: 25000 }).toBeTruthy();
-    const video = current.writes.find((w) => w.id === evidence.media);
-    const item = JSON.parse(readFileSync(path.join(out, video.file)));
-    assert.equal(item['content-type'], 'application/vnd.apple.mpegurl');
-    assert.equal(item.title, title);
-    assert(!JSON.stringify(upload.data).includes(origin), 'Node origin in upload metadata');
-    assert.equal(item.type, 'video');
-    playlist = wallet ? item.data : item.body;
-    assert.equal(upload.data['streaming-url'], '/' + video.id + '#sha256=' + digest(playlist));
+    assert.equal(item.data['content-type'], 'application/vnd.apple.mpegurl');
+    assert(!JSON.stringify(item.data).includes(origin), 'Node origin in upload metadata');
+    assert.equal(item.data.type, 'video');
+    playlist = wallet ? item.data.data : item.data.body;
     pieces = [...playlist.matchAll(/^(?:#EXT-X-MAP:URI=")?\/([\w-]{43})"?$/gm)].map((match) => match[1]);
     assert(pieces.length >= 7, 'Expected initialization and at least six media segments');
     await Promise.allSettled(pending);
-    assert(video.bundled);
+    for (const id of [item.id, upload.id]) assert(current.writes.find((w) => w.id === id).bundled);
     assert.deepEqual(
       pieces,
       current.writes.filter((w) => w.type === 'video/mp4').map((w) => w.id)
@@ -560,9 +576,9 @@ try {
     const close = button('Close').first();
     if (await close.isVisible()) await close.click();
     await nativePage();
-    await play(evidence, upload.data['data-id']);
+    await play(evidence, upload.item.id);
     await expect.poll(() => received.size, { timeout: 45000 }).toBe(pieces.length + 1);
-    const item = await verifyNativeMessage(upload.data['data-id'], {
+    const item = await verifyNativeMessage(upload.item.id, {
       loadItem: async (id) => new Uint8Array(received.get(id)).buffer,
     });
     assert(item, 'Invalid signed playlist response');
@@ -746,7 +762,7 @@ try {
       await visible(count);
       return Number((await count.innerText()).replace(/[^\d]/g, ''));
     };
-    await play(evidence, upload.data['data-id']);
+    await play(evidence, upload.item.id);
     await attempt('initial count', async () => {
       evidence.initial = await read();
     });
@@ -806,7 +822,20 @@ try {
     const reader = await chromium.launch(launchOptions);
     try {
       const viewer = await reader.newPage(contextOptions);
-      await checkUploadSearch({ step, attempt, page, viewer, home, origin, goto, stored, screenshot, account, upload });
+      await checkUploadSearch({
+        step,
+        attempt,
+        page,
+        viewer,
+        home,
+        origin,
+        goto,
+        committed,
+        setOf,
+        screenshot,
+        account,
+        upload,
+      });
     } finally {
       await reader.close();
     }

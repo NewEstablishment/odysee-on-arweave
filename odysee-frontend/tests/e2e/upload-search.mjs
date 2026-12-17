@@ -11,21 +11,24 @@ export async function checkUploadSearch({
   home,
   origin,
   goto,
-  stored,
+  committed,
+  setOf,
   screenshot,
   account,
   upload,
 }) {
-  const title = upload.data.title;
+  const title = upload.item.data.title;
   const card = 'main .claim-preview__wrapper[data-hyperbeam-claim-id="' + upload.id + '"]';
   const channel = '@' + account.data.name + ':' + account.id + '?view=content';
-  const release = Number(upload.data['release-time']);
+  const release = Number(upload.item.data['release-time']);
+  // Every version of the upload stays indexed. The page shows the head.
+  const unrestricted = [];
   // A signed-out viewer sees public search results without the owner's upload list or visibility exceptions.
   await viewer.route('**/*', (route) =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
   );
 
-  async function observe(route, evidence, expected) {
+  async function observe(route, evidence, visible) {
     const text = route !== channel;
     // Channel lists stop at the end of the previous minute. Wait until the root is in range.
     if (!text) await delay(Math.max(0, (Math.floor(release / 60) + 1) * 60000 - Date.now()));
@@ -55,16 +58,16 @@ export async function checkUploadSearch({
       assert(where['not-tag'].includes('mature'));
       assert(where.until >= release);
     }
-    assert.deepEqual(result.ids, expected ? [expected] : []);
+    assert.deepEqual([...result.ids].sort(), [...unrestricted].sort());
     const tile = viewer.locator(card);
-    if (expected) {
+    if (visible) {
       await tile.getByText(title, { exact: true }).waitFor();
-      assert.equal(await tile.getAttribute('data-hyperbeam-immutable-id'), expected);
+      assert.equal(await tile.getAttribute('data-hyperbeam-immutable-id'), upload.id);
     } else {
       await viewer.locator('main .empty', { hasText: text ? 'No results' : 'No Content Found' }).waitFor();
     }
     result.tiles = await tile.count();
-    assert.equal(result.tiles, expected ? 1 : 0);
+    assert.equal(result.tiles, visible ? 1 : 0);
   }
 
   async function revise(phase) {
@@ -98,30 +101,43 @@ export async function checkUploadSearch({
       await footer.getByRole('button', { name: 'Update', exact: true }).click();
       await dialog.getByRole('heading', { name: 'Success', exact: true }).waitFor();
     }
-    return stored('odysee-upload@1.0');
+    // An edit sets the reference to a new item; a deletion, to a tombstone.
+    const set = await setOf(upload.id);
+    const value = set.data['reference-value'];
+    return { set, id: value, data: (await committed((write) => write.id === value, value)).data };
   }
 
-  let previousId;
+  let previous = Number(upload.data.timestamp);
   for (const phase of ['created', 'mature', 'cleared', 'deleted']) {
     await step('upload-' + phase, async (evidence) => {
-      const { id, data } = phase === 'created' ? upload : await revise(phase);
+      const { id, data, set } = phase === 'created' ? upload.item : await revise(phase);
+      const tags = Object.keys(data)
+        .filter((key) => key.startsWith('topic:'))
+        .map((key) => data[key]);
       evidence.id = id;
       evidence.media = data.media;
       evidence.nsfw = data.nsfw;
-      evidence.tags = data.tags;
-      if (phase !== 'created') {
-        assert.equal(data['revision-of'], upload.id);
-        assert.equal(data['previous-version'], previousId);
-        assert.equal(data.operation, phase === 'deleted' ? 'delete' : 'edit');
+      evidence.tags = tags;
+      if (set) {
+        evidence.set = set.id;
+        assert.equal(set.data.device, 'reference@1.0');
+        assert.equal(set.signer, upload.signer);
+        assert(Number(set.data.timestamp) > previous, 'A set must be newer than the head');
+        previous = Number(set.data.timestamp);
       }
-      previousId = id;
-      assert.equal(data.media, phase === 'created' ? 'video' : undefined);
-      assert.equal(data.nsfw, phase === 'deleted' ? undefined : phase === 'mature' ? 1 : 0);
-      if (phase !== 'deleted') assert.deepEqual(data.tags, phase === 'mature' ? ['mature'] : []);
-      const expected = phase === 'created' || phase === 'cleared' ? id : null;
-      await attempt('search', () => observe('$/search?q=' + encodeURIComponent(title), evidence, expected));
+      if (phase === 'deleted') {
+        assert.equal(data.state, 'deleted');
+        assert.equal(data['reference-id'], upload.id);
+      } else {
+        assert.equal(data.media, 'video');
+        assert.equal(Number(data.nsfw), phase === 'mature' ? 1 : 0);
+        assert.deepEqual(tags, phase === 'mature' ? ['mature'] : []);
+        if (phase !== 'mature') unrestricted.push(id);
+      }
+      const visible = phase === 'created' || phase === 'cleared';
+      await attempt('search', () => observe('$/search?q=' + encodeURIComponent(title), evidence, visible));
       await screenshot('upload-' + phase + '-search', viewer);
-      await attempt('channel', () => observe(channel, evidence, expected));
+      await attempt('channel', () => observe(channel, evidence, visible));
       await screenshot('upload-' + phase + '-channel', viewer);
     });
   }
