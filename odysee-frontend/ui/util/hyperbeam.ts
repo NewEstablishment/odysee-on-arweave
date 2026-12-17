@@ -3703,14 +3703,12 @@ export async function fetchVerifiedNativeMessage(
   const base = hyperbeamBaseUrl();
   if (!base) return null;
   return verifyNativeMessage(messageId, {
-    loadItem: async (id) => {
-      const response = await fetch(hyperbeamReadUrl(base, id), {
-        headers: { accept: 'application/ans104' },
+    read: (id, accept) =>
+      fetch(hyperbeamReadUrl(base, id), {
+        headers: { accept },
         redirect: 'error',
         signal: signal || timeoutSignal(HYPERBEAM_TIMEOUT_MS),
-      });
-      return response.ok ? response.arrayBuffer() : null;
-    },
+      }),
   });
 }
 

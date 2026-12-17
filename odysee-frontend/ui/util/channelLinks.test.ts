@@ -57,8 +57,8 @@ describe('channel-scoped upload links', () => {
     });
     const reference = await sign({ device: 'reference@1.0', 'reference-value': movie });
     vi.stubGlobal('fetch', async (url: string) => {
-      const { pathname, searchParams } = new URL(url, 'http://127.0.0.1:19524');
-      if (pathname.endsWith('/~search-index@1.0/query')) return Response.json({ ids: [movie] });
+      const { pathname, searchParams } = new URL(url);
+      if (pathname === '/~search-index@1.0/query') return Response.json({ ids: [movie] });
       if (pathname === '/~query@1.0/only') return Response.json([reference]);
       if (pathname === '/~query@1.0/graphql')
         return Response.json({ data: { transactions: { pageInfo: { hasNextPage: false }, edges: [] } } });

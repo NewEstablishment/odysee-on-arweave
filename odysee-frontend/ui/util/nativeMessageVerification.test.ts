@@ -924,9 +924,12 @@ describe('native record display', () => {
       const result = await fetchHyperbeamResolve({ urls: [uri] });
       // One read by ID names no LBRY commitment, so the signed bytes decide.
       // Here they are a retired record kind, not an upload, which shows as
-      // itself; without them the message shows unverified, by its ID. The
-      // relabelled body is never read.
-      expect(requests).toEqual(['/~cache@1.0/read', 'application/ans104']);
+      // itself. Without them the verifier reads the HTTP form, which names no
+      // commitment, and the message shows unverified, by its ID: the
+      // relabelled body never names it.
+      expect(requests).toEqual(
+        signed ? ['/~cache@1.0/read', 'application/ans104'] : ['/~cache@1.0/read', 'application/ans104', '*/*']
+      );
       expect(result[uri]).toMatchObject({
         claim_id: upload,
         value: { title: signed ? 'Candidate mxm49uoh' : upload },
