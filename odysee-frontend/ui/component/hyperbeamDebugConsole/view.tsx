@@ -2150,7 +2150,6 @@ function legacyBackendName(data: Record<string, any>, devices: Array<string>, is
   const deviceText = devices.join(' ').toLowerCase();
   const sourceLayer = String(data.sourceLayer || '');
 
-  if (path.includes('~odysee-account@1.0') || deviceText.includes('odysee-account')) return 'Odysee API';
   if (path.includes('~odysee-file') || path.includes('~odysee-blob') || deviceText.includes('file')) return 'Blobcache';
   if (path.includes('~lbry') || path.includes('claim-output') || deviceText.includes('lbry')) return 'Chainquery';
   if (sourceLayer === 'original' || sourceLayer.startsWith('fallback') || devices.some(isLegacyStoreBackedDevice)) {
@@ -2493,11 +2492,7 @@ function isAggregateClaimRoute(data: Record<string, any>) {
 
 function isAuxiliaryClaimRoute(data: Record<string, any>) {
   const path = String(data.devicePath || data.nativePath || data.urlParts?.path || data.url || '').toLowerCase();
-  return (
-    path.includes('/~odysee-comment@1.0/list') ||
-    path.includes('/~odysee-file-reaction@1.0/list') ||
-    path.includes('/~odysee-file@1.0/view-count')
-  );
+  return path.includes('/~odysee-file-reaction@1.0/list') || path.includes('/~odysee-file@1.0/view-count');
 }
 
 function isDebugTraceProbe(data: Record<string, any>) {

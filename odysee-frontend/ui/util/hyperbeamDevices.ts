@@ -2,9 +2,7 @@ import { isHyperbeamDeviceEnabled } from 'util/hyperbeamRouting';
 import { hyperbeamNodeOrigin } from 'util/hyperbeamNode';
 
 export const HYPERBEAM_DEVICE = {
-  account: '~odysee-account@1.0',
   cache: '~cache@1.0',
-  comment: '~odysee-comment@1.0',
   file: '~odysee-file@1.0',
   fileReaction: '~odysee-file-reaction@1.0',
   preference: '~odysee-preference@1.0',

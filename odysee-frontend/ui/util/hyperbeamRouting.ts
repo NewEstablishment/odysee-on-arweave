@@ -1,6 +1,4 @@
 const HYPERBEAM_DEVICES = new Set([
-  '~odysee-account@1.0',
-  '~odysee-comment@1.0',
   '~odysee-file@1.0',
   '~odysee-file-reaction@1.0',
   '~odysee-preference@1.0',

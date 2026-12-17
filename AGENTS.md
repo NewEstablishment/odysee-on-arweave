@@ -346,8 +346,8 @@ Meilisearch document must not mutate the underlying object.
 - Channel-owner hide, pin, creator-heart, and creator-channel-block actions are
   append-only `odysee-comment-control@1.0` messages. Apply only the latest valid,
   authorized control state.
-- Historical comments and controls remain behind `odysee-comment@1.0`; browser
-  code must not call Commentron directly.
+- Historical Commentron comments and controls are not served; browser code
+  must not call Commentron directly.
 
 ### Reactions
 
@@ -405,8 +405,7 @@ Meilisearch document must not mutate the underlying object.
   server-held signer is required. They are transport/security boundaries, not a
   second data mode.
 - The internal compatibility subscription implementation is not the native
-  follow write path. The public/frontend subscription-count surface remains
-  `odysee-account@1.0`; native follows are generic committed messages.
+  follow write path. Native follows are generic committed messages.
 
 ## Local Services
 
