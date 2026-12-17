@@ -379,11 +379,15 @@ test('L17 dynamic tiles', () => {
   );
 });
 
-test('L18 homepage has no search branch', () => {
+test('L18 homepage lists through the generic search and reads by ID only', () => {
   const plan = JSON.parse(gunzipSync(readFileSync(new URL('../../homepage/homepage-plan.json.gz', import.meta.url))));
   assert.doesNotMatch(JSON.stringify(plan), /"source":"search"/);
   const script = readFileSync(new URL('../../homepage/homepage.lua', import.meta.url), 'utf8');
-  assert.doesNotMatch(script, /~search|local_search/);
+  assert.deepEqual([...new Set(script.match(/\/~[\w.@-]+\/[\w-]+/g))].sort(), [
+    '/~cache@1.0/read',
+    '/~search-index@1.0/query',
+  ]);
+  assert.doesNotMatch(script, /odysee-store|source-claims|local_search/);
 });
 
 test('unlisted and private claims are excluded unless a list requests their tags', () => {

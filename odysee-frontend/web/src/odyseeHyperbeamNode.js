@@ -179,46 +179,6 @@ async function hyperbeamNodeClaimSearch(params = {}, extraHeaders) {
   return hyperbeamNodeSearch(params);
 }
 
-// Server-side homepage discovery. The source store only returns mutable
-// locator metadata; the materializer hydrates every selected outpoint through
-// an exact immutable read before publishing it to a snapshot.
-async function hyperbeamNodeSourceClaimSearch(params) {
-  if (!hyperbeamNodeConfigured()) return null;
-  const query = sourceClaimQuery(params || {});
-  const response = await hyperbeamNodeFetchStoreJson(storePath('odysee/source-claims', JSON.stringify(query)));
-  const payload = storePayload(response);
-  const search = sdkSearchFromHyperbeam(payload);
-  return search && Array.isArray(search.items) ? search : claimSearchPage([], params || {});
-}
-
-async function hyperbeamNodeSourceClaimSearchMany(paramsList) {
-  return mapWithConcurrency(paramsList || [], 2, (params) => hyperbeamNodeSourceClaimSearch(params));
-}
-
-function sourceClaimQuery(params) {
-  const keys = [
-    'channel_ids',
-    'claim_ids',
-    'not_channel_ids',
-    'claim_type',
-    'any_tags',
-    'order_by',
-    'any_languages',
-    'page',
-    'page_size',
-    'limit_claims_per_channel',
-    'duration',
-    'timestamp',
-    'release_time',
-    'exclude_shorts',
-  ];
-  return Object.fromEntries(
-    keys
-      .map((key) => [key, value(params, key, key.replaceAll('_', '-'))])
-      .filter(([, item]) => item !== undefined && item !== null && item !== '')
-  );
-}
-
 function claimSearchPage(items, params) {
   const page = Math.max(1, numericValue(value(params, 'page'), 1));
   const pageSize = Math.max(1, numericValue(value(params, 'page_size', 'page-size'), items.length || 20));
@@ -1494,8 +1454,6 @@ module.exports = {
   hyperbeamNodeResolve,
   hyperbeamNodeQueueImmutableClaims,
   hyperbeamNodeSdkCall,
-  hyperbeamNodeSourceClaimSearch,
-  hyperbeamNodeSourceClaimSearchMany,
   hyperbeamNodeWarmImmutableClaim,
   hyperbeamNodeWarmImmutableClaims,
   hyperbeamNodeWarmImmutableChannels,

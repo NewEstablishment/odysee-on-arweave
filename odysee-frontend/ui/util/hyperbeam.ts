@@ -8,7 +8,6 @@ import { readStreamRecord } from 'util/lbryReads';
 import { isServedFromManifest } from 'util/manifest-prefix';
 import {
   encodeSearchWhere,
-  excludedTags,
   SEARCH_HEADERS,
   SEARCH_PATH,
   fetchSearchPage,
@@ -199,7 +198,8 @@ type HomepageContinuationState = {
   pages: Array<Array<Claim>>;
   queued: Array<Claim>;
   discovered: Set<string>;
-  sourcePage: number;
+  request?: HyperbeamSearchRequest;
+  cursor?: string;
   sourceExhausted: boolean;
   pending: Promise<void>;
 };
@@ -3106,7 +3106,6 @@ function homepageContinuationState(params: ClaimSearchOptions, pageSize: number)
     pages: [],
     queued: [],
     discovered: new Set(paramValues(params, 'homepage_exclude_ids')),
-    sourcePage: 1,
     sourceExhausted: false,
     pending: Promise.resolve(),
   };
@@ -3165,26 +3164,16 @@ async function appendHomepageContinuationBatch(
   state: HomepageContinuationState,
   params: ClaimSearchOptions
 ): Promise<void> {
-  const query = sourceClaimQuery({
-    ...params,
-    page: state.sourcePage,
-    page_size: HOMEPAGE_CONTINUATION_BATCH_SIZE,
-  });
-  const response = await fetchStoreJsonOrNull(storePath('odysee/source-claims', JSON.stringify(query)));
-  if (response === null) throw new Error(`Homepage continuation source page ${state.sourcePage} was unavailable`);
-
-  const entries = sourceClaimEntries(response);
-  state.sourcePage += 1;
-  if (entries.length < HOMEPAGE_CONTINUATION_BATCH_SIZE) state.sourceExhausted = true;
-  if (!entries.length) return;
-
-  const claims = await Promise.all(
-    entries.map(({ locator, channelLocator, sourceClaim }) =>
-      resolveImmutableClaimById(locator, undefined, channelLocator)
-        .then((claim) => withSourceClaimMediaMetadata(claim, sourceClaim))
-        .catch(() => null)
-    )
+  // A cursor continues only the request that gave it, so the time bound is fixed once.
+  state.request ??= homepageContinuationRequest(params);
+  const { ids, cursor } = await fetchSearchLocators(
+    state.cursor ? { ...state.request, cursor: state.cursor } : state.request
   );
+  state.cursor = cursor;
+  if (!cursor) state.sourceExhausted = true;
+  if (!ids.length) return;
+
+  const claims = await Promise.all(ids.map((id) => resolveImmutableClaimById(id).catch(() => null)));
   claims.forEach((claim) => {
     if (!claim || !isHomepageEligibleClaim(claim, (params as any).homepage_include_future === true)) return;
     if (!homepageClaimMatchesChannelConstraints(claim, params)) return;
@@ -3193,6 +3182,17 @@ async function appendHomepageContinuationBatch(
     state.discovered.add(identity);
     state.queued.push(claim);
   });
+}
+
+// A home row continues with what was released before its snapshot hour.
+function homepageContinuationRequest(params: ClaimSearchOptions): HyperbeamSearchRequest {
+  const snapshotCreatedAt = Math.floor(toNumber((params as any).homepage_snapshot_created_at, 0));
+  const options =
+    snapshotCreatedAt > 0 ? { ...params, timestamp: undefined, release_time: `<${snapshotCreatedAt}` } : params;
+  return {
+    ...hyperbeamClaimSearchRequest(options, snapshotCreatedAt || undefined),
+    limit: HOMEPAGE_CONTINUATION_BATCH_SIZE,
+  };
 }
 
 function homepageClaimMatchesChannelConstraints(claim: Claim, params: ClaimSearchOptions): boolean {
@@ -3359,62 +3359,6 @@ export async function fetchSearchIds(request: HyperbeamSearchRequest, searchOutp
   return { ids: canonicalIds.filter((id): id is string => Boolean(id)), cursor };
 }
 
-async function fetchHyperbeamSourceClaimSearch(params: ClaimSearchOptions): Promise<ClaimSearchResponse> {
-  const page = Math.max(1, toNumber(params.page, 1));
-  const pageSize = Math.max(1, toNumber(params.page_size, 20));
-  const query = sourceClaimQuery({ ...params, page, page_size: pageSize });
-  const response = await fetchStoreJsonOrNull(storePath('odysee/source-claims', JSON.stringify(query)));
-  const entries = sourceClaimEntries(response);
-  const claims = (
-    await Promise.all(
-      entries.map(({ locator, channelLocator, sourceClaim }) =>
-        resolveImmutableClaimById(locator, undefined, channelLocator)
-          .then((claim) => withSourceClaimMediaMetadata(claim, sourceClaim))
-          .catch(() => null)
-      )
-    )
-  ).filter(Boolean) as Array<Claim>;
-
-  const hasNextPage = entries.length === pageSize;
-  const discoveredItems = (page - 1) * pageSize + claims.length;
-  return {
-    items: claims,
-    page,
-    page_size: pageSize,
-    total_items: discoveredItems + (hasNextPage ? 1 : 0),
-    total_pages: hasNextPage ? page + 1 : page,
-  };
-}
-
-function sourceClaimEntries(
-  response: any
-): Array<{ locator: string; channelLocator?: string; sourceClaim?: Record<string, any> }> {
-  const payload = responsePayload(response);
-  const explicit = paramValues(payload, 'locators');
-  if (explicit.length) return explicit.map((locator) => ({ locator }));
-
-  const items = value(payload, 'items');
-  if (!Array.isArray(items)) return [];
-  return items.flatMap((item) => {
-    const locator =
-      value(item, 'immutable_id', 'immutable-id') || claimOutpoint(value(item, 'txid'), value(item, 'nout'));
-    if (!locator) return [];
-    const signingChannel = value(item, 'signing_channel', 'signing-channel');
-    const channelLocator = isObject(signingChannel)
-      ? claimOutpoint(value(signingChannel, 'txid'), value(signingChannel, 'nout')) ||
-        value(signingChannel, 'claim_id', 'claim-id') ||
-        undefined
-      : undefined;
-    return [{ locator: String(locator), channelLocator, sourceClaim: item }];
-  });
-}
-
-function withSourceClaimMediaMetadata(claim: any, sourceClaim?: Record<string, any>): any {
-  if (!claim || !sourceClaim) return claim;
-  const sourceValue = isObject(value(sourceClaim, 'value')) ? value(sourceClaim, 'value') : {};
-  return withClaimMediaMetadata(claim, sourceValue);
-}
-
 function withClaimMediaMetadata(claim: any, mediaMetadata?: Record<string, any>): any {
   if (
     !claim ||
@@ -3440,45 +3384,6 @@ function withClaimMediaMetadata(claim: any, mediaMetadata?: Record<string, any>)
   };
 }
 
-function sourceClaimQuery(params: ClaimSearchOptions): Record<string, any> {
-  const supportedKeys = [
-    'channel_ids',
-    'claim_ids',
-    'not_channel_ids',
-    'claim_type',
-    'stream_types',
-    'any_tags',
-    'all_tags',
-    'not_tags',
-    'order_by',
-    'any_languages',
-    'page',
-    'page_size',
-    'limit_claims_per_channel',
-    'duration',
-    'fee_amount',
-    'has_source',
-    'has_no_source',
-    'has_channel_signature',
-    'valid_channel_signature',
-    'reposted_claim_id',
-    'timestamp',
-    'release_time',
-    'exclude_shorts',
-  ];
-  const query = Object.fromEntries(
-    supportedKeys
-      .map((key) => [key, value(params, key, key.replaceAll('_', '-'))])
-      .filter(([, item]) => item !== undefined && item !== null && item !== '')
-  );
-  query.not_tags = excludedTags(query);
-  const snapshotCreatedAt = toNumber((params as any).homepage_snapshot_created_at, 0);
-  if (snapshotCreatedAt > 0) {
-    delete query.timestamp;
-    query.release_time = `<${Math.floor(snapshotCreatedAt)}`;
-  }
-  return query;
-}
 // List the active cookie identity's native uploads as claims. The match-index
 // discovers every `odysee-upload@1.0' record on the node, so ownership is
 // verified from each exact commitment before pagination.

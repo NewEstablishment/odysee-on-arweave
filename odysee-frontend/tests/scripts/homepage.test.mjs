@@ -101,7 +101,10 @@ const visibility = {
 const channelClaim = 'c'.repeat(40);
 const videoClaim = 'd'.repeat(40);
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest();
-const txId = (raw) => Buffer.from(sha256(sha256(raw))).reverse().toString('base64url');
+const txId = (raw) =>
+  Buffer.from(sha256(sha256(raw)))
+    .reverse()
+    .toString('base64url');
 const fixture = `
     local channel = { raw = "channel transaction", outputs = { ["0"] = {
         ["claim-id"] = "${channelClaim}", ["claim-name"] = "@channel", ["public-key"] = "02" } } }
