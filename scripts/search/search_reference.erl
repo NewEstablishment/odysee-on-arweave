@@ -7,12 +7,7 @@
 
 run() ->
     Mode = os:getenv("CORPUS"),
-    {N, Source} = case Mode of
-        "real" -> search_sample:real(100000);
-        "all" -> search_sample:real(all);
-        "full" -> search_full:source();
-        _ -> search_generate:source(list_to_integer(Mode))
-    end,
+    {N, Source} = search_full:source(),
     Keys = maps:from_keys(lists:append([K || {_, K, _} <- predicates()]), true),
     Workers = erlang:system_info(schedulers_online),
     Part = (N + Workers - 1) div Workers,
@@ -86,6 +81,7 @@ predicates() ->
         {walk_any, [<<"wquokka">>, <<"wphotosynthesis">>], any},
         {walk_prefix, [], prefix},
         {walk_phrase, [<<"wand">>, <<"wphotosynthesis">>], phrase},
+        {walk_quote, [<<"wminecraft">>, <<"wsurvival">>], phrase},
         {walk_channels, [term(<<"signing-channel-id">>, ?A), term(<<"signing-channel-id">>, ?B),
             term(<<"tags">>, <<"nsfw">>)], channels},
         {walk_tag, [term(<<"tags">>, <<"cookiezi liveplay">>), term(<<"tags">>, <<"mature">>)], tag},
@@ -125,7 +121,8 @@ collect([{Name, Keys, Mode} | Rest], Fields, {T, _} = Row, Text, Acc) ->
     Match = case Mode of
         prefix -> map_size(Sig) > 0;
         any -> map_size(Sig) > 0;
-        phrase -> All andalso binary:match(Text, <<0,"and",0,"photosynthesis",0>>) =/= nomatch;
+        phrase -> All andalso binary:match(Text,
+            dev_search_index_text:sequence([W || <<$w, W/binary>> <- Keys])) =/= nomatch;
         channels -> lists:any(fun(K) -> is_map_key(K, Sig) end, lists:sublist(Keys, 2))
             andalso not is_map_key(lists:last(Keys), Sig) andalso T < 0;
         tag -> is_map_key(hd(Keys), Sig) andalso not is_map_key(lists:last(Keys), Sig);
@@ -177,6 +174,7 @@ check() ->
         {walk_any, #{<<"q">> => <<"quokka photosynthesis">>, <<"mode">> => <<"any">>}},
         {walk_prefix, #{<<"q">> => <<"photosynthesi">>, <<"mode">> => <<"prefix">>}},
         {walk_phrase, #{<<"q">> => <<"and photosynthesis">>, <<"mode">> => <<"phrase">>}},
+        {walk_quote, #{<<"q">> => <<"Minecraft survival">>, <<"mode">> => <<"phrase">>}},
         {walk_channels, (where(#{<<"signing-channel-id">> => [?A, ?B]}, #{<<"tags">> => <<"nsfw">>}))#{
             <<"since">> => 1}},
         {walk_tag, where(#{<<"tags">> => <<"cookiezi liveplay">>}, #{<<"tags">> => <<"mature">>})},
