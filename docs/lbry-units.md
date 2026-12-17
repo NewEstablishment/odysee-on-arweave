@@ -177,7 +177,9 @@ Arweave's miss fails.
    takes it from `CANDIDATE_CLAIM_TABLE`);
 3. `odysee-store@1.0` through `hb_store_device`, untrusted: IDs only, and only
    replies that have the ID read;
-4. `hb_store_arweave`, as the v0.11.1 kernel's default store list gives it.
+4. `peer-store@1.0` through `hb_store_device`, untrusted, with no `peers`, so
+   it reads nothing until an operator lists some (see below);
+5. `hb_store_arweave`, as the v0.11.1 kernel's default store list gives it.
 
 `odysee-store@1.0` finds a transaction by its ID through the LBRY SDK. It
 records each stream's descriptor ID when it serves the transaction, and each
@@ -207,13 +209,40 @@ its blobs) saves about 1 s or more.
 
 ## Reading through another node
 
-A node without the legacy store that lists the serving node with
-`hb_store_remote_node` does not serve the units on v0.11.1: the remote store
+A node without the legacy store reads the units from nodes that have them
+with `peer-store@1.0`, a generic store device: a read of an ID asks each peer
+in turn for `GET /<ID>` and gives the first reply that has the ID, with all of
+its commitments. Behind `hb_store_device`, untrusted, the node serves only what
+verifies with that ID. List the peers in the store's message:
+
+```json
+{
+  "store-module": "hb_store_device",
+  "ao-types": "atom=(\"store-module\")",
+  "device": "peer-store@1.0",
+  "access": ["read"],
+  "peers": ["http://peer.example:8734"],
+  "timeout": 10000
+}
+```
+
+`timeout` bounds each request to a peer, in milliseconds. A peer may be any
+HyperBEAM node; the device knows nothing of LBRY, and serves Arweave IDs,
+ANS-104 items and `reference@1.0` messages the same way. A reply that does not
+verify with the ID read, from a peer that changed a byte or a key or answered
+with another message, is not found, is not kept, and the next peer is asked.
+
+The `lbry@1.0` commitment crosses HTTP whole: `GET /<ID>` sends a message's
+commitments in `signature-input`, and a commitment without a committer keeps
+its key, which HTTP signatures derive from its `signature` (the native ID).
+The kernel's own `hb_store_remote_node` does not serve the units on v0.11.1: it
 asks `/~cache@1.0/read=<ID>`, whose reply has lost the `lbry@1.0` commitment
-(as above), and keeps only signed commitments of what it receives. The fix,
-on `fix/remote-read-keeps-asked-commitment` in the kernel, reads an ID at
-`/<ID>` and keeps the unsigned commitment that the ID names when the message
-without commitments does not have that ID. With it, `GET /<TxID>`, a
-descriptor and its blobs read through such a node carry their `lbry@1.0`
-commitment and verify; without it, the node answers 404. The beta build does
-not include it.
+(as above), and keeps only signed commitments of what it receives
+(`without_transport_commitment/3`). A fix for that store, on
+`fix/remote-read-keeps-asked-commitment` in the kernel, is not in the beta
+build.
+
+A candidate node answers `/<ID>` of the page's manifest with the manifest's
+index page, whose commitments do not have that ID, so a node does not read the
+page from a peer. It serves the reads of a page that another node serves
+(`?hb-node=`).
