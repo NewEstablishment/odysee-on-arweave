@@ -98,29 +98,36 @@ try {
     { profile: creator.profile, path: modulePath }
   );
   const upload = await creator.page.evaluate(
-    async ({ profile, path }) => {
+    async ({ profile, path, uploads, references }) => {
       const signer = (await import(path)).activeWalletSigner();
+      const { nativeUploadItem } = await import(uploads);
+      const { referenceInitMessage } = await import(references);
       const dataId = await signer.write(
         new Blob(['native notification fixture'], { type: 'application/octet-stream' }),
         'fixture'
       );
-      return signer.write(
-        {
-          schema: 'odysee-upload@1.0',
-          type: 'upload',
-          name: `notification-video-${Date.now()}`,
-          title: 'Notification test video',
-          'data-id': dataId,
-          'channel-id': profile.id,
-          'channel-name': profile.name,
-          'content-type': 'video/mp4',
-          'source-size': '27',
-          timestamp: Math.floor(Date.now() / 1000),
-        },
+      const item = await signer.write(
+        nativeUploadItem(
+          {
+            name: `notification-video-${Date.now()}`,
+            media_type: 'video/mp4',
+            size: 27,
+            channel_id: profile.id,
+            channel_name: profile.name,
+          },
+          { data_id: dataId, streaming_url: `/~cache@1.0/read/body?read=${dataId}` },
+          { title: 'Notification test video' }
+        ),
         'upload'
       );
+      return signer.write(referenceInitMessage(item, Date.now()), 'upload reference');
     },
-    { profile: creator.profile, path: '/ui/util/hyperbeamAccount.ts' }
+    {
+      profile: creator.profile,
+      path: '/ui/util/hyperbeamAccount.ts',
+      uploads: '/ui/util/nativeUploads.ts',
+      references: '/ui/util/nativeReferences.ts',
+    }
   );
   const parent = await viewer.page.evaluate(
     async ({ target, path }) =>

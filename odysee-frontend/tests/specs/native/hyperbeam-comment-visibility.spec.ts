@@ -1,4 +1,4 @@
-import { writeFixture } from './stock-writes';
+import { writeFixture, writeUploadFixture } from './stock-writes';
 import { expect, test, waitForWrite } from './test';
 import { localManifestAssets } from './local-manifest-assets';
 
@@ -22,17 +22,13 @@ test('creator hides and restores foreign roots and replies without deleting immu
   await expect(page).not.toHaveURL(/#\/\$\/signup/, { timeout: 20000 });
   const write = (request, data) => writeFixture(request, origin, data);
   const bytes = await write(page.request, { body: 'non-playable moderation fixture' });
-  const video = await write(page.request, {
-    schema: 'odysee-upload@1.0',
-    type: 'upload',
-    name: `hide-video-${stamp}`,
-    title: `Hide video ${stamp}`,
-    'channel-id': profile,
-    'channel-name': name,
-    'data-id': bytes,
-    'content-type': 'video/mp4',
-    timestamp: Math.floor(Date.now() / 1000),
-  });
+  const { reference: video } = await writeUploadFixture(
+    page.request,
+    origin,
+    { name: `hide-video-${stamp}`, media_type: 'video/mp4', channel_id: profile, channel_name: name },
+    { title: `Hide video ${stamp}` },
+    bytes
+  );
   const foreign = await browser.newContext();
   const guest = await browser.newContext();
   await localManifestAssets(guest, manifest);

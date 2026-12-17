@@ -1,6 +1,8 @@
 import { expect, type APIRequestContext } from '@playwright/test';
 import { GATEWAY_WALLET_PATH } from '../../../ui/util/nativeWrite.mjs';
 import { writeMessage } from '../../scripts/stock-writes.mjs';
+import { referenceInitMessage } from '../../../ui/util/nativeReferences';
+import { nativeUploadItem, type NativeUploadMetadata, type NativeUploadSource } from '../../../ui/util/nativeUploads';
 
 export async function writeFixture(
   request: APIRequestContext,
@@ -23,4 +25,19 @@ export async function writeFixture(
   expect(cookie).toBeTruthy();
   const message = Buffer.isBuffer(payload) ? new Blob([new Uint8Array(payload)], { type: 'video/mp4' }) : payload;
   return (await writeMessage(origin, message, cookie)).id;
+}
+
+// An upload as the page writes one: an ANS-110 item naming stored bytes,
+// and a reference@1.0 init whose value is that item. The init is its ID.
+export async function writeUploadFixture(
+  request: APIRequestContext,
+  origin: string,
+  source: NativeUploadSource,
+  metadata: NativeUploadMetadata,
+  bytes: string,
+  timestamp = Date.now()
+) {
+  const content = { data_id: bytes, streaming_url: `/~cache@1.0/read/body?read=${bytes}` };
+  const item = await writeFixture(request, origin, nativeUploadItem(source, content, metadata));
+  return { item, reference: await writeFixture(request, origin, referenceInitMessage(item, timestamp)) };
 }

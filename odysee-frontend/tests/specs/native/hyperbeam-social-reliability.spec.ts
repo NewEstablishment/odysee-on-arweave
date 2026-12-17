@@ -1,4 +1,4 @@
-import { writeFixture } from './stock-writes';
+import { writeFixture, writeUploadFixture } from './stock-writes';
 import { expect, test, waitForWrite } from './test';
 
 const manifestUrl = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
@@ -33,19 +33,13 @@ test.describe('native manifest social reliability', () => {
 
     const origin = new URL(manifestUrl).origin;
     const dataId = await writeFixture(page.request, origin, Buffer.alloc(256));
-    const recordId = await writeFixture(page.request, origin, {
-      schema: 'odysee-upload@1.0',
-      type: 'upload',
-      name: uploadName,
-      filename: `${uploadName}.mp4`,
-      'content-type': 'video/mp4',
-      'source-size': '256',
-      'data-id': dataId,
-      'streaming-url': `/${dataId}`,
-      title: 'Native UI reliability video',
-      description: 'Created by the manifest reliability regression.',
-      timestamp: Math.floor(Date.now() / 1000),
-    });
+    const { reference: recordId } = await writeUploadFixture(
+      page.request,
+      origin,
+      { name: uploadName, filename: `${uploadName}.mp4`, media_type: 'video/mp4', size: 256 },
+      { title: 'Native UI reliability video', description: 'Created by the manifest reliability regression.' },
+      dataId
+    );
     await page.goto(`${manifestUrl}/#/$/id/${recordId}`);
     await expect(page.getByText('Native UI reliability video', { exact: true })).toBeVisible({ timeout: 20_000 });
 
