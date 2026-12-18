@@ -58,7 +58,7 @@ code, this store-first architecture wins.
 | `decisions/` | Durable architectural decisions and their tradeoffs. |
 | `scripts/` | Operational scripts used by this architecture. |
 | `rebar.config` | The Forge device template, with HyperBEAM and the Forge plugin pinned to v0.11.1. |
-| `config.json` | Demo node configuration for cookie-authenticated committed writes and store-first reads. |
+| `config.json` | Demo node configuration for wallet-signed writes and store-first reads. |
 
 There is intentionally no tracked `hyperbeam/` source tree. HyperBEAM is the
 dependency under `_build/*/lib/hb`; product code stays in this repository's
@@ -87,7 +87,7 @@ for generic writes and queries, not executable device endpoints.
 ### Stores
 
 Inherit the kernel's default stores and match index. The primary LMDB
-stores Gateway commits and signed ANS-104 items. The
+stores signed ANS-104 items. The
 candidate launcher runs the node under `_build/candidate/<port>` so
 the default relative paths remain private to that run.
 
@@ -131,44 +131,35 @@ A separate data origin must allow cross-origin GETs.
 
 ## Native account and writes
 
-Gateway Wallet is the default. Users can also choose Wander, PermawebOS or
-a web wallet at a trusted HTTPS URL during signup or login. Only a verified
-profile whose committer matches the selected wallet restores an account.
-Local storage holds a profile and provider hint.
-
-Gateway signup uses
-`GET /~secret@1.0/generate?persist=client`. HyperBEAM returns Secure,
-HttpOnly cookies. The browser holds the wallet across node restarts.
-Serve the page and node on one HTTPS origin (localhost works for development).
-The node handles the key while signing. Losing the cookies loses the wallet.
+An account is the user's own wallet: the PermawebOS extension
+(`window.permawebConnect`), Wander (`window.arweaveWallet`), or the PermawebOS
+web wallet, embedded from `https://permawebos.arweave.net/` or the
+`?web-wallet=<URL>` the tab was opened with. Signup picks the extension if
+present, else Wander, else the web wallet. Only a verified profile whose
+owner is the wallet's active address restores an account. Local storage
+holds the profile and the wallet choice; an account saved without one is
+forgotten. The page holds no key and sends no credential. See
+[self-custody](decisions/self-custody.md).
 
 ### Where a write goes
 
-Browser wallets sign ANS-104 locally. Gateway Wallet signs the explicit
-`payload` through `~message@1.0/commit` with `no-cache,no-store` and
-`Accept: application/ans104`. The node uses `commitment-device=ans104@1.0`.
-The page reads the bundler origin from `GET /~meta@1.0/info/bundler-ans104`
-once per node and posts the signed bytes without cookies to the node's
-`/~relay@1.0/call`. The relay sends the item as `application/ans104` to
-the named bundler's `/~bundler@1.0/tx`. The page checks the returned `id`
-header against the signed item ID. Once they match, the page sends the
-same bytes to the node's `/~ans104@1.0/deserialize&cache-control=no-cache,store`
-and checks the ANS-104 commitment under that ID. Only this local step retries.
-This includes HLS playlists, upload records, wallet-signed images and encrypted snapshots.
-A 402 refuses the save without retry. The bundler operator pays for the L1
-transaction. Its service policy determines any user allowance.
+1. The wallet signs each item (`signDataItem`, or `batchSignDataItem` for
+   several). The page checks that each item's tags and data are the ones it
+   asked for, that the signature verifies and that its owner is the
+   account.
+2. The page posts each item once to the node's
+   `/~ans104@1.0/deserialize&cache-control=no-cache,store` and checks the
+   ANS-104 commitment under its ID. Binary bodies append
+   `/id&committers=all` so the node answers the ID rather than the bytes.
+   Only 408, 425, 429 and 5xx retry; a 402 reports the allowance used up.
+3. The wallet dispatches the action's items as one ANS-104 binary bundle
+   (`Bundle-Format: binary`, `Bundle-Version: 2.0.0`) to its own bundler.
+   The node already serves the items, so a failed dispatch is a notice.
 
-Stock relay policy blocks loopback destinations. When `CANDIDATE_BUNDLER_URL`
-names a loopback stand-in, `scripts/candidate.sh` sets `hosts-allowed` to
-that host alone and `hosts-block-internal` to `false` on the test node.
-
-Video pieces, whole videos and thumbnails signed by a disposable key stay
-local. The browser appends `/id&committers=all` to the store request for
-these items to avoid downloading the bytes again.
-Gateway stores whole videos with a multipart commit.
-Neither route queues a bundle. See [stock writes](decisions/stock-writes.md#where-a-write-goes)
-for the wire requests and [validation](docs/wallet-validation.md#how-to-repeat)
-for isolated tests. Private preferences and private playlists require Gateway Wallet.
+Video bytes, pieces and video thumbnails stay on the node: they are signed
+and stored, never dispatched. See
+[stock writes](decisions/stock-writes.md#where-a-write-goes) and
+[validation](docs/wallet-validation.md#how-to-repeat) for isolated tests.
 
 ### Uploads
 
@@ -180,16 +171,13 @@ workstream.
 
 For compatible H.264 MP4, the browser writes an initialization item,
 keyframe-aligned fMP4 pieces and a [signed HLS playlist](decisions/hls-video.md).
-The selected wallet signs the playlist and the upload record. Browser
-wallets need two signing requests regardless of segment count. A temporary
-key signs the pieces for all four wallet choices.
+The account's wallet signs the pieces in one batch, then the playlist and
+the upload record.
 The player checks the playlist hash and each piece before playback or download.
 Download assembles an fMP4 with the original encoded streams. Other inputs
 retain the single-file upload and download path.
 
-Gateway Wallet submits a whole video as a multipart `payload` and appends
-`/id&committers=all` to the commit sequence to avoid echoing the file.
-Each signer then writes the name and metadata as a signed ANS-110 item and
+Each upload then writes the name and metadata as a signed ANS-110 item and
 a stock `reference@1.0` init naming it; the init's ID is the upload's ID, and
 an edit or delete sets the reference. Bare `lbry://<name>` resolution shows a
 native upload of that name, at its reference's head, before any historical
@@ -311,8 +299,8 @@ call the LBRY `collection_*` API.
   Earlier snapshots remain immutable and exactly addressable.
 - New and copied playlists default to private. Their title, description,
   thumbnail, tags, languages, profile metadata, and ordered item IDs are
-  ciphertext at rest, sealed to the owner's own Gateway Wallet; only that wallet
-  can open the snapshots, on any device that authenticates as the owner.
+  ciphertext at rest, sealed to the owner's own wallet; only that wallet
+  can open the snapshots, on any device where it is the account.
 - The reference declares and verifies its playlist owner so private discovery
   is owner-scoped before decryption. A private playlist may be made public by
   advancing the same reference to a plaintext `odysee-playlist@1.0` snapshot.
@@ -338,25 +326,26 @@ confirmation, support/tip, report, or abandon-claim flow.
 
 `ui/util/weavemail.ts` carries the shared WeaveMail 1.0 client primitives,
 vendored from permaweb/PermawebOS-Browser. It creates a fresh AES-256-GCM key
-for every snapshot and wraps that key with RSA-OAEP/SHA-256 to the owner's
-Gateway Wallet, which the browser exports in-session through the
-cookie-authenticated `~secret@1.0/export` boundary and holds in memory only.
-Encryption and decryption are entirely local: the node receives only the
-generic committed ciphertext snapshot and reference messages. There is no
-private-playlist or WeaveMail HTTP device, and the browser generates or
-persists no key of its own.
+for every snapshot and wraps that key to the account's public key
+(`getActivePublicKey`): RSA-OAEP/SHA-256 with PermawebOS's page label, plain
+RSA-OAEP for Wander, or ECIES-secp256k1 for a secp256k1 account. The
+envelope's `key-wrap` names the scheme, and the wallet's `decrypt` unwraps
+the key. Encryption and decryption are entirely local: the node receives only
+the generic committed ciphertext snapshot and reference messages. There is no
+private-playlist or WeaveMail HTTP device, and the browser holds no private
+key.
 
 ### User preferences
 
-Private user settings are cookie-signed immutable
+Private user settings are wallet-signed immutable
 `odysee-preferences@1.0` snapshots whose public fields contain only a
 WeaveMail envelope. The pinned generic `reference@1.0` init commitment is
 the stable preference ID; each update writes a new snapshot and a strictly
 newer same-owner set message. Earlier snapshots remain exactly addressable.
 
 - The browser encrypts and decrypts with the WeaveMail primitives and the
-  owner's Gateway Wallet, exactly as for private playlists. The node receives
-  only ciphertext. Cookies and plaintext never enter a committed preference
+  owner's wallet, exactly as for private playlists. The node receives
+  only ciphertext. Plaintext never enters a committed preference
   message or the match index.
 - `query@1.0` returns reference locators scoped by the authenticated owner. The
   frontend hydrates and verifies the exact init, set, and selected snapshot
@@ -369,7 +358,7 @@ newer same-owner set message. Earlier snapshots remain exactly addressable.
 - With HyperBEAM configured, the SDK-shaped `preference_get` and
   `preference_set` facade uses this path and does not fall back to legacy wallet
   sync after a native error.
-- Startup loads native preferences immediately after the cookie/profile
+- Startup loads native preferences immediately after the wallet/profile
   authority is verified. A native sync-error Retry repeats this preference
   hydration rather than starting the legacy wallet-sync loop.
 - Saving verifies the two exact immutable writes and returns without requiring
@@ -401,7 +390,7 @@ this slice.
 
 The inbox derives replies to a viewer's native comments and uploads from
 bell-enabled native follows using generic queries and exact verified reads.
-Read, seen, and dismissed state is a union of encrypted, cookie-signed
+Read, seen, and dismissed state is a union of encrypted, wallet-signed
 `odysee-notification-receipt@1.0` messages, encrypted in the browser as
 preferences are.
 
@@ -427,7 +416,7 @@ inputs locally or on Arweave before building. See the
 verification and failure handling.
 
 No node address is built into the manifest: the page talks to the origin that
-served it, which also keeps cookie writes same-origin. Opening it with
+served it. Opening it with
 `?hb-node=<origin>` points that tab at another node.
 
 ## Local validation
@@ -471,14 +460,16 @@ pnpm run test:manifest-homepage
 pnpm run build:manifest
 ```
 
-The cookie-owned browser lifecycle can be exercised against a running node:
+The wallet-signed browser lifecycle can be exercised against a running node,
+with an RSA or (`TEST_WALLET_KIND=secp256k1`) a secp256k1 test key:
 
 ```sh
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-comments
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-reactions
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-playlists
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-subscriptions
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-preferences
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-write
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-comments
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-reactions
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-playlists
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-subscriptions
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-preferences
 ```
 
 See [`RUN_DEMO.md`](RUN_DEMO.md) for the complete node and manifest launch
@@ -496,11 +487,8 @@ sequence.
   container is discarded.
 - The legacy playback worker handles one byte range per request. Browser
   codec support determines which media can play.
-- The cookie account is local to a node/browser and is not yet a portable or
-  recoverable production identity.
-- Private-playlist recovery is therefore bounded by the same limit: the
-  recipient key is the Gateway Wallet, so private snapshots are recoverable
-  exactly where the account is.
+- Recovery is the wallet's: private snapshots open wherever the wallet does.
+  Moving beta accounts off the Gateway key is a separate migration.
 - The global per-IP rate limiter counts manifest assets as requests. The demo
   configuration raises the bucket to 10,000 requests/minute because one cold
   SPA load fetches roughly 1,000 assets; production deployments must tune this

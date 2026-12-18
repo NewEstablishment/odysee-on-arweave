@@ -51,7 +51,7 @@ The offline status banner is loaded with the app: lazy-loading it on the first
 offline event suspended the UI while its chunk was unreachable, hiding the
 confirmation. Offline recovery must not require downloading its own UI.
 
-Validation: `test:native-playlists`, `test:native-cookie-playlists`, and
+Validation: `test:native-playlists`, `test:native-stock-playlists`, and
 `tests/specs/native/hyperbeam-playlist-deletion.spec.ts` cover the contract and
 private/public browser lifecycle. Set `HYPERBEAM_MANIFEST_URL` for browser tests.
 

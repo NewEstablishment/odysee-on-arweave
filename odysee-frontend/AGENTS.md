@@ -13,10 +13,8 @@ is the store-first HyperBEAM node; the manifest build is the production shape.
   `?hb-node=<http(s) origin>`. The tab keeps it in `sessionStorage`, never
   in `localStorage`, so it survives navigation and a reload and is no
   default for another tab; `?hb-node=/` forgets it. It is the only input
-  that changes the node. A node on another origin serves reads and
-  browser-wallet writes. The Gateway Wallet needs the node's own origin: it
-  is a cookie, and a browser rejects a stock node's
-  `access-control-allow-origin: *` for a request that carries credentials.
+  that changes the node. A node on another origin serves its reads and
+  stores its writes: requests carry no credentials.
 - `ODYSEE_HYPERBEAM_NODE_API` and `HYPERBEAM_BASE_URL` are read by the dev
   server, the web server and the build scripts only. Those servers forward
   what the page sends to a node (`web/src/hyperbeamNodeForward.js`); the
@@ -77,7 +75,6 @@ the node's generic `manifest@1.0` request hook. Production does not require the
 repository's SSR server. It serves meta tags and forwards device paths to the
 node unchanged; it is not a second product-data architecture.
 
-Keep the manifest and node on the same origin for Gateway Wallet cookies.
 `DEPLOY.md` covers publishing the inputs and frontend locally or on Arweave.
 
 ## Identity and account UI
@@ -88,20 +85,18 @@ Keep the manifest and node on the same origin for Gateway Wallet cookies.
   deduplication and cache valid empty query results. Offline retry must re-read
   owner/reference evidence without a page reload or TTL wait.
 
-- `ui/util/walletSigner.ts` owns native write transport. Follow
-  `../decisions/wallet-signers.md` over older cookie-only examples here.
-  Test with `pnpm run test:native-wallet-signers` on the isolated setup in
+- `ui/util/walletSigner.ts` owns native write transport, as in
+  `../decisions/wallet-signers.md` and `../decisions/self-custody.md`.
+  Test with `pnpm run test:native-write` and
+  `pnpm run test:native-wallet-signers` on the isolated setup in
   `../docs/wallet-validation.md`.
-- Default to Gateway Wallet with client-held cookies. Browser accounts
-  sign ANS-104 items and post them without credentials. Verify the exact
-  profile committer against the selected provider on login and recovery.
-- Store only a profile and provider hint. Sign out keeps the hint and
-  the cookie. A second Gateway signup reuses that wallet.
-- Keep private preferences and Gateway Wallet export separate from
-  injected and web wallet signers.
-- Ask `/~secret@1.0/generate?persist=client` for the Gateway Wallet. Its
-  cookies preserve the committer across node restarts. Commit the explicit
-  subject as described in [stock writes](../decisions/stock-writes.md).
+- An account is a wallet: the PermawebOS extension, Wander, or the
+  PermawebOS web wallet (`util/webWallet.ts`, `component/webWalletHost`).
+  There is no Gateway Wallet. Verify the exact profile owner against the
+  wallet's active address on login and recovery; another active address is
+  an account switch.
+- Store only a profile and the wallet choice. An account saved without a
+  wallet is forgotten. Sign out keeps the hint.
 - Do not reintroduce email, password, verified-email, Odysee-token, or LBRY
   channel-signature gates for native writes.
 
@@ -168,19 +163,18 @@ link. A reference shows its head the same way.
 
 ## Uploads and thumbnails
 
-- Use the selected wallet for the HLS playlist and record. Pass video
-  pieces to the same signer with `channel-id` and `hls-key` so the browser
-  can sign them with one disposable key per upload. Keep node addresses
-  out of the playlist. See `../decisions/hls-video.md`.
+- The account's wallet signs the HLS playlist and record, and the video
+  pieces, a batch at a time, tagged `channel-id` and `hls-key` so a retried
+  upload reuses stored pieces. Keep node addresses out of the playlist. See
+  `../decisions/hls-video.md`.
 - Preserve the single-file write for inputs that cannot be fragmented.
   Check the whole playlist and each piece before playback or download.
-- For Gateway, send a whole video as multipart `payload` with wallet cookies. Append
-  `/id&committers=all` after the commit stage to receive its signed ID.
-- Send browser ANS-104 items without cookies. Keep video bytes and all
-  disposable signatures on the node through the local ANS-104 codec.
-  Relay wallet-signed metadata including playlists through the node's
-  `~relay@1.0` to its named bundler, then store the same bytes on the node.
-  Verify both receipts against the signed item ID. Only the local store step may retry.
+- Store each signed item once on the node (`STORE_ITEM_PATH`, or
+  `STORE_VIDEO_PATH` for a binary body). Verify the receipt against the signed
+  item ID. Only 408, 425, 429 and 5xx are retried. Then the wallet dispatches
+  the action's items as one ANS-104 bundle; a failed dispatch is a toast, not
+  a failed write. Video bytes, pieces and video thumbnails
+  (`storeVideoItems`) stay on the node and are never dispatched.
 - After the data write, sign an ANS-110 item with the metadata (for MP4 the
   item is the playlist) and a stock `reference@1.0` init naming it. The
   init's ID is the upload's claim ID. See `ui/util/nativeUploads.ts`.
@@ -286,10 +280,12 @@ logical comment links. Exact historical message reads remain unchanged.
   see `../decisions/playlist-deletion.md`. Preserve exact historical reads.
 - New and copied playlists default private. `ui/util/weavemail.ts` carries the
   shared WeaveMail 1.0 client primitives (vendored from PermawebOS-Browser; do
-  not reimplement them). The recipient key is the verified owner's cookie
-  wallet, exported through `~secret@1.0/export` and held in memory only. Do not
+  not reimplement them). The recipient is the account's public key
+  (`getActivePublicKey`), and the wallet's `decrypt` opens the content key:
+  RSA-OAEP with PermawebOS's page label, plain RSA-OAEP for Wander, or
+  ECIES-secp256k1 for a secp256k1 account (`key-wrap` names it). Do not
   call or add a private-playlist or WeaveMail HTTP device, and do not generate
-  or persist browser keys. Verify the exact ciphertext commitment and owner
+  or hold browser keys. Verify the exact ciphertext commitment and owner
   before local decryption; never expose plaintext, content keys, or wallet
   material in committed messages.
 - Making a private playlist public writes a plaintext public snapshot and
@@ -336,16 +332,15 @@ logical comment links. Exact historical message reads remain unchanged.
   closed on foreign writers, foreign-owned snapshots, stale updates, and
   conflicting timestamp ties.
 - Encrypt and decrypt in the browser exactly as private playlists do: a
-  WeaveMail envelope to the owner's Gateway Wallet, exported through
-  `~secret@1.0/export` and held in memory only. Plaintext never reaches the
-  node; plaintext, cookies, and wallet keys never appear in public messages or
-  browser storage.
+  WeaveMail envelope sealed to the account's public key and opened by its
+  wallet. Plaintext never reaches the node; plaintext and wallet keys never
+  appear in public messages or browser storage.
 - The native shared blob includes settings, tags, welcome state, and
   announcement state. Exclude subscriptions/follows,
   blocked/moderation state, coin-swap state, and private/local collections so
   their authoritative domains cannot be overwritten during hydration.
-- During startup, restore a native user only after the cookie owner and exact
-  profile committer match, then hydrate shared preferences. Native Retry repeats
+- During startup, restore a native user only after the wallet's active address
+  and the exact profile owner match, then hydrate shared preferences. Native Retry repeats
   this preference read and never starts the legacy sync loop.
 - Exact snapshot/reference readback acknowledges a preference save. Do not make
   a successful write depend on the query listener indexing it synchronously.
@@ -360,7 +355,7 @@ logical comment links. Exact historical message reads remain unchanged.
   `enabled-at`. Self activity and suppressed comments do not notify.
 - Receipt IDs use the logical comment reference or immutable upload ID.
 - Seen, read, and dismiss actions append encrypted
-  `odysee-notification-receipt@1.0` messages through the generic cookie-signed
+  `odysee-notification-receipt@1.0` messages through the generic wallet-signed
   write, encrypted in the browser as preferences are; no notification
   device or notification fields in the shared preference blob.
 - Verify and decrypt exact receipt readback before acknowledging. Merge
@@ -369,7 +364,7 @@ logical comment links. Exact historical message reads remain unchanged.
 - The app polls while visible and on focus. Browser push, email, and legacy
   notification import are outside this contract.
 - Run `test:native-notifications` and the browser test
-  `test:native-cookie-notifications`; its Vite/node setup is documented in
+  `test:native-stock-notifications`; its Vite/node setup is documented in
   `../aidocs/native-notifications.md`.
 
 ## Playback views
@@ -415,17 +410,19 @@ pnpm run test:static-manifest
 pnpm run build:manifest
 ```
 
-Against a running cookie-auth node:
+Against a running node, with real test keys (`TEST_WALLET_KIND=secp256k1`
+for a type-3 account):
 
 ```sh
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-comments
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-reactions
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-playlists
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-subscriptions
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-preferences
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-write
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-comments
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-reactions
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-playlists
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-subscriptions
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-preferences
 ```
 
-Verify that the manifest loads, signup mints the cookie and the HLS upload
+Verify that the manifest loads, signup signs with the wallet and the HLS upload
 resolves and plays. For video, run `node tests/e2e/candidate.mjs <URL> --video`.
 Check that comments, playlists and subscriptions render after reload and no
 normal-flow request reaches a legacy host.
@@ -438,9 +435,8 @@ normal-flow request reaches a legacy host.
 - Concurrent edits are not merged; the newest set wins.
 - The legacy playback worker supports a single byte range per request.
 - HLS downloads contain the original encoded streams in a new fMP4 container.
-- The cookie identity is node/browser-local and is not yet portable or
-  recoverable. Preference recovery consequently remains local to the same cookie
-  wallet until a portable identity or secret-sync contract exists.
+- Recovery is the wallet's: the page holds no key. The migration and the
+  recovery kit in `../decisions/self-custody.md` are not in this page yet.
 
 Update this guide whenever the manifest, account, upload, comment, playback,
 analytics, or browser-routing contract changes.

@@ -78,12 +78,9 @@ it survives navigation and a reload and no other tab inherits it;
 `?hb-node=/` returns the tab to its serving origin. Nothing else a visitor or
 a link supplies changes the node.
 
-A node on another origin serves reads, playback and writes signed by a
-browser wallet. Those requests carry no cookie, and a stock node answers
-them and their preflights with `access-control-allow-origin: *`. The Gateway
-Wallet works only on the node's own origin: it is a cookie, a browser
-rejects `access-control-allow-origin: *` for a request that carries
-credentials, and the cookie is `SameSite=Strict`.
+A node on another origin serves reads, playback and writes signed by the
+account's wallet. Those requests carry no credential, and a stock node
+answers them and their preflights with `access-control-allow-origin: *`.
 
 Use HTTPS or loopback for Web Crypto. The browser reads the signing address
 from `~meta@1.0/info` on the node and checks its signature, the hashpath,
@@ -103,10 +100,11 @@ fallback bundle. Ordinary builds keep all of them.
 node build/static-manifest.mjs --node http://127.0.0.1:10000
 ```
 
-The publisher requests one temporary client wallet from that node and
-posts each file as a multipart subject of `message@1.0/commit`. The last
-write stores the path manifest. The publisher prints its ID. Open
-`<node>/<ManifestID>/`. `pnpm run publish:manifest` builds first.
+The publisher signs each file as an ANS-104 item and stores it on the node
+through `~ans104@1.0/deserialize`. The last item is the path manifest. The
+publisher prints its ID. Open `<node>/<ManifestID>/`. `--wallet <jwk file>`
+names the signing key; without it a new key signs. `pnpm run
+publish:manifest` builds first.
 
 ## Publish to Arweave
 

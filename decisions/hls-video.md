@@ -54,36 +54,27 @@ where the manifest owns the root.
 
 ## Signing boundary
 
-Keep one [wallet signer](wallet-signers.md) for a publish attempt. A
-browser wallet signs two ANS-104 items, the playlist and the upload
-record. The playlist data is the exact UTF-8 M3U8. Only the
+Keep one [wallet signer](wallet-signers.md) for a publish attempt. The
+account's own key signs every item, as
+[self-custody](self-custody.md) requires: no disposable key. The wallet
+signs the init and media pieces with `batchSignDataItem` (one approval
+for a wallet that signs without spending), then the playlist and the
+upload record. The playlist data is the exact UTF-8 M3U8. Only the
 [ANS-110 fields](https://raw.githubusercontent.com/ArweaveTeam/arweave-standards/master/ans/ANS-110.md)
 and Content-Type are tags. No ao-data-key is needed. The 3,072-byte
-limit on renamed fields does not apply to this body.
-
-Reuse the text-only connector's local signer for the init and all media
-pieces. Lazily generate one nonextractable RSA-PSS key for the upload
-and never persist it. A regenerated thumbnail can be signed separately
-by the picker with another disposable key. Only the wallet can authorize
-the playlist and record that bind these IDs. Prompting on every fragment
-would provide no extra binding of the bytes. After reload a fresh key can
-sign any missing pieces.
+limit on renamed fields does not apply to this body. After reload the
+retry query finds the stored pieces, and only missing ones are signed.
 
 ### Where the signed items go
 
 Follow the [stock write decision](stock-writes.md#where-a-write-goes).
-The selected wallet signs the M3U8 and record as ANS-104 metadata. A
-one-time browser key signs the pieces for all four wallet choices.
-Disposable thumbnails also stay local. Never draw on a bundler allowance
-with a disposable key.
+The pieces, a single-file video and the video's thumbnail stay on the
+serving node: each is stored once and never dispatched. The playlist and
+record are stored, then dispatched in the action's bundle.
 
-Gateway Wallet uses the explicit subject commit to sign metadata.
-Whole videos use a multipart commit and final ID stage to avoid echoing
-the binary data.
-
-For browser video, submit the exact signed ANS-104 item as an opaque
-octet stream to the stock codec on the serving node. Request storage of
-the decoded result and resolve its signed ID in the same sequence.
+Submit each stored video item as an opaque octet stream to the stock
+codec on the serving node. Request storage of the decoded result and
+resolve its signed ID in the same sequence.
 
 ```text
 POST /~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all
@@ -150,6 +141,11 @@ src and remote playback so no second loader races the checks. On other
 engines verify every piece before giving the native element a local fMP4
 blob. This costs full-file memory and startup time. Direct navigation is
 outside these guarantees.
+
+The runs below predate [self-custody](self-custody.md): a disposable key
+signed the pieces and a Gateway signer was offered. The current page was
+checked with `tests/e2e/candidate.mjs --video` on RSA and secp256k1 test
+keys and with `test:native-wallet-signers`.
 
 In the initial stock v0.11.1 test the 32 s and 7 s Chromium uploads
 produced 11 and 7 media pieces. ffprobe found a keyframe first in every piece. The player

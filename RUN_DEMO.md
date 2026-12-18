@@ -2,7 +2,7 @@
 
 This is the presentation runbook for the store-first Odysee prototype. The
 product frontend is a static Arweave path manifest served directly by the same
-HyperBEAM node that owns cookie identity, immutable reads, generic writes,
+HyperBEAM node that owns immutable reads, generic writes,
 query, search, and playback. The SSR server is not part of the demo path.
 
 ## The story to tell
@@ -19,11 +19,12 @@ The shortest useful description is:
 The architectural points worth emphasizing are:
 
 - The browser has one product data route: the manifest's HyperBEAM origin.
-- The selected wallet signs native records. Gateway Wallet is the default.
+- The user's own wallet signs native records: the PermawebOS extension,
+  Wander, or the PermawebOS web wallet. The page and node hold no key.
 - Search and query only discover locators. Exact committed messages remain the
   source of truth.
 - Preferences are WeaveMail ciphertext at rest. The browser encrypts and
-  opens them with the owner's Gateway Wallet, while generic immutable
+  opens them with the owner's wallet, while generic immutable
   snapshots and `reference@1.0` provide append-only history and stable identity.
 - Historical transactions, claim outputs, descriptors, and blobs are checked
   against their native hashes before they are cached or served.
@@ -31,21 +32,18 @@ The architectural points worth emphasizing are:
 
 ## Where a write goes
 
-The selected wallet signs each metadata item, including HLS playlists.
-The page posts the signed bytes to the node's `/~relay@1.0/call`, which
-sends them to the configured bundler's `/~bundler@1.0/tx`. When the
-returned `id` header matches the item ID, the page stores the same bytes
-on the node through `/~ans104@1.0/deserialize&cache-control=no-cache,store`.
-Only the local store can retry. A 402 stops the save. Video bytes and
-disposable-key thumbnails stay on the serving node.
+The account's wallet signs each item. The page checks it, stores it once on
+the node through `/~ans104@1.0/deserialize&cache-control=no-cache,store`,
+then the wallet dispatches the action's items as one ANS-104 bundle to the
+bundler it uses. Video bytes, pieces and video thumbnails stay on the
+serving node. The node never forwards a write. See
+[stock writes](decisions/stock-writes.md#where-a-write-goes).
 
-The bundler pays for L1 and sets its own allowance policy. Build the
-legacy image with the [offline loader](scripts/search/README.md). Close
-the builder before opening the image. For a local run start a separate
-held bundler, then the app. The test bundler starts with an empty ledger.
-The browser tests credit each signer before its first submission. A
-manual signup needs credit too. Stop both nodes with their matching
-commands.
+**A real wallet publishes what it dispatches.** For a private demo use a
+wallet whose bundler is local or unfunded; the browser tests dispatch to a
+local sink. Build the legacy image with the
+[offline loader](scripts/search/README.md). Close the builder before
+opening the image.
 
 The claim table comes from the claim export:
 `scripts/build-claim-table.escript /absolute/path/to/claim-table RANGE.ndjson.gz...`
@@ -54,21 +52,14 @@ The claim table comes from the claim export:
 ```sh
 export CANDIDATE_SEARCH_IMAGE=/absolute/path/to/legacy
 export CANDIDATE_CLAIM_TABLE=/absolute/path/to/claim-table
-scripts/candidate-bundler.sh start . 19541
-CANDIDATE_BUNDLER_URL=http://127.0.0.1:19541 scripts/candidate.sh start . 19540
+scripts/candidate.sh start . 19540
 scripts/candidate.sh stop . 19540
-scripts/candidate-bundler.sh stop . 19541
 ```
 
-**The stock default publishes metadata publicly.** Set
-`CANDIDATE_BUNDLER_URL=default` only for intentional public forwarding.
-The launcher refuses an unset variable. Both launchers hold their local
-queues to prevent third-party submissions to `~bundler@1.0` from spending
-the node's AR during the demo. Forwarding remains enabled. Stock can still
-dispatch at the count or size limit or after about 46 days. Keep test
-keys unfunded and stop both nodes when finished. Direct node launches below
-bypass the launcher guard. Set `bundler-ans104` in their configuration
-for a private demo.
+The launcher holds the node's stock `~bundler@1.0` queue so a third-party
+submission does not spend the node's AR during the demo. Stock can still
+dispatch at the count or size limit or after about 46 days. Keep the node
+key unfunded and stop the node when finished.
 
 ## Presentation preflight
 
@@ -79,11 +70,11 @@ not exhaust the stock bucket. Avoid unnecessary refresh loops all the same.
 For a direct node start, set `CANDIDATE_SEARCH_IMAGE` as above. The
 checked-in configuration alone indexes new writes. Adding the image
 makes historical results available. Use either this procedure or the
-launcher above and stop the held bundler on exit.
+launcher above.
 
 Package the runtime after a pull or device change. The preload includes the
-legacy source device and LBRY verifier. Use stock v0.11.1. A Gateway
-session survives a node restart with the same stores and browser cookies.
+legacy source device and LBRY verifier. Use stock v0.11.1. An account is
+the browser's wallet, so it survives any node restart.
 
 ```sh
 rebar3 compile
@@ -94,12 +85,10 @@ HB_PORT=18734 rebar3 device preload \
 ```
 
 ```sh
-# Terminal 1. Point the node at the held local bundler and closed image.
+# Terminal 1. Point the node at the closed image.
 # Keep the node stores and search-tail across restarts.
-scripts/candidate-bundler.sh start . 19541
 jq --arg image "$CANDIDATE_SEARCH_IMAGE" '
-  .["bundler-ans104"] = "http://127.0.0.1:19541"
-  | .["search-index-segments"] = [
+  .["search-index-segments"] = [
       (.["search-index-store"] + {name:$image,"read-only":true})
     ]' config.json > _build/demo-config.json
 HB_CONFIG=_build/demo-config.json \
@@ -153,12 +142,12 @@ Inspect requests to the node during seeks. The browser worker fetches whole
 descriptors and encrypted blobs and verifies them before decryption.
 The view total adds the static snapshot to distinct daily viewers.
 
-### 3. Show the cookie-native account and channel
+### 3. Show the wallet-owned account and channel
 
 Open **Channels**, then open **My channel page**. Point out the banner, avatar,
 tabs, owner edit controls, upload count, and channel-attributed tiles.
 
-What to say: the cookie wallet, not local storage or a claimed profile
+What to say: the user's own wallet, not local storage or a claimed profile
 field, is the authority. The exact profile message is verified under that same
 committer and normalized into the legacy-compatible UI shape at one frontend
 boundary.
@@ -205,8 +194,8 @@ What to say: each playlist version is a full immutable snapshot. The canonical
 `reference@1.0` init commitment is the stable ID, and authorized set messages
 advance its head without mutating history. Private versions contain only
 a WeaveMail-format envelope: the browser creates a fresh AES key and wraps it
-to the signed-in owner's own Gateway Wallet, exported in-session through the
-cookie-authenticated `~secret@1.0` boundary. The node only receives ciphertext
+to the signed-in owner's own public key, and only that wallet's `decrypt`
+unwraps it. The node only receives ciphertext
 and generic reference writes; there is no playlist crypto device. Save is the committed write, and conversion
 to public is one-way because public history cannot be hidden later.
 
@@ -259,14 +248,16 @@ pnpm run test:manifest-homepage
 pnpm run test:static-manifest
 ```
 
-Live cookie lifecycle tests use the running node:
+Live lifecycle tests sign with a test key (`TEST_WALLET_KIND=secp256k1` for
+a type-3 account) on the running node:
 
 ```sh
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-comments
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-reactions
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-playlists
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-subscriptions
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-preferences
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-write
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-comments
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-reactions
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-playlists
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-subscriptions
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-preferences
 HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:hyperbeam-upload-smoke
 ```
 
@@ -275,10 +266,8 @@ HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:hyperbeam-upload-smoke
 - Historical totals require the [static snapshot](docs/views.md#cutover).
 - Native aggregate subscriber counts, moderation delegates, and blocked-word
   settings are not implemented.
-- Browser identity is local to this node/browser and is not yet portable or
-  recoverable on another deployment.
-- Private-playlist recovery follows the account: the recipient key is the
-  owner's Gateway Wallet, so it is exactly as portable as the identity itself.
+- Private-playlist recovery follows the account: the recipient is the
+  owner's wallet, so it is exactly as portable as that wallet.
 - Verified legacy playback requires service workers and HTTPS or loopback.
 - Production deployments must tune the per-IP rate-limit bucket together with
   their static asset delivery and abuse controls; the demo uses 10,000

@@ -39,10 +39,10 @@ schema, active profile ID, operation, and notification IDs. Stable IDs are
 `reply:<comment-reference-ID>` and `upload:<immutable-upload-ID>`.
 
 The browser encrypts and decrypts receipts as it does preferences, with the
-WeaveMail primitives and the owner's Gateway Wallet. Receipts are ordinary
-cookie-signed messages written through
-`/~message@1.0/commit`; they are separate from the shared preferences
-blob. Exact readback verifies the committer, envelope, profile, and plaintext
+WeaveMail primitives and the owner's wallet. Receipts are ordinary
+wallet-signed items written as in
+[stock writes](../decisions/stock-writes.md#where-a-write-goes); they are
+separate from the shared preferences blob. Exact readback verifies the committer, envelope, profile, and plaintext
 before acknowledging a save. No custom notification device, fan-out database,
 mutable inbox object, or legacy notification service is involved.
 
@@ -57,8 +57,7 @@ failures surface in the UI rather than silently falling back to a legacy API.
 
 - This is in-app polling, without browser push, email, legacy import, or legacy
   channel upload notifications.
-- State belongs to the current node-hosted cookie identity. Cross-device account
-  recovery remains dependent on the migration's identity work.
+- State belongs to the account's wallet and follows it to any device.
 - Receipt batches contain at most 200 IDs. Discovery hydration is bounded to
   four workers per source collection and errors above 10,000 paths per batch;
   it does not silently truncate an inbox. There is no receipt compaction or
@@ -103,9 +102,10 @@ Backend EUnit/core device suites were not run for this frontend-only change.
 
 ## Reproducing the browser test
 
-Use a disposable local node with cookie auth, generic query/write support,
-match indexing, and `~secret@1.0/export`. The test creates
-two accounts and immutable fixtures. With the node running, start Vite in
+Use a disposable local node with generic query/write support and match
+indexing. The test signs with two injected test wallets over real keys
+(`TEST_WALLET_KIND=secp256k1` for type-3 accounts); their dispatches go to a
+local sink. It creates two accounts and immutable fixtures. With the node running, start Vite in
 `odysee-frontend/`:
 
 ```sh
@@ -115,7 +115,7 @@ ODYSEE_HYPERBEAM_NODE_API=http://127.0.0.1:18809 HYPERBEAM_STATIC_MANIFEST=true 
 In another terminal in that directory:
 
 ```sh
-BASE_URL=http://127.0.0.1:1337 HYPERBEAM_BASE_URL=http://127.0.0.1:18809 pnpm run test:native-cookie-notifications
+BASE_URL=http://127.0.0.1:1337 HYPERBEAM_BASE_URL=http://127.0.0.1:18809 pnpm run test:native-stock-notifications
 ```
 
 Install the Playwright Chromium version expected by the repo, or set

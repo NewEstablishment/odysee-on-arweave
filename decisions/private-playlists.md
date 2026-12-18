@@ -18,12 +18,14 @@ the generic committed-message and reference contracts.
   playlist snapshot.
 - The browser seals and opens with the shared WeaveMail client primitives
   (vendored from permaweb/PermawebOS-Browser, `ui/util/weavemail.ts`): a fresh
-  AES-256-GCM content key per snapshot, RSA-OAEP/SHA-256 wrapped to the
-  recipient wallet. The recipient is the owner's own hosted wallet, exported
-  in-session through the cookie-authenticated `~secret@1.0/export` boundary and
-  held in memory only. No key is generated or persisted in the browser, there
-  is no private-playlist or WeaveMail HTTP device, and no plaintext or content
-  key is sent to the node.
+  AES-256-GCM content key per snapshot, wrapped to the owner's public key
+  (`getActivePublicKey`) and unwrapped by the owner's wallet (`decrypt`), as
+  [self-custody](self-custody.md) sets out. `key-wrap` records the scheme:
+  `rsa-oaep-permawebos` (RSA-OAEP/SHA-256 labelled
+  `permawebos:dapp-oaep:v1:odysee-private-v1`), `rsa-oaep` for Wander, or
+  `ecies-secp256k1` (PermawebOS ECIES-secp256k1 v1) for a secp256k1 account.
+  The browser holds no private key, there is no private-playlist or WeaveMail
+  HTTP device, and no plaintext or content key is sent to the node.
 - The generic `reference@1.0` init commitment remains the playlist's stable
   route. Reference messages bind `playlist-owner` to their exact verified
   committer. Discovery is owner-scoped, and readers verify the exact reference
@@ -47,16 +49,8 @@ enters public storage. Anyone can observe that the owner has a reference and
 encrypted snapshot, but only the owner wallet can recover its contents. Because
 identity and recipient key are the same wallet, recovery follows the account:
 clearing browser data loses nothing once the owner signs in again, and any
-device that can authenticate as the owner (cookie today, portable providers
-later) opens the same snapshots. The node operator who hosts the wallet can
-derive the key, exactly as for the account itself. While private playlists are
-open, the wallet keyfile is present in page memory, so a script running on the
-app origin could read it; that origin already holds the cookie that controls
-the account, so this widens the blast radius of a compromise (the key outlives
-cookie rotation) rather than creating a new one. The wallet export must always
-be requested with `accept-bundle: true`: HyperBEAM offloads the nested
-messages of an unbundled reply into the node's public store (`hb_link`), which
-would publish the wallet record at its content id, while a bundled reply
-writes nothing (verified against a live node). Experimental snapshots
-created on this branch before this format are intentionally rejected; they are
-test data, not a supported persisted format.
+device where the wallet holds the account opens the same snapshots. No node
+operator and no page script holds the private key. Snapshots sealed to a beta
+Gateway key before self-custody are opened only by the separate migration.
+Experimental snapshots created on this branch before this format are
+intentionally rejected; they are test data, not a supported persisted format.

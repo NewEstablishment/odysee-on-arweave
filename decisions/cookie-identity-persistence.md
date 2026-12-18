@@ -1,5 +1,8 @@
 # Keep the Gateway Wallet in the browser
 
+Superseded by [self-custody](self-custody.md): the page has no Gateway
+Wallet. This records the beta's identity.
+
 Signup requests `/~secret@1.0/generate?persist=client`. Stock HyperBEAM sends
 the wallet and its access credential as Secure, HttpOnly cookies. The node
 can sign a payload on the browser's behalf without keeping the key in an

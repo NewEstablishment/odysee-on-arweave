@@ -1,22 +1,25 @@
-# Wallet inventory at 9fe4b3d
+# Wallet inventory
 
-Surveyed the active imports, sign calls, write endpoints and their callers.
-Paths below are relative to `odysee-frontend/`. Component and page directories
-refer to their `view.tsx` files unless stated otherwise.
+First surveyed at 9fe4b3d; the signing table is updated for
+[self-custody](../decisions/self-custody.md). Paths below are relative to
+`odysee-frontend/`. Component and page directories refer to their `view.tsx`
+files unless stated otherwise.
 
 ## What signs today
 
 | File | Authority and effect |
 | --- | --- |
-| `ui/util/hyperbeamAccount.ts` | Signup clears visible secret cookies and posts channel headers. Expects a reply ID. Stores name and ID. Login delegates verification and discovery. |
-| `ui/component/hyperbeamSignUp`, `ui/component/userSignIn` | Name form and browser-session login. The latter initially shows legacy login. Neither selects a signer. |
+| `ui/util/walletSigner.ts` | The only native write path. Connects the account's wallet (PermawebOS extension, Wander or web wallet), asks it to sign ANS-104 items, checks each against the page's copy and the account, stores each once and has the wallet dispatch each action's bundle. Wraps private content keys to `getActivePublicKey` and opens them with `decrypt`. |
+| `ui/util/webWallet.ts`, `ui/component/webWalletHost` | Embeds the PermawebOS web wallet (`@permawebos/web-wallet`) at its URL or `?web-wallet=`. |
+| `ui/util/hyperbeamAccount.ts` | Signup and recovery with a wallet choice. Stores name, ID and the wallet; forgets an account without one. Follows wallet switches. |
+| `ui/component/hyperbeamSignUp`, `ui/component/userSignIn` | Name form with the wallet picker, and login. |
 | `ui/redux/actions/user.ts` | Restores an exact profile at boot and builds a native Redux user. |
-| `ui/util/hyperbeam.ts` | Exports the cookie wallet in memory to encrypt and open private playlists, preferences and notification receipts. Verifies exact commitment IDs and committers. Posts comments, controls, profile revisions, reactions, subscriptions, upload revisions, playlists and notification receipts through `writeNativeMessage`. Uses a separate cookie write for preference records. |
-| `ui/util/nativeMessageVerification.ts` | Checks exact ID and translates HyperBEAM DID labels to addresses. No signing. |
-| `ui/services/hyperbeamUpload.ts` | Posts bytes, then the upload descriptor, with the cookie and resolves the signed record. |
-| `ui/services/thumbnailUpload.ts` | Cookie write of thumbnail and profile image bytes. |
-| `ui/util/weavemail.ts` | PermawebOS-Browser-derived envelope encryption. Its callers export the hosted recipient in memory. No wallet connector. |
-| `build/arweave-manifest.mjs` | Node-only deployment tool. Signs ANS-104 items using warp-arbundles, outside the application. |
+| `ui/util/hyperbeam.ts` | Verifies exact commitment IDs and committers. Writes comments, controls, profile revisions, reactions, subscriptions, upload revisions, playlists, preferences and notification receipts through the account's signer. |
+| `ui/util/nativeMessageVerification.ts` | Checks exact ID; `ownerAddress` gives an item's address for RSA and secp256k1 owners. No signing. |
+| `ui/services/hyperbeamUpload.ts` | Has the signer write the bytes or the pieces, then the upload record. |
+| `ui/services/thumbnailUpload.ts` | Signed write of thumbnail and profile image bytes. |
+| `ui/util/weavemail.ts` | PermawebOS-Browser-derived envelope encryption, sealed to a public key. No wallet connector. |
+| `build/arweave-manifest.mjs`, `build/static-manifest.mjs` | Node-only deployment tools. Sign ANS-104 items with a key file, outside the application. |
 
 ## Payment code
 
@@ -46,23 +49,18 @@ arweave.app client or PermawebOS injected-provider integration at base.
 ## Primary sources and second survey
 
 - [Wander](https://github.com/wanderwallet/wander-docs/blob/main/api/sign-dataitem.md)
-  returns signed ANS-104 bytes. Request `ACCESS_ADDRESS` and `SIGN_TRANSACTION`
-  through [connect](https://github.com/wanderwallet/wander-docs/blob/main/api/connect.md).
-  Neither dispatch permission nor an arbitrary-message signature is needed.
+  returns signed ANS-104 bytes. The page requests `ACCESS_ADDRESS`,
+  `ACCESS_PUBLIC_KEY`, `SIGN_TRANSACTION`, `DISPATCH` and `DECRYPT` through
+  [connect](https://github.com/wanderwallet/wander-docs/blob/main/api/connect.md).
+  No arbitrary-message signature is needed.
 - The Permaweb organization's [Bazar wallet adapter](https://github.com/permaweb/bazar/blob/main/src/api/wallet.ts)
   and [wallet chooser](https://github.com/permaweb/bazar/blob/main/src/providers/WalletProvider.tsx)
   identify PermawebOS as `window.permawebConnect`. The two globals can refer to
   one object. Their source establishes selection and connection. It does not
   guarantee `signDataItem` on every version. Require that method at runtime.
-- [arweave.app's connector](https://github.com/jfbeats/ArweaveWalletConnector/blob/master/src/browser/Connector.ts)
-  needs a runtime URL. Its [direct API](https://github.com/jfbeats/ArweaveWalletConnector/blob/master/src/Arweave.ts)
-  exposes `signDataItem` and the [wallet provider](https://github.com/jfbeats/ArweaveWebWallet/blob/master/src/providers/Arweave.ts)
-  implements it. The [wallet's RPC layer](https://github.com/jfbeats/ArweaveWebWallet/blob/master/src/functions/JsonRpc.ts)
-  checks the [locked connector version](https://github.com/jfbeats/ArweaveWebWallet/blob/master/package-lock.json).
-  Its 1.0.2 verifier accepts text and rejects byte arrays. The emulated
-  ArConnect namespace lacks the method. The connector
-  compares message origins. A transaction path alone cannot identify a trusted
-  wallet origin. Supply the HTTPS wallet location at connection time.
+- arweave.app's connector verifies text and rejects byte arrays, so it
+  cannot sign video; it is not offered
+  ([wallet signers](../decisions/wallet-signers.md)).
 - The second pass changed the plan from reusing the payment connection to
   isolating native signing. The payment connection asks for dispatch,
   encryption and token access and assumes an embedded instance. It can

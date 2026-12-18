@@ -2,45 +2,39 @@
 
 ## Where a write goes
 
-The page uses the same stock device paths on plain and named hosts.
-For metadata it reads the bundler origin from the node's
-`GET /~meta@1.0/info/bundler-ans104` and reuses a valid answer for that node
-until reload. A missing or invalid origin stops the write before signing.
+[Self-custody](self-custody.md) replaced the Gateway Wallet, the relay and
+the bundler lookup; the sections after this one record the beta's
+experiments. The page uses the same stock device paths on plain and named
+hosts. A user action is one `write` (`ui/util/walletSigner.ts`):
 
-1. Browser wallets sign ANS-104 items locally. Gateway Wallet
-   signs the JSON or multipart `payload` with the wallet cookies and
-   `Accept: application/ans104` at
-   `POST /~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,no-store`.
-   The node's `commitment-device` is `ans104@1.0`.
-2. The page posts the signed item without cookies to the node's
-   `/~relay@1.0/call?relay-path=<target>&relay-method=POST&content-type=application%2Fans104`.
-   The page URL-encodes the full target `<bundler-origin>/~bundler@1.0/tx`.
-   It sends `Content-Type: application/octet-stream` and `Accept: */*`.
-   The relay posts the item itself as `application/ans104` so the bundler
-   can charge its signer. The page requires a successful response whose
-   `id` header matches the base64url SHA-256 of the signature.
-3. The page posts the same bytes without cookies to the node's
-   `/~ans104@1.0/deserialize&cache-control=no-cache,store` with
-   `Content-Type: application/octet-stream` and `Accept: application/json`.
+1. The account's wallet signs each ANS-104 item: `signDataItem`, or
+   `batchSignDataItem` for independent items. The page checks each against
+   the copy it asked for, and that the account signed it.
+2. The page posts each item once, without credentials, to
+   `/~ans104@1.0/deserialize&cache-control=no-cache,store` (`STORE_ITEM_PATH`)
+   with `Content-Type: application/octet-stream` and `Accept: application/json`.
    The returned `commitments` map must contain the item's own ID with
    `commitment-device` equal to `ans104@1.0`. This also works for references,
    where resolving `/id` follows the reference to its value.
+3. The wallet `dispatch`es the action's items as one ANS-104 binary bundle:
+   an arweave-js data transaction (no target, zero quantity) tagged
+   `Bundle-Format: binary` and `Bundle-Version: 2.0.0`. Its bundler unpacks
+   the items under their own IDs. A failed dispatch is a toast and a console
+   entry: the node already serves the items.
 
-A 402 stops the save with the free allowance message. The page never
-repeats the signature or relay automatically. Only the local store retries,
-after 250 ms and then 750 ms. If all three attempts fail, the page tells
-the user to contact the node operator with the item ID. The bundler pays
-for L1 and sets its own allowance policy.
+A store POST is repeated after 1 s and 3 s on 408, 425, 429 and 5xx only. A
+402 stops the save with the free allowance message.
 
-* **HLS.** The wallet-signed M3U8 and upload record follow the metadata steps.
-  A one-time key signs the initialization and media pieces. A generated
-  thumbnail uses a separate disposable key. All disposable signatures
-  stay on this node.
-* **Video.** The page posts signed bytes as `application/octet-stream` to
-  `/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all`.
-  Gateway uses the multipart commit for whole videos with `no-cache,store` followed
-  by `/id&committers=all` in the same request. Both return the ID in
-  `body`. Neither forwards or queues bytes, including one-time-key items.
+* **HLS.** The account signs the M3U8 and upload record as metadata, and the
+  initialization and media pieces in batches.
+* **Video.** Whole videos, HLS pieces and video thumbnails go to
+  `/~ans104@1.0/deserialize&cache-control=no-cache,store/id&committers=all`
+  (`STORE_VIDEO_PATH`), which returns the ID in `body`. They stay on the
+  node and are never dispatched.
+
+The node no longer relays or signs for the page. `config.json` keeps the
+`cookie@1.0` secret provider on the auth hook only so the separate migration
+can export a beta account's Gateway key once; the page sends no cookie.
 
 ## Original subject commit experiment
 

@@ -29,16 +29,17 @@ Legacy source reads ready: yes/no
 Analytics / policy enabled: yes/no + operator config reference
 ```
 
-- Obtain a manifest built from the target master and served on the cookie node's
-  origin. A manifest from a merge candidate is useful evidence but must be
+- Obtain a manifest built from the target master and served by the node under
+  test. A manifest from a merge candidate is useful evidence but must be
   labelled as that candidate, not a fresh master deployment.
 - Use three isolated Chrome profiles: **A creator**, **B viewer/foreign writer**,
-  **C guest**. Incognito windows share one incognito session: two such windows
+  **C guest**. A and B each sign with their own disposable wallet (the
+  PermawebOS extension, Wander, or the web wallet). Incognito windows share one incognito session: two such windows
   are not two independent accounts. Two tabs in A are for same-owner concurrency.
 - Open DevTools: Network Preserve log, Console, Application. Start normal online;
   use Disable cache for the explicit cold-load checks, not throughout the run.
-- Do not export HAR files, cookies, wallet responses, auth headers or storage dumps.
-  `~secret@1.0/export` can contain private wallet material: never screenshot/copy it.
+- Do not export HAR files, wallet responses or storage dumps. Never
+  screenshot/copy a wallet's key file or recovery phrase.
   Record public message IDs, request path/method/status and redacted errors only.
 - Prepare a real playable 40–90 second MP4, audio file, PNG/JPEG/WebP image,
   invalid image file and Markdown sample if that upload type is exposed.
@@ -76,9 +77,8 @@ Analytics / policy enabled: yes/no + operator config reference
 - **AUTH-03:** B/C view A's profile/content: no working A edit/delete controls and
   no private playlist/preference/inbox content leaks.
 - **AUTH-04:** Sign out: account and private inbox disappear from UI. Record whether
-  the same cookie remains and whether supported sign-in restores the account.
-  UI sign-out is NOT proof of cookie revocation. Do not delete the only owner's
-  cookie as a recovery experiment; recovery is a separate identity workstream.
+  signing in with the same wallet restores the account. Sign-out does not
+  remove the wallet; recovery is the wallet's.
 - **AUTH-05:** If account switching is supported, switch while a request is slow:
   old account's data must not appear or be written under the new account. Mark
   unavailable account-switch UI BLOCKED, not a tested security guarantee.
@@ -266,7 +266,7 @@ Repeat on comment, reaction, follow, profile, playlist and preferences writes:
 
 - **FAIL-01:** Open editor first; DevTools Network Offline, attempt save, record
   error and retained draft, restore No throttling, retry immediately. Finish with
-  reload and a fresh reader where public. Do not clear cookies/storage to recover.
+  reload and a fresh reader where public. Do not clear storage to recover.
 - **FAIL-02:** DevTools Request blocking can simulate unavailable read/write URLs;
   remove blocking before retry. It is not an HTTP-503 simulation. Use approved
   automated interception for a genuine synthetic 503 or failure after snapshot
@@ -274,7 +274,9 @@ Repeat on comment, reaction, follow, profile, playlist and preferences writes:
 - **FAIL-03:** Double-click and save from two tabs; observe acknowledged state,
   stale conflicts and duplicates. A request with lost response has ambiguous
   outcome: reconcile it before retrying, do not assume no write happened.
-- **NET-01:** Product writes use `/~message@1.0/commit`; discovery via
+- **NET-01:** Product writes store wallet-signed ANS-104 items at
+  `/~ans104@1.0/deserialize` without credentials, and the wallet dispatches
+  each action's bundle; discovery via
   generic query/search yields locators; reads hydrate exact IDs/store paths.
   Existing crypto/analytics boundaries are legitimate exceptions to plain ID reads.
 - **NET-02:** No direct browser Commentron, SDK proxy, Lbryio, Lighthouse,
@@ -301,7 +303,7 @@ Repeat on comment, reaction, follow, profile, playlist and preferences writes:
   from untested SEO/Open Graph, RSS/oEmbed and social previews. Hash-route content
   alone does not prove crawler-visible per-item metadata.
 - **OPS-01:** Browser-only testing cannot certify persistence. After separately
-  approved operator restart/restore, reopen saved IDs with the same A cookie:
+  approved operator restart/restore, reopen saved IDs with the same A wallet:
   ownership, media, private playlists, preferences and receipts must survive.
   Never restart another person's node or run cache/index deletion as cleanup.
 - **OPS-02:** Operator-supervised search/seed outage and recovery, populated
@@ -324,11 +326,12 @@ pnpm exec playwright test --project=chromium --workers=1 \
   tests/specs/native/hyperbeam-profile-edit.spec.ts \
   tests/specs/native/hyperbeam-upload-revisions.spec.ts \
   tests/specs/native/hyperbeam-social-reliability.spec.ts
-pnpm run test:native-cookie-comments
-pnpm run test:native-cookie-reactions
-pnpm run test:native-cookie-playlists
-pnpm run test:native-cookie-subscriptions
-pnpm run test:native-cookie-preferences
+pnpm run test:native-write
+pnpm run test:native-stock-comments
+pnpm run test:native-stock-reactions
+pnpm run test:native-stock-playlists
+pnpm run test:native-stock-subscriptions
+pnpm run test:native-stock-preferences
 ```
 
 Use the [local search rehearsal](../scripts/search/README.md) with a

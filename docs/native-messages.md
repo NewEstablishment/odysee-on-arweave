@@ -43,16 +43,19 @@ its ID, the init also carries `reference-type` and the family's keys, which
 
 ## Identity and verification
 
-The committer is the cookie account's wallet; readers verify the
+The committer is the account's wallet; readers verify the
 commitment (`hb_message` semantics via the node) and trust only committed
-keys. `owner` in projections is always the verified committer, never a
-self-declared field.
+keys. `owner` in projections is always the verified signer's address, never a
+self-declared field: base64url(SHA-256(owner)) for an RSA item, and
+base64url(SHA-256(compressed key)) for a secp256k1 one (`ownerAddress`), whose
+node committer is a `did:pkh` label.
 
 Private playlist snapshots contain a `weavemail@1.0` envelope only: ciphertext,
-an RSA-OAEP-wrapped random AES-256-GCM key, IV, and authentication tag. Their
+a wrapped random AES-256-GCM key and its `key-wrap` scheme, IV, and
+authentication tag. Their
 decrypted payload uses the ordinary playlist fields under the separate
 `odysee-private-playlist-payload@1.0` signing domain. The browser performs
-encryption and decryption with the shared WeaveMail primitives, keyed to the
-verified owner's Gateway Wallet exported through `~secret@1.0/export`. The node
+encryption and decryption with the shared WeaveMail primitives, sealed to the
+verified owner's public key and opened by the owner's wallet. The node
 only commits and serves the generic ciphertext and reference messages; no
 private-playlist or WeaveMail HTTP device participates.

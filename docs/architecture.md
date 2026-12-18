@@ -96,8 +96,8 @@ The UI talks to nodes over two channels:
   transactions, descriptors and blobs, and the claim table for a claim's
   transaction ([reads](lbry-units.md#reads)). Each legacy unit verifies from
   its own bytes.
-- **Writes** use the [selected signer](../decisions/wallet-signers.md) for
-  Gateway Wallet commits or locally signed ANS-104 items.
+- **Writes** are ANS-104 items the
+  [account's wallet](../decisions/wallet-signers.md) signs.
 
 The browser never uses the legacy SDK proxy as a product backend. In
 HyperBEAM mode, every legacy-only SDK method fails at the SDK facade before
@@ -170,23 +170,16 @@ Google-account linking.
 
 The [wallet signer](../decisions/wallet-signers.md) owns write transport.
 
-1. Gateway signup calls `GET /~secret@1.0/generate?persist=client`. The browser
-   returns both Secure, HttpOnly cookies on same-origin requests. The key is
-   available to the node during signing and stays in the browser across node
-   restarts. The request pipeline uses only kernel hooks.
-   The client posts a `payload` subject to `~message@1.0/commit` with
-   `commitment-device=secret@1.0`. The configured ANS-104 signer returns
-   signed metadata without storing it. Gateway video is committed locally.
-2. Browser wallets sign ANS-104 data items. Check the active address, owner,
-   signature, target, payload and tags before sending the original bytes.
-   For [both signers](../decisions/stock-writes.md#where-a-write-goes),
-   the page sends signed metadata, including HLS playlists, without cookies
-   to the node's `/~relay@1.0/call`. The relay posts the item itself to the
-   configured bundler's `/~bundler@1.0/tx`. Once the returned `id` header
-   matches the locally computed item ID, the page posts the same bytes to
+1. The account is the user's wallet: the PermawebOS extension, Wander, or
+   the embedded PermawebOS web wallet ([self-custody](../decisions/self-custody.md)).
+   The page and node hold no key and the page sends no credential.
+2. The wallet signs ANS-104 data items. The page checks each item's owner,
+   signature, tags and data against what it asked for, then
+   [stores it once](../decisions/stock-writes.md#where-a-write-goes) at
    the node's `/~ans104@1.0/deserialize&cache-control=no-cache,store` and
-   checks the ANS-104 commitment under that ID. Only the local store retries.
-   Video and disposable-key thumbnails stay on the serving node.
+   checks the ANS-104 commitment under its ID. After the action the wallet
+   dispatches its items as one ANS-104 bundle. Video bytes, pieces and video
+   thumbnails stay on the serving node and are never dispatched.
 3. Readers discover writes via `~query@1.0`'s exact-match index —
    `POST /~query@1.0/only` with equality selectors (schema, type, target,
    author) returns matching message paths — and hydrate them with exact
@@ -207,7 +200,7 @@ The [wallet signer](../decisions/wallet-signers.md) owns write transport.
    The browser keeps only an active/saved profile hint. At authentication it
    asks the signer for the owner, exact-hydrates candidate channel
    profiles, and creates a native Redux user only for a same-committer match.
-   Encrypted preference hydration follows that verification for Gateway users.
+   Encrypted preference hydration follows that verification.
 
 Free channel subscriptions are one `reference@1.0` per account whose value is
 an `odysee-subscription@1.0` follow list of stable channel IDs (a native
@@ -243,10 +236,11 @@ unambiguous set. Query order is never authority.
 
 New and copied playlists use private snapshots by default. The browser uses the
 shared WeaveMail 1.0 client primitives (vendored from PermawebOS-Browser): a
-fresh AES-256-GCM key per snapshot, wrapped with RSA-OAEP/SHA-256 to the
-owner's own Gateway Wallet. The wallet is exported in-session through the
-cookie-authenticated `~secret@1.0/export` boundary and held in memory only, so
-the recipient key is the identity itself and recovery follows the account. The
+fresh AES-256-GCM key per snapshot, wrapped to the owner's own public key:
+RSA-OAEP/SHA-256 with PermawebOS's page label, plain RSA-OAEP for Wander, or
+ECIES-secp256k1 for a secp256k1 account, as the envelope's `key-wrap`
+records. The wallet's `decrypt` unwraps it, so the recipient key is the
+identity itself and recovery follows the account. The
 public message reveals the encryption format, purpose, verified owner,
 ciphertext, wrapped key, IV, tag, and signature scope, but not playlist/profile
 metadata or items. There is no private-playlist or
@@ -258,15 +252,15 @@ reference. That transition is one-way because immutable public history cannot
 be made secret later.
 
 Private user preferences use the same separation. Each version is an immutable
-cookie-signed `odysee-preferences@1.0` message containing only a WeaveMail
+wallet-signed `odysee-preferences@1.0` message containing only a WeaveMail
 envelope. A generic `reference@1.0` init commitment is the stable preference
 identity and same-owner set messages select newer snapshots. Readers discover
-only locators whose indexed preference owner is the authenticated cookie
+only locators whose indexed preference owner is the account's
 owner, hydrate and verify every exact reference/snapshot commitment, bind the
 indexed owner to the verified committer, and fail closed on foreign ownership,
 stale changes, or conflicting tied heads. The browser encrypts and decrypts
-with the owner's Gateway Wallet, as for private playlists, so plaintext never
-leaves the page; credentials and key material never enter public messages.
+with the owner's wallet, as for private playlists, so plaintext never
+leaves the page; key material never enters public messages.
 
 Preference writes use exact readback as their acknowledgement. Query/listener
 discovery is eventually consistent and is never required to expose the new
@@ -286,8 +280,8 @@ upload data IDs retain their existing delivery path.
 
 For [fragmentable native MP4](../decisions/hls-video.md), the upload
 record's data ID identifies a wallet-signed HLS VOD playlist. Its relative
-streaming URL pins the playlist SHA-256 in a fragment. A disposable browser
-key signs the pieces. The browser checks the playlist
+streaming URL pins the playlist SHA-256 in a fragment. The account's wallet
+signs the pieces too. The browser checks the playlist
 and each whole item before playback or assembly into a downloadable fMP4.
 Exact cache reads also work where a name host routes bare IDs to the page.
 For other inputs the data ID identifies the original file.

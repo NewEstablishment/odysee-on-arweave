@@ -1,6 +1,7 @@
 # Native upload revisions and search projection
 
-Native upload create/edit/delete remains ordinary cookie-signed `/id` writes.
+Native upload create/edit/delete remains ordinary wallet-signed writes
+([stock writes](stock-writes.md#where-a-write-goes)).
 No upload write, revision, or search-proxy device is introduced.
 
 ## State and identity

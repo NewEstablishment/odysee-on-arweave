@@ -27,7 +27,7 @@ missing and can be expressed without replacing these contracts.
 | --- | --- |
 | `src/` | Standalone backend application, source stores, verification modules, tests of the node options, and manifest publisher. |
 | `rebar.config` | Pinned upstream HyperBEAM dependency and build configuration. |
-| `config.json` | Cookie-auth, match-index, stores, and manifest-hook demo configuration. |
+| `config.json` | Auth hook, match-index, stores, and manifest-hook demo configuration. |
 | `odysee-frontend/` | Static React application and the sole frontend integration boundary. |
 | `docs/` | Maintained architecture and operator documentation. |
 | `decisions/` | Durable architectural decisions. |
@@ -158,9 +158,9 @@ Use this ownership table before implementing a fix:
 | --- | --- |
 | LBRY evidence construction or verification | `src/dev_lbry.erl` and the shared `src/lib_lbry_*.erl` libraries; in the page, `odysee-frontend/ui/util/lbryUnits.ts`. |
 | Historical lookup, playback bytes, cache warming, or source normalization | `src/dev_odysee_store*.erl` and `src/lib_odysee_*.erl`. Use stock HyperBEAM. |
-| Node store stack, cookie hook, match index, or manifest publishing | `config.json` (tested in `src/hb_odysee_node_test.erl`) and `src/hb_odysee_ui.erl`. |
+| Node store stack, auth hook, match index, or manifest publishing | `config.json` (tested in `src/hb_odysee_node_test.erl`) and `src/hb_odysee_ui.erl`. |
 | Generic full-text search | `src/dev_search_index*.erl`, [offline measurements](scripts/search/README.md) and [device contract](docs/search-index.md). The device names no application key and has no node policy. Page filters and the message keys they name belong in `odysee-frontend/ui/util/hyperbeamSearch.ts` ([page requests](docs/search-requests.md)). The legacy image's messages belong in `scripts/search/search_legacy.erl`. |
-| Private-playlist, preference and notification-receipt envelope encryption | Shared WeaveMail client primitives in `odysee-frontend/ui/util/weavemail.ts` (vendored from PermawebOS-Browser), keyed to the owner's Gateway Wallet via `~secret@1.0/export`; persistence and reference projection remain generic writes plus frontend hydration. Do not add an encryption or WeaveMail HTTP device, and do not reimplement the envelope. |
+| Private-playlist, preference and notification-receipt envelope encryption | Shared WeaveMail client primitives in `odysee-frontend/ui/util/weavemail.ts` (vendored from PermawebOS-Browser), sealed to the account's public key and opened by its wallet's `decrypt`; persistence and reference projection remain generic writes plus frontend hydration. Do not add an encryption or WeaveMail HTTP device, and do not reimplement the envelope. |
 | Browser routing, hydration, upload/comment messages, and SDK-shaped Redux adaptation | `odysee-frontend/ui/lbry.ts`, `ui/util/hyperbeam.ts`, and related services. |
 | Rendering only | React components. |
 | Global or geographic content-policy evaluation | Upstream `blacklist@1.0`. See [content restrictions](docs/content-restrictions.md). |
@@ -186,24 +186,23 @@ shared projection. Search indexes each upload message, root, edit or delete,
 as written and selects no version. Public channel/Following search uses the
 shared indexed corpus and server-side filters/pagination.
 
-For wallet selection and write transport, follow `decisions/wallet-signers.md`
-and `docs/wallet-validation.md` over older cookie-only route examples below.
-Gateway signup calls `/~secret@1.0/generate?persist=client`. The browser holds the
-Gateway Wallet in Secure, HttpOnly cookies. Sign the explicit `payload`
-with `secret@1.0`. Forward ANS-104 metadata and keep video local as in
-[stock writes](decisions/stock-writes.md#where-a-write-goes).
-Browser accounts use the selected wallet's address and signed ANS-104
-items without credentials. Keep selection, signature validation and
-transport in `odysee-frontend/ui/util/walletSigner.ts`. Local profile and
-provider hints grant no authority. Never switch signers on a rejected write.
+The account's own wallet signs every write: the PermawebOS extension, Wander,
+or the PermawebOS web wallet embedded in the page
+([self-custody](decisions/self-custody.md),
+[wallet signers](decisions/wallet-signers.md)). There is no Gateway Wallet.
+The page stores each signed ANS-104 item once, without credentials, then the
+wallet dispatches the action's items as one bundle, as in
+[stock writes](decisions/stock-writes.md#where-a-write-goes). Keep selection,
+signature validation and transport in
+`odysee-frontend/ui/util/walletSigner.ts`. Local profile and provider hints
+grant no authority. Never switch signers on a rejected write.
 
 Uploads:
 
-- Write bytes first. Gateway uses multipart and a final `/id&committers=all`
-  stage. Browser accounts use signed ANS-104 items.
-- Keep video on the serving node. Never enqueue items signed with a disposable
-  key. For compatible MP4, the selected wallet signs an HLS playlist binding
-  the pieces. See `decisions/hls-video.md`.
+- Write bytes first, as signed ANS-104 items.
+- Keep video on the serving node: the account signs the video, its pieces and
+  its thumbnail, and they are never dispatched. For compatible MP4, the
+  playlist binds the pieces. See `decisions/hls-video.md`.
 - Write the metadata as a signed ANS-110 item and a stock `reference@1.0`
   init naming it. The init's ID is the upload's ID. An edit writes a new
   item and sets the reference; a delete sets it to a tombstone.
@@ -249,13 +248,14 @@ Playlists:
 - Hydrate and verify every init, set, and selected snapshot. Authority comes
   from the init commitment's committer; reject foreign writers, stale or tied
   updates, and snapshots owned by another committer.
-- New and copied playlists default private. The browser exports the verified
-  owner's Gateway Wallet through `~secret@1.0/export`, holds it in memory only,
-  and uses the shared WeaveMail primitives in `ui/util/weavemail.ts` to seal
-  the AES-256-GCM envelope to that wallet before the generic write. Encryption
-  and decryption stay in the browser; no plaintext, content key,
+- New and copied playlists default private. The browser seals the AES-256-GCM
+  envelope with the shared WeaveMail primitives in `ui/util/weavemail.ts` to
+  the account's public key (`getActivePublicKey`) before the generic write,
+  and the wallet's `decrypt` opens it: RSA-OAEP with PermawebOS's page label,
+  plain RSA-OAEP for Wander, or ECIES-secp256k1 for a secp256k1 account. The
+  envelope's `key-wrap` names the scheme. No plaintext, content key,
   private-playlist device, or WeaveMail HTTP route belongs on the node, and
-  the browser never generates or persists a key of its own.
+  the browser never holds a private key.
 - Private-to-public conversion advances the existing reference to a plaintext
   public snapshot and is irreversible. Never offer public-to-private because
   already-public history cannot be revoked.
@@ -278,8 +278,8 @@ User preferences:
   stale, tied, or owner-mismatched state. Retain the newest exact-verified state
   per owner while the query index catches up so queued saves advance one chain.
 - Encrypt and decrypt in the browser exactly as private playlists do: a
-  WeaveMail envelope to the owner's Gateway Wallet, exported through
-  `~secret@1.0/export` and held in memory only. No plaintext reaches the node.
+  WeaveMail envelope sealed to the account's public key and opened by its
+  wallet. No plaintext reaches the node.
 - Do not let the preference blob shadow native follows, moderation/blocked
   state, or local/private collection drafts. Do not fall back to legacy wallet
   sync when a native preference request fails.
@@ -311,7 +311,7 @@ checks.
   into a page may name another: no build variable or tag in `index.html`.
   The address a page is opened with may name one for that tab
   (`?hb-node=<origin>`, kept in `sessionStorage` only); such a node serves
-  reads and browser-wallet writes, not Gateway Wallet writes.
+  its reads and stores its writes.
   `ODYSEE_HYPERBEAM_NODE_API` tells the dev server and the web server which
   node to forward to; it is never compiled into a bundle and is not a
   Legacy/HyperBEAM mode switch.
@@ -325,7 +325,6 @@ checks.
   Verify the signed hashpath and response bytes before showing rows.
 - Bare native `lbry://<name>` resolution uses the upload index and immutable
   hydration.
-- Cookie-sensitive writes must use the same site/origin as the manifest.
 - Keep account signup name-only: no email, password, or Web2 account call.
 - Do not fetch viewer locale or content-restriction lists in the browser.
   Render the enforcing node's `451` and `503 location-unavailable` results.
@@ -399,12 +398,15 @@ and hydration happens afterward. Indexing a message must not mutate it.
   The page resolves the head with stock reads and `~query@1.0` lookups.
 - Metadata changes and deletes set the reference while retaining immutable
   items, media and history.
-- Thumbnail bytes are written through the selected wallet signer.
+- Thumbnail bytes are written through the account's wallet signer.
 
 ### Authentication
 
-- The normal request hook is `auth-hook@1.0` with `cookie@1.0` as the secret
-  provider.
+- The page sends no credential: the account's wallet signs each write.
+  `config.json` keeps `auth-hook@1.0` with `cookie@1.0` as the secret
+  provider only so a beta account's Gateway key can be exported once
+  (`~secret@1.0/export`) by the migration in
+  [self-custody](decisions/self-custody.md).
 - The web server and the dev server forward device paths to the node
   unchanged (`web/src/hyperbeamNodeForward.js`). They hold no signer and add
   no credential.
@@ -414,15 +416,12 @@ and hydration happens afterward. Indexing a message must not mutate it.
 ## Local Services
 
 The candidate runs as `scripts/candidate.sh` with the pinned kernel; the
-frozen search image, claim table and held bundler it needs are in
-`RUN_DEMO.md`:
+frozen search image and claim table it needs are in `RUN_DEMO.md`:
 
 ```sh
-scripts/candidate-bundler.sh start . 19541
-CANDIDATE_BUNDLER_URL=http://127.0.0.1:19541 scripts/candidate.sh start . 19540
+scripts/candidate.sh start . 19540
 scripts/candidate.sh status . 19540
 scripts/candidate.sh stop . 19540
-scripts/candidate-bundler.sh stop . 19541
 ```
 
 Install the frontend:
@@ -474,15 +473,17 @@ pnpm run test:manifest-homepage
 pnpm run build:manifest
 ```
 
-Run the cookie-owned browser lifecycle against a configured node when auth,
-uploads, or comments change:
+Run the wallet-signed lifecycle against a configured node when auth,
+uploads, or comments change (`TEST_WALLET_KIND=secp256k1` for a type-3
+account):
 
 ```sh
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-comments
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-reactions
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-playlists
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-subscriptions
-HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-cookie-preferences
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-comments
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-reactions
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-playlists
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-subscriptions
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-stock-preferences
+HYPERBEAM_BASE_URL=http://127.0.0.1:18801 pnpm run test:native-write
 ```
 
 Always run `git diff --check`. Report skipped, timed-out, or environment-blocked

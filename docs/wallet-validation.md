@@ -1,8 +1,13 @@
 # Native wallet validation
 
-For the merged page on plain and named hosts, see
-[stock writes](../decisions/stock-writes.md#where-a-write-goes).
-The original comparison below used unmodified v0.11.1 without product devices.
+The page has no Gateway Wallet: the account's own wallet signs every write
+([self-custody](../decisions/self-custody.md),
+[stock writes](../decisions/stock-writes.md#where-a-write-goes)).
+[How to repeat](#how-to-repeat) and [Five steps with real Wander](#five-steps-with-real-wander)
+describe the current page. The evidence and limits sections record the
+original wallet branch, which kept a Gateway signer and an arweave.app
+connector; both are gone. That comparison used unmodified v0.11.1 without
+product devices.
 See [wire probes and decision](../decisions/wallet-signers.md) and
 [the source inventory](wallet-inventory.md).
 
@@ -109,10 +114,16 @@ JSON field names were normalized to lowercase. Exact bytes preserved case.
 
 ### How to repeat
 
-Start the [held bundler and app](../RUN_DEMO.md#where-a-write-goes)
-on ports 19590 and 19580 respectively. The suite credits each signer on the
-stand-in, checks metadata byte for byte there and requires a 404 for each
-video item and disposable thumbnail.
+Start the [app](../RUN_DEMO.md#where-a-write-goes) on port 19580. The
+suite signs with real RSA and secp256k1 test keys in four modes: the
+PermawebOS extension (RSA and secp256k1), Wander (RSA) and the web wallet
+(secp256k1, a stand-in frame at `http://localhost:<Vite port>/wallet/` that
+speaks the `@permawebos/web-wallet` protocol). Each dispatch goes to the
+test's local sink. It checks that each item reaches the node once, byte for
+byte; that every item but video bytes, pieces and the video thumbnail is
+dispatched in its action's bundle with the same bytes; that the pieces were
+signed in one batch; and that a declined, altered or wrong-address
+signature writes nothing.
 
 Run the following from `odysee-frontend/`. The launcher stores the homepage
 script and plan during startup. Read their IDs from that run's log so Vite
@@ -143,8 +154,9 @@ name URL serving the manifest at its root. The test runner and Chromium
 must both resolve that name to loopback. The intercepted web wallet uses
 the Vite host and port with an HTTPS URL. For each ID use `GET /~cache@1.0/read?read=<id>` with JSON
 and `accept-bundle: true`, `GET /~cache@1.0/read/verify?read=<id>&ids=<id>`,
-and `GET /~cache@1.0/read?read=<id>/commitments/<id>/committer`. Decode the DID with
-`committerAddress`. Request `Accept: application/ans104` for original bytes.
+and `GET /~cache@1.0/read?read=<id>/commitments/<id>/committer`. Decode an
+`did:ar` committer with `committerAddress`; a secp256k1 committer is its
+`did:pkh` label, and `ownerAddress` gives its address. Request `Accept: application/ans104` for original bytes.
 For discovery, POST JSON to `/~query@1.0/only` with `return: paths`.
 Use the comment's schema and target or the upload's schema and name,
 listing those exact selector keys in `only`.
@@ -154,26 +166,24 @@ listing those exact selector keys in `only`.
 1. Use a fresh browser profile with Wander and a disposable account. Open
    the candidate on a private node configured as above. Record the public
    address displayed by Wander and open the browser Network panel.
-2. Choose **Wander extension** on signup. Enter a unique handle and approve
-   address access and transaction signing. Approve the profile data item.
-   Reload and confirm the same profile returns.
+2. Choose **Wander** on signup. Enter a unique handle and approve the
+   permissions and the profile data item. Reload and confirm the same
+   profile returns.
 3. Publish a short WebM and approve the video and descriptor. For H.264
-   MP4 with AAC-LC, approve the HLS playlist and descriptor. Check that
-   the pieces require no prompts. Post a comment, like, follow and edit
-   the profile.
-4. Confirm ANS-104 requests omit credentials. For each metadata item,
-   check that the node's `/~relay@1.0/call` targets the configured bundler's
-   `/~bundler@1.0/tx` and returns the item's signature hash in the `id`
-   header. The next POST for that item carries identical bytes to
-   `/~ans104@1.0/deserialize&cache-control=no-cache,store` and returns
-   an `ans104@1.0` commitment under that ID. WebM, HLS pieces and disposable
-   thumbnails use only the [local codec](../decisions/hls-video.md#where-the-signed-items-go).
-   Compare exact reads, owners, query paths and verification responses. The
-   playlist and descriptor should have the wallet's address. The init
-   and media pieces should share a disposable address on a fresh upload.
-5. Decline a comment and switch wallets. Confirm neither attempt posts as
-   Gateway or the previous account. Switch back, sign out, choose Wander at
-   login and confirm the original profile returns.
+   MP4 with AAC-LC, approve the pieces (one batch), the HLS playlist and
+   the descriptor. Post a comment, like, follow and edit the profile.
+4. Confirm the requests carry no credentials. Each item is posted once to
+   `/~ans104@1.0/deserialize&cache-control=no-cache,store` and returns an
+   `ans104@1.0` commitment under its ID. WebM, HLS pieces and the video
+   thumbnail use `/id&committers=all` and are not dispatched
+   ([hls video](../decisions/hls-video.md#where-the-signed-items-go)); each
+   action's other items go to Wander's `dispatch` as one bundle. Compare
+   exact reads, owners, query paths and verification responses: every
+   item has the wallet's address.
+5. Decline a comment and confirm it writes nothing. Switch Wander
+   accounts: the page leaves the old account and signs in as the new one
+   only if it has a profile here. Switch back and confirm the original
+   profile returns.
 
 ## Limits of the original wallet branch run
 

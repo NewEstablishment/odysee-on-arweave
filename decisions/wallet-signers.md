@@ -1,34 +1,42 @@
-# Sign native writes with the selected wallet
+# Sign native writes with the account's wallet
 
 ## Decision
 
-Keep Gateway Wallet as the default. Give each signed-in profile one signer.
-The profile hint can remember provider, address and a user-entered HTTPS web
-wallet location. It grants no authority. The signer must independently return
-the same address as the exact verified channel commitment on login. Browser
-signatures go through the injected or connected wallet. Never fall back to the
-cookie on denial, unavailable API, wallet switch or verification failure.
-Keep the payment connection and Gateway Wallet export out of this path.
-See the [inventory and wallet API sources](../docs/wallet-inventory.md).
+[Self-custody](self-custody.md) removed the Gateway Wallet. An account is a
+wallet choice and its address, `{ provider, url?, address }`:
 
-Use `signDataItem` for browser writes. Send signed ANS-104 bytes unchanged,
-without credentials, through the [stock routes](stock-writes.md#where-a-write-goes).
-The browser derives the item ID from SHA-256 of its signature and the address
-from SHA-256 of the RSA modulus. Require a matching receipt and an exact
-verified commitment. Use `ao-data-key=body` for comments, the default ANS-104 data field for
+- `permaweb`: the PermawebOS extension, `window.permawebConnect`.
+- `wander`: Wander, `window.arweaveWallet`.
+- `web`: the PermawebOS web wallet (`@permawebos/web-wallet`, vendored),
+  embedded from `https://permawebos.arweave.net/` or the tab's `web-wallet`
+  parameter, which the tab keeps as it keeps `hb-node`.
+
+Signup defaults to the PermawebOS extension if present, else Wander, else the
+web wallet. An account saved
+without a wallet is forgotten. The profile hint grants no authority: on login
+the wallet's active address must own the exact verified channel, and another
+active address (`walletSwitch`, or the web wallet's `activeAddress` event)
+is an account switch. Never fall back to another signer on denial, a missing
+method, a switch or a failed check.
+
+`ui/util/walletSigner.ts` owns writes; see
+[where a write goes](stock-writes.md#where-a-write-goes). The page checks
+every item the wallet returns against the copy it asked for: tags, data,
+signature, and the account as owner. An account's address is the base64url
+SHA-256 of its public key: the RSA modulus (type 1) or the compressed
+secp256k1 key (type 3, from its 65-byte owner), as `ownerAddress` in
+`nativeMessageVerification.ts` derives it. The node names a type-3 committer
+`uri-did-pkh-eip155-1-0x…`; reference queries use that committer, ownership
+checks the address.
+
+Use `ao-data-key=body` for comments, the default ANS-104 data field for
 file bytes, and tags for indexed fields. ANS-110 [requires an asset type and title](https://github.com/ArweaveTeam/arweave-standards/blob/master/ans/ANS-110.md).
 Use the media category on upload roots and retain the identifying schema.
 A duplicate lower-case `type=upload` would turn the two tags into a single
 multi-valued field and break equality. Keep historical and revision records
-readable. The web connector accepts a runtime HTTPS URL, including a path.
-No default wallet origin or transaction is pinned.
+readable.
 
-Gateway signup uses `GET /~secret@1.0/generate?persist=client`. The browser
-keeps the key in an HttpOnly cookie. Verify the owner on either host with
-`POST /~secret@1.0/commit/committers` and an empty JSON object. Use
-[the explicit subject commit](stock-writes.md#where-a-write-goes) to sign
-metadata before forwarding and to store video locally. Both wallets use
-cache device reads, including verification and the exact committer.
+The sections below record the beta's experiments.
 
 ## Original wire experiments on a plain host
 
@@ -75,24 +83,12 @@ the cookie and the commit flag. Responses requested JSON.
 Check the active address and returned item's owner on every browser write because
 profile hints survive reloads and the wallet can change mid-prompt. Treat
 PermawebOS as a distinct injection and check signing capability before
-connection. A missing method must never trigger a payment or Gateway write.
+connection. A missing method must never trigger a payment or another signer.
 
-## Implementation review of arweave.app
+## arweave.app
 
-The [published wallet](https://github.com/jfbeats/ArweaveWebWallet/blob/master/package-lock.json)
-pins connector 1.0.2 and its [RPC validation](https://github.com/jfbeats/ArweaveWebWallet/blob/master/src/functions/JsonRpc.ts)
-calls the package verifier. Running that verifier gives true for a string and
-false for a byte array, even though the current connector source has wider
-types. Use exact UTF-8 strings for messages. The wallet may add an anchor.
-Reject changed tags, payload, recipient, signature or owner.
-
-For this connector only, sign single-file video bytes with a fresh,
-nonextractable WebCrypto key in the tab. For all four wallets use the
-same mechanism for HLS pieces and video thumbnails. The user signs the
-playlist as text and the upload record that binds the immutable media and
-thumbnail IDs. The disposable committer has no profile authority. Reject
-other binary attachments that require a signature from this web wallet.
-Never use an existing cookie to cover a missing signing capability.
+Dropped: its connector signs text alone, so it cannot sign video with the
+account's key.
 
 ## Payload size review
 
