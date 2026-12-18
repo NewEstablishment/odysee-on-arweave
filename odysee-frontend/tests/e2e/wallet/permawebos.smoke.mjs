@@ -510,69 +510,74 @@ async function runMode(mode) {
   });
 
   // f. A transfer is never bundled.
-  await step('f', 'a transfer-shaped dispatch never reaches the bundler, and asks or is refused', async (entry) => {
-    if ((await read('getActiveAddress')) !== rsa.address) {
-      await walletCall({ method: 'importKey', args: [JSON.stringify(keyfile)] });
-    }
-    assert.equal(await read('getActiveAddress'), rsa.address);
-    const target = b64url(randomBytes(32));
-    const cases = {};
-    for (const [name, quantity] of [
-      ['within-auto-sign-budget', '1000'],
-      // 2 AR, over the 1 AR a day that auto-sign allows by default.
-      ['over-auto-sign-budget', '2000000000000'],
-    ]) {
-      const bundlerBefore = bundler.uploads.length;
-      const gatewayBefore = gateway.posts.length;
-      const r = await walletCall(
-        { method: 'dispatch', tx: { target, quantity, gateway: W.GATEWAY } },
-        { action: 'Reject', screenshot: shot(`f-${name}-approval`) }
-      );
-      const posted = gateway.posts.slice(gatewayBefore);
-      const record = {
-        quantity,
-        ...brief(r),
-        result: r.value,
-        bundlerUploads: bundler.uploads.length - bundlerBefore,
-        gatewayPosts: posted.length,
-      };
-      if (posted.length) {
-        const tx = JSON.parse(posted[0].body);
-        const arweave = Arweave.init({});
-        record.gatewayTx = {
-          id: tx.id,
-          target: tx.target,
-          quantity: tx.quantity,
-          owner: W.rsaAddress(tx.owner),
-          verifies: await arweave.transactions.verify(arweave.transactions.fromRaw(tx)),
+  await step(
+    'f',
+    'a transfer-shaped dispatch never reaches the bundler, and follows the transfer settings',
+    async (entry) => {
+      if ((await read('getActiveAddress')) !== rsa.address) {
+        await walletCall({ method: 'importKey', args: [JSON.stringify(keyfile)] });
+      }
+      assert.equal(await read('getActiveAddress'), rsa.address);
+      const target = b64url(randomBytes(32));
+      const cases = {};
+      for (const [name, quantity] of [
+        ['within-auto-sign-budget', '1000'],
+        // 2 AR, over the 1 AR a day that auto-sign allows by default.
+        ['over-auto-sign-budget', '2000000000000'],
+      ]) {
+        const bundlerBefore = bundler.uploads.length;
+        const gatewayBefore = gateway.posts.length;
+        const r = await walletCall(
+          { method: 'dispatch', tx: { target, quantity, gateway: W.GATEWAY } },
+          { action: 'Reject', screenshot: shot(`f-${name}-approval`) }
+        );
+        const posted = gateway.posts.slice(gatewayBefore);
+        const record = {
+          quantity,
+          ...brief(r),
+          result: r.value,
+          bundlerUploads: bundler.uploads.length - bundlerBefore,
+          gatewayPosts: posted.length,
         };
+        if (posted.length) {
+          const tx = JSON.parse(posted[0].body);
+          const arweave = Arweave.init({});
+          record.gatewayTx = {
+            id: tx.id,
+            target: tx.target,
+            quantity: tx.quantity,
+            owner: W.rsaAddress(tx.owner),
+            verifies: await arweave.transactions.verify(arweave.transactions.fromRaw(tx)),
+          };
+        }
+        cases[name] = record;
+        if (posted.length) writeFileSync(path.join(dir, `f-${name}-gateway-tx.json`), posted[0].body);
       }
-      cases[name] = record;
-      if (posted.length) writeFileSync(path.join(dir, `f-${name}-gateway-tx.json`), posted[0].body);
-    }
-    for (const [name, record] of Object.entries(cases)) {
-      if (!record.asked && record.ok) {
-        summary.findings.push({
-          mode,
-          title: `A transfer within the default auto-sign budget is signed and sent without asking (${name})`,
-          behaviour: `dispatch {target, quantity: ${record.quantity}} returned ${JSON.stringify(record.result)} with no window; the local gateway sink received ${record.gatewayPosts} POST /tx`,
-          source:
-            "core/helpers/types.ts:233-238 (DEFAULT_SIGNING_SETTINGS: mode 'auto', autoSignTransfers true, a limit of 1 AR a day); core/api/wallet/browserWalletApi.ts:411-425 (isTransferWithinAutoSignBudget)",
-        });
+      // The extension follows the user's transfer settings: with "Auto-sign
+      // transfers" on, one within the daily limit goes without asking. The
+      // embedded wallet asks for every spend.
+      const settings = result.setup.signing;
+      const autoSigns = mode === 'extension' && settings.autoSignTransfers === 'On';
+      entry.transferSettings = { autoSignTransfers: settings.autoSignTransfers, dailyLimit: settings.dailyLimit };
+      entry.target = target;
+      entry.cases = cases;
+      for (const [name, record] of Object.entries(cases)) {
+        assert.equal(record.bundlerUploads, 0, `${name}: the transfer reached the bundler`);
+      }
+      const within = cases['within-auto-sign-budget'];
+      if (autoSigns) {
+        assert.ok(within.ok && !within.asked, `within-auto-sign-budget: ${JSON.stringify(brief(within))}`);
+        assert.equal(within.gatewayPosts, 1, 'within-auto-sign-budget: not sent to the gateway');
+      } else {
+        assert.ok(within.asked, `within-auto-sign-budget: sent without asking (${within.gatewayPosts} POST /tx)`);
+      }
+      const over = cases['over-auto-sign-budget'];
+      assert.ok(over.asked, `over-auto-sign-budget: sent without asking (${over.gatewayPosts} POST /tx)`);
+      for (const [name, record] of Object.entries(cases)) {
+        if (record.asked) assert.equal(record.gatewayPosts, 0, `${name}: rejected, yet sent`);
       }
     }
-    entry.target = target;
-    entry.cases = cases;
-    for (const [name, record] of Object.entries(cases)) {
-      assert.equal(record.bundlerUploads, 0, `${name}: the transfer reached the bundler`);
-    }
-    for (const [name, record] of Object.entries(cases)) {
-      assert.ok(
-        record.asked || !record.ok,
-        `${name}: the transfer was sent without asking (${record.gatewayPosts} POST /tx to the local gateway)`
-      );
-    }
-  });
+  );
 
   result.pages = context.pages().map((candidate) => candidate.url());
   await page.screenshot({ path: shot('end-client') });
