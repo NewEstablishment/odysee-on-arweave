@@ -112,6 +112,38 @@ busiest minute of wallet requests.
 
 A step in which the web wallet refuses a request over its rate limit fails, with that as its cause.
 
+## Legacy account migration
+
+`migration.e2e.mjs` moves a legacy Odysee account into the real wallets, against a running migration environment
+(`AGENTS.md`, "Legacy account migration"): the test node with the fixture's channels, the legacy API stand-in, and the
+page's dev server.
+
+```sh
+node tests/e2e/wallet/migration.e2e.mjs --fixture=<legacy fixture> [--page=http://localhost:19652/]
+  [--standin=http://127.0.0.1:19651] [--only=extension,web] [--headed]
+```
+
+Each wallet gets fresh profiles and its own key. With the fixture's session cookie the page offers the move; the
+harness gives the wallet password, chooses `@legacy-main` and answers each wallet window as a user would (a new web
+wallet user sets one up from `connect()` on a click first). It then checks that the page is signed in as the channel,
+that the wallet holds the three channel keys with the channel's address active, that each recovery kit holds its
+channel's key (public keys compared; no key is printed or saved), that a profile edit and a comment are the channel's
+items, stored and dispatched to the bundler sink, and that both survive a reload (the web wallet is unlocked first).
+In a new profile, a beta Gateway Wallet (`~secret@1.0/generate?persist=client`) and its channel, written with the key
+the page exports, are moved the same way. No page request may leave the machine, and the stand-in may get only the two
+migration calls.
+
+The dev server sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless`
+(`vite.config.ts`), and the embedded wallet cannot work under them: step 0 records that, with the wallet as served and
+with a wallet that sends COEP and CORP. The web wallet's other steps get the page's documents without those two headers,
+as the production server (`web/index.js`) sends them; a document the harness answers has no address space, so the page
+is granted Chrome's local network access.
+
+The fixture node holds channels and no video, so the comment goes on the channel's discussion. Evidence goes to
+`$MIGRATION_E2E_EVIDENCE/<timestamp>/<mode>/` (default `test-results/migration-e2e/`): a screenshot per step and per
+wallet window, `requests.json`, and `summary.json` one level up with each step's checks, the windows, the findings,
+and the wallet's protocol messages.
+
 ## Not covered
 
 - Creating a wallet ("Create a wallet"): setup imports a key file.
