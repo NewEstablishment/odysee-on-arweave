@@ -79,11 +79,20 @@ its window (headless only).
 `odysee.e2e.mjs` runs the same wallets against the Odysee page itself, served from a node's manifest:
 
 ```sh
-pnpm test:wallet-odysee --page=http://127.0.0.1:19545/<manifest ID>/ [--only=extension,web] [--headed]
+pnpm test:wallet-odysee --page=http://127.0.0.1:19545/<manifest ID>/ [--wallet=<hosted wallet URL>]
+  [--steps=1,2,3,4,5] [--no-video] [--only=extension,web] [--headed]
 ```
 
 Each wallet runs with a fresh profile, key and channel: the extension, then the hosted wallet embedded with
-`?web-wallet=http://localhost:19763/`, a different site from the page.
+`?web-wallet=http://localhost:19763/`, a different site from the page, or with `--wallet`'s, already serving the
+page's origin. Steps 1 to 3 always run; `--steps` picks the others, and `--no-video` loads no media and plays nothing
+(step 1 opens the legacy video's page; step 4 does not run).
+
+The page may be on a gateway, for example `https://arweave.net/<manifest ID>/?hb-node=http://127.0.0.1:19545`: the
+node is its `hb-node`, the wallet's parameter is joined with `&`, and the page is served from the manifest's own
+subdomain, which is granted Chrome's local network access to reach the node, the wallet and the sinks. Only the page's
+own requests to the gateway are let through; the wallet's stay blocked. `summary.json` records the home page's hour
+at the start and the end, and the hours the page asked for.
 
 The page has no control that opens the embedded wallet, and the wallet's bundler defaults to `https://up.arweave.net`,
 so before sign-up the harness calls the SDK's `open()` on the page's provider and sets the wallet up in its own
@@ -111,6 +120,39 @@ busiest minute of wallet requests.
 | 5    | No request from the page to arweave.net or another public bundler; no cookies sent; no `credentials: include` from the page; no `secret-` or `wallet-` cookie. The wallet's own requests to public hosts, before and after its setup (for the extension, once its background has stored the gateway), are listed and blocked.                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 A step in which the web wallet refuses a request over its rate limit fails, with that as its cause.
+
+## Legacy account migration
+
+`migration.e2e.mjs` moves a legacy Odysee account into the real wallets, against a running migration environment
+(`AGENTS.md`, "Legacy account migration"): the test node with the fixture's channels, serving a production build of
+the page from its manifest, and the legacy API stand-in.
+
+```sh
+node tests/e2e/wallet/migration.e2e.mjs --fixture=<legacy fixture> --page=http://127.0.0.1:19650/<manifest ID>/
+  [--standin=http://127.0.0.1:19651] [--wallet=<hosted wallet URL>] [--only=extension,web] [--headed]
+```
+
+Each wallet gets fresh profiles and its own key. With the fixture's session cookie the page offers the move; the
+harness gives the wallet password, chooses `@legacy-main` and answers each wallet window as a user would (a new web
+wallet user sets one up from `connect()` on a click first). It then checks that the page is signed in as the channel,
+that the wallet holds the three channel keys with the channel's address active, that each recovery kit holds its
+channel's key (public keys compared; no key is printed or saved), that a profile edit and a comment are the channel's
+items, stored and dispatched to the bundler sink, and that both survive a reload (the web wallet is unlocked first).
+An encrypted preference (the 24-hour clock) is saved as the channel and is there after a reload. Every decrypt the page
+asks of the wallet is counted: none may be refused, and the page may show no "Invalid decryption options" or "Failed to
+synchronize settings", a toast included ("Unable to load your saved preferences" is recorded as a finding). In a new
+profile, a beta Gateway Wallet (`~secret@1.0/generate?persist=client`) and its channel, written with the key the node
+exports, are moved the same way, from the account the beta saved (`hyperbeam-account`, with no wallet). No page request
+may leave the machine, and the stand-in may get only the two migration calls.
+
+The page is loaded as served. Its production build has no modules to import, so the harness reaches the embedded web
+wallet through the provider the page hands its frame. The hosted wallet is `--wallet`'s, already serving the page's
+origin, or one the harness builds.
+
+The fixture node holds channels and no video, so the comment goes on the channel's discussion. Evidence goes to
+`$MIGRATION_E2E_EVIDENCE/<timestamp>/<mode>/` (default `test-results/migration-e2e/`): a screenshot per step and per
+wallet window, `requests.json`, and `summary.json` one level up with each step's checks, the windows, the findings,
+and the wallet's protocol messages.
 
 ## Not covered
 

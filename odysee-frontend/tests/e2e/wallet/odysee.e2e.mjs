@@ -20,11 +20,28 @@ import * as W from './permawebos.mjs';
 const argument = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 const PAGE = new URL(argument('page') || process.env.ODYSEE_PAGE_URL || '');
 assert.match(PAGE.pathname, /^\/[A-Za-z0-9_-]{43}\/$/, 'Pass the page as --page=<node>/<manifest ID>/');
-const NODE = PAGE.origin;
+// The node the page reads and writes: its `hb-node`, or the node serving it.
+const NODE = new URL(PAGE.searchParams.get('hb-node') || PAGE.origin).origin;
 const only = argument('only');
 const headless = !process.argv.includes('--headed');
+// Step groups to run (1, 2 and 3 always run); `--no-video` plays nothing and
+// loads no media, for a page whose host limits its load.
+const steps = argument('steps')?.split(',');
+const noVideo = process.argv.includes('--no-video');
 // A different site from the page, as the hosted wallet is in production.
-const WALLET_URL = `http://localhost:${W.PORTS.wallet}/`;
+// `--wallet` names a hosted wallet already serving the page's origin.
+const WALLET_URL = argument('wallet') || `http://localhost:${W.PORTS.wallet}/`;
+// A page on a public gateway, which serves it from the transaction's own
+// subdomain: it reaches loopback (the node, the wallet, the sinks) only with
+// Chrome's local network access.
+const publicPage = !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(PAGE.hostname);
+const pageHost = (host) => host === PAGE.hostname || host.endsWith('.' + PAGE.hostname);
+const PAGE_ORIGINS = [
+  PAGE.origin,
+  ...(publicPage
+    ? [`${PAGE.protocol}//${base32(Buffer.from(PAGE.pathname.slice(1, -1), 'base64url'))}.${PAGE.host}`]
+    : []),
+];
 const SEARCH_TERM = 'bitcoin';
 // Hosts that would take a write for Arweave: the wallet's own bundler is the
 // local sink, so none of these may be asked anything.
@@ -43,6 +60,10 @@ console.log(out);
 const summary = {
   startedAt: new Date().toISOString(),
   page: PAGE.href,
+  node: NODE,
+  steps: steps ?? 'all',
+  noVideo,
+  homeHourAtStart: Math.floor(Date.now() / 3_600_000),
   headless,
   frontend: execFileSync('git', ['-C', import.meta.dirname, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   permawebos: execFileSync('git', ['-C', W.PERMAWEBOS_DIR, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
@@ -86,8 +107,11 @@ const ffmpeg = ({ size, rate, seconds, noise, video, audio }, file) =>
     ...['-b:v', video, '-maxrate', video, '-bufsize', video, '-c:a', 'aac', '-b:a', audio, '-ac', '1'],
     ...['-movflags', '+faststart', file],
   ]);
-ffmpeg({ size: '640x360', rate: 24, seconds: 4, video: '900k', audio: '96k' }, clips.typical);
-ffmpeg({ size: '1280x720', rate: 24, seconds: 30, noise: true, video: '3000k', audio: '128k' }, clips.long);
+const uploading = !noVideo && (!steps || steps.includes('4'));
+if (uploading) {
+  ffmpeg({ size: '640x360', rate: 24, seconds: 4, video: '900k', audio: '96k' }, clips.typical);
+  ffmpeg({ size: '1280x720', rate: 24, seconds: 30, noise: true, video: '3000k', audio: '128k' }, clips.long);
+}
 
 const bundler = await W.startBundlerSink();
 cleanups.push(bundler.stop);
@@ -105,6 +129,7 @@ for (const mode of only ? only.split(',') : ['extension', 'web']) {
   save();
 }
 summary.finishedAt = new Date().toISOString();
+summary.homeHourAtEnd = Math.floor(Date.now() / 3_600_000);
 save();
 await stopAll();
 
@@ -135,12 +160,36 @@ async function runMode(mode) {
   if (mode === 'extension') {
     ({ context, worker } = await W.launchExtension({ profileDir: path.join(temp, mode), headless }));
   } else {
-    hostedBuild ??= await W.buildHostedWallet({ outDir: path.join(temp, 'hosted-wallet'), clientOrigins: [NODE] });
-    const hosted = await W.startHostedWallet({ dir: hostedBuild, clientOrigins: [NODE] });
-    cleanups.push(hosted.stop);
+    if (!argument('wallet')) {
+      hostedBuild ??= await W.buildHostedWallet({ outDir: path.join(temp, 'hosted-wallet'), clientOrigins: [NODE] });
+      const hosted = await W.startHostedWallet({ dir: hostedBuild, clientOrigins: [NODE] });
+      cleanups.push(hosted.stop);
+    }
     ({ context } = await W.launchBrowser({ profileDir: path.join(temp, mode), headless }));
   }
   cleanups.push(() => context.close());
+  if (publicPage) {
+    for (const origin of PAGE_ORIGINS) await context.grantPermissions(['local-network-access'], { origin });
+    // The page's own loads from its host pass the harness's guard
+    // (`W.guardNetwork`); the wallet's stay blocked.
+    await context.route(
+      (address) => pageHost(address.hostname),
+      (route) => {
+        const request = route.request();
+        let from = '';
+        try {
+          from = request.serviceWorker() ? '' : new URL(request.frame().url()).hostname;
+        } catch {
+          from = '';
+        }
+        return request.isNavigationRequest() || pageHost(from) ? route.continue() : route.fallback();
+      }
+    );
+  }
+  if (noVideo)
+    await context.route('**/*', (route) =>
+      route.request().resourceType() === 'media' ? route.abort('blockedbyclient') : route.fallback()
+    );
   const net = traceNetwork(context);
   // The page reports to the harness through its console: a call from the
   // page into the harness (exposeBinding) is answered by an evaluation that
@@ -293,6 +342,7 @@ async function runMode(mode) {
         return { method, items, bytes, ms: answer && answer.at - at, ...(answer?.error && { error: answer.error }) };
       });
   async function step(id, title, run) {
+    if (steps && !['1', '2', '3', ...steps].includes(id[0])) return;
     const entry = { step: id, title };
     const started = Date.now();
     try {
@@ -350,13 +400,21 @@ async function runMode(mode) {
 
   // Every address keeps the same path and query, so moving between them is
   // the page's own navigation, not a reload.
+  // A gateway redirects the page to its subdomain: after the first load the
+  // addresses are the page's own, so moving between them is not a reload.
+  let pageHref = PAGE.href;
   const url = (route = '') =>
-    PAGE.href + (mode === 'web' ? `?web-wallet=${encodeURIComponent(WALLET_URL)}` : '') + '#/' + route;
+    pageHref +
+    (mode === 'web' ? `${PAGE.search ? '&' : '?'}web-wallet=${encodeURIComponent(WALLET_URL)}` : '') +
+    '#/' +
+    route;
   let legacy;
 
   // 1. Load: home, search, a legacy video playing.
-  await step('1', 'the home page has claims, search finds results, and a legacy video plays', async (entry) => {
+  const opened = noVideo ? 'opens' : 'plays';
+  await step('1', `the home page has claims, search finds results, and a legacy video ${opened}`, async (entry) => {
     await page.goto(url());
+    pageHref = new URL(page.url()).origin + PAGE.pathname + PAGE.search;
     // Loaded tiles, not their placeholders.
     const claims = page.locator('main .claim-tile__header .claim-preview__title');
     await claims.nth(3).waitFor();
@@ -384,7 +442,7 @@ async function runMode(mode) {
     await video.click();
     legacy.title = await page.locator('main h1').first().innerText();
     entry.video = legacy;
-    entry.playback = await playback(page);
+    if (!noVideo) entry.playback = await playback(page);
     await page.screenshot({ path: shot('1-legacy-video') });
     entry.homepageHours = homepageHours(net.log);
     assert.ok(entry.homeLinks > 0, 'The home page has no claims');
@@ -462,6 +520,8 @@ async function runMode(mode) {
   async function openLegacy() {
     await page.goto(url(legacy.route));
     await page.locator('main h1').first().waitFor();
+    // With no media the player stays on its poster: nothing plays.
+    if (noVideo) return;
     const video = page.locator('video').first();
     await video.waitFor({ state: 'attached' });
     for (let i = 0; i < 40 && !(await video.evaluate((element) => element.currentTime > 0)); i++) await delay(250);
@@ -569,7 +629,16 @@ async function runMode(mode) {
   });
 
   await reloadCheck();
-  await uploads();
+  if (uploading) await uploads();
+  if (steps && !steps.includes('5'))
+    writeFileSync(
+      path.join(dir, 'requests.json'),
+      JSON.stringify(
+        net.log.map(({ body, ...request }) => request),
+        null,
+        1
+      ) + '\n'
+    );
 
   // 5. The network trace.
   await step(
@@ -1005,7 +1074,7 @@ function traceNetwork(context) {
       method: request.method(),
       url: request.url(),
       resourceType: request.resourceType(),
-      source: origin === new URL(PAGE).origin ? 'page' : origin ? 'wallet' : 'unknown',
+      source: PAGE_ORIGINS.includes(origin) ? 'page' : origin ? 'wallet' : 'unknown',
       from: origin,
     };
     if (request.method() === 'POST' && request.url().includes('~ans104@1.0/deserialize'))
@@ -1128,9 +1197,19 @@ async function playback(page, seekTo) {
   );
 }
 
+// The header can re-render while the account loads, closing its menu.
 async function openMenu(page) {
-  if (!(await page.getByRole('menu').isVisible())) await page.locator('header').getByRole('button').last().click();
-  await page.getByRole('menu').waitFor();
+  for (let attempt = 1; !(await page.getByRole('menu').isVisible()); attempt++) {
+    await page.locator('header').getByRole('button').last().click();
+    const shown = await page
+      .getByRole('menu')
+      .waitFor({ timeout: 20_000 })
+      .then(
+        () => true,
+        () => false
+      );
+    if (!shown && attempt === 3) throw new Error('The header menu did not open');
+  }
 }
 
 function homepageHours(log) {
@@ -1138,6 +1217,17 @@ function homepageHours(log) {
     log.filter(({ url }) => url.includes('lua@5.3a')),
     ({ url, status }) => `${decodeURIComponent(url).match(/hour\+integer=(\d+)/)?.[1]} ${status ?? 'pending'}`
   );
+}
+
+// RFC 4648 base32, lowercase and unpadded: a gateway's subdomain for a transaction.
+function base32(bytes) {
+  let [bits, value, out] = [0, 0, ''];
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) out += 'abcdefghijklmnopqrstuvwxyz234567'[(value >>> (bits -= 5)) & 31];
+  }
+  return bits ? out + 'abcdefghijklmnopqrstuvwxyz234567'[(value << (5 - bits)) & 31] : out;
 }
 
 function countBy(list, key) {
