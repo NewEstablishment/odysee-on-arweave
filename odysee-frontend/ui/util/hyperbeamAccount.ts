@@ -16,13 +16,13 @@ const SAVED_KEY = 'hyperbeam-account-saved';
 
 export type HyperbeamAccount = { name: string; id: string; wallet: BrowserWallet };
 
-// An account without the wallet that signs for it is not signed in. The beta
-// saved its Gateway accounts so; `legacyMigration.ts` moves them.
+// An account without the wallet that signs for it cannot write: forget it.
 function read(key: string): HyperbeamAccount | null {
   if (typeof localStorage === 'undefined') return null;
   try {
     const raw = localStorage.getItem(key);
     const account = raw ? JSON.parse(raw) : null;
+    if (account && !account.wallet?.address) localStorage.removeItem(key);
     return account?.wallet?.address ? account : null;
   } catch {
     return null;
@@ -35,6 +35,11 @@ export function getHyperbeamAccount(): HyperbeamAccount | null {
 
 export function isHyperbeamSignedIn(): boolean {
   return Boolean(getHyperbeamAccount());
+}
+
+// A wallet the user signed in with here, now or before signing out.
+export function hasHyperbeamWallet(): boolean {
+  return Boolean(read(ACCOUNT_KEY) || read(SAVED_KEY));
 }
 
 function signer(base: string, wallet: BrowserWallet) {

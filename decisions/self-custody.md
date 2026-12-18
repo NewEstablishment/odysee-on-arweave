@@ -94,13 +94,15 @@ and real lbry-sdk fixtures exist (port repo `23dff26:importer/`).
    item signed by the channel key proves it is that channel's, with nothing
    looked up.
 
-5. **Migration**, on load when no wallet account is signed in:
-   - With a legacy session (the `auth_token` cookie): `sync/get`, decrypt in
-     the page (empty password, then the saved one, then ask), take the
-     channel keys, and `importKey` each into the wallet. Then the account
-     is the legacy channel: its claim ID, its name, the wallet's address.
-   - With a Gateway cookie from the beta: stock `~secret@1.0/export`, then
-     `importKey`.
+5. **Migration**, on load when the page knows no wallet of the user's
+   (signed in, or saved at sign-out) and has a legacy session:
+   - With the `auth_token` cookie: `sync/get`, decrypt in the page (empty
+     password, then the saved one, then ask), take the channel keys, and
+     `importKey` each into the wallet. Then the account is the legacy
+     channel: its claim ID, its name, the wallet's address.
+   - Odysee's hosted wallet service is the only source of keys, and stays up
+     for a period. No node holds or exports a user's key: "No need to import
+     the secrets into a secret@1.0 Hyperbeam host" (18 Dec).
    - The legacy calls (`sync/get`, the proxy's `channel_list`) go through
      one migration module, the only exception to the legacy fetch guard.
 
@@ -147,9 +149,8 @@ wallet window and every network request.
   (Connect). The web wallet asked at setup, at Connect and once to unlock
   after each reload. The page made no request to a public host.
 - The migration passed for both wallets on a production build: three channel
-  keys imported, the chosen channel active, a write signed by its key, the
-  beta Gateway key exported through stock `~secret@1.0/export`, and private
-  settings sealed to a channel key and opened by the wallet (ECIES).
+  keys imported, the chosen channel active, a write signed by its key, and
+  private settings sealed to a channel key and opened by the wallet (ECIES).
 - On the page served by arweave.net the same steps, without video, passed
   for both wallets. A hosted web wallet on a loopback origin needs its
   offline service worker removed for this: with it installed, an approval

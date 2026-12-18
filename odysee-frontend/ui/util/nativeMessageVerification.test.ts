@@ -985,7 +985,7 @@ describe('saved accounts', () => {
   );
   afterEach(() => vi.unstubAllGlobals());
 
-  it('signs in only an account saved with the wallet that signs for it', async () => {
+  it('forgets an account saved without the wallet that signs for it', async () => {
     const saved = new Map([
       ['hyperbeam-account', JSON.stringify({ name: 'gateway', id: comment })],
       ['hyperbeam-account-saved', JSON.stringify({ name: 'gateway', id: comment })],
@@ -997,12 +997,28 @@ describe('saved accounts', () => {
     const { getHyperbeamAccount, isHyperbeamSignedIn } = await import('./hyperbeamAccount');
     expect(getHyperbeamAccount()).toBeNull();
     expect(isHyperbeamSignedIn()).toBe(false);
-    // The beta saved its Gateway account so: the move to a wallet needs it.
-    expect(saved.has('hyperbeam-account')).toBe(true);
-    const { legacyMigrationSource } = await import('./legacyMigration');
-    expect(legacyMigrationSource()).toBe('gateway');
+    expect(saved.has('hyperbeam-account')).toBe(false);
     const kept = { provider: 'permaweb', address: walletAddress(wallet) };
     saved.set('hyperbeam-account', JSON.stringify({ name: 'kept', id: comment, wallet: kept }));
     expect(getHyperbeamAccount()).toEqual({ name: 'kept', id: comment, wallet: kept });
+  });
+
+  it('offers the legacy move only with an Odysee session and no wallet the user signed in with', async () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => saved.get(key) ?? null,
+      removeItem: (key: string) => saved.delete(key),
+    });
+    const { offerLegacyMigration } = await import('./legacyMigration');
+    vi.stubGlobal('document', { cookie: '' });
+    expect(offerLegacyMigration()).toBe(false);
+    vi.stubGlobal('document', { cookie: 'auth_token=legacy' });
+    expect(offerLegacyMigration()).toBe(true);
+    const kept = { provider: 'web', address: walletAddress(wallet) };
+    saved.set('hyperbeam-account-saved', JSON.stringify({ name: 'kept', id: comment, wallet: kept }));
+    expect(offerLegacyMigration()).toBe(false);
+    saved.delete('hyperbeam-account-saved');
+    saved.set('hyperbeam-account', JSON.stringify({ name: 'kept', id: comment, wallet: kept }));
+    expect(offerLegacyMigration()).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 // A recovery kit: one account's private key, in a text file the user keeps.
 // It is made in the page (or by the operator's `tools/recovery-kit-email.mjs`)
 // and goes nowhere else. A channel key is given as the `0x` hex an Ethereum
-// key import takes and as a JWK keyfile; an Arweave key as its JWK keyfile.
+// key import takes and as a JWK keyfile.
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { bytesToBase64Url, hexToBytes } from './lbryClaim.ts';
 
@@ -10,7 +10,7 @@ export type RecoveryKitAccount = {
   name: string;
   address: string;
   claimId?: string;
-  key: { type: 'secp256k1'; privateKeyHex: string } | { type: 'rsa'; jwk: JsonWebKey };
+  key: { type: 'secp256k1'; privateKeyHex: string };
 };
 
 export function secp256k1Jwk(privateKeyHex: string): JsonWebKey {
@@ -28,10 +28,7 @@ export function secp256k1Jwk(privateKeyHex: string): JsonWebKey {
 
 // The keyfile of the account: what a wallet's "open file" import reads.
 export function recoveryKitKeyfile(account: RecoveryKitAccount): JsonWebKey {
-  if (account.key.type === 'secp256k1') return secp256k1Jwk(account.key.privateKeyHex);
-  const { kty, n, e, d, p, q, dp, dq, qi } = account.key.jwk;
-  if (kty !== 'RSA' || !n || !e || !d) throw new Error('Invalid Arweave key');
-  return { kty, n, e, d, p, q, dp, dq, qi };
+  return secp256k1Jwk(account.key.privateKeyHex);
 }
 
 export function recoveryKitFilename(account: RecoveryKitAccount): string {
@@ -41,8 +38,7 @@ export function recoveryKitFilename(account: RecoveryKitAccount): string {
 
 export function recoveryKitText(account: RecoveryKitAccount, made: Date = new Date()): string {
   const keyfile = JSON.stringify(recoveryKitKeyfile(account));
-  const hex = account.key.type === 'secp256k1' ? `0x${account.key.privateKeyHex}` : '';
-  const channel = Boolean(hex);
+  const hex = `0x${account.key.privateKeyHex}`;
   const lines = [
     'Odysee recovery kit',
     '===================',
@@ -54,22 +50,21 @@ export function recoveryKitText(account: RecoveryKitAccount, made: Date = new Da
     `Account:   ${account.name}`,
     ...(account.claimId ? [`Claim ID:  ${account.claimId}`] : []),
     `Address:   ${account.address}`,
-    `Key:       ${channel ? 'secp256k1 (your LBRY channel key)' : 'Arweave RSA'}`,
+    'Key:       secp256k1 (your LBRY channel key)',
     `Made:      ${made.toISOString()}`,
     '',
     'To use the account in a wallet',
     '------------------------------',
     'PermawebOS: choose Import wallet ("Import seed or account" in older versions).',
-    channel
-      ? '  Choose "Ethereum key" and paste the private key below, or save the keyfile'
-      : '  Save the keyfile below as a file ending in .json and open it with "Open file".',
-    ...(channel ? ['  below as a file ending in .json and open it with "Open file".'] : []),
-    channel
-      ? 'Wander: Wander does not hold this kind of key yet. Use PermawebOS.'
-      : 'Wander: add a wallet, choose to import a keyfile, and pick the .json file.',
+    '  Choose "Ethereum key" and paste the private key below, or save the keyfile',
+    '  below as a file ending in .json and open it with "Open file".',
+    'Wander: Wander does not hold this kind of key yet. Use PermawebOS.',
     'Then go to odysee.com and sign in with that wallet.',
     '',
-    ...(channel ? ['Private key (hex)', '-----------------', hex, ''] : []),
+    'Private key (hex)',
+    '-----------------',
+    hex,
+    '',
     'Keyfile (JWK)',
     '-------------',
     keyfile,

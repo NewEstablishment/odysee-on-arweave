@@ -193,27 +193,9 @@ assert.equal(
   ),
   publicKey(derivedKey, false).toString('hex')
 );
-const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'jwk' });
-const rsaKit = recoveryKitText({
-  name: 'Gateway Wallet',
-  address: 'x'.repeat(43),
-  key: { type: 'rsa', jwk: { ...rsa, extra: 1 } },
-});
-assert.doesNotMatch(rsaKit, /^0x/m);
-assert.deepEqual(JSON.parse(rsaKit.trim().split('\n').at(-1)), {
-  kty: 'RSA',
-  n: rsa.n,
-  e: rsa.e,
-  d: rsa.d,
-  p: rsa.p,
-  q: rsa.q,
-  dp: rsa.dp,
-  dq: rsa.dq,
-  qi: rsa.qi,
-});
 assert.equal(
-  recoveryKitFilename({ name: 'Gateway Wallet', address: 'abc', key: channelKit.key }),
-  'odysee-recovery-kit-Gateway-Wallet.txt'
+  recoveryKitFilename({ name: '@my channel!', address: 'abc', key: channelKit.key }),
+  'odysee-recovery-kit-my-channel.txt'
 );
 assert.throws(() => secp256k1Jwk('00'.repeat(32)));
 

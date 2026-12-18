@@ -106,9 +106,8 @@ See [the decision](../decisions/legacy-migration.md).
 
 - `ui/util/legacyWallet.ts` is the only module that calls the legacy API
   (`POST sync/get`, `POST <proxy>?m=channel_list`; the fetch guard lets
-  through exactly these, `legacyMigrationRequest`) and the only one that
-  exports a Gateway Wallet (`~secret@1.0/export`). The token goes in the
-  body or a header, never a URL.
+  through exactly these, `legacyMigrationRequest`). The token goes in the
+  body or a header, never a URL. No node holds or exports a user's key.
 - A channel key is kept only when the node's claim for that channel holds
   its public key. Keys are certificate PEMs or the account's `m/2/<n>`
   children; `channel_list` only names claims.
@@ -119,8 +118,9 @@ See [the decision](../decisions/legacy-migration.md).
   (`legacyProfileReferenceKeys`) whose value is a profile item; only the one
   the claim's key signed counts. `fetchNativeChannel` and
   `lbryClaimWithChannel` show it; images it leaves empty are the claim's.
-- `component/legacyMigration` asks once per load (`util/legacyMigration.ts`
-  decides), imports with the wallet's `importKey`, signs in with
+- `component/legacyMigration` asks once per load when the browser has a
+  legacy session and the page knows no wallet of the user's, signed in or
+  saved at sign-out (`offerLegacyMigration`). It imports with the wallet's `importKey`, signs in with
   `recoverHyperbeamAccount(choice, profile)`, and offers the kit
   (`util/recoveryKit.ts`). Without an extension that imports keys, it
   imports through the embedded web wallet (`legacyKeyImporter`).

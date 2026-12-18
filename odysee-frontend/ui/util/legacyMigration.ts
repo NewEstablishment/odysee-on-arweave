@@ -5,7 +5,7 @@
 import { LBRY_API_URL, PROXY_URL } from 'config';
 import { getAuthToken, getSavedPassword } from 'util/saved-passwords';
 import { hyperbeamNodeBase } from 'util/hyperbeamDevices';
-import { getHyperbeamAccount, recoverHyperbeamAccount, type HyperbeamAccount } from 'util/hyperbeamAccount';
+import { hasHyperbeamWallet, recoverHyperbeamAccount } from 'util/hyperbeamAccount';
 import type { WalletChoice } from 'util/walletSigner';
 import type { RecoveryKitAccount } from 'util/recoveryKit';
 
@@ -47,29 +47,15 @@ function writeState(change: MigrationState) {
   localStorage.setItem(STATE_KEY, JSON.stringify({ ...readState(), ...change }));
 }
 
-export type LegacyMigrationSource = 'session' | 'gateway';
-
-// A beta account the node held a key for: the page's saved record of it has
-// no wallet. The node's cookie is not readable here.
-function gatewayAccount(): HyperbeamAccount | null {
-  for (const key of ['hyperbeam-account', 'hyperbeam-account-saved']) {
-    try {
-      const account = JSON.parse(localStorage.getItem(key) || 'null');
-      if (account?.id && account.name && !account.wallet) return account;
-    } catch {}
-  }
-  return null;
-}
-
-// What the page can move, when no wallet account is signed in and the user
-// has neither finished nor put off the move.
-export function legacyMigrationSource(now = Date.now()): LegacyMigrationSource | null {
-  if (typeof localStorage === 'undefined' || !hyperbeamNodeBase()) return null;
-  if (getHyperbeamAccount()?.wallet) return null;
+// Offered when the browser holds an Odysee session and the page knows no
+// wallet of the user's, signed in or saved at sign-out, and the user has
+// neither finished nor put off the move.
+export function offerLegacyMigration(now = Date.now()): boolean {
+  if (typeof localStorage === 'undefined' || !hyperbeamNodeBase()) return false;
+  if (hasHyperbeamWallet()) return false;
   const { done, snoozedUntil } = readState();
-  if (done || (snoozedUntil && snoozedUntil > now)) return null;
-  if (gatewayAccount()) return 'gateway';
-  return getAuthToken() ? 'session' : null;
+  if (done || (snoozedUntil && snoozedUntil > now)) return false;
+  return Boolean(getAuthToken());
 }
 
 export function snoozeLegacyMigration(now = Date.now()) {
@@ -111,19 +97,6 @@ export async function openLegacySession(session: LegacySession, password?: strin
   }));
 }
 
-// The beta's Gateway Wallet keys, from the node.
-export async function fetchGatewayAccounts(): Promise<Array<LegacyAccount>> {
-  const { exportGatewayWallets } = await import('util/legacyWallet');
-  const saved = gatewayAccount();
-  const keys = await exportGatewayWallets(hyperbeamNodeBase());
-  return keys.map((key) => ({
-    name: saved?.name || 'Gateway Wallet',
-    address: key.address,
-    key: { type: 'rsa', jwk: key.jwk },
-    ...(saved && { profile: { id: saved.id, name: saved.name } }),
-  }));
-}
-
 // ── Moving them ────────────────────────────────────────────────────────────
 
 // Each key into the wallet, one approval each, the sign-in account last so
@@ -139,8 +112,7 @@ export async function importLegacyAccounts(
     const { imported = [] } = readState();
     const active = await Promise.resolve(importer.getActiveAddress?.()).catch(() => null);
     if (active === account.address || (account !== signIn && imported.includes(account.address))) continue;
-    const key = account.key.type === 'secp256k1' ? `0x${account.key.privateKeyHex}` : account.key.jwk;
-    const { address } = await importer.importKey(key, { name: account.name });
+    const { address } = await importer.importKey(`0x${account.key.privateKeyHex}`, { name: account.name });
     if (address !== account.address) throw new Error(`The wallet imported ${account.name} as another account.`);
     writeState({ imported: [...new Set([...imported, address])] });
   }

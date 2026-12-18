@@ -15,16 +15,14 @@
 // key, at `m/2/<n>`, and stores nothing. So the claims come from
 // `channel_list`, and the keys from both places.
 //
-// This is the only module that calls the legacy API, and the only one that
-// exports the beta's Gateway Wallet (`~secret@1.0/export`).
+// This is the only module that calls the legacy API.
 import { scryptAsync } from '@noble/hashes/scrypt.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256, sha512 } from '@noble/hashes/sha2.js';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { legacyMigrationUrls } from './hyperbeamLegacyBoundary.ts';
-import { bytesToBase64Url, bytesToHex, base64UrlToBytes } from './lbryClaim.ts';
+import { bytesToHex } from './lbryClaim.ts';
 import { isLegacyChannelId, type LegacyChannel } from './legacyChannels.ts';
-import { withRsaPrimes } from './rsaJwk.ts';
 
 // `blob`: not a wallet-sync payload; `password`: the password does not open
 // it (a tampered blob looks the same); `wallet`: it opened, but is not a wallet
@@ -386,55 +384,6 @@ export async function fetchLegacyChannelIds(proxyUrl: string, authToken: string)
     throw new Error(`Odysee did not list your channels (${error?.message || error || response.status}).`);
   }
   return reply.result.items.map((item: any) => String(item?.claim_id || '').toLowerCase()).filter(isLegacyChannelId);
-}
-
-// ── The beta's Gateway Wallet ───────────────────────────────────────────────
-
-export type GatewayWalletKey = { address: string; jwk: JsonWebKey };
-
-// The node-held keys the browser's cookie names, from stock `~secret@1.0`,
-// requested as the old page did (`ownerWalletKeyfile`): bundled, or the node
-// would write each key to its cache. Empty when the cookie names none.
-export async function exportGatewayWallets(node: string): Promise<Array<GatewayWalletKey>> {
-  const response = await fetch(`${node}/~secret@1.0/export`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { accept: 'application/json', 'content-type': 'application/json', 'accept-bundle': 'true' },
-    body: JSON.stringify({}),
-    signal: AbortSignal.timeout(15000),
-  });
-  const text = await response.text();
-  if (!response.ok) {
-    if (/No wallets found/.test(text)) return [];
-    throw new Error(`The node could not export the Gateway Wallet (${response.status}).`);
-  }
-  let exported: any;
-  try {
-    exported = JSON.parse(text);
-  } catch {
-    throw new Error('The node returned an unreadable Gateway Wallet.');
-  }
-  const entries = Array.isArray(exported) ? exported : exported?.wallet ? [exported] : Object.values(exported || {});
-  const keys: Array<GatewayWalletKey> = [];
-  for (const entry of entries) {
-    if (typeof entry?.wallet !== 'string') continue;
-    const full = withRsaPrimes(JSON.parse(entry.wallet));
-    const { kty, n, e, d, p, q, dp, dq, qi } = full;
-    if (kty !== 'RSA' || !n || !d) throw new Error('The Gateway Wallet is not an Arweave key.');
-    const address = await rsaAddress(n);
-    if (entry.address && entry.address !== address) throw new Error('The Gateway Wallet does not match its address.');
-    if (!keys.some((key) => key.address === address)) {
-      keys.push({ address, jwk: { kty, n, e, d, p, q, dp, dq, qi } });
-    }
-  }
-  return keys;
-}
-
-// An Arweave account's address: the base64url SHA-256 of its modulus.
-export async function rsaAddress(n: string): Promise<string> {
-  const modulus = base64UrlToBytes(n);
-  if (!modulus?.length) throw new Error('Invalid RSA modulus');
-  return bytesToBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', modulus)));
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────

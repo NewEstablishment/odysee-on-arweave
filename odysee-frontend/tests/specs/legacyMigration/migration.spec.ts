@@ -441,25 +441,4 @@ test.describe('legacy account migration', () => {
     expect(wallet.imports).toEqual([]);
     expect(await page.evaluate(() => localStorage.getItem('hyperbeam-account'))).toBeNull();
   });
-
-  test('exports a beta Gateway Wallet with the node cookie', async ({ page }) => {
-    await page.goto('/');
-    // The beta's sign-up made the node hold a key for this browser, as stock
-    // `~secret@1.0/generate?persist=client` does.
-    const created = await inPage<number>(
-      page,
-      `return (await fetch('/~secret@1.0/generate?persist=client', { credentials: 'include', headers: { accept: 'application/json' } })).status;`
-    );
-    expect(created).toBe(200);
-    const exported = await inPage<Array<{ address: string; jwk: Record<string, string> }>>(
-      page,
-      `const { exportGatewayWallets } = await import('/ui/util/legacyWallet.ts');
-       return exportGatewayWallets(location.origin);`
-    );
-    expect(exported).toHaveLength(1);
-    const [{ address: exportedAddress, jwk }] = exported;
-    expect(jwk).toMatchObject({ kty: 'RSA', e: 'AQAB' });
-    expect(['n', 'd', 'p', 'q', 'dp', 'dq', 'qi'].every((key) => typeof jwk[key] === 'string')).toBe(true);
-    expect(exportedAddress).toBe(createHash('sha256').update(Buffer.from(jwk.n, 'base64url')).digest('base64url'));
-  });
 });

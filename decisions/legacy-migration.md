@@ -5,11 +5,10 @@ Builds decisions 4 to 6 of [self-custody](self-custody.md).
 
 ## The task as understood
 
-A user still signed in to the old Odysee (the `auth_token` cookie), or to
-the beta's Gateway Wallet (the node's cookie), becomes the owner of their
-own key without signing out. The page asks once, takes the key from the
-hosted wallet service (or the node), imports it into the wallet the user
-chooses, and signs them in as their legacy channel. The channel key is the
+A user still signed in to the old Odysee (the `auth_token` cookie) becomes
+the owner of their own key without signing out. The page asks once, takes
+the key from the hosted wallet service, imports it into the user's wallet,
+and signs them in as their legacy channel. The channel key is the
 one kept. Nothing runs on Odysee's servers; the page calls the existing
 services. Afterwards the wallet server can be turned off, once a welcome
 email has carried each user's recovery kit.
@@ -72,15 +71,15 @@ are not in it as PEMs.
    only when the hash differs from its own. The page has no SDK hash, so it
    sends 64 zeros. Not checked against the production service.
 
-6. **Gateway Wallet.** The page cannot see the HttpOnly cookie. It offers the
-   move when the page's saved account record has no `wallet` (a beta
-   Gateway account) and exports only after the user agrees.
+6. **No node-held keys.** The hosted wallet service is the only source, kept
+   up for a period. The beta's Gateway Wallet export (`~secret@1.0/export`)
+   was removed on 18 Dec: "No need to import the secrets into a secret@1.0
+   Hyperbeam host."
 
-7. **The prompt.** One dialog on load when no wallet account is signed in
-   and a legacy session (or a beta Gateway account record) is present. The
-   wallet is the PermawebOS extension when it has `importKey`, else the
-   embedded wallet once wired (`setEmbeddedKeyImporter`), else the kits
-   alone. Keys go in one approval each, the sign-in channel last so it is
+7. **The prompt.** One dialog on load when a legacy session is present and
+   the page knows no wallet of the user's: none signed in, and none saved at
+   sign-out. The wallet is the PermawebOS extension when it has
+   `importKey`, else the embedded web wallet, else the kits alone. Keys go in one approval each, the sign-in channel last so it is
    active. A key already active, or already imported from this browser, is
    not asked for again. "Not now" puts the prompt off seven days; a
    finished move ends it.

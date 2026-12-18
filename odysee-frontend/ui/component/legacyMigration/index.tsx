@@ -1,5 +1,5 @@
 import React from 'react';
-import { legacyMigrationSource } from 'util/legacyMigration';
+import { offerLegacyMigration } from 'util/legacyMigration';
 
 const LegacyMigrationDialog = React.lazy(
   () =>
@@ -12,11 +12,11 @@ const LegacyMigrationDialog = React.lazy(
 // Asked once per page load: the dialog and its wallet code load only when
 // there is an account to move.
 export default function LegacyMigration() {
-  const [source] = React.useState(legacyMigrationSource);
-  if (!source) return null;
+  const [offer] = React.useState(offerLegacyMigration);
+  if (!offer) return null;
   return (
     <React.Suspense fallback={null}>
-      <LegacyMigrationDialog source={source} />
+      <LegacyMigrationDialog />
     </React.Suspense>
   );
 }

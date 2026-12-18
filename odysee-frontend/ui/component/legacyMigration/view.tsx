@@ -4,7 +4,6 @@ import { Form, FormField } from 'component/common/form';
 import { Modal } from 'modal/modal';
 import { LegacyWalletError } from 'util/legacyWallet';
 import {
-  fetchGatewayAccounts,
   fetchLegacySession,
   importLegacyAccounts,
   legacyKeyImporter,
@@ -12,7 +11,6 @@ import {
   signInLegacyAccount,
   snoozeLegacyMigration,
   type LegacyAccount,
-  type LegacyMigrationSource,
   type LegacySession,
 } from 'util/legacyMigration';
 import { downloadRecoveryKit } from 'util/recoveryKit';
@@ -32,7 +30,7 @@ type Importer = Awaited<ReturnType<typeof legacyKeyImporter>>;
 // One prompt: move the legacy account's keys into the user's wallet and sign
 // in as its channel, then offer the recovery kit. Nothing is sent to Odysee
 // but the session's own requests (`util/legacyWallet.ts`).
-export default function LegacyMigrationDialog({ source }: { source: LegacyMigrationSource }) {
+export default function LegacyMigrationDialog() {
   const [step, setStep] = React.useState<Step>({ name: 'offer' });
   const [open, setOpen] = React.useState(true);
   const [error, setError] = React.useState('');
@@ -64,7 +62,6 @@ export default function LegacyMigrationDialog({ source }: { source: LegacyMigrat
     setStep({ name: 'reading' });
     return attempt(async () => {
       const wallet = await legacyKeyImporter();
-      if (source === 'gateway') return found(await fetchGatewayAccounts(), wallet);
       const session = await fetchLegacySession();
       try {
         found(await openLegacySession(session), wallet);
