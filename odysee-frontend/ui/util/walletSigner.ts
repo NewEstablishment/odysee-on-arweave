@@ -300,7 +300,8 @@ export function walletSigner(
       const options = {
         'rsa-oaep': { name: 'RSA-OAEP' },
         'rsa-oaep-permawebos': { name: 'RSA-OAEP', label: ENVELOPE_LABEL },
-        'ecies-secp256k1': { name: 'ECIES-secp256k1', label: ENVELOPE_LABEL },
+        // PermawebOS takes an RSA-OAEP label as bytes and an ECIES label as text.
+        'ecies-secp256k1': { name: 'ECIES-secp256k1', label: new TextDecoder().decode(ENVELOPE_LABEL) },
       }[wrap];
       return new Uint8Array(await (await activeProvider()).decrypt(wrapped, options));
     },

@@ -94,6 +94,8 @@ export function testWallet(kind = 'rsa', flavor = 'permaweb') {
     publicKey = base64Url(compressed);
     decrypt = async (data, options) => {
       assert.equal(options?.name, 'ECIES-secp256k1');
+      // As PermawebOS: an ECIES label is text (`browserWalletApi.ts` `eciesLabel`).
+      assert.equal(typeof options.label, 'string', 'Invalid decryption options.');
       return eciesUnwrap(secret, Buffer.from(data), options.label);
     };
   }

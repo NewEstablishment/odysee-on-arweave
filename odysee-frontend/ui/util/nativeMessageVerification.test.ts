@@ -985,7 +985,7 @@ describe('saved accounts', () => {
   );
   afterEach(() => vi.unstubAllGlobals());
 
-  it('forgets an account saved without the wallet that signs for it', async () => {
+  it('signs in only an account saved with the wallet that signs for it', async () => {
     const saved = new Map([
       ['hyperbeam-account', JSON.stringify({ name: 'gateway', id: comment })],
       ['hyperbeam-account-saved', JSON.stringify({ name: 'gateway', id: comment })],
@@ -997,7 +997,10 @@ describe('saved accounts', () => {
     const { getHyperbeamAccount, isHyperbeamSignedIn } = await import('./hyperbeamAccount');
     expect(getHyperbeamAccount()).toBeNull();
     expect(isHyperbeamSignedIn()).toBe(false);
-    expect(saved.has('hyperbeam-account')).toBe(false);
+    // The beta saved its Gateway account so: the move to a wallet needs it.
+    expect(saved.has('hyperbeam-account')).toBe(true);
+    const { legacyMigrationSource } = await import('./legacyMigration');
+    expect(legacyMigrationSource()).toBe('gateway');
     const kept = { provider: 'permaweb', address: walletAddress(wallet) };
     saved.set('hyperbeam-account', JSON.stringify({ name: 'kept', id: comment, wallet: kept }));
     expect(getHyperbeamAccount()).toEqual({ name: 'kept', id: comment, wallet: kept });
