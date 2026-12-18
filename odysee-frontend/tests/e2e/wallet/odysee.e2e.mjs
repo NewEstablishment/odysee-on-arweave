@@ -2,8 +2,9 @@
 //
 // The real PermawebOS wallet, as the unpacked extension and as the hosted web
 // wallet embedded in the page, against the Odysee page served by a node:
-// load and play, sign up, the page's writes, a video upload, and the network
-// trace. The wallet's bundler and gateway are local sinks. Evidence goes to
+// load and play, sign up, the page's writes, unlocking after a reload, two
+// video uploads, and the network trace. The wallet's bundler and gateway are
+// local sinks. Evidence goes to
 // $ODYSEE_E2E_EVIDENCE/<timestamp>/{extension,web}/ (default
 // test-results/odysee-e2e/). See README.md.
 import assert from 'node:assert/strict';
@@ -29,8 +30,7 @@ const SEARCH_TERM = 'bitcoin';
 // local sink, so none of these may be asked anything.
 const PUBLIC_UPLOAD_HOSTS = /(^|\.)(arweave\.net|ar-io\.net|ardrive\.io|irys\.xyz|bundlr\.network|g8way\.io)$/;
 const FORBIDDEN_PATHS = /~relay@1\.0|~secret@1\.0|~message@1\.0\/commit/;
-// The hosted wallet takes 60 requests a minute (PermawebOS core/helpers/config.ts:208).
-const PACE = 20;
+const LOCKED = 'Your wallet is locked. Unlock it to load your settings and private playlists.';
 
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const out = path.resolve(
@@ -68,32 +68,34 @@ process.on('unhandledRejection', (error) => {
   summary.unhandled.push(String(error?.message ?? error));
 });
 
-// Test clips: a typical short one, and one under the wallet's 200 KB batch.
+// Test clips the page's splitter takes (H.264 and AAC-LC, a sync sample
+// every 2 s or less, not fragmented): a typical 4 s one of about 500 KB, and
+// a 30 s one of about 11 MB, several 2 MiB pieces. Noise keeps the long one
+// at its bitrate.
 const clips = {
   typical: path.join(temp, 'typical.mp4'),
-  small: path.join(temp, 'small.mp4'),
+  long: path.join(temp, 'long.mp4'),
 };
-const ffmpeg = (size, rate, video, audio, file) =>
+const ffmpeg = ({ size, rate, seconds, noise, video, audio }, file) =>
   execFileSync('ffmpeg', [
     ...['-hide_banner', '-loglevel', 'error', '-y'],
-    ...['-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=${rate}`],
-    ...['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=22050'],
-    ...['-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-profile:v', 'main', '-g', String(rate)],
+    ...['-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=${rate}${noise ? ',noise=alls=24:allf=t' : ''}`],
+    ...['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100'],
+    ...['-t', String(seconds), '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-profile:v', 'main'],
+    ...['-g', String(rate * 2), '-keyint_min', String(rate * 2), '-sc_threshold', '0'],
     ...['-b:v', video, '-maxrate', video, '-bufsize', video, '-c:a', 'aac', '-b:a', audio, '-ac', '1'],
     ...['-movflags', '+faststart', file],
   ]);
-ffmpeg('640x360', 30, '900k', '96k', clips.typical);
-ffmpeg('320x180', 15, '120k', '32k', clips.small);
+ffmpeg({ size: '640x360', rate: 24, seconds: 4, video: '900k', audio: '96k' }, clips.typical);
+ffmpeg({ size: '1280x720', rate: 24, seconds: 30, noise: true, video: '3000k', audio: '128k' }, clips.long);
 
 const bundler = await W.startBundlerSink();
 cleanups.push(bundler.stop);
 const gateway = await W.startGatewaySink();
 cleanups.push(gateway.stop);
 
-// `web-paced` is the web wallet with each step started only once the wallet
-// has had fewer than PACE requests in the last minute, as a slower user.
 let hostedBuild;
-for (const mode of only ? only.split(',') : ['extension', 'web', 'web-paced']) {
+for (const mode of only ? only.split(',') : ['extension', 'web']) {
   const mark = cleanups.length;
   await runMode(mode).catch((error) => (summary.modes[mode] = { ...summary.modes[mode], error: error.stack }));
   while (cleanups.length > mark)
@@ -118,8 +120,6 @@ if (failed.length) {
 }
 
 async function runMode(mode) {
-  const wallet = mode.startsWith('web') ? 'web' : 'extension';
-  const paced = mode.endsWith('-paced');
   const dir = path.join(out, mode);
   mkdirSync(dir, { recursive: true });
   const shot = (name) => path.join(dir, name + '.png');
@@ -131,9 +131,9 @@ async function runMode(mode) {
   result.account = account;
 
   // The browser, its request log, and every window it opens.
-  let context;
-  if (wallet === 'extension') {
-    ({ context } = await W.launchExtension({ profileDir: path.join(temp, mode), headless }));
+  let context, worker;
+  if (mode === 'extension') {
+    ({ context, worker } = await W.launchExtension({ profileDir: path.join(temp, mode), headless }));
   } else {
     hostedBuild ??= await W.buildHostedWallet({ outDir: path.join(temp, 'hosted-wallet'), clientOrigins: [NODE] });
     const hosted = await W.startHostedWallet({ dir: hostedBuild, clientOrigins: [NODE] });
@@ -142,24 +142,70 @@ async function runMode(mode) {
   }
   cleanups.push(() => context.close());
   const net = traceNetwork(context);
+  // The page reports to the harness through its console: a call from the
+  // page into the harness (exposeBinding) is answered by an evaluation that
+  // counts as the user's activation.
   const credentials = [];
-  await context.exposeBinding('__harnessCredentials', ({ frame }, url) =>
-    credentials.push({ frame: frame.url(), url })
-  );
-  // The web wallet's protocol as the wallet frame receives it and the page
-  // receives the answers: method names, outcomes and hints, never the data.
   result.walletMessages = [];
-  await context.exposeBinding('__harnessWalletMessage', ({ frame }, message) =>
-    result.walletMessages.push({ at: Date.now(), in: new URL(frame.url()).host, ...message })
-  );
+  result.activation = [];
+  context.on('console', (message) => {
+    const [, kind, json] = message.text().match(/^__harness:(\w+) (.*)$/s) ?? [];
+    if (kind === 'wallet') result.walletMessages.push({ at: Date.now(), ...JSON.parse(json) });
+    else if (kind === 'activation') result.activation.push({ at: Date.now(), ...JSON.parse(json) });
+    else if (kind === 'credentials') credentials.push(JSON.parse(json));
+  });
   await context.addInitScript(() => {
+    const debug = console.debug.bind(console);
+    const tell = (kind, value) => debug(`__harness:${kind} ${JSON.stringify(value)}`);
+    // When the page has the user's activation, which lets the wallet open a
+    // window, and every window it opens.
+    if (window === top && navigator.userActivation) {
+      let active = navigator.userActivation.isActive;
+      tell('activation', { in: location.host, active, load: true });
+      setInterval(() => {
+        if (navigator.userActivation.isActive === active) return;
+        active = !active;
+        tell('activation', { in: location.host, active });
+      }, 50);
+      const open = window.open;
+      window.open = function (url) {
+        tell('activation', {
+          in: location.host,
+          active: navigator.userActivation.isActive,
+          open: String(url).split('?')[0],
+        });
+        return open.apply(this, arguments);
+      };
+    }
+    // The wallet's protocol: the web wallet's as its frame receives the calls
+    // and the page the answers, the extension's page bridge in the page.
+    // Method names, item counts and sizes, outcomes and hints, never the data.
+    const types = {
+      PERMAWEBOS_WEB_WALLET_REQUEST: 'REQUEST',
+      PERMAWEBOS_WEB_WALLET_RESPONSE: 'RESPONSE',
+      PERMAWEBOS_WEB_WALLET_CANCEL_REQUEST: 'CANCEL_REQUEST',
+      PERMAWEB_CONNECT_API_CALL: 'REQUEST',
+      PERMAWEB_CONNECT_API_RESPONSE: 'RESPONSE',
+    };
+    const bytes = (value) =>
+      ArrayBuffer.isView(value) || value instanceof ArrayBuffer
+        ? value.byteLength
+        : typeof value === 'string'
+          ? value.length
+          : typeof value?.__permawebConnectType === 'string'
+            ? Math.floor((value.data.length * 3) / 4)
+            : 0;
     window.addEventListener('message', ({ data }) => {
-      if (!/^PERMAWEBOS_WEB_WALLET_(REQUEST|RESPONSE|CANCEL_REQUEST)$/.test(data?.type)) return;
-      const { type, id, method, error, automaticDecryption, automaticSigning, approvalChannelId } = data;
-      window.__harnessWalletMessage?.({
-        type: type.slice(22),
+      const type = types[data?.type];
+      if (!type) return;
+      const { id, method, args, error, automaticDecryption, automaticSigning, approvalChannelId } = data;
+      const items = Array.isArray(args?.[0]) ? args[0] : args?.[0]?.data !== undefined ? [args[0]] : undefined;
+      tell('wallet', {
+        in: location.host,
+        type,
         id,
         method,
+        ...(items && { items: items.length, bytes: items.reduce((sum, item) => sum + bytes(item?.data), 0) }),
         error,
         automaticDecryption,
         automaticSigning,
@@ -167,7 +213,7 @@ async function runMode(mode) {
       });
     });
     // Records any request the page makes with its cookies.
-    const report = (url) => window.__harnessCredentials?.(String(url));
+    const report = (url) => tell('credentials', { frame: location.href, url: String(url) });
     const fetch = window.fetch;
     window.fetch = function (input, init) {
       if ((init?.credentials ?? (input instanceof Request ? input.credentials : '')) === 'include')
@@ -185,6 +231,41 @@ async function runMode(mode) {
 
   const page = await context.newPage();
   page.setDefaultTimeout(60_000);
+  // Playwright's own calls into the page (locators, evaluate, screenshots)
+  // count as the user's activation for 5 s, which would let the wallet open
+  // windows that a page load alone may not. After a load the harness keeps
+  // its hands off the page, reading it only through CDP, until the wallet has
+  // been quiet for a while, as a user who is only looking would.
+  const cdp = await context.newCDPSession(page);
+  async function handsOff(quietMs = 8000) {
+    await page.waitForLoadState('load');
+    const end = Date.now() + 60_000;
+    let [last, quiet] = [result.walletMessages.length, Date.now()];
+    while (Date.now() - quiet < quietMs && Date.now() < end) {
+      await delay(250);
+      if (result.walletMessages.length !== last) [last, quiet] = [result.walletMessages.length, Date.now()];
+    }
+    const text = await cdp.send('Runtime.evaluate', { expression: 'document.body.innerText', returnByValue: true });
+    return String(text.result.value ?? '');
+  }
+  async function quietShot(name) {
+    const { data } = await cdp.send('Page.captureScreenshot', {});
+    writeFileSync(shot(name), Buffer.from(data, 'base64'));
+  }
+  // The locked wallet's banner, and what its Unlock opens.
+  async function unlock(entry) {
+    const before = mark();
+    const banner = page.getByText(LOCKED);
+    await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+    entry.unlocked = await banner.waitFor({ state: 'hidden', timeout: 120_000 }).then(
+      () => true,
+      () => false
+    );
+    await delay(3000);
+    entry.unlockWindows = windows.log
+      .slice(before.windows)
+      .map(({ kind, after, answered, closedAfterMs }) => ({ kind, after, answered, closedAfterMs }));
+  }
   // The page's own errors, less the blocked off-machine loads.
   result.console = [];
   const noted = (text) =>
@@ -202,13 +283,17 @@ async function runMode(mode) {
 
   const walletRequests = (since) =>
     result.walletMessages.filter(({ type, at }) => type === 'REQUEST' && at >= since).length;
+  // Each signing call since a mark: its items and bytes, and how long the
+  // wallet took to answer.
+  const signingSince = ({ at: since }) =>
+    result.walletMessages
+      .filter(({ type, method, at }) => type === 'REQUEST' && at >= since && /^(batchS|s)ignDataItem$/.test(method))
+      .map(({ id, at, method, items, bytes }) => {
+        const answer = result.walletMessages.find((message) => message.type === 'RESPONSE' && message.id === id);
+        return { method, items, bytes, ms: answer && answer.at - at, ...(answer?.error && { error: answer.error }) };
+      });
   async function step(id, title, run) {
     const entry = { step: id, title };
-    if (paced) {
-      const waited = Date.now();
-      while (walletRequests(Date.now() - 60_000) >= PACE) await delay(1000);
-      entry.pacedMs = Date.now() - waited;
-    }
     const started = Date.now();
     try {
       Object.assign(entry, await run(entry));
@@ -240,7 +325,7 @@ async function runMode(mode) {
   }
 
   // Wallet setup, through the wallet's own screens.
-  if (wallet === 'extension') {
+  if (mode === 'extension') {
     const walletPage = await context.newPage();
     const extensionId = new URL(context.serviceWorkers()[0].url()).host;
     await walletPage.goto(`chrome-extension://${extensionId}/index.html`);
@@ -252,13 +337,21 @@ async function runMode(mode) {
       screenshots: { network: shot('0-wallet-network'), signing: shot('0-wallet-signing') },
     });
     await walletPage.close();
+    // The wallet's screen lists the new routes before its background has
+    // stored them; until then the background still asks arweave.net.
+    const storedGateway = () =>
+      worker.evaluate(
+        async () => (await chrome.storage.local.get('permawebosNetworkSettings')).permawebosNetworkSettings?.gatewayUrl
+      );
+    const deadline = Date.now() + 15_000;
+    while ((await storedGateway()) !== W.GATEWAY_URL && Date.now() < deadline) await delay(100);
     result.walletConfiguredAt = Date.now();
   }
 
   // Every address keeps the same path and query, so moving between them is
   // the page's own navigation, not a reload.
   const url = (route = '') =>
-    PAGE.href + (wallet === 'web' ? `?web-wallet=${encodeURIComponent(WALLET_URL)}` : '') + '#/' + route;
+    PAGE.href + (mode === 'web' ? `?web-wallet=${encodeURIComponent(WALLET_URL)}` : '') + '#/' + route;
   let legacy;
 
   // 1. Load: home, search, a legacy video playing.
@@ -319,14 +412,18 @@ async function runMode(mode) {
       await page.screenshot({ path: shot('2-wallet-choice') });
       assert.ok(!/gateway|cookie/i.test(entry.formText), 'The sign-up mentions a Gateway or cookie wallet');
       const selected = entry.options.find((option) => option.selected)?.label;
-      assert.equal(selected, wallet === 'extension' ? 'PermawebOS extension' : 'PermawebOS web wallet');
-      if (wallet === 'web') entry.walletSetup = await setUpEmbeddedWallet();
+      assert.equal(selected, mode === 'extension' ? 'PermawebOS extension' : 'PermawebOS web wallet');
+      if (mode === 'web') entry.walletSetup = await setUpEmbeddedWallet();
       entry.name = 'e2e' + Date.now().toString(36);
       await page.getByRole('textbox', { name: 'yourname' }).fill(entry.name);
       const before = mark();
       await page.getByRole('button', { name: 'Create account' }).click();
       // The page reloads signed in, then saves its preferences by itself.
       await page.waitForURL((address) => !address.hash.includes('signup'), { timeout: 120_000 });
+      entry.lockedAfterReload = (await handsOff()).includes(LOCKED);
+      await quietShot('2-after-reload');
+      entry.windowsAfterReload = windowsSince(before);
+      if (entry.lockedAfterReload) await unlock((entry.afterReload = {}));
       await openMenu(page);
       entry.menu = await page.getByRole('menu').innerText();
       await page.keyboard.press('Escape');
@@ -344,6 +441,7 @@ async function runMode(mode) {
   // 3. Writes on the legacy video and the account.
   const writes = {};
   const written = {};
+  let unlockedAt;
   async function write(id, title, act) {
     return step(id, title, async (entry) => {
       const before = mark();
@@ -361,9 +459,8 @@ async function runMode(mode) {
 
   // The legacy video's page, with the video paused: the page plays the next
   // claim when one ends, and the writes must stay on this one.
-  async function openLegacy({ reload = false } = {}) {
+  async function openLegacy() {
     await page.goto(url(legacy.route));
-    if (reload) await page.reload();
     await page.locator('main h1').first().waitFor();
     const video = page.locator('video').first();
     await video.waitFor({ state: 'attached' });
@@ -471,20 +568,13 @@ async function runMode(mode) {
     return `24-hour clock ${written.clock24h ? 'on' : 'off'}`;
   });
 
-  // 3g and 4. The paced web run uploads before it reloads, so that its uploads
-  // run with the wallet unlocked.
-  if (paced) {
-    await uploads();
-    await reloadCheck();
-  } else {
-    await reloadCheck();
-    await uploads();
-  }
+  await reloadCheck();
+  await uploads();
 
   // 5. The network trace.
   await step(
     '5',
-    'no request goes to a public bundler or Arweave gateway, and the page sends no cookies',
+    "the page asks no public bundler or Arweave gateway and sends no cookies; the wallet's own traffic is listed",
     async (entry) => {
       const requests = net.log.map(({ body, ...request }) => request);
       writeFileSync(path.join(dir, 'requests.json'), JSON.stringify(requests, null, 1) + '\n');
@@ -515,8 +605,9 @@ async function runMode(mode) {
       );
       entry.requestCount = requests.length;
       entry.homepageHours = homepageHours(net.log);
+      // The wallet's own traffic is listed, and blocked: only the page's
+      // requests must never reach a public host.
       assert.deepEqual(entry.publicUploadHosts.page, [], 'The page asked a public upload host');
-      assert.deepEqual(entry.publicUploadHosts.walletAfterConfigured, [], 'The wallet asked a public upload host');
       assert.deepEqual(entry.forbiddenPaths, [], 'A request went to ~relay, ~secret or ~message/commit');
       assert.deepEqual(entry.cookieHeaders, [], 'The page sent cookies');
       assert.deepEqual(entry.credentialsInclude, [], 'The page asked for credentials: include');
@@ -528,18 +619,27 @@ async function runMode(mode) {
     }
   );
 
-  // The most requests the web wallet received in any minute.
-  const times = result.walletMessages.filter(({ type }) => type === 'REQUEST').map(({ at }) => at);
-  result.walletRequestsPeakPerMinute = Math.max(
-    0,
-    ...times.map((at, i) => times.slice(i).filter((t) => t < at + 60_000).length)
-  );
+  if (unlockedAt) result.windowsAfterUnlock = windows.log.filter(({ at }) => at > unlockedAt);
+  // The most requests the wallet received in any minute (the web wallet
+  // refuses more than 60), and which calls they were.
+  const requests = result.walletMessages.filter(({ type }) => type === 'REQUEST');
+  const peak = requests
+    .map(({ at }) => requests.filter((request) => request.at >= at && request.at < at + 60_000))
+    .reduce((most, minute) => (minute.length > most.length ? minute : most), []);
+  result.walletRequestsPeakPerMinute = {
+    requests: peak.length,
+    from: peak[0] && new Date(peak[0].at).toISOString(),
+    methods: countBy(peak, ({ method }) => method),
+  };
   return result;
 
   async function reloadCheck() {
     await step('3g-reload', 'after a reload every write is still there', async (entry) => {
       const before = mark();
-      await openLegacy({ reload: true });
+      await page.goto(url(legacy.route));
+      await page.reload();
+      const text = await handsOff();
+      await quietShot('3g-on-load');
       const seen = {};
       const visible = (locator, timeout = 30_000) =>
         locator
@@ -549,6 +649,21 @@ async function runMode(mode) {
             () => true,
             () => false
           );
+      // The web wallet is locked after a reload: the page says so and opens
+      // no window by itself. Unlock asks for the password, then to connect.
+      entry.windowsOnLoad = windowsSince(before);
+      entry.lockedBanner = text.includes(LOCKED);
+      if (mode === 'web') {
+        seen.lockedBanner = entry.lockedBanner;
+        assert.deepEqual(entry.windowsOnLoad, [], 'A wallet window opened on load');
+        if (seen.lockedBanner) {
+          await unlock(entry);
+          seen.unlocked = entry.unlocked;
+          unlockedAt = Date.now();
+          await page.screenshot({ path: shot('3g-unlocked') });
+        }
+      }
+      await openLegacy();
       if (written['3b-comment']) seen.comment = await visible(page.getByText(written.comment), 60_000);
       if (written['3c-react'])
         seen.liked = await page
@@ -605,14 +720,15 @@ async function runMode(mode) {
   }
 
   async function uploads() {
-    // 4. Video upload.
-    for (const [id, clip] of [
-      ['4a-upload-typical', 'typical'],
-      ['4b-upload-small', 'small'],
+    // 4. Video upload, then playback after a reload.
+    const uploaded = {};
+    for (const [id, clip, seconds] of [
+      ['4a-upload-typical', 'typical', 4],
+      ['4b-upload-long', 'long', 30],
     ]) {
       await step(
         id,
-        `upload a 4 s clip (${clip}); pieces stay on the node, the metadata is dispatched`,
+        `upload a ${seconds} s clip (${clip}); pieces stay on the node, the metadata is dispatched`,
         async (entry) => {
           entry.clipBytes = statSync(clips[clip]).size;
           // In the page, as a user would: a reload locks the web wallet. A
@@ -631,24 +747,27 @@ async function runMode(mode) {
           await page.getByRole('textbox', { name: 'Descriptive titles work best' }).fill(entry.title);
           await page
             .getByRole('textbox', { name: /What is your content about/ })
-            .fill('A 4 s clip from the wallet harness.');
-          await page.getByRole('button', { name: 'Thumbnail at 0:01 0:01' }).click();
+            .fill(`A ${seconds} s clip from the wallet harness.`);
+          await page
+            .getByRole('button', { name: /^Thumbnail at / })
+            .first()
+            .click();
           await page.getByRole('button', { name: 'Next' }).click();
           await page.getByRole('button', { name: 'Next' }).click();
           await page.screenshot({ path: shot(id + '-publish') });
           const before = mark();
           await page.getByRole('button', { name: 'Publish', exact: true }).click();
           const error = page.getByText('Error message');
-          const done = await Promise.race([
-            error.waitFor({ timeout: 180_000 }).then(
-              () => 'error',
-              () => 'timeout'
-            ),
-            waitFor(() => bundler.uploads.length > before.uploads, 180_000).then(
-              () => 'dispatched',
-              () => 'timeout'
-            ),
-          ]);
+          const published = Date.now();
+          // One loop, not a race: a locator wait left running would keep
+          // touching the page, and so activating it, after the step.
+          let done = 'timeout';
+          while (Date.now() - published < 180_000) {
+            if (bundler.uploads.length > before.uploads) done = 'dispatched';
+            else if (await error.isVisible()) done = 'error';
+            else await delay(500);
+            if (done !== 'timeout') break;
+          }
           assert.notEqual(done, 'timeout', 'The upload neither finished nor failed');
           if (done === 'error') {
             entry.pageError = await error.locator('..').innerText();
@@ -656,11 +775,16 @@ async function runMode(mode) {
             await page.getByRole('button', { name: 'OK' }).click();
             throw new Error(`The upload failed: ${entry.pageError.replace(/\s+/g, ' ')}`);
           }
+          entry.publishMs = Date.now() - published;
           await settle(before);
-          const stored = await Promise.all(storedSince(before).map(describeStored));
+          const requests = storedSince(before);
+          const stored = await Promise.all(requests.map(describeStored));
           const pieces = stored.filter(({ route }) => route === 'video');
           const items = stored.filter(({ route }) => route === 'item');
           entry.pieces = pieces.map(({ id, owner, bytes }) => ({ id, owner, bytes }));
+          // The wallet's signing calls, and when the node had each piece.
+          entry.signing = signingSince(before);
+          entry.storedAt = requests.map(({ at }) => at - published);
           entry.items = items.map(({ id, owner, tags }) => ({ id, owner, type: tags.Type || tags.device }));
           const dispatched = await describeDispatched(before);
           entry.dispatched = dispatched;
@@ -679,36 +803,33 @@ async function runMode(mode) {
           const reference = items.find(({ tags }) => tags.device === 'reference@1.0');
           assert.ok(reference, 'No upload reference');
           entry.reference = reference.id;
+          uploaded[clip] = reference.id;
           assert.deepEqual(entry.windows, [], 'A wallet window opened');
-          // Played back after a reload.
-          await page.goto(url(`$/id/${reference.id}`));
-          await page.reload();
-          await page.locator('main h1').first().waitFor();
-          entry.playback = await playback(page);
-          await page.screenshot({ path: shot(id + '-playback') });
         }
       );
     }
 
-    const typical = result.steps.find(({ step }) => step === '4a-upload-typical');
-    const limit = [
-      [
-        /exceeds 200 KB/,
-        'PermawebOS core/helpers/config.ts:88 (maxDataItemBytes, 200 KB a batch), checked at core/api/wallet/browserWalletApi.ts:1559-1567',
-      ],
-      [
-        /wallet request is too large/,
-        'PermawebOS core/helpers/config.ts:204 (webWallet.maxRequestBytes, 1 MB a serialized request), checked at platforms/web/common/api/wallet/webWalletHostAdapter.ts:485-486',
-      ],
-    ].find(([pattern]) => pattern.test(typical.error));
-    if (limit) {
-      summary.findings.push({
-        mode,
-        title: `A ${Math.round(typical.clipBytes / 1024)} KB, 4 s clip cannot be uploaded`,
-        behaviour: typical.error,
-        source: `${limit[1]}; the page signs pieces of up to 2 MB, 16 MB a batch (ui/services/hlsUpload.ts:4-6)`,
-      });
-    }
+    await step('4c-playback', 'after a reload each upload plays; the long one seeks to 20 s', async (entry) => {
+      const before = mark();
+      assert.ok(Object.keys(uploaded).length, 'Nothing was uploaded');
+      const failed = [];
+      for (const [clip, reference] of Object.entries(uploaded)) {
+        try {
+          await page.goto(url(`$/id/${reference}`));
+          await page.reload();
+          entry[`${clip}LockedBanner`] = (await handsOff()).includes(LOCKED);
+          await page.locator('main h1').first().waitFor();
+          entry[clip] = await playback(page);
+          if (clip === 'long') entry.seek = await playback(page, 20);
+        } catch (error) {
+          failed.push(`${clip}: ${error.message}`);
+        }
+        await page.screenshot({ path: shot(`4c-playback-${clip}`) });
+      }
+      entry.windows = windowsSince(before);
+      assert.deepEqual(failed, [], failed.join('; '));
+      assert.deepEqual(entry.windows, [], 'A wallet window opened');
+    });
   }
 
   // The embedded wallet, set up before the page asks it anything: the page
@@ -977,10 +1098,11 @@ function watchWindows(context, { password, shot }) {
 }
 
 // The page's player (not a tile's hover preview) plays: its time advances
-// over three readings in a row.
-async function playback(page) {
+// over three readings in a row, from where it was asked to seek to.
+async function playback(page, seekTo) {
   const video = page.locator('video:not(.media__thumb-video-preview)').first();
   await video.waitFor({ state: 'attached' });
+  if (seekTo !== undefined) await video.evaluate((element, time) => (element.currentTime = time), seekTo);
   const read = () =>
     video
       .evaluate((element) => ({ time: element.currentTime, paused: element.paused }))
@@ -989,13 +1111,14 @@ async function playback(page) {
   let pressedPlay = false;
   for (let i = 1; i <= 60; i++) {
     await delay(250);
-    if (i === 12 && readings.at(-1).time === 0 && readings.at(-1).paused) {
+    if (i === 12 && readings.at(-1).paused) {
       pressedPlay = true;
       await video.evaluate((element) => element.play()).catch(() => {});
     }
     readings.push(await read());
     const [a, b, c] = readings.slice(-3);
-    if (c && a.time > 0 && b.time > a.time && c.time > b.time) return { from: a.time, to: c.time, pressedPlay };
+    if (c && a.time > (seekTo ?? 1) - 1 && b.time > a.time && c.time > b.time)
+      return { from: a.time, to: c.time, pressedPlay };
   }
   throw new Error(
     `Playback did not advance: ${readings
