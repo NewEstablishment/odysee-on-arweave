@@ -408,10 +408,28 @@ test.describe('legacy account migration', () => {
     expect(outside).toEqual([]);
   });
 
-  test('offers only the recovery kits to a wallet that cannot import keys', async ({ context, page, baseURL }) => {
+  test('imports through the embedded web wallet when the extension cannot import keys', async ({
+    context,
+    page,
+    baseURL,
+  }) => {
     const wallet = new TestWallet(false);
     await wallet.install(context);
     await startSession(context, baseURL);
+    await page.goto('/');
+    await dialog(page).getByRole('button', { name: 'Move my account' }).click();
+    await dialog(page).getByLabel('Wallet password').fill(fixture.password);
+    await dialog(page).getByRole('button', { name: 'Open wallet' }).click();
+    await expect(dialog(page)).toContainText('Your wallet will ask you to approve each of these keys.');
+    expect(wallet.imports).toEqual([]);
+  });
+
+  test('offers only the recovery kits when no wallet can import keys', async ({ context, page, baseURL }) => {
+    const wallet = new TestWallet(false);
+    await wallet.install(context);
+    await startSession(context, baseURL);
+    // No web wallet either: its client does not load.
+    await page.route(/@permawebos[_/]web-wallet/, (route) => route.abort());
     await page.goto('/');
     await dialog(page).getByRole('button', { name: 'Move my account' }).click();
     await dialog(page).getByLabel('Wallet password').fill(fixture.password);
@@ -426,11 +444,11 @@ test.describe('legacy account migration', () => {
 
   test('exports a beta Gateway Wallet with the node cookie', async ({ page }) => {
     await page.goto('/');
-    // The beta's sign-up made the node hold a key for this browser.
+    // The beta's sign-up made the node hold a key for this browser, as stock
+    // `~secret@1.0/generate?persist=client` does.
     const created = await inPage<number>(
       page,
-      `const { GATEWAY_WALLET_PATH } = await import('/ui/util/nativeWrite.mjs');
-       return (await fetch(GATEWAY_WALLET_PATH, { credentials: 'include', headers: { accept: 'application/json' } })).status;`
+      `return (await fetch('/~secret@1.0/generate?persist=client', { credentials: 'include', headers: { accept: 'application/json' } })).status;`
     );
     expect(created).toBe(200);
     const exported = await inPage<Array<{ address: string; jwk: Record<string, string> }>>(

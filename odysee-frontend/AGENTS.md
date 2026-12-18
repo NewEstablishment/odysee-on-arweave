@@ -122,8 +122,8 @@ See [the decision](../decisions/legacy-migration.md).
 - `component/legacyMigration` asks once per load (`util/legacyMigration.ts`
   decides), imports with the wallet's `importKey`, signs in with
   `recoverHyperbeamAccount(choice, profile)`, and offers the kit
-  (`util/recoveryKit.ts`). The embedded web wallet joins with
-  `setEmbeddedKeyImporter`.
+  (`util/recoveryKit.ts`). Without an extension that imports keys, it
+  imports through the embedded web wallet (`legacyKeyImporter`).
 - `tools/recovery-kit-email.mjs` writes the welcome email as an .eml and
   never sends it.
 
