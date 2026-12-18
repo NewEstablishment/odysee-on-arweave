@@ -388,16 +388,19 @@ async function runMode(mode) {
     };
   });
 
-  // d. importKey of a secp256k1 key: asked once, then held.
+  // d. importKey of a secp256k1 key, as a JWK: asked once, then held. Its `0x`
+  // hex is no key the wallet takes.
   const secp = W.generateSecp256k1Key();
   const secpName = 'Harness secp256k1';
   result.secp256k1Address = secp.address;
   await step(
     'd',
-    'importKey asks in the wallet window and makes the key active; importing it again does not ask',
+    'importKey asks in the wallet window and makes the key active; importing it again does not ask; 0x hex is refused',
     async (entry) => {
+      entry.hex = brief(await walletCall({ method: 'importKey', args: [secp.hex, { name: secpName }] }));
+      assert.equal(entry.hex.ok, false, 'importKey took the 0x hex form');
       const r = await walletCall(
-        { method: 'importKey', args: [secp.hex, { name: secpName }] },
+        { method: 'importKey', args: [secp.jwk, { name: secpName }] },
         { screenshot: shot('d-importKey-approval') }
       );
       assert.ok(r.ok, JSON.stringify(r.error));
@@ -432,12 +435,12 @@ async function runMode(mode) {
 
       // A key the wallet holds: no approval, and it becomes (or stays) active.
       const held = {};
-      held.again = brief(await walletCall({ method: 'importKey', args: [secp.hex, { name: secpName }] }));
+      held.again = brief(await walletCall({ method: 'importKey', args: [secp.jwk, { name: secpName }] }));
       held.againActive = await read('getActiveAddress');
-      held.againWithoutGesture = brief(await timerCall({ method: 'importKey', args: [secp.hex, { name: secpName }] }));
+      held.againWithoutGesture = brief(await timerCall({ method: 'importKey', args: [secp.jwk, { name: secpName }] }));
       held.rsa = brief(await walletCall({ method: 'importKey', args: [JSON.stringify(keyfile)] }));
       held.rsaActive = await read('getActiveAddress');
-      held.secp = brief(await walletCall({ method: 'importKey', args: [secp.hex, { name: secpName }] }));
+      held.secp = brief(await walletCall({ method: 'importKey', args: [secp.jwk, { name: secpName }] }));
       held.secpActive = await read('getActiveAddress');
       entry.held = held;
       for (const key of ['again', 'rsa', 'secp']) {
@@ -465,7 +468,7 @@ async function runMode(mode) {
     };
     entry.calls = calls;
     if ((await read('getActiveAddress')) !== secp.address) {
-      await walletCall({ method: 'importKey', args: [secp.hex, { name: secpName }] });
+      await walletCall({ method: 'importKey', args: [secp.jwk, { name: secpName }] });
     }
     assert.equal(await read('getActiveAddress'), secp.address);
     const plain = randomBytes(48);
@@ -482,7 +485,10 @@ async function runMode(mode) {
 
     const vectorAddress = W.secp256k1Address(vector.publicKeyB64url);
     const imported = await walletCall(
-      { method: 'importKey', args: ['0x' + vector.privateKeyHex, { name: 'ECIES vector' }] },
+      {
+        method: 'importKey',
+        args: [W.secp256k1Jwk(Buffer.from(vector.privateKeyHex, 'hex')), { name: 'ECIES vector' }],
+      },
       { screenshot: shot('e-vector-importKey-approval') }
     );
     assert.ok(imported.ok, JSON.stringify(imported.error));

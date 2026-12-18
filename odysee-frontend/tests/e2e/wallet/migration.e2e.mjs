@@ -227,7 +227,7 @@ async function runMode(mode) {
           : '',
       ].join(' '),
       where:
-        'PermawebOS platforms/web/package/src/client.ts:589-596 (user-action-required), :571-585 (only importKey and auto-signed methods first without a window), :59 (connect needs one); odysee-frontend ui/util/legacyMigration.ts:105-119 (one importKey per key from one click), ui/component/legacyMigration/view.tsx:91-92, ui/util/hyperbeamAccount.ts:94 (connect on sign-in)',
+        'PermawebOS platforms/web/package/src/client.ts:589-596 (user-action-required), :571-585 (only importKey and auto-signed methods first without a window), :59 (connect needs one); odysee-frontend ui/util/legacyMigration.ts:106-121 (one importKey per key from one click), ui/component/legacyMigration/view.tsx:91-92, ui/util/hyperbeamAccount.ts:94 (connect on sign-in)',
       screenshot: shot('3-moved'),
     });
   }

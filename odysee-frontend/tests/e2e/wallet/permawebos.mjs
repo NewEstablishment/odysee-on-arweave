@@ -48,8 +48,21 @@ export function generateSecp256k1Key() {
   return {
     secret,
     hex: '0x' + Buffer.from(secret).toString('hex'),
+    jwk: secp256k1Jwk(secret),
     publicKey: b64url(compressed),
     address: b64url(sha256(compressed)),
+  };
+}
+
+// A secp256k1 key as the EC JWK a wallet's importKey takes.
+export function secp256k1Jwk(secret) {
+  const point = secp256k1.getPublicKey(secret, false);
+  return {
+    kty: 'EC',
+    crv: 'secp256k1',
+    x: b64url(point.subarray(1, 33)),
+    y: b64url(point.subarray(33)),
+    d: b64url(secret),
   };
 }
 
