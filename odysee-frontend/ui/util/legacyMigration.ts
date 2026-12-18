@@ -9,9 +9,10 @@ import { hasHyperbeamWallet, recoverHyperbeamAccount } from 'util/hyperbeamAccou
 import type { WalletChoice } from 'util/walletSigner';
 import type { RecoveryKitAccount } from 'util/recoveryKit';
 
-// A wallet that adds a key: the PermawebOS extension and web wallet.
+// A wallet that adds a key, given as a JWK: the PermawebOS extension and web
+// wallet.
 export type KeyImporter = {
-  importKey(key: string | object, options?: { name?: string }): Promise<{ address: string }>;
+  importKey(key: JsonWebKey | string, options?: { name?: string }): Promise<{ address: string }>;
   getActiveAddress?(): Promise<string> | string;
 };
 
@@ -107,12 +108,13 @@ export async function importLegacyAccounts(
   accounts: Array<LegacyAccount>,
   signIn: LegacyAccount
 ) {
+  const { secp256k1Jwk } = await import('util/recoveryKit');
   const order = [...accounts.filter((account) => account !== signIn), signIn];
   for (const account of order) {
     const { imported = [] } = readState();
     const active = await Promise.resolve(importer.getActiveAddress?.()).catch(() => null);
     if (active === account.address || (account !== signIn && imported.includes(account.address))) continue;
-    const { address } = await importer.importKey(`0x${account.key.privateKeyHex}`, { name: account.name });
+    const { address } = await importer.importKey(secp256k1Jwk(account.key.privateKeyHex), { name: account.name });
     if (address !== account.address) throw new Error(`The wallet imported ${account.name} as another account.`);
     writeState({ imported: [...new Set([...imported, address])] });
   }

@@ -103,9 +103,14 @@ class TestWallet {
     return Buffer.from(secp256k1.getPublicKey(this.keys.get(this.active), false)).toString('base64url');
   }
 
-  importKey(key: string, options?: { name?: string }) {
-    expect(typeof key === 'string' && /^0x[0-9a-f]{64}$/.test(key), 'a channel key as 0x hex').toBe(true);
-    const privateKey = Uint8Array.from(Buffer.from(key.slice(2), 'hex'));
+  importKey(key: JsonWebKey, options?: { name?: string }) {
+    expect(key, 'a channel key as a secp256k1 JWK').toMatchObject({ kty: 'EC', crv: 'secp256k1' });
+    const privateKey = Uint8Array.from(Buffer.from(key.d!, 'base64url'));
+    const point = secp256k1.getPublicKey(privateKey, false);
+    expect([key.x, key.y]).toEqual([
+      Buffer.from(point.subarray(1, 33)).toString('base64url'),
+      Buffer.from(point.subarray(33)).toString('base64url'),
+    ]);
     const account = address(secp256k1.getPublicKey(privateKey, true));
     this.keys.set(account, privateKey);
     this.active = account;
