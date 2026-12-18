@@ -102,7 +102,7 @@ assert.equal(projectNativePlaylistReference(init, [conflictingB, conflictingA]).
 assert.equal(
   normalizeNativePlaylistReference({ ...init, authority: id('z') }),
   null,
-  'the Odysee cookie flow does not accept a claimed foreign authority'
+  'a playlist reference does not accept a claimed foreign authority'
 );
 assert.equal(
   normalizeNativePlaylistReference({ ...update, 'reference-value': 'not-an-id', reference_value: undefined }),

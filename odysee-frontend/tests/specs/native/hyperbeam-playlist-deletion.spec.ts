@@ -1,4 +1,4 @@
-import { SIGN_ITEM_PATH, STORE_ITEM_PATH } from '../../../ui/util/nativeWrite.mjs';
+import { STORE_ITEM_PATH, STORE_VIDEO_PATH } from '../../../ui/util/nativeWrite.mjs';
 import { expect, test, itemTags, waitForWrite } from './test';
 
 const manifest = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
@@ -43,10 +43,7 @@ for (const visibility of ['private', 'public']) {
     await page.waitForTimeout(31000);
     let offlineWrites = 0;
     const countWrites = (request) => {
-      if (
-        request.method() === 'POST' &&
-        [SIGN_ITEM_PATH, '/~relay@1.0/call', STORE_ITEM_PATH].includes(new URL(request.url()).pathname)
-      )
+      if (request.method() === 'POST' && [STORE_ITEM_PATH, STORE_VIDEO_PATH].includes(new URL(request.url()).pathname))
         offlineWrites++;
     };
     page.on('request', countWrites);
@@ -70,20 +67,21 @@ for (const visibility of ['private', 'public']) {
     }
     const onlineAt = Date.now();
     if (visibility === 'public') {
-      // The deletion snapshot relays first. Refuse the reference update once.
-      let refused = false;
+      // The node refuses the deletion snapshot, past the page's own retries.
+      let refused = 0;
       await page.route(
-        (url) => url.pathname === '/~relay@1.0/call',
+        (url) => url.pathname === STORE_ITEM_PATH,
         async (route) => {
-          if (refused || itemTags(route.request())['playlist-state'] !== 'deleted') return route.fallback();
-          refused = true;
+          if (refused < 0 || itemTags(route.request())['playlist-state'] !== 'deleted') return route.fallback();
+          refused++;
           await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"test unavailable"}' });
         }
       );
       await page.getByRole('button', { name: 'Delete', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled({ timeout: 20000 });
       await expect(page.getByRole('dialog', { name: 'Confirm Playlist Delete' })).toBeVisible();
-      expect(refused).toBe(true);
+      expect(refused).toBeGreaterThan(0);
+      refused = -1;
       await expect(page).toHaveURL(stableUrl);
     }
     const deletionResponse = waitForWrite(page, (tags) => tags['playlist-state'] === 'deleted');

@@ -1,5 +1,5 @@
 import { writeFixture, writeUploadFixture } from './stock-writes';
-import { expect, test, waitForWrite } from './test';
+import { expect, test, waitForWrite, walletOf } from './test';
 
 const manifestUrl = String(process.env.HYPERBEAM_MANIFEST_URL || '').replace(/\/+$/, '');
 
@@ -26,10 +26,10 @@ test.describe('native manifest social reliability', () => {
     await page.getByRole('button', { name: 'Create account' }).click();
     await expect(page).not.toHaveURL(/#\/\$\/signup/, { timeout: 20_000 });
 
-    const identityCookieNames = (await page.context().cookies())
-      .map((cookie) => cookie.name)
-      .filter((name) => name.startsWith('secret-'));
-    expect(identityCookieNames, 'one signup must leave exactly one node identity cookie').toHaveLength(1);
+    const account = await page.evaluate(() => JSON.parse(localStorage.getItem('hyperbeam-account') || 'null'));
+    expect(account?.wallet?.address, 'the account is the wallet that signed it up').toBe(
+      walletOf(page.context().request).address
+    );
 
     const origin = new URL(manifestUrl).origin;
     const dataId = await writeFixture(page.request, origin, Buffer.alloc(256));
@@ -80,7 +80,6 @@ test.describe('native manifest social reliability', () => {
       async ({ target }) => {
         const response = await fetch('/~query@1.0/only', {
           method: 'POST',
-          credentials: 'include',
           headers: { accept: 'application/json', 'content-type': 'application/json' },
           body: JSON.stringify({
             schema: 'odysee-comment@1.0',

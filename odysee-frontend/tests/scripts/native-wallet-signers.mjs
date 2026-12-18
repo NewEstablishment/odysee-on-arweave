@@ -1,24 +1,17 @@
-// Private stock node only. The stand-in below replaces the extension, never
-// the wallet cryptography, HyperBEAM endpoints or application services.
+// Private stock node only. The stand-ins below replace the extension or the
+// hosted wallet page, never the wallet cryptography, HyperBEAM endpoints or
+// application services. Each wallet's dispatch stays in this process.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { ArweaveVerifier } from 'arweave-wallet-connector';
-import { createData, ArweaveSigner, DataItem } from 'warp-arbundles';
+import { DataItem } from 'warp-arbundles';
 import { chromium } from '@playwright/test';
 import { nativeUploadDescription, normalizeNativeUpload } from '../../ui/util/nativeUploads.ts';
-import { generateWallet, walletAddress } from '../../build/arweave-manifest.mjs';
-import { injectWallet } from './injected-wallet.mjs';
-import { checkBundler } from './stock-bundler.mjs';
+import { injectWallet, injectWebWallet } from './injected-wallet.mjs';
+import { testWallet } from './test-wallet.mjs';
 import { verified } from './stock-writes.mjs';
-import { GATEWAY_WALLET_PATH, STORE_ITEM_PATH, STORE_VIDEO_PATH } from '../../ui/util/nativeWrite.mjs';
-import {
-  NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES,
-  nativePreferencePlaintext,
-  nativePreferenceSnapshotMessage,
-} from '../../ui/util/nativePreferences.ts';
-import { encryptWeavemailEnvelope } from '../../ui/util/weavemail.ts';
-import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
+import { STORE_ITEM_PATH, STORE_VIDEO_PATH } from '../../ui/util/nativeWrite.mjs';
+import { verifyMessage } from '../../ui/util/nativeMessageVerification.ts';
 
 const home = new URL(process.env.HYPERBEAM_MANIFEST_URL);
 const node = home.origin;
@@ -30,7 +23,6 @@ const digest = (bytes) => createHash('sha256').update(bytes).digest('base64url')
 const local = (url) => assert.equal(new URL(url).hostname, '127.0.0.1', 'Expected a private loopback test service');
 if (!/(^|\.)localhost$/.test(home.hostname)) local(node);
 local(vite);
-const bundler = await checkBundler(node);
 
 async function read(path, body) {
   const r = await fetch(node + '/' + path, {
@@ -46,11 +38,27 @@ async function read(path, body) {
   return r.json();
 }
 
+// The item's original bytes, as the page reads them.
+async function original(id) {
+  const raw = await fetch(node + '/' + id, { headers: { accept: 'application/ans104' } });
+  assert.equal(raw.status, 200);
+  return Buffer.from(await raw.arrayBuffer());
+}
+
+// The account that signed an item, by the page's own verifier.
+async function signer(id) {
+  const bytes = await original(id);
+  const result = await verifyMessage(id, {
+    read: async (_, accept) => (accept === 'application/ans104' ? new Response(bytes) : null),
+  });
+  assert.ok(result.verified, 'Unverified item ' + id);
+  return result.owner;
+}
+
 async function check(id, owner, selectors) {
   const payload = await read('~cache@1.0/read?read=' + id);
-  const commitment = payload.commitments[id];
-  assert.ok(commitment);
-  assert.equal(committerAddress(commitment.committer), owner);
+  assert.ok(payload.commitments[id]);
+  assert.equal(await signer(id), owner);
   if (payload.device === 'reference@1.0') assert.ok(await verified(node, id));
   else assert.equal(String((await read('~cache@1.0/read/verify?read=' + id + '&ids=' + id)).body), 'true');
   if (selectors) {
@@ -60,62 +68,18 @@ async function check(id, owner, selectors) {
   return payload;
 }
 
-// Private settings use the Gateway cookie. Exercise browser wallet transport
-// with a real encrypted test snapshot without granting the signer a cookie.
-async function preferenceFixture(owner) {
-  const plaintext = nativePreferencePlaintext({ 'enable-sync': true });
-  const envelope = await encryptWeavemailEnvelope(plaintext, generateWallet().n, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES);
-  return nativePreferenceSnapshotMessage({ ...envelope, owner }, Date.now());
-}
+// The hosted wallet at a local origin other than the page's. The page keeps
+// it for the tab from its `web-wallet` parameter.
+const walletUrl = `http://localhost:${new URL(vite).port}/wallet/`;
 
-// Local RPC peer for the real connector. Exercise its published input verifier,
-// random anchor and signed-byte result without connecting to a public wallet.
-const walletUrl = `https://${new URL(vite).host}/wallet/`;
-async function webStandIn(context) {
-  const key = generateWallet();
-  const address = walletAddress(key);
-  const signer = new ArweaveSigner(key);
-  const verifier = new ArweaveVerifier();
-  // Exercise the iframe transport. Do not also spawn the optional popup
-  // for the same test wallet in single-process Chromium.
-  await context.addInitScript((walletUrl) => {
-    const open = window.open;
-    window.open = (url, ...args) => (String(url).startsWith(walletUrl) ? null : open.call(window, url, ...args));
-  }, walletUrl);
-  await context.exposeBinding('signTestItem', async ({ frame }, tx) => {
-    assert.ok(frame.url().startsWith(walletUrl));
-    assert.ok(verifier.signDataItem(tx));
-    const item = createData(tx.data, signer, { tags: tx.tags, anchor: crypto.randomUUID().replaceAll('-', '') });
-    await item.sign(signer);
-    return Array.from(item.getRaw());
-  });
-  await context.route(walletUrl + '**', (r) =>
-    r.fulfill({
-      contentType: 'text/html',
-      body: `<script>
-    if(window !== parent){
-      const send=obj=>parent.postMessage(obj,'${node}');
-      window.onmessage=async e=>{
-        if(e.origin!=='${node}')return;
-        const {method,params,id}=e.data;
-        if(method==='connect'){
-          clearInterval(handshake);
-          send({method,params:'${address}'});
-        }
-        if(method==='signDataItem')send({id,result:new Uint8Array(await window.signTestItem(params[0])),jsonrpc:'2.0'});
-      };
-      const handshake=setInterval(()=>{
-        send({method:'usePopup',params:false});
-        send({method:'ready'});
-      },100);
-    }
-    </script>`,
-    })
-  );
-  return address;
-}
+// The ID a page read URL names: `/<ID>`, or the cache device's `read`.
+const idOf = (url) => {
+  const read = new URL(url, node);
+  return read.searchParams.get('read') || read.pathname.slice(1);
+};
 
-async function run(mode) {
+async function run(flavor, kind) {
+  const mode = flavor + '-' + kind;
   const browser = await chromium.launch({
     headless: true,
     args: process.env.WALLET_SINGLE_PROCESS
@@ -125,15 +89,16 @@ async function run(mode) {
   try {
     const page = await browser.newPage();
     const sent = new Map();
-    const submitted = new Map();
-    const external = mode !== 'gateway';
-    const web = mode === 'web';
-    const address = web ? await webStandIn(page.context()) : external ? await injectWallet(page, mode) : null;
+    const stored = new Map();
+    const web = flavor === 'web';
+    const wallet = testWallet(kind, flavor);
+    const owner = wallet.address;
+    if (web) await injectWebWallet(page.context(), wallet, walletUrl);
+    else await injectWallet(page.context(), wallet);
     await page.route('**/*', async (route) => {
       const req = route.request();
       const url = new URL(req.url());
       if (web && url.href.startsWith(walletUrl)) return route.fallback();
-      const bundle = url.href === bundler.url;
       assert.notEqual(url.pathname, '/~arweave@2.9/tx');
       if (url.origin !== node) return route.abort();
       // Load the actual product service entry points into the signed-in page.
@@ -141,34 +106,26 @@ async function run(mode) {
         const response = await route.fetch({ url: vite + url.pathname + url.search, maxRedirects: 0 });
         return route.fulfill({ response });
       }
-      if (
-        req.method() === 'POST' &&
-        (bundle || [STORE_ITEM_PATH, STORE_VIDEO_PATH].includes(url.pathname + url.search))
-      ) {
+      if (req.method() === 'POST' && [STORE_ITEM_PATH, STORE_VIDEO_PATH].includes(url.pathname + url.search)) {
         const raw = req.postDataBuffer();
-        const id = digest(raw.subarray(2, 514));
-        if (!bundle) assert.equal(url.pathname, submitted.has(id) ? STORE_ITEM_PATH : STORE_VIDEO_PATH);
-        const target = bundle ? submitted : sent;
-        assert(!target.has(id), 'Repeated item POST ' + id);
+        const id = await new DataItem(raw).id;
+        assert(!sent.has(id), 'Repeated item POST ' + id);
         assert.equal((await req.allHeaders()).cookie, undefined);
-        if (bundle) await bundler.credit(raw);
-        target.set(id, raw);
+        sent.set(id, raw);
+        stored.set(id, url.pathname + url.search);
       }
-      if (external) assert.ok(!url.pathname.startsWith('/~message@1.0/commit') && !url.pathname.startsWith('/~secret'));
+      assert.ok(!url.pathname.startsWith('/~message@1.0/commit') && !url.pathname.startsWith('/~secret'));
       return route.continue();
     });
 
     const name = mode + Date.now();
-    await page.goto(home.href + '#/$/signup');
+    // The page keeps the hosted wallet's address for the tab.
+    const signup = home.href + '#/$/signup' + (web ? '?web-wallet=' + encodeURIComponent(walletUrl) : '');
+    await page.goto(signup);
     const picker = page.locator('#signing_wallet');
-    assert.equal(await picker.inputValue(), 'gateway');
-    if (external) await picker.selectOption(mode);
-    if (web) await page.locator('input[name=wallet_url]').fill(walletUrl);
+    assert.equal(await picker.inputValue(), flavor);
     await page.locator('input[name=hyperbeam_name]').fill(name);
-    const [owner] = await Promise.all([
-      external
-        ? address
-        : page.waitForResponse(node + GATEWAY_WALLET_PATH).then(async (res) => (await res.json())['wallet-address']),
+    await Promise.all([
       page.waitForEvent('domcontentloaded'),
       page.getByRole('button', { name: 'Create account' }).click(),
     ]);
@@ -176,21 +133,35 @@ async function run(mode) {
     await page.waitForURL((url) => !url.hash.includes('/signup'), { waitUntil: 'domcontentloaded' });
     const account = await page.evaluate(() => JSON.parse(localStorage.getItem('hyperbeam-account')));
     assert.equal(account.name, name);
-    assert.match(owner, /^[\w-]{43}$/);
+    assert.deepEqual(account.wallet, { provider: flavor, ...(web && { url: walletUrl }), address: owner });
     // The channel is a reference@1.0 init naming its first profile item.
     const channel = await check(account.id, owner);
     assert.equal(channel.device, 'reference@1.0');
     await check(channel['reference-value'], owner, { type: 'channel', name });
     await check(account.id, owner, { 'reference-value': channel['reference-value'] });
-    const cookie = (await page.context().cookies()).some((c) => c.name.startsWith('secret-'));
-    assert.equal(cookie, !external);
+    assert.deepEqual(await page.context().cookies(), []);
 
     // Load the product services in a fresh document served by the node.
     await page.goto(node + '/~meta@1.0/info/address');
     const result = await page.evaluate(
-      async ({ name, video, mp4, thumbnail, id, preference }) => {
+      async ({ name, video, mp4, thumbnail, id, walletUrl }) => {
+        // Vite's defines, such as `IS_WEB`, for a document without its client.
+        await import('/public/@vite/env');
         window.process = { env: { NODE_ENV: 'development', HYPERBEAM_STATIC_MANIFEST: 'true', URL: location.origin } };
         window.Buffer = (await import('/public/node_modules/.vite/deps/buffer.js')).Buffer;
+        if (walletUrl) {
+          // The app shows the hosted wallet's frame; this document has no app.
+          const webWallet = await import('/public/ui/util/webWallet.ts');
+          const shown = new Promise((resolve) => webWallet.subscribeWebWallet(resolve));
+          const provider = webWallet.webWalletProvider(walletUrl);
+          await shown;
+          const frame = document.createElement('iframe');
+          frame.src = walletUrl + '?permawebos-web-wallet=1&client-origin=' + encodeURIComponent(location.origin);
+          document.body.append(frame);
+          webWallet.embeddedWebWallet().provider.attachFrame(frame);
+          webWallet.embeddedWebWallet().attach();
+          await provider;
+        }
         const hb = await import('/public/ui/util/hyperbeam.ts');
         const accounts = await import('/public/ui/util/hyperbeamAccount.ts');
         const uploads = await import('/public/ui/services/hyperbeamUpload.ts');
@@ -223,31 +194,9 @@ async function run(mode) {
         const list = await hb.fetchHyperbeamPlaylistSave({ title: name, items: [target], visibility: 'public' });
         const [saved] = await hb.fetchHyperbeamClaimsByIds([list.claim_id]);
         if (saved?.hyperbeam.message_id !== list.hyperbeam.message_id) throw new Error('Playlist readback failed');
-        if (preference) {
-          const { nativePreferenceReferenceInitMessage } = await import('/public/ui/util/nativePreferences.ts');
-          const signer = accounts.activeWalletSigner();
-          const snapshot = await signer.write(preference, 'preference snapshot');
-          const reference = nativePreferenceReferenceInitMessage(
-            snapshot,
-            preference['updated-at'],
-            await signer.owner()
-          );
-          const ref = await signer.write(reference, 'preference reference');
-          const response = await fetch('/~cache@1.0/read?read=' + ref + '&accept-bundle=true', {
-            headers: { accept: 'application/json' },
-          });
-          const record = await response.json();
-          const saved = await hb.fetchVerifiedNativeMessage(snapshot);
-          if (
-            !record.commitments[ref] ||
-            record['reference-value'] !== snapshot ||
-            saved?.payload.ciphertext !== preference.ciphertext
-          )
-            throw new Error('Browser wallet preference readback failed');
-        } else {
-          await hb.fetchHyperbeamPreferenceSet({ key: 'enable-sync', value: true });
-          if (!(await hb.fetchHyperbeamPreferenceGet())['enable-sync']) throw new Error('Preference readback failed');
-        }
+        // Sealed to the account's key and opened by the wallet.
+        await hb.fetchHyperbeamPreferenceSet({ key: 'enable-sync', value: true });
+        if (!(await hb.fetchHyperbeamPreferenceGet())['enable-sync']) throw new Error('Preference readback failed');
         const comment = await hb.fetchHyperbeamCommentCreate({ claim_id: target, comment: 'Wallet comment ✨' });
         if (comment.comment !== 'Wallet comment ✨' || !comment.is_my_comment)
           throw new Error('Comment projection failed');
@@ -267,7 +216,7 @@ async function run(mode) {
           hls: hls.claim_id,
           hlsItem: hls.hyperbeam.item_id,
           hlsUrl: hls.streaming_url,
-          thumbnail: new URL(image.message).searchParams.get('read'),
+          thumbnail: image.message,
           upload: target,
           item: claim.hyperbeam.item_id,
           channel: claim.signing_channel?.claim_id,
@@ -288,9 +237,10 @@ async function run(mode) {
         mp4: mp4.toString('base64'),
         thumbnail: thumbnail.toString('base64'),
         id: account.id,
-        preference: external ? await preferenceFixture(owner) : null,
+        walletUrl: web && walletUrl,
       }
     );
+    result.thumbnail = idOf(result.thumbnail);
 
     assert.equal(result.channel, account.id);
     assert.equal(result.likes, 1);
@@ -327,11 +277,7 @@ async function run(mode) {
     assert.ok(bytes.ok);
     assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), video);
     assert.equal(String((await read('~cache@1.0/read/verify?read=' + media + '&ids=' + media)).body), 'true');
-    const mediaOwner = committerAddress(
-      (await read('~cache@1.0/read?read=' + media + '/commitments/' + media + '/committer')).body
-    );
-    if (web) assert.notEqual(mediaOwner, owner);
-    else assert.equal(mediaOwner, owner);
+    assert.equal(await signer(media), owner);
     // A comment is a reference@1.0 init naming its item.
     await check(result.comment, owner, { 'reference-value': result.commentItem });
     const comment = await check(result.commentItem, owner, {
@@ -360,19 +306,17 @@ async function run(mode) {
     const [profileSet] = Object.values(sets);
     assert.equal((await check(profileSet, owner))['reference-id'], account.id);
     assert.equal(profile.title, 'New title');
-    assert.equal(external ? profile.data : profile.description, 'bio✨'.repeat(1150));
-    if (external) {
-      const tags = Object.values(upload.commitments[result.item]['original-tags']);
-      assert.ok(tags.some((t) => t.name === 'Type' && t.value === 'video'));
-      assert.ok(tags.some((t) => t.name === 'Title' && t.value === 'Wallet video'));
-    }
+    assert.equal(profile.data, 'bio✨'.repeat(1150));
+    const tags = Object.values(upload.commitments[result.item]['original-tags']);
+    assert.ok(tags.some((t) => t.name === 'Type' && t.value === 'video'));
+    assert.ok(tags.some((t) => t.name === 'Title' && t.value === 'Wallet video'));
     assert.equal((await check(result.hls, owner, { 'reference-value': result.hlsItem })).device, 'reference@1.0');
     // The HLS upload item is the playlist itself.
     const playlist = result.hlsItem;
     const hls = await check(playlist, owner, { title: 'Wallet playlist', type: 'video', 'channel-id': account.id });
     assert.equal(hls.media, 'video');
     assert.equal(String(hls.nsfw), '0');
-    assert.equal(new URL(hls['thumbnail-url'], node).searchParams.get('read'), result.thumbnail);
+    assert.equal(idOf(hls['thumbnail-url']), result.thumbnail);
     const text = hls.data ?? hls.body;
     assert.equal(hls['content-type'], 'application/vnd.apple.mpegurl');
     assert.equal(result.hlsUrl, node + '/' + playlist + '#sha256=' + digest(text));
@@ -401,70 +345,74 @@ async function run(mode) {
       preference,
       settings,
     ];
+    // The account signs every item. Video pieces, the video and its
+    // thumbnail stay on the node; the wallet dispatches every other item of
+    // an action in that action's bundle, the same bytes the node stored.
     const local = [media, result.thumbnail, ...pieces];
-    const partOwners = new Set();
-    for (const id of [...bundled, ...local]) {
-      const video = local.includes(id);
-      await bundler.checkItem(id, video, sent.get(id));
-      if (video) assert(!submitted.has(id));
-      else assert.ok(submitted.get(id)?.equals(sent.get(id)));
-      if (external || id !== media) {
-        assert(sent.has(id));
+    const dispatched = new Map();
+    for (const items of wallet.dispatched) {
+      assert.ok(items.length);
+      for (const item of items) {
+        const id = await item.id;
+        assert(!dispatched.has(id), 'Dispatched twice ' + id);
+        dispatched.set(id, item.getRaw());
       }
-      const raw = await fetch(node + '/~cache@1.0/read?read=' + id, { headers: { accept: 'application/ans104' } });
-      assert.equal(raw.status, 200);
-      const bytes = Buffer.from(await raw.arrayBuffer());
-      if (sent.has(id)) assert.ok(bytes.equals(sent.get(id)), 'Data item changed on readback');
-      const item = new DataItem(bytes);
-      assert.equal(await item.id, id);
-      assert.ok(await ArweaveSigner.verify(item.owner, await item.getSignatureData(), item.rawSignature));
-      const signer = digest(item.rawOwner);
-      if (pieces.includes(id) || id === result.thumbnail) {
-        assert.notEqual(signer, owner);
-        assert.equal(String((await read('~cache@1.0/read/verify?read=' + id + '&ids=' + id)).body), 'true');
-        if (id === result.thumbnail) assert.deepEqual(item.rawData, thumbnail);
-        else {
-          partOwners.add(signer);
-          assert.equal(digest(item.rawData), hashes[pieces.indexOf(id)]);
-        }
-      } else assert.equal(signer, id === media ? mediaOwner : owner);
     }
-    assert.equal(partOwners.size, 1);
-    assert.equal(submitted.size, bundled.length);
-    assert.equal(sent.size, bundled.length + local.length - (external ? 0 : 1));
-    if (external && !web) {
-      const count = sent.size;
+    for (const id of [...bundled, ...local]) {
+      const bytes = await original(id);
+      assert.ok(bytes.equals(sent.get(id)), 'Data item changed on readback ' + id);
+      assert.equal(await signer(id), owner);
+      if (local.includes(id)) {
+        assert.equal(stored.get(id), STORE_VIDEO_PATH);
+        assert(!dispatched.has(id), 'Dispatched video item ' + id);
+      } else {
+        assert.equal(stored.get(id), STORE_ITEM_PATH);
+        assert.ok(dispatched.get(id)?.equals(bytes), 'Missing or different dispatch ' + id);
+      }
+      if (pieces.includes(id)) assert.equal(digest(new DataItem(bytes).rawData), hashes[pieces.indexOf(id)]);
+      if (id === result.thumbnail) assert.deepEqual(new DataItem(bytes).rawData, thumbnail);
+    }
+    // The pieces are signed in one request.
+    assert.ok(wallet.provider.batches.some((size) => size >= pieces.length));
+    assert.equal(dispatched.size, bundled.length);
+    assert.equal(sent.size, bundled.length + local.length);
+    if (!web) {
+      const count = [sent.size, wallet.dispatched.length];
       const rejected = await page.evaluate(async (target) => {
         const hb = await import('/public/ui/util/hyperbeam.ts');
-        const sign = window.arweaveWallet.signDataItem;
-        window.arweaveWallet.signDataItem = async () => {
-          throw new Error('Declined');
+        const api = window.permawebConnect || window.arweaveWallet;
+        const { signDataItem: sign, batchSignDataItem: batch } = api;
+        const signWith = (one) => {
+          api.signDataItem = one;
+          api.batchSignDataItem = (items) => Promise.all(items.map(one));
         };
         const attempt = () =>
           hb.fetchHyperbeamCommentCreate({ claim_id: target, comment: 'Should not write' }).then(
             () => false,
             () => true
           );
+        signWith(async () => {
+          throw new Error('Declined');
+        });
         const denied = await attempt();
-        window.arweaveWallet.signDataItem = async (item) => {
+        signWith(async (item) => {
           item.data[0] ^= 1;
           return sign(item);
-        };
+        });
         const altered = await attempt();
-        window.arweaveWallet.signDataItem = sign;
-        window.arweaveWallet.getActiveAddress = async () => 'x'.repeat(43);
+        Object.assign(api, { signDataItem: sign, batchSignDataItem: batch });
+        api.getActiveAddress = async () => 'x'.repeat(43);
         return [denied, altered, await attempt()];
       }, result.upload);
       assert.deepEqual(rejected, [true, true, true]);
-      assert.equal(sent.size, count);
+      assert.deepEqual([sent.size, wallet.dispatched.length], count);
     }
 
     await page.evaluate(async () => (await import('/public/ui/util/hyperbeamAccount.ts')).signOutHyperbeam());
     // A full navigation restores the stand-in's original address and consent.
     await page.goto('about:blank');
     await page.goto(home.href + '#/$/signin');
-    if (external) await picker.selectOption(mode);
-    if (web) await page.locator('input[name=wallet_url]').fill(walletUrl);
+    assert.equal(await picker.inputValue(), flavor);
     const restored = page.waitForEvent('domcontentloaded').then(() =>
       page.waitForResponse((response) => {
         // The page reads by ID: `GET /<ID>` from its own node, else the cache form.
@@ -492,7 +440,6 @@ async function run(mode) {
         preference,
         settings,
         media,
-        mediaOwner,
         follow,
         playlist,
         pieces,
@@ -505,5 +452,10 @@ async function run(mode) {
   }
 }
 
-for (const mode of ['gateway', 'wander', 'permaweb', 'web']) await run(mode);
-console.log(await bundler.balances());
+for (const [flavor, kind] of [
+  ['permaweb', 'rsa'],
+  ['permaweb', 'secp256k1'],
+  ['wander', 'rsa'],
+  ['web', 'secp256k1'],
+])
+  await run(flavor, kind);

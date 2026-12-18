@@ -1,4 +1,5 @@
-import { walletCookie, writeChannel, writeMessage } from '../../scripts/stock-writes.mjs';
+import { writeChannel, writeMessage } from '../../scripts/stock-writes.mjs';
+import { testWallet } from '../../scripts/test-wallet.mjs';
 import { referenceInitMessage } from '../../../ui/util/nativeReferences';
 import { nativeUploadItem } from '../../../ui/util/nativeUploads';
 import { expect, test, waitForWrite } from './test';
@@ -9,7 +10,7 @@ test('Following paginates past unavailable locators and persists unfollow after 
   test.skip(!manifest, 'Set HYPERBEAM_MANIFEST_URL to an isolated node manifest.');
   test.setTimeout(180_000);
   const origin = new URL(manifest).origin;
-  const creator = await walletCookie(origin);
+  const creator = testWallet(process.env.TEST_WALLET_KIND || 'rsa');
   const stamp = Date.now();
   const profiles: { id: string; name: string }[] = [];
   const records: { id: string; title: string }[] = [];

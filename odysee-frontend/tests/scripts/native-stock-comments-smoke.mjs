@@ -13,20 +13,20 @@ import {
 const nodeBase = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18802').replace(/\/+$/, '');
 const write = stock.writeMessage.bind(null, nodeBase);
 const verified = stock.verified.bind(null, nodeBase);
-const committer = stock.committer.bind(null, nodeBase);
+const signer = stock.owner.bind(null, nodeBase);
 const reference = (id) => stock.referenceMessage(nodeBase, id);
 const head = (init) => stock.referenceHead(nodeBase, init);
 
 // The author's channel. The comments are on the channel itself.
 const channel = await stock.writeChannel(nodeBase, `comment-smoke-${Date.now()}`);
-assert.ok(channel.cookie, 'the channel must use a cookie wallet');
-const owner = await committer(channel.id);
-assert.equal(await committer(channel.item), owner);
+const owner = await signer(channel.id);
+assert.equal(owner, channel.wallet.address);
+assert.equal(await signer(channel.item), owner);
 const target = channel.id;
 
 // A comment is its item and a reference init. The init's ID is the comment's.
-const rootItem = await write(nativeCommentItem({ target, author: channel.id, body: 'root comment' }), channel.cookie);
-const root = await write(referenceInitMessage(rootItem.id, Date.now()), channel.cookie);
+const rootItem = await write(nativeCommentItem({ target, author: channel.id, body: 'root comment' }), channel.wallet);
+const root = await write(referenceInitMessage(rootItem.id, Date.now()), channel.wallet);
 const init = await reference(root.id);
 assert.ok(init?.is_init);
 assert.equal(referenceAuthority(init), owner);
@@ -34,24 +34,24 @@ assert.equal((await head(init)).reference_value, rootItem.id);
 
 const replyItem = await write(
   nativeCommentItem({ target, parent_id: root.id, author: channel.id, body: 'reply comment' }),
-  channel.cookie
+  channel.wallet
 );
-const reply = await write(referenceInitMessage(replyItem.id, Date.now()), channel.cookie);
-assert.equal(await committer(reply.id), owner);
+const reply = await write(referenceInitMessage(replyItem.id, Date.now()), channel.wallet);
+assert.equal(await signer(reply.id), owner);
 
 // An edit is a new item in the same place, then a set.
 const editItem = await write(
   nativeCommentItem({ target, author: channel.id, body: 'edited root comment' }),
-  channel.cookie
+  channel.wallet
 );
-const edit = await write(referenceSetMessage(root.id, editItem.id, nextReferenceTimestamp(init)), channel.cookie);
+const edit = await write(referenceSetMessage(root.id, editItem.id, nextReferenceTimestamp(init)), channel.wallet);
 assert.equal((await head(init)).id, edit.id);
 
 // Another wallet's set never moves the head, however new.
 const attacker = await stock.writeChannel(nodeBase, `comment-smoke-attacker-${Date.now()}`);
-const forgedItem = await write(nativeCommentItem({ target, author: channel.id, body: 'forged edit' }), attacker.cookie);
-const forged = await write(referenceSetMessage(root.id, forgedItem.id, Date.now() + 60_000), attacker.cookie);
-assert.notEqual(await committer(forged.id), owner);
+const forgedItem = await write(nativeCommentItem({ target, author: channel.id, body: 'forged edit' }), attacker.wallet);
+const forged = await write(referenceSetMessage(root.id, forgedItem.id, Date.now() + 60_000), attacker.wallet);
+assert.notEqual(await signer(forged.id), owner);
 assert.equal((await head(init)).id, edit.id);
 
 // Discovery: the stock query finds every version's item, and each item names
@@ -68,10 +68,10 @@ assert.equal(shown.target, target);
 assert.equal(normalizeNativeComment(await stock.verifiedRecord(nodeBase, replyItem.id)).parent_id, root.id);
 
 // A delete is a set to a tombstone.
-const tombstone = await write(referenceTombstone(root.id), channel.cookie);
+const tombstone = await write(referenceTombstone(root.id), channel.wallet);
 const deletion = await write(
   referenceSetMessage(root.id, tombstone.id, nextReferenceTimestamp(await head(init))),
-  channel.cookie
+  channel.wallet
 );
 const last = await head(init);
 assert.equal(last.id, deletion.id);

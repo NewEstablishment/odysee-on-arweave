@@ -1,5 +1,6 @@
 import { writeFixture } from './stock-writes';
 import { referenceSetMessage } from '../../../ui/util/nativeReferences';
+import { STORE_ITEM_PATH } from '../../../ui/util/nativeWrite.mjs';
 import { expect, test, itemTags, waitForWrite } from './test';
 import path from 'node:path';
 
@@ -33,17 +34,18 @@ test('profile metadata and images keep identity, reject unauthorized and stale s
   await expect(page.getByRole('img', { name: 'Banner preview' })).toBeVisible({ timeout: 20000 });
   await expect(page.getByRole('button', { name: 'Save profile', exact: true })).toBeEnabled();
   await page.screenshot({ path: '/tmp/odysee-profile-editor.png', fullPage: true });
-  let failOnce = true;
+  // The node refuses the profile item, past the page's own retries.
+  let failing = true;
   await page.route(
-    (url) => url.pathname === '/~relay@1.0/call',
+    (url) => url.pathname === STORE_ITEM_PATH,
     async (route) => {
-      if (!failOnce || itemTags(route.request()).type !== 'channel') return route.fallback();
-      failOnce = false;
+      if (!failing || itemTags(route.request()).type !== 'channel') return route.fallback();
       await route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"test unavailable"}' });
     }
   );
   await page.getByRole('button', { name: 'Save profile', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('503');
+  await expect(page.getByRole('alert')).toContainText('503', { timeout: 20000 });
+  failing = false;
   await expect(page.locator('input[name="profile_display_name"]')).toHaveValue('Profile QA title');
   // An edit is a new profile item, then a set on the channel.
   const write = waitForWrite(page, (tags) => tags.type === 'channel');
@@ -60,7 +62,8 @@ test('profile metadata and images keep identity, reject unauthorized and stale s
   await expect(page.getByText('Profile QA title', { exact: true }).first()).toBeVisible({ timeout: 30000 });
   await page.reload();
   await expect(page.getByText('Profile QA title', { exact: true }).first()).toBeVisible({ timeout: 30000 });
-  const avatar = page.locator(`img[src$="/~cache@1.0/read?read=${payload['avatar-id']}"]`).first();
+  // A manifest page reads an item by its plain ID.
+  const avatar = page.locator(`img[src$="/${payload['avatar-id']}"]`).first();
   await expect(avatar).toBeVisible();
   await expect.poll(() => avatar.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   const reader = await browser.newContext();

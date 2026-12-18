@@ -31,20 +31,19 @@ import { decryptWeavemailEnvelope, encryptWeavemailEnvelope } from '../../ui/uti
 const nodeBase = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18801').replace(/\/+$/, '');
 const write = stock.writeMessage.bind(null, nodeBase);
 const verified = stock.verified.bind(null, nodeBase);
-const committer = stock.committer.bind(null, nodeBase);
+const owner = stock.owner.bind(null, nodeBase);
 const now = Date.now();
 const profileNameA = `playlist-a-${now}`;
 const profileNameB = `playlist-b-${now}`;
 const profileA = await stock.writeChannel(nodeBase, profileNameA);
 const profileB = await stock.writeChannel(nodeBase, profileNameB);
-const ownerA = await committer(profileA.id);
-const ownerB = await committer(profileB.id);
+const ownerA = await owner(profileA.id);
+const ownerB = await owner(profileB.id);
 assert.notEqual(ownerA, ownerB);
-// The recipient key is the owner's hosted wallet, exported by the node for the
-// cookie that owns it. No key is generated or stored in the browser.
-const walletA = await exportWallet(profileA.cookie, ownerA);
-const walletB = await exportWallet(profileB.cookie, ownerB);
-assert.notEqual(walletA.n, walletB.n);
+// The playlist is sealed to the owner's account key and opened by its wallet.
+// No key is generated or stored in the browser.
+const unwrapA = stock.unwrapper(profileA.wallet);
+const unwrapB = stock.unwrapper(profileB.wallet);
 
 const privateTimestamp = now + 10;
 const privateTitle = `Private playlist ${now}`;
@@ -59,7 +58,7 @@ const privatePlaintext = nativePrivatePlaylistPlaintext(
 );
 const privateSeal = await encryptWeavemailEnvelope(
   privatePlaintext,
-  walletA.n,
+  await stock.recipient(profileA.wallet),
   NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES
 );
 const privateEnvelope = normalizeNativePrivatePlaylistEnvelope({
@@ -72,9 +71,9 @@ assert.ok(privateEnvelope);
 assert.equal(privateEnvelope.encryption_format, NATIVE_PRIVATE_PLAYLIST_ENCRYPTION_FORMAT);
 assert.equal(privateEnvelope.owner, ownerA);
 
-const privateSnapshot = await write(nativePrivatePlaylistSnapshotMessage(privateEnvelope), profileA.cookie);
+const privateSnapshot = await write(nativePrivatePlaylistSnapshotMessage(privateEnvelope), profileA.wallet);
 assert.equal(await verified(privateSnapshot.id), true);
-assert.equal(await committer(privateSnapshot.id), ownerA);
+assert.equal(await owner(privateSnapshot.id), ownerA);
 const privateSnapshotPayload = unwrap(await read(privateSnapshot.id));
 assert.equal(JSON.stringify(privateSnapshotPayload).includes(privateTitle), false);
 assert.equal(JSON.stringify(privateSnapshotPayload).includes(profileA.id), false);
@@ -87,7 +86,7 @@ assert.ok(privateSnapshotRecord);
 
 const openedPrivate = await decryptWeavemailEnvelope(
   privateSnapshotRecord,
-  walletA,
+  unwrapA,
   NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES
 );
 const decryptedPrivate = parseNativePrivatePlaylistPlaintext(openedPrivate, privateSnapshotRecord);
@@ -96,14 +95,14 @@ assert.deepEqual(decryptedPrivate?.items, [profileA.id, profileB.id]);
 assert.equal(decryptedPrivate?.owner, ownerA);
 
 await assert.rejects(
-  decryptWeavemailEnvelope(privateSnapshotRecord, walletB, NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES),
+  decryptWeavemailEnvelope(privateSnapshotRecord, unwrapB, NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES),
   /failed authentication/,
   'another owner wallet must not decrypt the playlist'
 );
 await assert.rejects(
   decryptWeavemailEnvelope(
     { ...privateSnapshotRecord, ciphertext: tamper(privateSnapshotRecord.ciphertext) },
-    walletA,
+    unwrapA,
     NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES
   ),
   /failed authentication/,
@@ -118,7 +117,7 @@ const privateReference = await write(
     snapshotId: privateSnapshot.id,
     timestamp: privateTimestamp,
   }),
-  profileA.cookie
+  profileA.wallet
 );
 const publicConversionTimestamp = privateTimestamp + 1;
 const publicConversion = await write(
@@ -129,7 +128,7 @@ const publicConversion = await write(
     items: [profileA.id, profileB.id],
     createdAt: publicConversionTimestamp,
   }),
-  profileA.cookie
+  profileA.wallet
 );
 const publicConversionReference = await write(
   nativePlaylistReferenceSetMessage({
@@ -140,7 +139,7 @@ const publicConversionReference = await write(
     snapshotId: publicConversion.id,
     timestamp: publicConversionTimestamp,
   }),
-  profileA.cookie
+  profileA.wallet
 );
 const privateReferencePaths = await queryUntilTimestamps(
   {
@@ -169,10 +168,10 @@ const first = await write(
     items: [profileA.id, profileB.id],
     createdAt: now,
   }),
-  profileA.cookie
+  profileA.wallet
 );
 assert.equal(await verified(first.id), true);
-assert.equal(await committer(first.id), ownerA);
+assert.equal(await owner(first.id), ownerA);
 const playlistReference = await write(
   nativePlaylistReferenceInitMessage({
     profileId: profileA.id,
@@ -181,14 +180,14 @@ const playlistReference = await write(
     snapshotId: first.id,
     timestamp: now,
   }),
-  profileA.cookie
+  profileA.wallet
 );
 assert.equal(
   await verified(playlistReference.id),
   true,
   `reference init verification failed for ${playlistReference.id}`
 );
-assert.equal(await committer(playlistReference.id), ownerA);
+assert.equal(await owner(playlistReference.id), ownerA);
 
 const laterSave = await write(
   playlistMessage({
@@ -198,10 +197,10 @@ const laterSave = await write(
     items: [profileB.id, profileA.id],
     createdAt: now + 1,
   }),
-  profileA.cookie
+  profileA.wallet
 );
 assert.equal(await verified(laterSave.id), true);
-assert.equal(await committer(laterSave.id), ownerA);
+assert.equal(await owner(laterSave.id), ownerA);
 assert.notEqual(first.id, laterSave.id, 'a later save must produce a new immutable playlist ID');
 const referenceUpdate = await write(
   nativePlaylistReferenceSetMessage({
@@ -212,10 +211,10 @@ const referenceUpdate = await write(
     snapshotId: laterSave.id,
     timestamp: now + 1,
   }),
-  profileA.cookie
+  profileA.wallet
 );
 assert.equal(await verified(referenceUpdate.id), true);
-assert.equal(await committer(referenceUpdate.id), ownerA);
+assert.equal(await owner(referenceUpdate.id), ownerA);
 
 const forgedReferenceUpdate = await write(
   nativePlaylistReferenceSetMessage({
@@ -226,9 +225,9 @@ const forgedReferenceUpdate = await write(
     snapshotId: profileB.id,
     timestamp: now + 999,
   }),
-  profileB.cookie
+  profileB.wallet
 );
-assert.equal(await committer(forgedReferenceUpdate.id), ownerB);
+assert.equal(await owner(forgedReferenceUpdate.id), ownerB);
 
 const referencePaths = await queryUntilTimestamps(
   {
@@ -264,9 +263,9 @@ const forged = await write(
     items: [profileB.id],
     createdAt: now + 2,
   }),
-  profileB.cookie
+  profileB.wallet
 );
-assert.equal(await committer(forged.id), ownerB);
+assert.equal(await owner(forged.id), ownerB);
 
 const other = await write(
   playlistMessage({
@@ -276,7 +275,7 @@ const other = await write(
     items: [profileB.id],
     createdAt: now + 3,
   }),
-  profileB.cookie
+  profileB.wallet
 );
 
 const pathsA = await queryUntilCreatedAts(
@@ -313,7 +312,7 @@ const privateDeleteInitWrite = await write(
     snapshotId: privateSnapshot.id,
     timestamp: now + 1000,
   }),
-  profileA.cookie
+  profileA.wallet
 );
 const privateDeleteInit = await hydrateReference(privateDeleteInitWrite.id);
 await checkDeletion(privateDeleteInit, privateDeleteInit, []);
@@ -322,7 +321,7 @@ assert.ok(await verified(first.id), 'public exact history remains committed');
 assert.ok(await verified(privateSnapshot.id), 'private exact history remains committed');
 const preservedPrivate = await decryptWeavemailEnvelope(
   privateEnvelope,
-  walletA,
+  unwrapA,
   NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES
 );
 assert.equal(preservedPrivate, privatePlaintext, 'private historical bytes remain decryptable');
@@ -330,7 +329,7 @@ assert.equal(preservedPrivate, privatePlaintext, 'private historical bytes remai
 async function checkDeletion(root, head, earlier) {
   const timestamp = Math.max(now + 2000, head.timestamp + 1);
   const payload = nativePlaylistDeletionMessage(head, timestamp);
-  const marker = await write(payload, profileA.cookie);
+  const marker = await write(payload, profileA.wallet);
   assert.ok(await verified(marker.id));
   const setPayload = nativePlaylistReferenceSetMessage({
     profileId: root.profile_id,
@@ -342,11 +341,11 @@ async function checkDeletion(root, head, earlier) {
     deleted: true,
     previousReference: head.message_id,
   });
-  const foreign = await write({ ...setPayload, 'playlist-owner': ownerB }, profileB.cookie);
+  const foreign = await write({ ...setPayload, 'playlist-owner': ownerB }, profileB.wallet);
   assert.ok(await verified(foreign.id));
   const foreignRef = await hydrateReference(foreign.id);
   assert.equal(playlistDeletionSnapshot(payload, marker.id, ownerA, root, foreignRef), null);
-  const committed = await write(setPayload, profileA.cookie);
+  const committed = await write(setPayload, profileA.wallet);
   assert.ok(await verified(committed.id));
   const paths = await queryUntilTimestamps(
     { 'reference-type': NATIVE_PLAYLIST_REFERENCE_TYPE, 'reference-id': root.reference_id },
@@ -355,7 +354,7 @@ async function checkDeletion(root, head, earlier) {
   assert.ok(paths.length > 0);
   const deletion = await hydrateReference(committed.id);
   const exactPayload = unwrap(await read(marker.id));
-  assert.ok(playlistDeletionSnapshot(exactPayload, marker.id, await committer(marker.id), root, deletion));
+  assert.ok(playlistDeletionSnapshot(exactPayload, marker.id, await owner(marker.id), root, deletion));
   const projected = projectNativePlaylistReference(root, [...earlier, head, foreignRef, deletion]);
   assert.equal(projected.playlist_state, 'deleted');
   assert.equal(
@@ -424,7 +423,7 @@ async function hydrateReference(id) {
   return normalizeNativePlaylistReference({
     ...payload,
     message_id: id,
-    'hyperbeam-owner': await committer(id),
+    'hyperbeam-owner': await owner(id),
   });
 }
 
@@ -433,7 +432,7 @@ async function hydrateVerified(id) {
   const playlist = normalizeNativePlaylist({
     ...payload,
     message_id: id,
-    'hyperbeam-owner': await committer(id),
+    'hyperbeam-owner': await owner(id),
   });
   if (!playlist) return null;
 
@@ -441,7 +440,7 @@ async function hydrateVerified(id) {
   const channel = await stock.referenceMessage(nodeBase, playlist.profile_id);
   if (!channel?.is_init || !channel.reference_value) return null;
   const profilePayload = unwrap(await read(channel.reference_value));
-  const profileOwner = await committer(channel.reference_value);
+  const profileOwner = await owner(channel.reference_value);
   if (
     referenceAuthority(channel) !== playlist.owner ||
     profileOwner !== playlist.owner ||
@@ -503,22 +502,6 @@ async function queryUntilTimestamps(selectors, expectedTimestamps) {
   assert.fail(
     `query did not discover every reference message: ${JSON.stringify({ selectors, expectedTimestamps, paths })}`
   );
-}
-
-async function exportWallet(cookie, expectedOwner) {
-  const response = await fetch(`${nodeBase}/~secret@1.0/export`, {
-    method: 'POST',
-    headers: { accept: 'application/json', 'accept-bundle': 'true', 'content-type': 'application/json', cookie },
-    body: '{}',
-  });
-  assert.equal(response.ok, true, 'the cookie owner must be able to export its hosted wallet');
-  const exported = unwrap(parse(await response.text()));
-  const wallets = (Array.isArray(exported) ? exported : Object.values(exported || {})).filter(
-    (wallet) => wallet && typeof wallet.wallet === 'string'
-  );
-  assert.equal(wallets.length, 1, 'the export must contain exactly one wallet record');
-  assert.equal(wallets[0].address, expectedOwner, 'the exported wallet must be the cookie owner');
-  return JSON.parse(wallets[0].wallet);
 }
 
 function parse(text) {

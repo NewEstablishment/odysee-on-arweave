@@ -1,4 +1,4 @@
-import { writeChannel, writeMessage } from './stock-writes.mjs';
+import { owner, writeChannel, writeMessage } from './stock-writes.mjs';
 import { referenceInitMessage } from '../../ui/util/nativeReferences.ts';
 import { nativeUploadItem } from '../../ui/util/nativeUploads.ts';
 import assert from 'node:assert/strict';
@@ -12,9 +12,9 @@ const svg =
   '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="#111827"/><circle cx="64" cy="60" r="32" fill="#22c55e"/><text x="112" y="68" font-family="Arial" font-size="22" fill="white">HB upload</text></svg>';
 
 const profile = await writeChannel(baseUrl, name);
-assert.ok(profile.cookie, 'the profile write must mint an identity cookie');
+assert.equal(await owner(baseUrl, profile.id), profile.wallet.address);
 
-const { id: dataId } = await writeJson(new Blob([svg], { type: 'image/svg+xml' }), profile.cookie);
+const { id: dataId } = await writeJson(new Blob([svg], { type: 'image/svg+xml' }), profile.wallet);
 assert.match(dataId, /^[0-9A-Za-z_-]{43}$/);
 
 const readUrl = `${baseUrl}/${dataId}`;
@@ -37,9 +37,9 @@ const index = await writeJson(
     { data_id: dataId },
     { title: 'HB Smoke' }
   ),
-  profile.cookie
+  profile.wallet
 );
-const reference = await writeJson(referenceInitMessage(index.id, Date.now()), profile.cookie);
+const reference = await writeJson(referenceInitMessage(index.id, Date.now()), profile.wallet);
 
 const exactIndex = await fetch(`${baseUrl}/${index.id}?accept-bundle=true`, {
   headers: { accept: 'application/json' },

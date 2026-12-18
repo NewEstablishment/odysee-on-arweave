@@ -12,6 +12,8 @@ import {
 } from '../../ui/util/nativeNotifications.ts';
 import { NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES } from '../../ui/util/nativePreferences.ts';
 import { decryptWeavemailEnvelope, encryptWeavemailEnvelope } from '../../ui/util/weavemail.ts';
+import { recipient, unwrapper } from './stock-writes.mjs';
+import { testWallet } from './test-wallet.mjs';
 
 const id = (letter) => letter.repeat(43);
 const viewer = { id: id('p'), owner: id('o') };
@@ -50,21 +52,11 @@ const claim = {
   value_type: 'stream',
   value: { title: 'Video', source: { media_type: 'video/mp4' } },
 };
-// Each owner's Gateway Wallet, as an RSA-4096 JWK.
+// Each owner's wallet: a real RSA key behind the wallet's decrypt.
 const wallets = new Map([
-  [viewer.owner, await walletKeyfile()],
-  [creator.owner, await walletKeyfile()],
+  [viewer.owner, testWallet()],
+  [creator.owner, testWallet()],
 ]);
-
-async function walletKeyfile() {
-  const pair = await crypto.subtle.generateKey(
-    { name: 'RSA-OAEP', modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
-    true,
-    ['encrypt', 'decrypt']
-  );
-  const { alg: _alg, key_ops: _keyOps, ext: _ext, ...keyfile } = await crypto.subtle.exportKey('jwk', pair.privateKey);
-  return keyfile;
-}
 
 function fixture() {
   let identity = viewer;
@@ -134,13 +126,13 @@ function fixture() {
       assert.equal(owner, identity.owner);
       const wallet = wallets.get(owner);
       return {
-        ...(await encryptWeavemailEnvelope(plaintext, wallet.n, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES)),
+        ...(await encryptWeavemailEnvelope(plaintext, await recipient(wallet), NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES)),
         owner,
       };
     },
     decrypt: async (envelope, owner) => {
       assert.equal(owner, identity.owner);
-      return decryptWeavemailEnvelope(envelope, wallets.get(owner), NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES);
+      return decryptWeavemailEnvelope(envelope, unwrapper(wallets.get(owner)), NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES);
     },
     write: async (payload) => {
       if (controls.writeFailure) throw Error('Write unavailable');
@@ -213,7 +205,6 @@ test('inbox joins sources and persists private monotonic receipts across reload,
     assert.equal(publicText.includes(reply.comment_id), false);
     assert.equal(publicText.includes('plaintext'), false);
     assert.equal(publicText.includes(viewer.id), false);
-    assert.equal(publicText.includes('cookie'), false);
     assert.equal(publicText.includes('operation'), false);
   }
   for (const [key, record] of f.records)

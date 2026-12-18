@@ -11,47 +11,47 @@ import { nextReferenceTimestamp, referenceInitMessage, referenceSetMessage } fro
 
 const nodeBase = String(process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18801').replace(/\/+$/, '');
 const write = stock.writeMessage.bind(null, nodeBase);
-const committer = stock.committer.bind(null, nodeBase);
+const owner = stock.owner.bind(null, nodeBase);
 const head = (init) => stock.referenceHead(nodeBase, init);
 
 // The target is a channel, so that it is a real message ID.
 const profileA = await stock.writeChannel(nodeBase, `reaction-a-${Date.now()}`);
-const ownerA = await committer(profileA.id);
+const ownerA = await owner(profileA.id);
 const target = profileA.id;
 const keys = nativeReactionReferenceKeys(target, 'content');
 
 // A's like: the item, then an init that names it and carries the keys.
-const likeA = await write(nativeReactionItem(target, 'content', 'like'), profileA.cookie);
-const referenceA = await write(referenceInitMessage(likeA.id, Date.now(), keys), profileA.cookie);
+const likeA = await write(nativeReactionItem(target, 'content', 'like'), profileA.wallet);
+const referenceA = await write(referenceInitMessage(likeA.id, Date.now(), keys), profileA.wallet);
 const initA = await stock.referenceMessage(nodeBase, referenceA.id);
 assert.ok(initA?.is_init);
 assert.equal(initA.owner, ownerA);
 assert.equal((await head(initA)).reference_value, likeA.id);
 
 // Then a dislike and a clear: each a new item and a set.
-const dislikeA = await write(nativeReactionItem(target, 'content', 'dislike'), profileA.cookie);
+const dislikeA = await write(nativeReactionItem(target, 'content', 'dislike'), profileA.wallet);
 const switchA = await write(
   referenceSetMessage(initA.id, dislikeA.id, nextReferenceTimestamp(await head(initA))),
-  profileA.cookie
+  profileA.wallet
 );
 assert.equal((await head(initA)).id, switchA.id);
-const clearItemA = await write(nativeReactionItem(target, 'content', 'none'), profileA.cookie);
+const clearItemA = await write(nativeReactionItem(target, 'content', 'none'), profileA.wallet);
 const clearA = await write(
   referenceSetMessage(initA.id, clearItemA.id, nextReferenceTimestamp(await head(initA))),
-  profileA.cookie
+  profileA.wallet
 );
 assert.equal((await head(initA)).id, clearA.id);
 
 // B likes. B's set on A's reference and B's init naming A's old like are
 // both ignored.
 const profileB = await stock.writeChannel(nodeBase, `reaction-b-${Date.now()}`);
-const ownerB = await committer(profileB.id);
-const likeB = await write(nativeReactionItem(target, 'content', 'like'), profileB.cookie);
-const referenceB = await write(referenceInitMessage(likeB.id, Date.now(), keys), profileB.cookie);
-const forgedSet = await write(referenceSetMessage(initA.id, likeB.id, Date.now() + 60_000), profileB.cookie);
-assert.equal(await committer(forgedSet.id), ownerB);
+const ownerB = await owner(profileB.id);
+const likeB = await write(nativeReactionItem(target, 'content', 'like'), profileB.wallet);
+const referenceB = await write(referenceInitMessage(likeB.id, Date.now(), keys), profileB.wallet);
+const forgedSet = await write(referenceSetMessage(initA.id, likeB.id, Date.now() + 60_000), profileB.wallet);
+assert.equal(await owner(forgedSet.id), ownerB);
 assert.equal((await head(initA)).id, clearA.id);
-const replay = await write(referenceInitMessage(likeA.id, Date.now() + 60_000, keys), profileB.cookie);
+const replay = await write(referenceInitMessage(likeA.id, Date.now() + 60_000, keys), profileB.wallet);
 
 // The page's read: each reactor's current state, counted.
 const states = await stock.referenceStates(nodeBase, keys);

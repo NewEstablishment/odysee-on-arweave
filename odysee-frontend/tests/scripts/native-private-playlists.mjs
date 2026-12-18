@@ -24,7 +24,8 @@ import {
 } from '../../ui/util/nativePrivatePlaylists.ts';
 import { NATIVE_PLAYLIST_SIGNATURE_SCOPE } from '../../ui/util/nativePlaylists.ts';
 import { decryptWeavemailEnvelope, encryptWeavemailEnvelope } from '../../ui/util/weavemail.ts';
-import { withRsaPrimes } from '../../ui/util/rsaJwk.ts';
+import { recipient, unwrapper } from './stock-writes.mjs';
+import { testWallet } from './test-wallet.mjs';
 
 const owner = id('o');
 const profileId = id('p');
@@ -51,46 +52,29 @@ const plaintext = nativePrivatePlaylistPlaintext(publicShape);
 const parsedPayload = JSON.parse(plaintext);
 assert.equal(parsedPayload.schema, NATIVE_PRIVATE_PLAYLIST_PAYLOAD_SCHEMA);
 
-// An Arweave-shaped wallet keyfile (RSA-4096 JWK) plays the hosted owner wallet.
-const wallet = await walletKeyfile();
-const sealed = await encryptWeavemailEnvelope(plaintext, wallet.n, NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES);
-assert.equal(
-  await decryptWeavemailEnvelope(sealed, wallet, NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES),
+// The owner's wallet: a real RSA key behind the wallet's decrypt.
+const wallet = testWallet();
+const sealed = await encryptWeavemailEnvelope(
   plaintext,
-  'the wallet keyfile must round-trip the WeaveMail envelope without a device call'
+  await recipient(wallet),
+  NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES
+);
+assert.equal(sealed.key_wrap, 'rsa-oaep-permawebos');
+assert.equal(
+  await decryptWeavemailEnvelope(sealed, unwrapper(wallet), NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES),
+  plaintext,
+  "the owner's wallet must open the WeaveMail envelope"
 );
 
-// HyperBEAM exports hosted wallets without CRT parameters; the client recovers them.
-const { p: _p, q: _q, dp: _dp, dq: _dq, qi: _qi, ...minimalWallet } = wallet;
-assert.equal(
-  await decryptWeavemailEnvelope(sealed, minimalWallet, NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES),
-  plaintext,
-  'a node-exported (n, e, d) keyfile must decrypt after prime recovery'
-);
-
-// The node pads exported JWK members with leading zero octets (e in particular),
-// which WebCrypto rejects; the client must re-encode them minimally.
-const paddedWallet = { ...minimalWallet, e: padded(minimalWallet.e), d: padded(minimalWallet.d) };
-assert.equal(
-  await decryptWeavemailEnvelope(sealed, paddedWallet, NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES),
-  plaintext,
-  'a keyfile exported with leading-zero JWK members must still decrypt'
-);
-for (const [member, encoded] of Object.entries(withRsaPrimes(paddedWallet))) {
-  if (typeof encoded !== 'string' || member === 'kty') continue;
-  assert.notEqual(
-    Buffer.from(encoded, 'base64url')[0],
-    0,
-    `withRsaPrimes must strip the leading zero octet from "${member}" (Chrome WebCrypto rejects it)`
-  );
-}
-
-// Interoperability with independent RSA-OAEP/AES-GCM primitives in both directions.
-const publicKey = createPublicKey({ key: { kty: 'RSA', n: wallet.n, e: wallet.e }, format: 'jwk' });
-const privateKey = createPrivateKey({ key: wallet, format: 'jwk' });
+// Interoperability with independent RSA-OAEP/AES-GCM primitives in both
+// directions, with the label PermawebOS gives the page's ciphertext and, for
+// Wander, with none.
+const label = Buffer.from('permawebos:dapp-oaep:v1:odysee-private-v1');
+const publicKey = createPublicKey({ key: { kty: 'RSA', n: wallet.key.n, e: wallet.key.e }, format: 'jwk' });
+const privateKey = createPrivateKey({ key: wallet.key, format: 'jwk' });
 const contentKey = Buffer.from(
   privateDecrypt(
-    { key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+    { key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256', oaepLabel: label },
     Buffer.from(sealed.encrypted_key, 'base64url')
   ).toString(),
   'base64url'
@@ -107,19 +91,78 @@ const nodeContentKey = randomBytes(32);
 const nodeIv = randomBytes(12);
 const nodeCipher = createCipheriv('aes-256-gcm', nodeContentKey, nodeIv);
 const nodeCiphertext = Buffer.concat([nodeCipher.update(plaintext), nodeCipher.final()]);
-const nodeEnvelope = {
+const nodeEnvelope = (wrap, oaepLabel) => ({
   ciphertext: nodeCiphertext.toString('base64url'),
   encrypted_key: publicEncrypt(
-    { key: publicKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+    { key: publicKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256', oaepLabel },
     Buffer.from(nodeContentKey.toString('base64url'))
   ).toString('base64url'),
   encrypted_iv: nodeIv.toString('base64url'),
   encrypted_tag: nodeCipher.getAuthTag().toString('base64url'),
-};
+  key_wrap: wrap,
+});
 assert.equal(
-  await decryptWeavemailEnvelope(nodeEnvelope, wallet, NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES),
+  await decryptWeavemailEnvelope(
+    nodeEnvelope('rsa-oaep-permawebos', label),
+    unwrapper(wallet),
+    NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES
+  ),
   plaintext,
   'the browser client must open an independently generated WeaveMail envelope'
+);
+const wander = { ...wallet, flavor: 'wander', provider: { ...wallet.provider } };
+wander.provider.decrypt = async (data, options) => {
+  assert.deepEqual(options, { name: 'RSA-OAEP' });
+  return privateDecrypt(
+    { key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+    Buffer.from(data)
+  );
+};
+assert.equal((await recipient(wander)).wrap, 'rsa-oaep');
+assert.equal(
+  await decryptWeavemailEnvelope(
+    nodeEnvelope('rsa-oaep', undefined),
+    unwrapper(wander),
+    NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES
+  ),
+  plaintext,
+  'Wander opens an envelope wrapped without a label'
+);
+await assert.rejects(
+  decryptWeavemailEnvelope(
+    nodeEnvelope('rsa-oaep', label),
+    unwrapper(wander),
+    NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES
+  ),
+  /failed authentication/,
+  'a key wrapped under one label does not open under another'
+);
+assert.equal(
+  normalizeNativePrivatePlaylistEnvelope({ ...sealed, key_wrap: undefined, owner }),
+  null,
+  'an envelope that does not say how its key is wrapped is refused'
+);
+
+// A secp256k1 account: ECIES to its key, opened by its wallet.
+const curveWallet = testWallet('secp256k1');
+const curveSealed = await encryptWeavemailEnvelope(
+  plaintext,
+  await recipient(curveWallet),
+  NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES
+);
+assert.equal(curveSealed.key_wrap, 'ecies-secp256k1');
+assert.equal(
+  await decryptWeavemailEnvelope(curveSealed, unwrapper(curveWallet), NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES),
+  plaintext
+);
+await assert.rejects(
+  decryptWeavemailEnvelope(
+    curveSealed,
+    unwrapper(testWallet('secp256k1')),
+    NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES
+  ),
+  /failed authentication/,
+  'another secp256k1 account must not decrypt the envelope'
 );
 
 const envelope = normalizeNativePrivatePlaylistEnvelope({
@@ -137,7 +180,7 @@ assert.equal(committedMessage['encrypted-for'], owner);
 assert.equal(committedJson.includes(secretTitle), false, 'the committed snapshot must not reveal the title');
 assert.equal(committedJson.includes(secretItem), false, 'the committed snapshot must not reveal an item ID');
 assert.equal(committedJson.includes(profileId), false, 'the committed snapshot must not reveal the profile ID');
-assert.equal(committedJson.includes(wallet.d), false, 'the committed snapshot must not carry the wallet');
+assert.equal(committedJson.includes(wallet.key.d), false, 'the committed snapshot must not carry the wallet');
 
 const snapshot = normalizeNativePrivatePlaylistSnapshot({
   ...committedMessage,
@@ -154,14 +197,14 @@ assert.equal(playlist.visibility, 'private');
 assert.equal(playlist.storage_schema, NATIVE_PRIVATE_PLAYLIST_SCHEMA);
 
 await assert.rejects(
-  decryptWeavemailEnvelope(sealed, await walletKeyfile(), NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES),
+  decryptWeavemailEnvelope(sealed, unwrapper(testWallet()), NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES),
   /failed authentication/,
   'another wallet must not decrypt the envelope'
 );
 await assert.rejects(
   decryptWeavemailEnvelope(
     { ...sealed, ciphertext: tamper(sealed.ciphertext) },
-    wallet,
+    unwrapper(wallet),
     NATIVE_PRIVATE_PLAYLIST_MAX_PLAINTEXT_BYTES
   ),
   /failed authentication/,
@@ -189,20 +232,6 @@ assert.equal(
 );
 
 console.log('native wallet-keyed private playlist envelope tests passed');
-
-async function walletKeyfile() {
-  const pair = await crypto.subtle.generateKey(
-    { name: 'RSA-OAEP', modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
-    true,
-    ['encrypt', 'decrypt']
-  );
-  const { alg: _alg, key_ops: _keyOps, ext: _ext, ...keyfile } = await crypto.subtle.exportKey('jwk', pair.privateKey);
-  return keyfile;
-}
-
-function padded(value) {
-  return Buffer.concat([Buffer.from([0]), Buffer.from(value, 'base64url')]).toString('base64url');
-}
 
 function tamper(value) {
   return `${value[0] === 'A' ? 'B' : 'A'}${value.slice(1)}`;

@@ -16,17 +16,19 @@ import {
   projectNativePreferenceReference,
 } from '../../ui/util/nativePreferences.ts';
 import { decryptWeavemailEnvelope, encryptWeavemailEnvelope } from '../../ui/util/weavemail.ts';
+import { recipient, unwrapper } from './stock-writes.mjs';
+import { testWallet } from './test-wallet.mjs';
 
 const owner = id('o');
 const snapshotId = id('s');
 const nextSnapshotId = id('n');
-// An Arweave-shaped wallet keyfile (RSA-4096 JWK) plays the owner's Gateway Wallet.
-const wallet = await walletKeyfile();
+// The owner's wallet: a real RSA key behind the wallet's decrypt.
+const wallet = testWallet();
 const secret = nativePreferencePlaintext({
   shared: { type: 'object', version: '0.1', value: { settings: { theme: 'dark' } } },
 });
 const envelope = {
-  ...(await encryptWeavemailEnvelope(secret, wallet.n, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES)),
+  ...(await encryptWeavemailEnvelope(secret, await recipient(wallet), NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES)),
   owner,
 };
 
@@ -40,7 +42,7 @@ assert.ok(snapshot);
 assert.equal(snapshot.encrypted_for, owner);
 assert.equal(JSON.stringify(snapshotMessage).includes('theme'), false, 'public snapshots carry ciphertext only');
 assert.equal(
-  await decryptWeavemailEnvelope(snapshot, wallet, NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES),
+  await decryptWeavemailEnvelope(snapshot, unwrapper(wallet), NATIVE_PREFERENCE_MAX_PLAINTEXT_BYTES),
   secret,
   'the owner wallet opens the stored snapshot in the browser'
 );
@@ -163,16 +165,6 @@ function reference(message, messageId, messageOwner) {
   });
   assert.ok(normalized);
   return normalized;
-}
-
-async function walletKeyfile() {
-  const pair = await crypto.subtle.generateKey(
-    { name: 'RSA-OAEP', modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
-    true,
-    ['encrypt', 'decrypt']
-  );
-  const { alg: _alg, key_ops: _keyOps, ext: _ext, ...keyfile } = await crypto.subtle.exportKey('jwk', pair.privateKey);
-  return keyfile;
 }
 
 function id(character) {

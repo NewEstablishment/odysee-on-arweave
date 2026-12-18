@@ -1,12 +1,15 @@
 // node tests/e2e/candidate.mjs <local manifest URL> [--video | --upload-search | --legacy-only]
 // For a separate static host, local or https (such as arweave.net), append
-// ?hb-node=<local node origin> to its page URL to use Wander.
+// ?hb-node=<local node origin> to its page URL. The account is a test wallet
+// in the PermawebOS extension's place (TEST_WALLET_KIND=rsa|secp256k1); its
+// dispatch stays in this process.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { GATEWAY_WALLET_PATH, STORE_ITEM_PATH, STORE_VIDEO_PATH, BYTE_WRITE_PATH } from '../../ui/util/nativeWrite.mjs';
-import { checkBundler } from '../scripts/stock-bundler.mjs';
+import { DataItem } from 'warp-arbundles';
+import { STORE_ITEM_PATH, STORE_VIDEO_PATH } from '../../ui/util/nativeWrite.mjs';
 import { injectWallet } from '../scripts/injected-wallet.mjs';
+import { testWallet } from '../scripts/test-wallet.mjs';
 import { committerAddress, verifyNativeMessage } from '../../ui/util/nativeMessageVerification.ts';
 import {
   normalizeReferenceMessage,
@@ -33,8 +36,6 @@ for (const url of [base, node]) {
 }
 const { origin } = node;
 const legacyOnly = process.argv.includes('--legacy-only');
-const bundler = legacyOnly ? null : await checkBundler(origin);
-const submitted = new Map();
 const home = base.origin + base.pathname + base.search;
 // The page is where its address lands: arweave.net redirects a manifest to
 // its own sandbox subdomain, with the same path.
@@ -67,7 +68,7 @@ const contextOptions = {
 };
 const context = await browser.newContext(contextOptions);
 const page = await context.newPage();
-const wallet = base.origin !== origin ? await injectWallet(page, 'wander') : null;
+const wallet = await injectWallet(context, testWallet(process.env.TEST_WALLET_KIND || 'rsa'));
 page.setDefaultTimeout(20000);
 page.setDefaultNavigationTimeout(90000);
 const steps = [];
@@ -99,6 +100,11 @@ function capture(promise, record) {
 function readId(url) {
   const plain = /^\/([\w-]{43})$/.exec(url.pathname)?.[1];
   return plain || url.searchParams.get('read');
+}
+
+// The bytes of an item the wallet dispatched, if it did.
+async function dispatched(id) {
+  for (const item of wallet.dispatched.flat()) if ((await item.id) === id) return item.getRaw();
 }
 
 // Fetch exact committed evidence without a browser cookie. Keep the binary
@@ -151,6 +157,11 @@ async function readBack(write, step) {
   }
   write.signer = signer.body ?? signer;
   write.verified = String(verified.body ?? verified) === 'true';
+  // The account that signed it, by the page's own verifier.
+  const item = await verifyNativeMessage(id, {
+    loadItem: async () => (await fetch(origin + '/' + id, { headers: { accept: 'application/ans104' } })).arrayBuffer(),
+  });
+  write.owner = item?.owner;
   if (binary) {
     write.file = id + '.bin';
     writeFileSync(path.join(out, write.file), payload);
@@ -163,6 +174,7 @@ async function readBack(write, step) {
   assert.equal(typeof write.signer, 'string');
   assert(write.signer.length, 'No committer on ' + id);
   assert(write.verified, 'Named commitment failed verification');
+  assert.equal(write.owner, wallet.address, 'Not the account’s item ' + id);
 }
 
 // Playwright routes answer preflights themselves. Let Chromium send OPTIONS to the node.
@@ -186,8 +198,6 @@ async function handlePausedRequest({ requestId, request, resourceType }) {
       (resourceType === 'Document' && ![base.origin, site.origin].includes(target)))
   )
     return cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' });
-  if (url === bundler.url && method === 'POST')
-    await bundler.credit(Buffer.from(request.postDataEntries[0].bytes, 'base64'));
   return cdp.send('Fetch.continueRequest', { requestId });
 }
 cdp.on('Fetch.requestPaused', (event) => {
@@ -195,7 +205,7 @@ cdp.on('Fetch.requestPaused', (event) => {
   handlePausedRequest(event).catch((error) => {
     if (page.isClosed()) return;
     // Navigation and Fetch.disable can cancel requests while their interception events are in flight.
-    if (event.request.url !== bundler?.url && (closing || error.message.includes('Invalid InterceptionId'))) return;
+    if (closing || error.message.includes('Invalid InterceptionId')) return;
     step.errors.push(error.message);
   });
 });
@@ -204,12 +214,6 @@ context.on('request', (req) => {
   if (!/^https?:/.test(url)) return;
   const entry = { at: new Date().toISOString(), method: req.method(), url, type: req.resourceType(), status: null };
   if (new URL(url).pathname === '/~arweave@2.9/tx') current.errors.push('Unexpected forwarding request ' + url);
-  if (url === bundler?.url && req.method() === 'POST') {
-    const raw = req.postDataBuffer();
-    entry.id = digest(raw.subarray(2, 514));
-    if (submitted.has(entry.id)) current.errors.push('Repeated bundler POST ' + entry.id);
-    submitted.set(entry.id, raw);
-  }
   if (req.headers().range) entry.range = req.headers().range;
   if (url.startsWith(origin + '/') && /\/(query|engagement|event|view-count|only)$/.test(new URL(url).pathname)) {
     try {
@@ -229,7 +233,6 @@ context.on('response', (res) => {
   if (!record) return;
   const { step, entry } = record;
   entry.status = res.status();
-  if (req.url() === bundler?.url && req.method() === 'POST') entry.receipt = res.headers().id;
   const url = new URL(res.url());
   if (url.origin !== origin) return;
   if (res.headers()['content-range']) entry.contentRange = res.headers()['content-range'];
@@ -246,12 +249,9 @@ context.on('response', (res) => {
       entry
     );
   }
-  if (
-    req.method() === 'POST' &&
-    [STORE_ITEM_PATH, STORE_VIDEO_PATH, BYTE_WRITE_PATH].includes(url.pathname + url.search)
-  ) {
+  if (req.method() === 'POST' && [STORE_ITEM_PATH, STORE_VIDEO_PATH].includes(url.pathname + url.search)) {
     const piece = url.pathname === STORE_VIDEO_PATH;
-    const binary = piece || url.pathname === BYTE_WRITE_PATH;
+    const binary = piece;
     const raw = binary ? null : req.postDataBuffer();
     const write = {
       binary,
@@ -263,14 +263,17 @@ context.on('response', (res) => {
       (async () => {
         assert(res.ok(), 'Write returned HTTP ' + res.status());
         const receipt = await res.json();
-        write.id = binary ? receipt.body : digest(raw.subarray(2, 514));
+        write.id = binary ? receipt.body : await new DataItem(raw).id;
         entry.id = write.id;
-        if (!binary) {
-          assert.equal(receipt.commitments[write.id]['commitment-device'], 'ans104@1.0');
-          assert.ok(submitted.get(write.id)?.equals(raw), 'Missing or different bundler POST ' + write.id);
-        }
+        if (!binary) assert.equal(receipt.commitments[write.id]['commitment-device'], 'ans104@1.0');
         await readBack(write, step);
-        await bundler.checkItem(write.id, binary, raw);
+        // The wallet dispatches an action's items once all are stored.
+        if (!binary) {
+          await expect
+            .poll(() => dispatched(write.id), { timeout: 20000, message: 'Not dispatched ' + write.id })
+            .toBeTruthy();
+          assert.ok((await dispatched(write.id)).equals(raw), 'Dispatched other bytes for ' + write.id);
+        } else assert.equal(await dispatched(write.id), undefined, 'Dispatched video item ' + write.id);
         write.bundled = !binary;
       })(),
       write
@@ -303,8 +306,6 @@ cdp.on('Runtime.exceptionThrown', ({ exceptionDetails: d }) => {
 await cdp.send('Runtime.enable');
 await cdp.send('Network.enable');
 cdp.on('Network.responseReceived', ({ requestId, response, type }) => {
-  if (type === 'Preflight' && response.url === bundler?.url)
-    current.network.push({ method: 'OPTIONS', url: response.url, status: response.status });
   if (type !== 'Media') return;
   const chunk = { url: response.url, status: response.status, worker: response.fromServiceWorker, bytes: 0 };
   media.set(requestId, chunk);
@@ -351,14 +352,7 @@ async function step(name, run) {
   current.url = page.url();
   for (const write of current.writes) {
     if (write.error) current.errors.push(write.error);
-    if (account && write.piece && write.signer === account.signer)
-      current.errors.push('Expected a disposable signer for ' + write.id);
-    if (account && !write.piece && write.signer !== account.signer)
-      current.errors.push('Expected the account signer for ' + write.id);
-  }
-  for (const post of current.network.filter((r) => r.url === bundler?.url && r.method === 'POST')) {
-    if (post.receipt !== post.id) current.errors.push('Missing or different relay receipt ' + post.id);
-    if (!current.writes.some((w) => w.id === post.id && w.bundled)) current.errors.push('Missing node copy ' + post.id);
+    if (account && write.signer !== account.signer) current.errors.push('Expected the account signer for ' + write.id);
   }
   if (current.errors.length)
     current.text = await page
@@ -420,13 +414,14 @@ async function nativePage() {
 // A reference's head by the device's rules, over the device's own discovery
 // query on the node, each set read back and verified by the node.
 async function head(reference) {
-  const owner = (write) => committerAddress(write.signer);
-  const init = normalizeReferenceMessage(reference.data, reference.id, owner(reference));
+  // The node names a type-3 committer by its `did:pkh`, as its queries do.
+  const committer = (write) => committerAddress(write.signer);
+  const init = normalizeReferenceMessage(reference.data, reference.id, reference.owner, committer(reference));
   const url = origin + '/~query@1.0/graphql';
   const response = await fetch(url, {
     method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/json' },
-    body: JSON.stringify({ query: referenceSetsQuery(init.owner, init.id), variables: {} }),
+    body: JSON.stringify({ query: referenceSetsQuery(init.committer, init.id), variables: {} }),
     signal: AbortSignal.timeout(20000),
   });
   current.network.push({ method: 'POST', url, status: response.status, source: 'readback' });
@@ -435,7 +430,7 @@ async function head(reference) {
   const load = async (id) => {
     const write = { id, type: 'application/json' };
     await readBack(write, current);
-    return normalizeReferenceMessage(json(write), id, owner(write));
+    return normalizeReferenceMessage(json(write), id, write.owner, committer(write));
   };
   return (await selectReferenceSet(init, candidates, load)) || init;
 }
@@ -558,31 +553,19 @@ try {
 
   await step('signup', async (evidence) => {
     await goto('$/signup');
-    if (wallet) await page.locator('#signing_wallet').selectOption('wander');
     await page.locator('input[name="hyperbeam_name"]').fill(handle);
-    const [generated] = await Promise.all([
-      wallet
-        ? { 'wallet-address': wallet }
-        : page.waitForResponse(origin + GATEWAY_WALLET_PATH).then((res) => res.json()),
-      button('Create account').click(),
-    ]);
+    await button('Create account').click();
     // The channel is a reference@1.0 init naming its first profile item.
     const item = await stored('channel');
     account = { ...(await referenceTo(item.id)), item };
     assert.equal(item.data.name, handle);
-    evidence.owner = generated['wallet-address'];
-    assert.match(evidence.owner, idPattern);
-    assert.equal(committerAddress(account.signer), evidence.owner);
+    evidence.owner = wallet.address;
+    assert.equal(account.owner, evidence.owner);
     assert.equal(account.signer, item.signer);
     await profile.waitFor({ timeout: 60000 });
     await reload();
     await profile.click();
     await expect(signOut).toContainText(handle);
-    // Playwright's URL filter excludes Secure cookies on HTTP loopback IPs.
-    evidence.identityCookies = (await context.cookies()).filter(
-      (c) => c.domain === node.hostname && c.name.startsWith('secret-')
-    ).length;
-    assert.equal(evidence.identityCookies, wallet ? 0 : 1);
     evidence.profile = account.id;
   });
 
@@ -656,7 +639,7 @@ try {
     assert.equal(item.data['content-type'], 'application/vnd.apple.mpegurl');
     assert(!JSON.stringify(item.data).includes(origin), 'Node origin in upload metadata');
     assert.equal(item.data.type, 'video');
-    playlist = wallet ? item.data.data : item.data.body;
+    playlist = item.data.data;
     pieces = [...playlist.matchAll(/^(?:#EXT-X-MAP:URI=")?\/([\w-]{43})"?$/gm)].map((match) => match[1]);
     assert(pieces.length >= 7, 'Expected initialization and at least six media segments');
     await Promise.allSettled(pending);
@@ -665,9 +648,8 @@ try {
       pieces,
       current.writes.filter((w) => w.type === 'video/mp4').map((w) => w.id)
     );
-    const signers = pieces.map((id) => current.writes.find((w) => w.id === id).signer);
-    assert.equal(new Set(signers).size, 1, 'Expected one disposable signer for all fragments');
-    assert.notEqual(signers[0], account.signer);
+    // The account signs the pieces too; they stay on the node.
+    for (const id of pieces) assert(!current.writes.find((w) => w.id === id).bundled);
     evidence.pieces = pieces;
   });
 
@@ -730,7 +712,7 @@ try {
     assert.equal(item.data.title, revised);
     assert.equal(item.data.description, description);
     assert.equal(item.data['channel-id'], account.id);
-    assert.equal(wallet ? item.data.data : item.data.body, playlist);
+    assert.equal(item.data.data, playlist);
     assert.equal(item.signer, upload.signer);
     const set = await setOf(upload.id);
     assert.equal(set.data['reference-value'], item.id);
@@ -1354,7 +1336,7 @@ try {
     handle,
     title,
     hosts: hosts(steps.flatMap((s) => s.network)),
-    balances: await bundler?.balances(),
+    dispatches: wallet.dispatched.length,
     writes: writes(),
     passed: steps.filter((s) => !s.errors.length).length,
     steps: steps.map(({ file, evidence, errors }) => ({ file, evidence, errors })),

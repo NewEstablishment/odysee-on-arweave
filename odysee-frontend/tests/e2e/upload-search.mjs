@@ -19,7 +19,8 @@ export async function checkUploadSearch({
 }) {
   const title = upload.item.data.title;
   const card = 'main .claim-preview__wrapper[data-hyperbeam-claim-id="' + upload.id + '"]';
-  const channel = '@' + account.data.name + ':' + account.id + '?view=content';
+  // The account is the channel's reference; its profile item has the name.
+  const channel = '@' + account.item.data.name + ':' + account.id + '?view=content';
   const release = Number(upload.item.data['release-time']);
   // Every version of the upload stays indexed. The page shows the head.
   const unrestricted = [];

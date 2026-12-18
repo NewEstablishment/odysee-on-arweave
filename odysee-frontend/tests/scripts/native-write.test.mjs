@@ -1,200 +1,231 @@
+// The page's write path against a real node (`HYPERBEAM_BASE_URL`), with
+// wallets over real keys of both account types: the wallet signs, the page
+// checks the item, stores it with one POST, then dispatches the action's
+// items as one ANS-104 bundle. Dispatch reaches only the test wallet's sink.
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import http from 'node:http';
 import test from 'node:test';
 import { DataItem } from 'warp-arbundles';
-import { generateWallet, signDataItem } from '../../build/arweave-manifest.mjs';
-import { SIGN_ITEM_PATH } from '../../ui/util/nativeWrite.mjs';
-import { walletSigner } from '../../ui/util/walletSigner.ts';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { STORE_ITEM_PATH, STORE_VIDEO_PATH } from '../../ui/util/nativeWrite.mjs';
+import { ans104Bundle, walletSigner } from '../../ui/util/walletSigner.ts';
+import { referenceSetMessage, nextReferenceTimestamp } from '../../ui/util/nativeReferences.ts';
+import { decryptWeavemailEnvelope, eciesWrap, encryptWeavemailEnvelope } from '../../ui/util/weavemail.ts';
+import { act, owner, referenceHead, referenceMessage, storePieces, verified, writeChannel } from './stock-writes.mjs';
+import { browserWallet, eciesUnwrap, readBundle, testWallet } from './test-wallet.mjs';
 
-const key = generateWallet();
-const info = '/~meta@1.0/info/bundler-ans104';
-const tx =
-  '/~relay@1.0/call?relay-path=https%3A%2F%2Fbundler.test%2F~bundler%401.0%2Ftx&relay-method=POST&content-type=application%2Fans104';
-const store = '/~ans104@1.0/deserialize&cache-control=no-cache,store';
-const video = store + '/id&committers=all';
-const commitment = { 'commitment-device': 'ans104@1.0' };
-let node = 0;
+const node = String(process.env.HYPERBEAM_BASE_URL || '').replace(/\/+$/, '');
+assert.match(node, /^http:\/\/(127\.0\.0\.1|localhost):\d+$/, 'Set HYPERBEAM_BASE_URL to a local test node');
+const VECTOR =
+  process.env.ECIES_VECTOR || '/private/tmp/claude-501/s/983709485822/scratchpad/ecies-secp256k1-vector.json';
 
-function setup(t, { origin = 'https://bundler.test:443', receipt, storeReplies = [], offline } = {}) {
-  const base = 'http://node' + ++node + '.test';
-  const requests = [];
-  const signed = [];
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
-    const path = url.startsWith(base + '/') ? url.slice(base.length) : url;
-    requests.push({ path, ...options });
-    if (path === offline) throw new TypeError('Failed to fetch');
-    if (path === info) return origin === null ? new Response(null, { status: 404 }) : new Response(origin);
-    if (path === SIGN_ITEM_PATH) {
-      const { body = '', ...fields } = JSON.parse(options.body).payload;
-      const tags = Object.entries(fields).map(([name, value]) => ({ name, value }));
-      const item = await signDataItem(key, Buffer.from(body), 'application/json', tags);
-      signed.push(item);
-      return new Response(item.raw);
-    }
-    const id = await new DataItem(Buffer.from(options.body)).id;
-    if (path === tx) return receipt?.clone() || new Response(null, { headers: { id } });
-    if (path === video) return Response.json({ body: id });
-    if (path === store) {
-      const reply = storeReplies.shift();
-      return reply ? reply(id) : Response.json({ commitments: { [id]: commitment } });
-    }
-    throw new Error('Unexpected request to ' + url);
-  });
-  const write = () => walletSigner(base).write({ body: 'hello' }, 'comment');
-  return { base, write, signed, requests, paths: () => requests.map((r) => r.path) };
+async function raw(id) {
+  const response = await fetch(`${node}/${id}`, { headers: { accept: 'application/ans104' } });
+  assert.equal(response.status, 200);
+  return Buffer.from(await response.arrayBuffer());
 }
 
-test('discover once across signers and submit identical signed bytes to the bundler before storage', async (t) => {
-  const { write, signed, requests, paths } = setup(t);
-  const ids = await Promise.all([write(), write()]);
-  assert.deepEqual(ids.sort(), signed.map((item) => item.id).sort());
-  assert.equal(requests.length, 7);
-  assert.deepEqual(paths().slice(0, 3), [info, SIGN_ITEM_PATH, SIGN_ITEM_PATH]);
-  for (const body of new Set(requests.slice(3).map((r) => r.body))) {
+for (const kind of ['rsa', 'secp256k1']) {
+  test(`${kind}: an action's items are stored, read back as the account's, and dispatched as one bundle`, async () => {
+    const wallet = testWallet(kind);
+    const channel = await writeChannel(node, `write-${kind}-${Date.now()}`, wallet);
+    for (const id of [channel.item, channel.id]) {
+      assert.equal(await verified(node, id), true);
+      assert.equal(await owner(node, id), wallet.address);
+    }
+    assert.equal(wallet.dispatched.length, 1);
+    const [bundle] = wallet.dispatched;
+    assert.deepEqual(await Promise.all(bundle.map((item) => item.id)), [channel.item, channel.id]);
+    for (const item of bundle) assert.deepEqual(await raw(await item.id), item.getRaw());
+
+    // A set by the same account moves the head: the node's query finds the
+    // signer by the name it gives it (a `did:pkh` for type 3).
+    const init = await referenceMessage(node, channel.id);
+    assert.equal(init.owner, wallet.address);
+    if (kind === 'secp256k1') assert.match(init.committer, /^uri-did-pkh-eip155-1-0x[0-9a-f]{40}$/);
+    const set = await act(node, wallet, (write) =>
+      write(referenceSetMessage(channel.id, channel.item, nextReferenceTimestamp(init)), 'set')
+    );
+    assert.equal((await referenceHead(node, init)).id, set);
+  });
+}
+
+test('the bundle carries the signed bytes and IDs, and parses back', async () => {
+  const wallet = testWallet('secp256k1');
+  const items = await Promise.all(
+    ['a', 'b'].map(async (data) => {
+      const bytes = Buffer.from(
+        await wallet.provider.signDataItem({ data: Buffer.from(data), tags: [{ name: 'x', value: data }] })
+      );
+      const item = new DataItem(bytes);
+      return { id: await item.id, rawId: await item.rawId, bytes };
+    })
+  );
+  const parsed = await readBundle(Buffer.from(ans104Bundle(items)));
+  assert.deepEqual(
+    await Promise.all(parsed.map((item) => item.id)),
+    items.map(({ id }) => id)
+  );
+  assert.deepEqual(
+    parsed.map((item) => item.rawData.toString()),
+    ['a', 'b']
+  );
+});
+
+for (const kind of ['rsa', 'secp256k1']) {
+  test(`${kind}: video pieces are signed in one request by the account and kept on the node alone`, async () => {
+    const wallet = testWallet(kind);
+    const pieces = [1, 2, 3].map((n) => ({
+      body: new Blob([Buffer.alloc(1000 * n, n)], { type: 'video/mp4' }),
+      fields: { 'channel-id': 'c'.repeat(43), 'hls-key': `key-${n}-${Date.now()}` },
+    }));
+    const ids = await storePieces(node, wallet, pieces);
+    assert.deepEqual(wallet.provider.batches, [3]);
+    assert.equal(wallet.dispatched.length, 0);
+    for (const [index, id] of ids.entries()) {
+      assert.equal(await owner(node, id), wallet.address);
+      assert.deepEqual(new DataItem(await raw(id)).rawData, Buffer.alloc(1000 * (index + 1), index + 1));
+    }
+  });
+}
+
+test('a video file of an action is stored and not dispatched; an image is dispatched', async () => {
+  const wallet = testWallet();
+  const [video, image] = await act(node, wallet, async (write) => [
+    await write(new Blob([Buffer.alloc(2048, 7)], { type: 'video/webm' }), 'media'),
+    await write(new Blob([Buffer.from([137, 80, 78, 71])], { type: 'image/png' }), 'thumbnail'),
+  ]);
+  assert.equal(await owner(node, video), wallet.address);
+  assert.deepEqual(await Promise.all(wallet.dispatched[0].map((item) => item.id)), [image]);
+});
+
+// A node in front of the real one that answers transiently first.
+async function flakyNode(t, statuses) {
+  const seen = [];
+  const server = http.createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    seen.push(request.url);
+    const status = statuses.shift();
+    if (status) return response.writeHead(status).end('busy');
+    const upstream = await fetch(node + request.url, {
+      method: request.method,
+      headers: { accept: request.headers.accept, 'content-type': request.headers['content-type'] },
+      body: request.method === 'POST' ? Buffer.concat(chunks) : undefined,
+    });
+    response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') || '' });
+    response.end(Buffer.from(await upstream.arrayBuffer()));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  return { url: `http://127.0.0.1:${server.address().port}`, seen };
+}
+
+test('a store is retried only for a transient answer', async (t) => {
+  const wallet = testWallet();
+  const flaky = await flakyNode(t, [503, 429]);
+  const id = await act(flaky.url, wallet, (write) => write({ body: 'retry', type: 'note' }, 'note'));
+  assert.deepEqual(flaky.seen, [STORE_ITEM_PATH, STORE_ITEM_PATH, STORE_ITEM_PATH]);
+  assert.equal(await owner(node, id), wallet.address);
+
+  const refused = await flakyNode(t, [400]);
+  await assert.rejects(
+    act(refused.url, wallet, (write) => write({ body: 'refused', type: 'note' }, 'note')),
+    /Could not save the note \(400\)/
+  );
+  assert.deepEqual(refused.seen, [STORE_ITEM_PATH]);
+});
+
+test('a failed dispatch leaves the write in place and reports it', async () => {
+  const wallet = testWallet();
+  wallet.provider.dispatch = async () => {
+    throw new Error('bundler unreachable');
+  };
+  globalThis.window = { permawebConnect: wallet.provider };
+  const failures = [];
+  const signer = walletSigner(node, browserWallet(wallet), (ids, error) => failures.push({ ids, error }));
+  const id = await signer.write((write) => write({ body: 'kept', type: 'note' }, 'note'));
+  assert.equal(await owner(node, id), wallet.address);
+  assert.deepEqual(
+    failures.map(({ ids }) => ids),
+    [[id]]
+  );
+  assert.match(failures[0].error.message, /bundler unreachable/);
+});
+
+test('an item the wallet changed, or another account signed, is never stored', async (t) => {
+  const flaky = await flakyNode(t, []);
+  const wallet = testWallet();
+  const other = testWallet();
+  const sign = wallet.provider.signDataItem;
+  wallet.provider.signDataItem = ({ data, tags }) => sign({ data, tags: [...tags, { name: 'extra', value: '1' }] });
+  await assert.rejects(
+    act(flaky.url, wallet, (write) => write({ body: 'changed', type: 'note' }, 'note')),
+    /different or invalid data item/
+  );
+  wallet.provider.signDataItem = other.provider.signDataItem;
+  await assert.rejects(
+    act(flaky.url, wallet, (write) => write({ body: 'other', type: 'note' }, 'note')),
+    /different or invalid data item/
+  );
+  assert.deepEqual(flaky.seen, []);
+  assert.deepEqual(STORE_VIDEO_PATH.startsWith(STORE_ITEM_PATH), true);
+});
+
+for (const [kind, flavor, wrap] of [
+  ['rsa', 'permaweb', 'rsa-oaep-permawebos'],
+  ['rsa', 'wander', 'rsa-oaep'],
+  ['secp256k1', 'permaweb', 'ecies-secp256k1'],
+]) {
+  test(`private data: ${flavor} ${kind} seals to the account key and opens with the wallet's decrypt`, async () => {
+    const wallet = testWallet(kind, flavor);
+    globalThis.window = { [flavor === 'wander' ? 'arweaveWallet' : 'permawebConnect']: wallet.provider };
+    const signer = walletSigner(node, browserWallet(wallet), () => {});
+    const recipient = await signer.recipient();
+    assert.equal(recipient.wrap, wrap);
+    const envelope = await encryptWeavemailEnvelope('secret follows', recipient, 1024);
+    assert.equal(envelope.key_wrap, wrap);
+    assert.equal(await decryptWeavemailEnvelope(envelope, signer.unwrap, 1024), 'secret follows');
+    // Another account's wallet cannot open it.
+    const stranger = testWallet(kind, flavor);
+    globalThis.window = { [flavor === 'wander' ? 'arweaveWallet' : 'permawebConnect']: stranger.provider };
+    const strangerSigner = walletSigner(node, browserWallet(stranger), () => {});
+    await assert.rejects(decryptWeavemailEnvelope(envelope, strangerSigner.unwrap, 1024), /failed authentication/);
+  });
+}
+
+test('a public key of another account is refused for sealing', async () => {
+  const wallet = testWallet('secp256k1');
+  const other = testWallet('secp256k1');
+  wallet.provider.getActivePublicKey = async () => other.publicKey;
+  globalThis.window = { permawebConnect: wallet.provider };
+  await assert.rejects(walletSigner(node, browserWallet(wallet), () => {}).recipient(), /another account/);
+});
+
+test(
+  'ECIES-secp256k1 v1 matches the PermawebOS vector',
+  { skip: !existsSync(VECTOR) && `no vector at ${VECTOR}` },
+  async () => {
+    const vector = JSON.parse(readFileSync(VECTOR, 'utf8'));
+    const hex = (value) => Buffer.from(value, 'hex');
+    const wrapped = await eciesWrap(
+      Buffer.from(vector.publicKeyB64url, 'base64url'),
+      hex(vector.plaintextHex),
+      new TextEncoder().encode(vector.label),
+      hex(vector.ephemeralPrivateKeyHex),
+      hex(vector.ivHex)
+    );
+    assert.equal(Buffer.from(wrapped).toString('base64url'), vector.ciphertextB64url);
+    const opened = await eciesUnwrap(
+      hex(vector.privateKeyHex),
+      Buffer.from(vector.ciphertextB64url, 'base64url'),
+      new TextEncoder().encode(vector.label)
+    );
+    assert.equal(opened.toString('hex'), vector.plaintextHex);
     assert.deepEqual(
-      requests.filter((r) => r.body === body).map((r) => r.path),
-      [tx, store]
+      Buffer.from(secp256k1.getPublicKey(hex(vector.privateKeyHex), true)).toString('base64url'),
+      vector.publicKeyB64url
     );
   }
-  for (const request of requests.slice(3)) {
-    assert.equal(request.method, 'POST');
-    assert.equal(request.credentials, 'omit');
-    assert.equal(request.redirect, 'error');
-    assert.equal(request.headers.accept, request.path === tx ? '*/*' : 'application/json');
-    assert.equal(request.headers['content-type'], 'application/octet-stream');
-    assert.ok(signed.some(({ raw }) => raw.equals(request.body)));
-  }
-});
-
-test('a failed discovery is retried on the next write and a valid answer is reused', async (t) => {
-  const { write, paths, signed } = setup(t);
-  fetch.mock.mockImplementationOnce(async () => {
-    throw new TypeError('Connection dropped');
-  });
-  await assert.rejects(write(), /bundler/);
-  assert.equal(await write(), signed[0].id);
-  assert.equal(await write(), signed[1].id);
-  assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx, store, SIGN_ITEM_PATH, tx, store]);
-});
-
-test('Gateway upload lists and maps are self-contained tags for the charging bundler', async (t) => {
-  const { base, requests } = setup(t);
-  const id = await walletSigner(base).write(
-    { tags: ['one', 'two'], languages: ['en'], video: { width: 640 } },
-    'upload'
-  );
-  const expected = {
-    tags: '["one","two"]',
-    languages: '["en"]',
-    video: '{"width":640}',
-  };
-  assert.deepEqual(JSON.parse(requests[1].body).payload, expected);
-  const item = new DataItem(Buffer.from(requests.find((r) => r.path === tx).body));
-  assert.equal(await item.id, id);
-  assert.ok(await item.isValid());
-  assert.deepEqual(Object.fromEntries(item.tags.map(({ name, value }) => [name, value])), {
-    'Content-Type': 'application/json',
-    ...expected,
-  });
-});
-
-test('a different bundler ID prevents storage', async (t) => {
-  const { write, paths } = setup(t, { receipt: new Response(null, { headers: { id: 'other' } }) });
-  await assert.rejects(write(), /different data item ID/);
-  assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx]);
-});
-
-for (const offline of [SIGN_ITEM_PATH, tx]) {
-  test('a lost node connection stops at ' + offline, async (t) => {
-    const { write, paths } = setup(t, { offline });
-    await assert.rejects(write(), { message: 'Could not reach the node. Check your connection and try again.' });
-    assert.deepEqual(paths(), offline === tx ? [info, SIGN_ITEM_PATH, tx] : [info, SIGN_ITEM_PATH]);
-  });
-}
-
-for (const [body, message] of [
-  ['blocked_host', 'This node blocks its configured bundler. Contact the node operator.'],
-  ['', 'The node could not confirm delivery to the bundler. Try again later.'],
-]) {
-  test(message, async (t) => {
-    const receipt = new Response(body, { status: 400, headers: { 'ao-result': 'body' } });
-    const { write, paths } = setup(t, { receipt });
-    await assert.rejects(write(), { message });
-    assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx]);
-  });
-}
-
-for (const [status, message] of [
-  [402, 'The free upload allowance is used up.'],
-  [400, 'Could not save the comment (400). Try again.'],
-]) {
-  test('a ' + status + ' never retries, signs again or writes the node', async (t) => {
-    const { write, paths } = setup(t, { receipt: new Response(null, { status }) });
-    await assert.rejects(write(), { message });
-    assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx]);
-  });
-}
-
-test('only the store request retries after acceptance', async (t) => {
-  const { write, signed, requests, paths } = setup(t, {
-    storeReplies: [() => Promise.reject(new TypeError()), () => new Response(null, { status: 503 })],
-  });
-  assert.equal(await write(), signed[0].id);
-  assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx, store, store, store]);
-  for (const request of requests.slice(2)) assert.ok(signed[0].raw.equals(request.body));
-});
-
-test('a reference receipt names its own commitment even when id resolves to its value', async (t) => {
-  const snapshot = 's'.repeat(43);
-  const reference = (id) =>
-    Response.json({
-      device: 'reference@1.0',
-      'reference-value': snapshot,
-      id: snapshot,
-      commitments: { transport: { 'commitment-device': 'httpsig@1.0' }, [id]: commitment },
-    });
-  const { write, signed, paths } = setup(t, { storeReplies: [reference] });
-  assert.equal(await write(), signed[0].id);
-  assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx, store]);
-});
-
-test('only the exact ANS-104 commitment counts as storage', async (t) => {
-  const storeReplies = [
-    (id) => Response.json({ id, body: id }),
-    () => Response.json({ commitments: { other: commitment } }),
-    (id) => Response.json({ commitments: { [id]: { 'commitment-device': 'httpsig@1.0' } } }),
-  ];
-  const { write, paths } = setup(t, { storeReplies });
-  await assert.rejects(write(), /accepted.*node.*[Dd]o not submit/);
-  assert.deepEqual(paths(), [info, SIGN_ITEM_PATH, tx, store, store, store]);
-});
-
-test('a missing or invalid origin stops before signing or posting', async (t) => {
-  for (const origin of [
-    null,
-    '',
-    'bad',
-    'ftp://host',
-    'https://a@b',
-    'http://host:65536',
-    'http://host/x',
-    'http://host/',
-    'http://host/..',
-    'http://host?',
-    'http://host#',
-    'http:host',
-    'http://host\\x',
-  ]) {
-    const { write, paths } = setup(t, { origin });
-    await assert.rejects(write(), /bundler/);
-    assert.deepEqual(paths(), [info]);
-  }
-});
-
-test('one-time video items go straight to storage without even discovering a bundler', async (t) => {
-  const { base, paths } = setup(t);
-  const signer = walletSigner(base);
-  const piece = new Blob(['video'], { type: 'video/mp4' });
-  const pieceId = await signer.write(piece, 'segment', { 'channel-id': 'c'.repeat(43), 'hls-key': '1' });
-  assert.match(pieceId, /^[\w-]{43}$/);
-  assert.deepEqual(paths(), [video]);
-});
+);

@@ -1,19 +1,18 @@
-import { verifiedRecord, writeMessage } from './stock-writes.mjs';
+import { owner, referenceMessage, verifiedRecord, writeMessage } from './stock-writes.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import {
-  normalizeReferenceMessage,
   referenceAuthority,
   referenceInitMessage,
   referenceQueryPage,
   referenceSetMessage,
   referenceSetsQuery,
+  referenceSigner,
   referenceTombstone,
   selectReferenceSet,
 } from '../../ui/util/nativeReferences.ts';
 import { nativeUploadItem, normalizeNativeUpload } from '../../ui/util/nativeUploads.ts';
 import { hyperbeamSearchRequest, SEARCH_HEADERS, SEARCH_PATH } from '../../ui/util/hyperbeamSearch.ts';
-import { committerAddress } from '../../ui/util/nativeMessageVerification.ts';
 import { hyperbeamImmutableUri } from '../../ui/util/hyperbeam-route.ts';
 
 const node = process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18811';
@@ -31,13 +30,10 @@ const page = await vite.ssrLoadModule('/ui/util/hyperbeam.ts');
 async function read(id) {
   const payload = await verifiedRecord(node, id);
   assert.ok(payload, 'unverified ' + id);
-  return { payload, owner: committerAddress(payload.commitments[id].committer) };
+  return { payload, owner: await owner(node, id) };
 }
 
-async function reference(id) {
-  const { payload, owner } = await read(id);
-  return normalizeReferenceMessage(payload, id, owner);
-}
+const reference = (id) => referenceMessage(node, id);
 
 async function upload(id) {
   const result = normalizeNativeUpload((await read(id)).payload);
@@ -50,7 +46,7 @@ async function candidates(init) {
   const response = await fetch(node + '/~query@1.0/graphql', {
     method: 'POST',
     headers: { accept: 'application/json', 'content-type': 'application/json' },
-    body: JSON.stringify({ query: referenceSetsQuery(referenceAuthority(init), init.id), variables: {} }),
+    body: JSON.stringify({ query: referenceSetsQuery(referenceSigner(init), init.id), variables: {} }),
   });
   assert.equal(response.ok, true);
   const page = referenceQueryPage(await response.json());
@@ -90,9 +86,9 @@ const source = { name: slug, media_type: 'video/mp4' };
 const content = { data_id: raw.id };
 const first = await write(
   nativeUploadItem(source, content, { title: `${slug}original`, description: 'clear me' }),
-  raw.cookie
+  raw.wallet
 );
-const created = await write(referenceInitMessage(first.id, 1000), raw.cookie);
+const created = await write(referenceInitMessage(first.id, 1000), raw.wallet);
 const init = await reference(created.id);
 assert.ok(init?.is_init);
 assert.equal(referenceAuthority(init), (await read(first.id)).owner);
@@ -107,9 +103,9 @@ const second = await write(
     tags: ['test-tag'],
     languages: ['fr'],
   }),
-  raw.cookie
+  raw.wallet
 );
-const edit = await write(referenceSetMessage(init.id, second.id, 2000), raw.cookie);
+const edit = await write(referenceSetMessage(init.id, second.id, 2000), raw.wallet);
 assert.equal((await head(init)).id, edit.id);
 const renamed = await upload(second.id);
 assert.equal(renamed.metadata.description, '');
@@ -127,13 +123,13 @@ assert.notEqual((await reference(foreign.id)).owner, referenceAuthority(init));
 assert.equal((await head(init)).id, edit.id, 'a set by another signer cannot move the head');
 
 // Of equal timestamps the device takes the earliest in discovery order.
-const tie = await write(referenceSetMessage(init.id, first.id, 2000), raw.cookie);
+const tie = await write(referenceSetMessage(init.id, first.id, 2000), raw.wallet);
 const order = (await candidates(init)).map((candidate) => candidate.id);
 assert.deepEqual([...order].sort(), [edit.id, tie.id].sort());
 assert.equal((await head(init)).id, order[0]);
 
-const tombstone = await write(referenceTombstone(init.id), raw.cookie);
-const deleted = await write(referenceSetMessage(init.id, tombstone.id, 4000), raw.cookie);
+const tombstone = await write(referenceTombstone(init.id), raw.wallet);
+const deleted = await write(referenceSetMessage(init.id, tombstone.id, 4000), raw.wallet);
 const last = await head(init);
 assert.equal(last.id, deleted.id);
 const ended = (await read(last.reference_value)).payload;

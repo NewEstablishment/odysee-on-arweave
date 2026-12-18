@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
-import { checkBundler } from './stock-bundler.mjs';
+import { injectWallet } from './injected-wallet.mjs';
+import { testWallet } from './test-wallet.mjs';
 
 const frontend = process.env.BASE_URL || 'http://127.0.0.1:1337';
 const nodeBase = process.env.HYPERBEAM_BASE_URL || 'http://127.0.0.1:18809';
@@ -9,8 +10,6 @@ const browser = await chromium.launch({
   ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}),
 });
 const harness = `${frontend}/${'h'.repeat(43)}/`;
-// The stand-in bundler meters every signer; fund each before its first item.
-const bundler = await checkBundler(nodeBase);
 const modulePath = '/ui/util/hyperbeam.ts';
 const contexts = [];
 const appErrors = [];
@@ -18,6 +17,7 @@ const appErrors = [];
 async function actor(name) {
   const context = await browser.newContext();
   contexts.push(context);
+  const wallet = await injectWallet(context, testWallet(process.env.TEST_WALLET_KIND || 'rsa'));
   const page = await context.newPage();
   let showApp = false;
   page.on('pageerror', (error) => {
@@ -32,7 +32,6 @@ async function actor(name) {
         body: '<!doctype html><html><body>Native notification integration</body></html>',
       });
     if (/^\/(?:id(?:\?|\/|$)|~|[A-Za-z0-9_-]{43}(?:\/|$))/.test(url.pathname)) {
-      if (nodeBase + url.pathname + url.search === bundler.url) await bundler.credit(route.request().postDataBuffer());
       try {
         const response = await route.fetch({
           url: `${nodeBase}${url.pathname}${url.search}`,
@@ -63,12 +62,13 @@ async function actor(name) {
     window.Buffer = (await import('/node_modules/.vite/deps/buffer.js')).Buffer;
   });
   const profile = await page.evaluate(
-    async (name) => (await import('/ui/util/hyperbeamAccount.ts')).signUpHyperbeam(name),
+    async (name) => (await import('/ui/util/hyperbeamAccount.ts')).signUpHyperbeam(name, { provider: 'permaweb' }),
     name
   );
   return {
     page,
     profile,
+    wallet,
     showApp: () => {
       showApp = true;
     },
@@ -110,25 +110,27 @@ try {
       const signer = (await import(path)).activeWalletSigner();
       const { nativeUploadItem } = await import(uploads);
       const { referenceInitMessage } = await import(references);
-      const dataId = await signer.write(
-        new Blob(['native notification fixture'], { type: 'application/octet-stream' }),
-        'fixture'
-      );
-      const item = await signer.write(
-        nativeUploadItem(
-          {
-            name: `notification-video-${Date.now()}`,
-            media_type: 'video/mp4',
-            size: 27,
-            channel_id: profile.id,
-            channel_name: profile.name,
-          },
-          { data_id: dataId },
-          { title: 'Notification test video' }
-        ),
-        'upload'
-      );
-      return signer.write(referenceInitMessage(item, Date.now()), 'upload reference');
+      return signer.write(async (write) => {
+        const dataId = await write(
+          new Blob(['native notification fixture'], { type: 'application/octet-stream' }),
+          'fixture'
+        );
+        const item = await write(
+          nativeUploadItem(
+            {
+              name: `notification-video-${Date.now()}`,
+              media_type: 'video/mp4',
+              size: 27,
+              channel_id: profile.id,
+              channel_name: profile.name,
+            },
+            { data_id: dataId },
+            { title: 'Notification test video' }
+          ),
+          'upload'
+        );
+        return write(referenceInitMessage(item, Date.now()), 'upload reference');
+      });
     },
     {
       profile: creator.profile,
@@ -221,8 +223,10 @@ try {
   await viewer.page.getByText('Sign in to view notifications', { exact: true }).waitFor();
   assert.equal(await viewer.page.locator('.notification__wrapper').count(), 0);
   assert.deepEqual(appErrors, []);
+  // Each action's items reached the wallet's dispatch, the fixture bytes aside.
+  assert.ok(viewer.wallet.dispatched.length > 0 && creator.wallet.dispatched.length > 0);
   console.log(
-    'PASS: real cookie accounts, follow bell, upload/reply discovery, verified authors, rendered inbox filters, mark all read, header dismissal, encrypted receipts after reload, comment links and sign-out.'
+    'PASS: real wallet accounts, follow bell, upload/reply discovery, verified authors, rendered inbox filters, mark all read, header dismissal, encrypted receipts after reload, comment links and sign-out.'
   );
 } finally {
   await Promise.all(
