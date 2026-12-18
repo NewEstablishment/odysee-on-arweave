@@ -113,7 +113,8 @@ export function ans104Bundle(items: Array<Signed>): Uint8Array {
 // A data-only transaction whose data is the bundle. The wallet signs it as
 // an item and sends it to its bundler, which unpacks the items by their IDs.
 export async function bundleTransaction(items: Array<Signed>) {
-  const module: any = await import('arweave');
+  // As `util/arweave` reads it: the browser build's default export.
+  const { default: module }: any = await import('arweave');
   const Arweave = module.default || module;
   // The anchor and reward are the wallet's to set: the page reads no gateway.
   const transaction = await Arweave.init({}).createTransaction({ data: ans104Bundle(items), last_tx: '', reward: '0' });
@@ -236,10 +237,12 @@ export function walletSigner(
 
   async function sign(inputs: Array<Item>): Promise<Array<Signed>> {
     const provider = await activeProvider();
+    // The wallet gets copies: each item must be the one the page asked for.
+    const asked = inputs.map(({ data, tags }) => ({ data: data.slice(), tags: tags.map((tag) => ({ ...tag })) }));
     const signed =
-      inputs.length > 1 && provider.batchSignDataItem
-        ? await provider.batchSignDataItem(inputs)
-        : await Promise.all(inputs.map((input) => provider.signDataItem(input)));
+      asked.length > 1 && provider.batchSignDataItem
+        ? await provider.batchSignDataItem(asked)
+        : await Promise.all(asked.map((input) => provider.signDataItem(input)));
     if (signed?.length !== inputs.length) throw new Error('The wallet did not sign every item.');
     return Promise.all(signed.map((bytes, index) => checkedItem(bytes, inputs[index], wallet.address)));
   }

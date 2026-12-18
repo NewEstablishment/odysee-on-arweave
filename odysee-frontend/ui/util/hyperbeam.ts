@@ -2977,6 +2977,7 @@ async function nativeReferenceClaim(init: ReferenceMessage): Promise<any | null>
     ...init.payload,
     message_id: init.id,
     'hyperbeam-owner': init.owner,
+    'hyperbeam-committer': init.committer,
   });
   if (playlist) return nativePlaylistReferenceClaim(playlist);
   const current = await fetchReferenceItem(init);

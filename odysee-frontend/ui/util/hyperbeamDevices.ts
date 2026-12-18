@@ -16,7 +16,7 @@ export function hyperbeamNodeEnabled() {
   return Boolean(hyperbeamNodeBase());
 }
 
-// On a HyperBEAM node the write API is a cookie-authed commit, not the legacy
+// On a HyperBEAM node the user's wallet signs each write, not the legacy
 // verified-email account. Uploads work without that account, so treat the node
 // being present as upload being available. Scoped to the upload path only; do
 // NOT fold this into the app-wide verified-email gate.
