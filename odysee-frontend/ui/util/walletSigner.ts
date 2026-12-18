@@ -58,9 +58,9 @@ function nodeUnavailable(): never {
   throw new Error('Could not reach the node. Check your connection and try again.');
 }
 
-// The picker supplies retry fields only for init, segments and generated
-// thumbnails. A playlist is a signed text message, even with Type=video.
-function localOnly(message: Message | Blob) {
+// Video bytes stay on the node: they are stored and never dispatched. A
+// playlist is a signed text message, even with Type=video.
+function staysOnNode(message: Message | Blob) {
   return (
     message instanceof Blob &&
     (!message.type || message.type === 'application/octet-stream' || message.type.startsWith('video/'))
@@ -258,7 +258,7 @@ export function walletSigner(
         if (!(message instanceof Blob)) message = flatMessage(message);
         const [item] = await sign([await walletItem(message)]);
         await storeItem(base, item, label, message instanceof Blob ? STORE_VIDEO_PATH : STORE_ITEM_PATH);
-        if (!localOnly(message)) items.push(item);
+        if (!staysOnNode(message)) items.push(item);
         return item.id;
       });
       if (items.length) {
