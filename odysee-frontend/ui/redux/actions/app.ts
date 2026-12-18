@@ -456,12 +456,15 @@ export function doGetAndPopulatePreferences(syncId?: number) {
     }
 
     function failCb(er) {
-      dispatch(
-        doToast({
-          isError: true,
-          message: __('Unable to load your saved preferences.'),
-        })
-      );
+      // A locked wallet is not a failure: the app's banner offers Unlock.
+      if (er?.code !== 'user-action-required') {
+        dispatch(
+          doToast({
+            isError: true,
+            message: __('Unable to load your saved preferences.'),
+          })
+        );
+      }
       dispatch({
         type: ACTIONS.SYNC_FATAL_ERROR,
         error: er,
