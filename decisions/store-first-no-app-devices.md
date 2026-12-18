@@ -22,8 +22,9 @@ inversion that makes the store unusable without the whole device fleet.
   seed nodes run this repo as a rebar3 dependency; pure serving nodes
   need only stock HyperBEAM + `trusted-devices` (`lbry@1.0`) +
   `hb_store_remote_node` pointed at seed peers.
-- **Writes**: the default `~auth-hook@1.0` request hook (`?!=true`
-  commit key) signs the user's POST with a node-hosted per-user wallet;
+- **Writes**: the user's own wallet signs each item and the page stores it
+  with one POST ([self-custody](self-custody.md); until 17 Dec the
+  `~auth-hook@1.0` request hook signed with a node-hosted per-user wallet);
   uploads, comments, reactions, playlists, and subscriptions are ordinary committed messages written to the
   cache and discovered via `~query@1.0`'s match index — the architecture
   rave/moderation already proved for native comments, with no custom

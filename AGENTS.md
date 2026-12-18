@@ -403,10 +403,10 @@ and hydration happens afterward. Indexing a message must not mutate it.
 ### Authentication
 
 - The page sends no credential: the account's wallet signs each write.
-  `config.json` keeps `auth-hook@1.0` with `cookie@1.0` as the secret
-  provider only so a beta account's Gateway key can be exported once
-  (`~secret@1.0/export`) by the migration in
-  [self-custody](decisions/self-custody.md).
+  The node signs nothing for users: `config.json` has no `auth-hook@1.0`.
+  A beta account's Gateway key is exported once through stock
+  `~secret@1.0/export` (its default `cookie@1.0` access control) by the
+  migration in [self-custody](decisions/self-custody.md).
 - The web server and the dev server forward device paths to the node
   unchanged (`web/src/hyperbeamNodeForward.js`). They hold no signer and add
   no credential.

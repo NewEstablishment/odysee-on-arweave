@@ -5,33 +5,6 @@
   "rate-limit-period": 60,
   "rate-limit-max": 10000,
   "rate-limit-min": 0,
-  "hook-auth-ignored-keys": [
-    "secret",
-    "cookie",
-    "set-cookie",
-    "path",
-    "method",
-    "authorization",
-    "!",
-    "accept",
-    "accept-bundle",
-    "ao-peer",
-    "ao-peer-port",
-    "committers",
-    "host",
-    "user-agent",
-    "origin",
-    "referer",
-    "connection",
-    "accept-language",
-    "accept-encoding",
-    "sec-fetch-dest",
-    "sec-fetch-mode",
-    "sec-fetch-site",
-    "sec-ch-ua",
-    "sec-ch-ua-mobile",
-    "sec-ch-ua-platform"
-  ],
   "search-index-store": {
     "store-module": "hb_store_lmdb",
     "ao-types": "atom=(\"store-module\")",
@@ -142,19 +115,6 @@
     "request": [
       {
         "device": "rate-limit@1.0"
-      },
-      {
-        "device": "auth-hook@1.0",
-        "path": "request",
-        "secret-provider": {
-          "device": "cookie@1.0"
-        },
-        "when": {
-          "keys": [
-            "authorization",
-            "!"
-          ]
-        }
       },
       {
         "device": "name@1.0"
