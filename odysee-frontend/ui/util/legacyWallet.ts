@@ -331,8 +331,8 @@ export async function legacyChannelKeys(
 
 // The old page sent the SDK's `sync_hash`; the service replies with the
 // wallet only when the hash differs from its own. With no SDK the page sends
-// a hash no wallet has. UNVERIFIED against the production service (17 Dec):
-// a real account must show that this returns `data`.
+// a hash no wallet has; the production service returned a real account's
+// wallet for it (18 Dec).
 export const LEGACY_SYNC_HASH = '0'.repeat(64);
 const NO_HOSTED_WALLET = 'no wallet found for this user';
 

@@ -69,7 +69,13 @@ are not in it as PEMs.
 
 5. **`sync/get` sends a hash no wallet has.** The service returns the wallet
    only when the hash differs from its own. The page has no SDK hash, so it
-   sends 64 zeros. Not checked against the production service.
+   sends 64 zeros. Checked on 18 Dec with a new test account: the production
+   service returned its wallet, which opened with an empty password, and the
+   proxy's `channel_list` answered from `localhost:1337`.
+
+   A channel made after the node's claim table was built isn't on the node,
+   so the move can't find it (one made at 13:53 UTC on 18 Dec, checked on
+   node 19545). The table must be current when the move is used.
 
 6. **No node-held keys.** The hosted wallet service is the only source, kept
    up for a period. The beta's Gateway Wallet export (`~secret@1.0/export`)
