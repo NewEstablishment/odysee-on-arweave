@@ -74,6 +74,42 @@ finding with the behaviour seen and the PermawebOS source it comes from. `observ
 that it cannot call wrong, such as the embedded wallet still showing its welcome screen after a wallet is set up in
 its window (headless only).
 
+## Odysee on a node
+
+`odysee.e2e.mjs` runs the same wallets against the Odysee page itself, served from a node's manifest:
+
+```sh
+pnpm test:wallet-odysee --page=http://127.0.0.1:19545/<manifest ID>/ [--only=extension,web,web-paced] [--headed]
+```
+
+It runs three ways, each with a fresh profile, key and channel:
+
+- **extension**: the extension, at the pace of the script;
+- **web**: the hosted wallet embedded with `?web-wallet=http://localhost:19763/`, a different site from the page, at
+  the pace of the script;
+- **web-paced**: the same, but each step waits until the wallet has had fewer than 20 requests in the last minute
+  (it refuses more than 60), and the uploads come before the reload, while the wallet is unlocked.
+
+The page has no control that opens the embedded wallet, and the wallet's bundler defaults to `https://up.arweave.net`,
+so before sign-up the harness calls the SDK's `open()` on the page's provider and sets the wallet up in its own
+window. The legacy video is paused after each visit: the page plays the next claim when one ends.
+
+Evidence goes to `$ODYSEE_E2E_EVIDENCE/<timestamp>/<mode>/`: a screenshot per step and per wallet window (a window
+that closes by itself is kept as soon as it shows anything), the page's text when a step fails, and `requests.json`
+(every request with its method, URL, status, and whether the page or the wallet made it). `summary.json`, one level
+up, has each step's checks, the windows, the page's console errors, and the web wallet's protocol messages (methods,
+outcomes and hints, not data).
+
+| Step | Checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | The home page shows claims; a search finds results; the first result from a channel, a legacy video, plays.                                                                                                                                                                                                                                                                                                                                                                                                                |
+| 2    | Sign-up offers no Gateway or cookie wallet, selects the wallet in use, and asks the wallet to connect once; the account menu names the new channel.                                                                                                                                                                                                                                                                                                                                                                        |
+| 3    | Profile title and bio, a comment, a like, a follow, a new playlist holding the video, and the 24-hour clock (an encrypted preference). For each: no wallet window, except one to unlock the web wallet; each signed item stored by exactly one POST to `~ans104@1.0/deserialize&cache-control=no-cache,store`, signed by the account; nothing to `~relay`, `~secret` or `~message@1.0/commit`; one dispatch to the bundler sink, unpacking to the stored items; shown at once. Then every write is checked after a reload. |
+| 4    | A typical 4 s clip, then one small enough for the wallet's 200 KB batch limit: every piece stored once, by the video route, signed by the account and not dispatched; the playlist item and reference dispatched; the video plays after a reload.                                                                                                                                                                                                                                                                          |
+| 5    | No request from the page, or from the wallet once set up, to arweave.net or another public bundler; no cookies sent; no `credentials: include` from the page; no `secret-` or `wallet-` cookie.                                                                                                                                                                                                                                                                                                                            |
+
+A step in which the web wallet refuses a request over its rate limit fails, with that as its cause.
+
 ## Not covered
 
 - Creating a wallet ("Create a wallet"): setup imports a key file.

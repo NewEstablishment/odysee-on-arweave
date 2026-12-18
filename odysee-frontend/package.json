@@ -79,7 +79,8 @@
     "test:native-notifications": "node --experimental-strip-types --test tests/scripts/native-notifications.mjs",
     "test:native-stock-notifications": "node tests/scripts/native-stock-notifications-smoke.mjs",
     "test:legacy-migration": "node --experimental-strip-types tests/scripts/legacy-wallet.mjs && node --experimental-strip-types tests/scripts/recovery-kit-email.mjs",
-    "test:wallet-permawebos": "node tests/e2e/wallet/permawebos.smoke.mjs"
+    "test:wallet-permawebos": "node tests/e2e/wallet/permawebos.smoke.mjs",
+    "test:wallet-odysee": "node tests/e2e/wallet/odysee.e2e.mjs"
   },
   "dependencies": {
     "@codemirror/language": "^6.12.2",

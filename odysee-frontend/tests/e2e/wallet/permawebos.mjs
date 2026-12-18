@@ -520,9 +520,14 @@ async function choosePassword(page, password) {
 }
 
 async function openSettings(page, section) {
-  await page.getByRole('button', { name: 'Wallet actions', exact: true }).click();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('heading', { name: 'Settings', level: 1 }).waitFor();
+  await settle(page);
+  const settings = page.getByRole('heading', { name: 'Settings', level: 1 });
+  // The hosted wallet's settings window opens on its settings.
+  if (!(await settings.isVisible())) {
+    await page.getByRole('button', { name: 'Wallet actions', exact: true }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  }
+  await settings.waitFor();
   await page.getByRole('button', { name: section, exact: true }).click();
   await page.getByRole('heading', { name: section, level: 1 }).waitFor();
 }
