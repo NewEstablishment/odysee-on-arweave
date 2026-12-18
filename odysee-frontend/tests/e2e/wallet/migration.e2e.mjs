@@ -1,13 +1,14 @@
-// node tests/e2e/wallet/migration.e2e.mjs --fixture=<legacy fixture> [--page=http://localhost:19652/]
-//   [--standin=http://127.0.0.1:19651] [--only=extension|web] [--headed]
+// node tests/e2e/wallet/migration.e2e.mjs --fixture=<legacy fixture> --page=<node>/<manifest ID>/
+//   [--standin=http://127.0.0.1:19651] [--wallet=<hosted wallet URL>] [--only=extension|web] [--headed]
 //
 // The legacy account migration with the real PermawebOS wallets, as the
 // unpacked extension and as the hosted web wallet embedded in the page,
 // against a running migration environment (odysee-frontend/AGENTS.md "Legacy
 // account migration"): the prompt, the keys moved into the wallet with its
 // own approvals, signed in as the legacy channel, its writes, a reload, the
-// recovery kits, and the beta Gateway Wallet's export. The fixture's session
-// token and keys are never printed; a kit is compared by its public keys.
+// recovery kits, an encrypted preference, the wallet's decrypts, and the beta
+// Gateway Wallet's export. The fixture's session token and keys are never
+// printed; a kit is compared by its public keys.
 // Evidence goes to $MIGRATION_E2E_EVIDENCE/<timestamp>/{extension,web}/
 // (default test-results/migration-e2e/). See README.md.
 import assert from 'node:assert/strict';
@@ -19,21 +20,42 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { ArweaveSigner, createData } from 'warp-arbundles';
+import { rsaAddress } from '../../../ui/util/legacyWallet.ts';
 import { STORE_ITEM_PATH, STORE_VIDEO_PATH } from '../../../ui/util/nativeWrite.mjs';
+import { withRsaPrimes } from '../../../ui/util/rsaJwk.ts';
 import { writeChannel } from '../../scripts/stock-writes.mjs';
 import * as W from './permawebos.mjs';
 
 const argument = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
-const PAGE = new URL(argument('page') || 'http://localhost:19652/');
+const PAGE = new URL(argument('page') || process.env.MIGRATION_PAGE_URL || '');
+assert.match(PAGE.pathname, /^\/[A-Za-z0-9_-]{43}\/$/, 'Pass the page as --page=<node>/<manifest ID>/');
 const BASE = PAGE.origin;
+// The node the page reads and writes: its `hb-node`, or the node serving it.
+const NODE = new URL(PAGE.searchParams.get('hb-node') || PAGE.origin).origin;
 const STANDIN = new URL(argument('standin') || process.env.LEGACY_STANDIN_URL || 'http://127.0.0.1:19651').origin;
 const fixturePath = argument('fixture') || process.env.LEGACY_STANDIN_FIXTURE;
 assert.ok(fixturePath, 'Pass the legacy fixture as --fixture=<path>');
 const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
 const only = argument('only');
 const headless = !process.argv.includes('--headed');
-// Another site than the page (localhost), as the hosted wallet is in production.
-const WALLET_URL = `${W.WALLET_ORIGIN}/`;
+// Another site than the page, as the hosted wallet is in production.
+// `--wallet` names a hosted wallet already serving the page's origin.
+const WALLET_URL = argument('wallet') || `${W.WALLET_ORIGIN}/`;
+const WALLET_ORIGIN = new URL(WALLET_URL).origin;
+// What the page shows when a wallet refuses to decrypt its private data, and
+// when it could not load the preferences at all.
+const DECRYPT_FAILURES = /Invalid decryption options|Failed to synchronize settings/;
+const NOTICES = new RegExp(`${DECRYPT_FAILURES.source}|Unable to load your saved preferences`);
+// The page's permissions, as `util/walletSigner` asks them.
+const PERMISSIONS = ['ACCESS_ADDRESS', 'ACCESS_PUBLIC_KEY', 'SIGN_TRANSACTION', 'DISPATCH', 'DECRYPT'];
+// The page's web wallet: the provider it hands the wallet's frame.
+const PROVIDER = `(() => {
+  const iframe = document.querySelector('iframe[src*="permawebos-web-wallet"]');
+  let fiber = iframe?.[Object.keys(iframe).find((key) => key.startsWith('__reactFiber$'))];
+  while (fiber && typeof fiber.memoizedProps?.provider?.connect !== 'function') fiber = fiber.return;
+  if (!fiber) throw new Error('The page shows no web wallet');
+  return fiber.memoizedProps.provider;
+})()`;
 const MAIN = '@legacy-main';
 const LOCKED = 'Your wallet is locked. Unlock it to load your settings and private playlists.';
 const PROMPT = 'Move your Odysee account to your own wallet';
@@ -61,6 +83,7 @@ console.log(out);
 const summary = {
   startedAt: new Date().toISOString(),
   page: PAGE.href,
+  node: NODE,
   standin: STANDIN,
   headless,
   frontend: execFileSync('git', ['-C', import.meta.dirname, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
@@ -125,7 +148,7 @@ async function runMode(mode) {
   const result = { steps: [] };
   summary.modes[mode] = result;
   const password = 'harness-' + randomBytes(9).toString('base64url');
-  if (mode === 'web') {
+  if (mode === 'web' && !argument('wallet')) {
     hostedBuild ??= await W.buildHostedWallet({ outDir: path.join(temp, 'hosted-wallet'), clientOrigins: [BASE] });
     const hosted = await W.startHostedWallet({ dir: hostedBuild, clientOrigins: [BASE] });
     cleanups.push(hosted.stop);
@@ -148,61 +171,6 @@ async function runMode(mode) {
     console.log(`${entry.pass ? 'pass' : 'FAIL'} ${mode} ${id} ${title}${entry.pass ? '' : ': ' + entry.error}`);
     save();
     return entry;
-  }
-
-  // 0: the embedded wallet on the page as the dev server serves it, with the
-  // wallet as served, then with a wallet host that lets the page embed it.
-  if (mode === 'web') {
-    const tried = {};
-    for (const isolatedWallet of [false, true]) {
-      const name = isolatedWallet ? 'as-served-wallet-coep' : 'as-served';
-      const dev = await openBrowser(mode, {
-        shot,
-        password,
-        name,
-        log: (result[name] = {}),
-        asServed: true,
-        isolatedWallet,
-      });
-      const id = isolatedWallet ? '0b' : '0a';
-      tried[id] = await step(
-        id,
-        `the embedded wallet on the page as the dev server serves it${isolatedWallet ? ', the wallet sending COEP and CORP' : ''}`,
-        dev,
-        async (entry) => {
-          const response = await dev.page.goto(dev.url('/'));
-          entry.headers = {
-            'cross-origin-opener-policy': response.headers()['cross-origin-opener-policy'] ?? null,
-            'cross-origin-embedder-policy': response.headers()['cross-origin-embedder-policy'] ?? null,
-          };
-          await dev.handsOff();
-          entry.crossOriginIsolated = await dev.read('crossOriginIsolated');
-          entry.connect = await dev.connectFromClick(60_000);
-          await delay(3000);
-          await dev.quietShot(`${id}-as-served`);
-          entry.walletFrame = dev.net.log
-            .filter(({ url }) => url.startsWith(`${W.WALLET_ORIGIN}/?`))
-            .map(({ status, failure }) => ({ status, failure }));
-          entry.windows = dev.windows.log.map(briefWindow);
-        }
-      );
-      await dev.close();
-    }
-    const [a, b] = [tried['0a'], tried['0b']];
-    if (!a.connect?.address)
-      summary.findings.push({
-        mode,
-        title: `The embedded web wallet cannot work on the dev server's page: connect() fails ("${a.connect?.error}")`,
-        behaviour: [
-          `The page is served with ${JSON.stringify(a.headers)} (crossOriginIsolated ${a.crossOriginIsolated}).`,
-          `As served, the wallet's frame load fails (${a.walletFrame?.map(({ failure, status }) => failure || status).join(', ') || 'no request'}) and the client's handshake times out; its approval window shows ${JSON.stringify(a.windows?.find(({ kind }) => kind !== 'window')?.shown ?? null)}.`,
-          `With the wallet's documents sending COEP credentialless and CORP cross-origin, the frame loads (${b.walletFrame?.map(({ failure, status }) => failure || status).join(', ') || 'no request'}) but connect() fails with "${b.connect?.error}": COOP same-origin severs the approval window's opener, through which it reaches the wallet.`,
-          'The production server (web/index.js) sends neither header: the web wallet runs below get the page without them.',
-        ].join(' '),
-        where:
-          'odysee-frontend vite.config.ts:1123-1126 (server.headers); PermawebOS platforms/web/package/src/client.ts:536-546 (handshake timeout), :644-660 (window closed); platforms/web/common/api/wallet/trustedWindowBridge.ts:71,133-137 (opener)',
-        screenshots: [shot('0a-as-served'), shot('0b-as-served')],
-      });
   }
 
   // 1 to 7: the legacy session, in one profile.
@@ -346,7 +314,7 @@ async function runMode(mode) {
       entry.titleBefore = await displayName.inputValue();
       await displayName.fill(title);
       await page.getByRole('button', { name: 'Save profile', exact: true }).click();
-      await page.waitForURL((url) => !url.search.includes('view=edit'), { timeout: 60_000 });
+      await page.waitForURL((url) => !url.hash.includes('view=edit'), { timeout: 60_000 });
       await browser.settle(before);
       await page.screenshot({ path: shot('5-edited') });
       entry.edit = await browser.checkWrite(before, 'profile title');
@@ -406,18 +374,94 @@ async function runMode(mode) {
     ];
   });
 
-  // Private data for a legacy channel: the page's decrypt and the wallet's answer.
-  const refused = result.session.walletMessages.filter(
-    ({ type, error }) => type === 'RESPONSE' && /Invalid decryption options/.test(error?.message ?? error ?? '')
+  await step(
+    '9',
+    `as ${MAIN}: an encrypted preference (24-hour clock) is saved, and is there after a reload`,
+    browser,
+    async (entry) => {
+      const box = page.locator('.settings-row', { hasText: '24-hour clock' }).getByRole('checkbox');
+      let before = browser.mark();
+      await browser.go('/$/settings');
+      await box.waitFor({ timeout: 60_000 });
+      // The page loads the stored preferences on entering its settings, and
+      // they replace a change made before they arrive.
+      await delay(3000);
+      entry.clock24h = !(await box.isChecked());
+      await box.click({ force: true });
+      await delay(2000);
+      assert.equal(await box.isChecked(), entry.clock24h, 'The change did not stay');
+      // Settings are stored when the user leaves the page.
+      await page
+        .getByRole('button', { name: 'Save' })
+        .or(page.getByRole('link', { name: 'Save' }))
+        .first()
+        .click();
+      await browser.settle(before);
+      await page.screenshot({ path: shot('9-saved') });
+      entry.write = await browser.checkWrite(before, 'preference');
+      browser.assertWrite(entry.write, main.address);
+
+      before = browser.mark();
+      await page.reload();
+      const text = await browser.handsOff();
+      entry.locked = text.includes(LOCKED);
+      entry.windowsOnLoad = browser.windowsSince(before);
+      if (mode === 'web') {
+        assert.deepEqual(entry.windowsOnLoad, [], 'A wallet window opened on load');
+        if (entry.locked) entry.unlock = await browser.unlock();
+      }
+      await browser.go('/$/settings');
+      await box.waitFor({ timeout: 60_000 });
+      const end = Date.now() + 30_000;
+      while ((await box.isChecked()) !== entry.clock24h && Date.now() < end) await delay(500);
+      entry.afterReload = await box.isChecked();
+      await page.screenshot({ path: shot('9-reloaded') });
+      entry.windows = browser.windowsSince(before);
+      assert.equal(entry.afterReload, entry.clock24h, 'The preference is not there after the reload');
+    }
   );
-  if (refused.length)
+
+  // Private data for a legacy channel: the page's decrypts and the wallet's
+  // answers, and what the page showed of any failure.
+  await step('10', `the wallet decrypts ${MAIN}'s private data: no refusal, no failure shown`, browser, async () => {
+    const messages = result.session.walletMessages;
+    const asked = new Set(
+      messages.filter(({ type, method }) => type === 'REQUEST' && method === 'decrypt').map(({ id }) => id)
+    );
+    const answers = new Map(
+      messages.filter(({ type, id }) => type === 'RESPONSE' && asked.has(id)).map((message) => [message.id, message])
+    );
+    const refusals = [...answers.values()].filter(({ error }) => error);
+    const report = {
+      decrypts: asked.size,
+      answered: answers.size,
+      refusals: refusals.length,
+      refusedWith: countBy(refusals, ({ error }) => error.message ?? String(error)),
+      shown: countBy(result.session.notices, ({ text }) => text),
+    };
+    assert.ok(report.decrypts > 0, 'The page asked no decrypt');
+    assert.equal(report.answered, report.decrypts, 'A decrypt was not answered');
+    assert.equal(report.refusals, 0, `The wallet refused ${report.refusals} decrypt(s)`);
+    assert.deepEqual(
+      countBy(
+        result.session.notices.filter(({ text }) => DECRYPT_FAILURES.test(text)),
+        ({ text }) => text
+      ),
+      {},
+      'The page showed a decrypt or settings failure'
+    );
+    return report;
+  });
+  const unavailable = result.session.notices.filter(({ text }) => /Unable to load your saved preferences/.test(text));
+  if (unavailable.length)
     summary.findings.push({
       mode,
-      title: `The wallet refuses the page's ECIES-secp256k1 decrypt for ${MAIN} (${refused.length}x): "Invalid decryption options."`,
-      behaviour: `The page asks \`decrypt(data, { name: "ECIES-secp256k1", label: <bytes> })\`; PermawebOS takes an ECIES label only as a string. The page shows ${JSON.stringify(result.steps.find(({ step }) => step === '6')?.notices ?? [])}.`,
+      title: `Each load with the wallet locked shows "Unable to load your saved preferences." beside the Unlock banner (${unavailable.length}x)`,
+      behaviour:
+        "The preference load on start fails with the wallet's user-action-required, which the page shows as its Unlock banner; the same failure also raises the error toast. After Unlock every decrypt is answered and the preference is there (steps 9 and 10).",
       where:
-        "odysee-frontend ui/util/walletSigner.ts:303 with ui/util/weavemail.ts:11 (label is a Uint8Array); the spec's test wallet takes bytes (tests/scripts/test-wallet.mjs:97); PermawebOS core/api/wallet/browserWalletApi.ts:214-216 (eciesLabel), :1390-1392, core/api/wallet/ecies.ts:17,30 (label: string)",
-      screenshot: shot('6-reloaded-comment'),
+        'odysee-frontend ui/redux/actions/app.ts:458-463 (failCb toasts every failure); ui/component/app/view.tsx:345-356 (user-action-required is the Unlock banner); ui/redux/actions/sync.ts:795-803',
+      screenshot: shot('6-on-load'),
     });
 
   await step(
@@ -448,8 +492,8 @@ async function runMode(mode) {
       await beta.page.goto(beta.url('/'));
       entry.onLoad = { prompt: (await beta.handsOff()).includes(PROMPT) };
       // The beta's sign-up made the node hold a key for this browser.
-      entry.generated = await beta.page.evaluate(async () => {
-        const response = await fetch('/~secret@1.0/generate?persist=client', {
+      entry.generated = await beta.page.evaluate(async (node) => {
+        const response = await fetch(`${node}/~secret@1.0/generate?persist=client`, {
           credentials: 'include',
           headers: { accept: 'application/json' },
         });
@@ -462,75 +506,36 @@ async function runMode(mode) {
           ([key, value]) => /address|keyid/i.test(key) && typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value)
         );
         return { status: response.status, keys: Object.keys(body || {}), addresses: Object.fromEntries(addresses) };
-      });
+      }, NODE);
       entry.cookies = (await beta.context.cookies()).map(({ name, domain, httpOnly }) => ({ name, domain, httpOnly }));
       assert.equal(entry.generated.status, 200, 'The node made no Gateway Wallet');
+      // The cookie alone gets no prompt: the page cannot read it, and offers
+      // the export for the account the beta saved (util/legacyMigration.ts).
       await beta.page.reload();
       const text = await beta.handsOff();
       await beta.quietShot('8a-cookie-only');
       entry.cookieOnly = { prompt: text.includes(PROMPT), dialog: (await beta.dialogState())?.text ?? null };
-      if (!entry.cookieOnly.prompt) {
-        summary.findings.push({
-          mode,
-          title: 'A beta Gateway cookie alone gets no export prompt',
-          behaviour:
-            "After `~secret@1.0/generate?persist=client` and a reload the page shows no dialog: it offers the Gateway export only when localStorage holds the beta's saved account (an `hyperbeam-account` or `hyperbeam-account-saved` with an id and a name and no wallet); the cookie is not readable from the page.",
-          where:
-            'ui/util/legacyMigration.ts:52-62 (gatewayAccount), :71 (the gateway source needs it); decisions/self-custody.md:102',
-          screenshot: shot('8a-cookie-only'),
-        });
-      }
       // The beta's channel, as its sign-up wrote it: signed by the Gateway
-      // key. The key comes from the page's own export, as the spec takes it,
-      // and is never printed or saved.
-      const exported = await beta.page.evaluate(async () => {
-        const { exportGatewayWallets } = await import('/ui/util/legacyWallet.ts');
-        return exportGatewayWallets(location.origin);
-      });
+      // key. The key comes from the node's export, as the page takes it, and
+      // is never printed or saved.
+      const exported = await exportGatewayWallets(beta.page);
       assert.equal(exported.length, 1, 'The node did not export one Gateway key');
       const [gateway] = exported;
       entry.exportedAddress = gateway.address;
-      const node = await beta.read(`import('/ui/util/hyperbeamDevices.ts').then((m) => m.hyperbeamNodeBase())`);
       const name = `@beta-${mode}-${randomBytes(3).toString('hex')}`;
-      const { id } = await writeChannel(node, name, gatewayWallet(gateway));
+      const { id } = await writeChannel(NODE, name, gatewayWallet(gateway));
       const saved = { id, name };
-      entry.betaChannel = { ...saved, owner: gateway.address, node };
-      // As the beta left a browser: its account with no wallet, signed in
-      // (`hyperbeam-account`) or signed out (`hyperbeam-account-saved`).
-      entry.savedAccount = {};
-      let offered;
-      for (const key of ['hyperbeam-account', 'hyperbeam-account-saved']) {
-        await beta.page.evaluate(
-          ([name, value]) => {
-            localStorage.removeItem('hyperbeam-account');
-            localStorage.removeItem('hyperbeam-account-saved');
-            localStorage.setItem(name, JSON.stringify(value));
-          },
-          [key, saved]
-        );
-        await beta.page.reload();
-        const shown = await beta.handsOff();
-        await beta.quietShot(`8b-${key}`);
-        entry.savedAccount[key] = {
-          prompt: shown.includes(PROMPT),
-          keptAfterLoad: (await beta.read(`localStorage.getItem('${key}')`)) !== null,
-        };
-        if (entry.savedAccount[key].prompt) {
-          offered = key;
-          break;
-        }
-      }
-      const signedInBeta = entry.savedAccount['hyperbeam-account'];
-      if (!signedInBeta.prompt)
-        summary.findings.push({
-          mode,
-          title: 'A beta account saved as signed in (`hyperbeam-account`, no wallet) gets no export prompt',
-          behaviour: `The record is ${signedInBeta.keptAfterLoad ? 'kept' : 'gone after the load'}: legacyMigrationSource asks getHyperbeamAccount() first, whose read() removes an account with no wallet, so gatewayAccount() then finds none.`,
-          where:
-            'ui/util/legacyMigration.ts:68 then :71; ui/util/hyperbeamAccount.ts:22-25 (read removes it); ui/util/legacyMigration.ts:54-62 (gatewayAccount)',
-          screenshot: shot('8b-hyperbeam-account'),
-        });
-      assert.ok(offered, "No export prompt with the beta's saved account either");
+      entry.betaChannel = { ...saved, owner: gateway.address, node: NODE };
+      // As the beta left a signed-in browser: its account, with no wallet.
+      await beta.page.evaluate((value) => localStorage.setItem('hyperbeam-account', JSON.stringify(value)), saved);
+      await beta.page.reload();
+      const shown = await beta.handsOff();
+      await beta.quietShot('8b-hyperbeam-account');
+      entry.savedAccount = {
+        prompt: shown.includes(PROMPT),
+        keptAfterLoad: (await beta.read(`localStorage.getItem('hyperbeam-account')`)) !== null,
+      };
+      assert.ok(entry.savedAccount.prompt, "No export prompt with the beta's saved account");
       const dialog = migrationDialog(beta.page);
       await dialog.getByRole('button', { name: 'Move my account' }).click();
       await dialog.getByText(saved.name, { exact: true }).waitFor({ timeout: 60_000 });
@@ -580,7 +585,7 @@ async function runMode(mode) {
 }
 
 // A fresh profile with the mode's wallet, and what the harness does in it.
-async function openBrowser(mode, { shot, password, name, log, asServed = false, isolatedWallet = false }) {
+async function openBrowser(mode, { shot, password, name, log }) {
   let context, worker;
   const profileDir = path.join(temp, `${mode}-${name}`);
   if (mode === 'extension') {
@@ -589,48 +594,33 @@ async function openBrowser(mode, { shot, password, name, log, asServed = false, 
     ({ context } = await W.launchBrowser({ profileDir, headless }));
   }
   cleanups.push(() => context.close());
-  // The dev server makes the page cross-origin isolated, which the embedded
-  // wallet cannot work in (step 0); the web wallet's runs get the page's
-  // documents without those two headers, as its production server sends them.
-  // A document the harness answers has no address space, so Chrome would ask
-  // before it reaches loopback (the stand-in, the wallet): that is granted.
-  if (mode === 'web' && !asServed) {
-    await context.grantPermissions(['local-network-access'], { origin: BASE });
-    await context.route(`${BASE}/**`, async (route) => {
-      if (route.request().resourceType() !== 'document') return route.fallback();
-      const response = await route.fetch();
-      const headers = response.headers();
-      delete headers['cross-origin-opener-policy'];
-      delete headers['cross-origin-embedder-policy'];
-      await route.fulfill({ response, headers });
-    });
-  }
-  // A wallet host that lets an isolated page embed its documents.
-  if (isolatedWallet)
-    await context.route(`${W.WALLET_ORIGIN}/**`, async (route) => {
-      if (route.request().resourceType() !== 'document') return route.fallback();
-      const response = await route.fetch();
-      const headers = {
-        ...response.headers(),
-        'cross-origin-embedder-policy': 'credentialless',
-        'cross-origin-resource-policy': 'cross-origin',
-      };
-      await route.fulfill({ response, headers });
-    });
   const net = traceNetwork(context);
   log.walletMessages = [];
   log.activation = [];
+  log.notices = [];
   context.on('console', (message) => {
     const [, kind, json] = message.text().match(/^__harness:(\w+) (.*)$/s) ?? [];
     if (kind === 'wallet') log.walletMessages.push({ at: Date.now(), ...JSON.parse(json) });
     else if (kind === 'activation') log.activation.push({ at: Date.now(), ...JSON.parse(json) });
     else if (kind === 'connected') log.connected = JSON.parse(json);
+    else if (kind === 'notice') log.notices.push({ at: Date.now(), ...JSON.parse(json) });
+    else if (NOTICES.test(message.text()))
+      log.notices.push({ at: Date.now(), console: message.type(), text: message.text().slice(0, 300) });
   });
   // The page reports through its console: an exposeBinding call is answered
   // by an evaluation, which counts as the user's activation.
-  await context.addInitScript(() => {
+  await context.addInitScript((failures) => {
     const debug = console.debug.bind(console);
     const tell = (kind, value) => debug(`__harness:${kind} ${JSON.stringify(value)}`);
+    // A failure the page shows, a toast included, which comes and goes.
+    if (window === top)
+      new MutationObserver((records) => {
+        for (const record of records)
+          for (const node of record.type === 'characterData' ? [record.target] : record.addedNodes) {
+            const text = node.textContent?.trim() ?? '';
+            if (new RegExp(failures).test(text)) tell('notice', { text: text.slice(0, 300) });
+          }
+      }).observe(document, { childList: true, characterData: true, subtree: true });
     // When the page has the user's activation, which lets the web wallet open
     // a window, and every window it opens.
     if (window === top && navigator.userActivation) {
@@ -663,7 +653,7 @@ async function openBrowser(mode, { shot, password, name, log, asServed = false, 
       const { id, method, error, approvalChannelId } = data;
       tell('wallet', { in: location.host, type, id, method, error, window: Boolean(approvalChannelId) });
     });
-  });
+  }, NOTICES.source);
   const windows = watchWindows(context, { password, shot, prefix: name === 'session' ? '' : `${name}-` });
 
   // The wallet, set up through its own screens with the local sinks.
@@ -721,7 +711,12 @@ async function openBrowser(mode, { shot, password, name, log, asServed = false, 
     read,
     mark,
     windowsSince,
-    url: (route) => BASE + route + (mode === 'web' ? `?web-wallet=${encodeURIComponent(WALLET_URL)}` : ''),
+    // The page routes by its address's fragment.
+    url: (route) =>
+      PAGE.href +
+      (mode === 'web' ? `${PAGE.search ? '&' : '?'}web-wallet=${encodeURIComponent(WALLET_URL)}` : '') +
+      '#' +
+      route,
     bodyText: () => read('document.body.innerText'),
     async close() {
       await context.close();
@@ -748,18 +743,11 @@ async function openBrowser(mode, { shot, password, name, log, asServed = false, 
       })()`),
     // The page's own navigation: a load would lock the web wallet again.
     async go(route) {
-      await page.evaluate((to) => {
-        history.pushState({}, '', to);
-        dispatchEvent(new PopStateEvent('popstate', { state: {} }));
-      }, route);
+      await page.evaluate((to) => (location.hash = to), route);
       await delay(1000);
     },
     async activeAddress() {
-      return read(
-        mode === 'web'
-          ? `import('/ui/util/webWallet.ts').then((m) => m.embeddedWebWallet().provider.getActiveAddress())`
-          : 'window.permawebConnect.getActiveAddress()'
-      );
+      return read(`${mode === 'web' ? PROVIDER : 'window.permawebConnect'}.getActiveAddress()`);
     },
     // The wallets the wallet holds, as its own storage has them: names,
     // addresses and public keys only.
@@ -778,7 +766,7 @@ async function openBrowser(mode, { shot, password, name, log, asServed = false, 
       if (mode === 'extension')
         return pick(await worker.evaluate(() => chrome.storage.local.get(['wallets', 'activeWalletId'])));
       // The frame's storage, which is the page's partition of the wallet's.
-      const frame = page.frames().find((candidate) => candidate.url().startsWith(`${W.WALLET_ORIGIN}/?`));
+      const frame = page.frames().find((candidate) => candidate.url().startsWith(`${WALLET_ORIGIN}/?`));
       assert.ok(frame, 'The embedded wallet is not on the page');
       return pick(
         await frame.evaluate(() => ({
@@ -792,22 +780,24 @@ async function openBrowser(mode, { shot, password, name, log, asServed = false, 
     // it at the local sinks and auto-signs.
     async connectFromClick(timeoutMs) {
       log.connected = null;
-      await page.evaluate(async () => {
-        const [{ connectWallet }, { webWalletUrl }] = await Promise.all([
-          import('/ui/util/walletSigner.ts'),
-          import('/ui/util/webWallet.ts'),
-        ]);
+      // The page's own provider, as `util/walletSigner` connects it.
+      await page.waitForFunction(() => document.querySelector('iframe[src*="permawebos-web-wallet"]'));
+      const onClick = (wallet, permissions) => {
         const tell = (value) => console.debug(`__harness:connected ${JSON.stringify(value)}`);
         addEventListener(
           'click',
           () =>
-            connectWallet({ provider: 'web', url: webWalletUrl() }).then(
-              ({ address }) => tell({ address }),
-              (error) => tell({ error: error.message })
-            ),
+            wallet
+              .connect(permissions, { name: 'Odysee' })
+              .then(() => wallet.getActiveAddress())
+              .then(
+                (address) => tell({ address }),
+                (error) => tell({ error: error.message })
+              ),
           { once: true, capture: true }
         );
-      });
+      };
+      await page.evaluate(`(${onClick})(${PROVIDER}, ${JSON.stringify(PERMISSIONS)})`);
       // A click on the dialog's text, or on the page beside the sidebar.
       if (await read(`Boolean(document.querySelector('${DIALOG} p'))`))
         await migrationDialog(page).locator('p').first().click();
@@ -885,7 +875,7 @@ async function openBrowser(mode, { shot, password, name, log, asServed = false, 
       const posts = net.log
         .slice(before.net)
         .filter(
-          ({ method, url }) => method === 'POST' && [BASE + STORE_ITEM_PATH, BASE + STORE_VIDEO_PATH].includes(url)
+          ({ method, url }) => method === 'POST' && [NODE + STORE_ITEM_PATH, NODE + STORE_VIDEO_PATH].includes(url)
         );
       const stored = await Promise.all(
         posts.map(async (post) => {
@@ -971,19 +961,8 @@ async function openBrowser(mode, { shot, password, name, log, asServed = false, 
 
   // The embedded wallet's settings window, opened from its own screen.
   async function configureWebWallet() {
-    const opened = await page.evaluate(() => {
-      const iframe = document.querySelector('iframe[src*="permawebos-web-wallet"]');
-      let fiber = iframe?.[Object.keys(iframe).find((key) => key.startsWith('__reactFiber$'))];
-      for (; fiber; fiber = fiber.return) {
-        if (typeof fiber.memoizedProps?.provider?.open === 'function') {
-          fiber.memoizedProps.provider.open();
-          return true;
-        }
-      }
-      return false;
-    });
-    assert.ok(opened, "Could not open the embedded wallet through the page's provider");
-    const frame = page.frames().find((candidate) => candidate.url().startsWith(W.WALLET_ORIGIN));
+    await page.evaluate(`${PROVIDER}.open()`);
+    const frame = page.frames().find((candidate) => candidate.url().startsWith(WALLET_ORIGIN));
     // Headless Chromium sends the frame no focus event when a wallet window closes.
     await frame.evaluate(() => dispatchEvent(new Event('focus')));
     const actions = frame.getByRole('button', { name: 'Wallet actions', exact: true });
@@ -1032,6 +1011,31 @@ function checkKit(text, claim) {
     claimId: text.includes(claim.claim_id),
     address: text.includes(claim.address),
   };
+}
+
+// The node's Gateway keys for the browser's cookie, as the page's
+// `exportGatewayWallets` reads them (ui/util/legacyWallet.ts).
+async function exportGatewayWallets(page) {
+  const { status, text } = await page.evaluate(async (node) => {
+    const response = await fetch(`${node}/~secret@1.0/export`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { accept: 'application/json', 'content-type': 'application/json', 'accept-bundle': 'true' },
+      body: JSON.stringify({}),
+    });
+    return { status: response.status, text: await response.text() };
+  }, NODE);
+  assert.equal(status, 200, `The node did not export the Gateway Wallet (${status})`);
+  const exported = JSON.parse(text);
+  const entries = Array.isArray(exported) ? exported : exported?.wallet ? [exported] : Object.values(exported || {});
+  return Promise.all(
+    entries
+      .filter(({ wallet }) => typeof wallet === 'string')
+      .map(async ({ wallet }) => {
+        const { kty, n, e, d, p, q, dp, dq, qi } = withRsaPrimes(JSON.parse(wallet));
+        return { address: await rsaAddress(n), jwk: { kty, n, e, d, p, q, dp, dq, qi } };
+      })
+  );
 }
 
 // The beta's Gateway key as a wallet here, to write its channel. Its writes
@@ -1184,7 +1188,7 @@ function traceNetwork(context) {
       source: origin === BASE ? 'page' : origin ? 'wallet' : 'unknown',
       from: origin,
     };
-    if (request.method() === 'POST' && request.url().startsWith(BASE + STORE_ITEM_PATH))
+    if (request.method() === 'POST' && request.url().startsWith(NODE + STORE_ITEM_PATH))
       entry.body = request.postDataBuffer();
     // What the wallet asked a host off the machine, to name it.
     else if (
