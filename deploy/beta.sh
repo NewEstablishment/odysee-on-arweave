@@ -874,17 +874,14 @@ stage_caddy() {
 FAILED=0
 ok() { log "  ok    $*"; }
 bad() { log "  FAIL  $*"; FAILED=$((FAILED + 1)); }
-# Ask for a client wallet, then sign and store one small test message.
+# Store one signed test item the way the page stores a user's write.
 write_probe() { # BASE-URL [CURL-OPTIONS]
-    local base=$1 headers cookie
+    local base=$1 id=ypzf9ALeVu6rW4o0KOa3AUUzQFxExkEUee2ZPa2XD2M
     shift
-    headers=$(curl -fsS -m 30 -o /dev/null -D - "$@" "$base/~secret@1.0/generate?persist=client") || return 1
-    grep -qi '^set-cookie: wallet-.*; *secure' <<<"$headers" || return 1
-    cookie=$(awk 'tolower($1)=="set-cookie:" {sub(/;.*/, "", $2); printf "%s%s",sep,$2; sep="; "}' <<<"$headers")
-    curl -fsS -m 30 "$@" -H @- -H 'accept: application/json' -H 'content-type: application/json' \
-        --data '{"payload":{"body":"deploy/beta.sh check"}}' \
-        "$base/~message@1.0/commit&message-subject=payload&commitment-device=secret@1.0&cache-control=no-cache,store/id&committers=all" \
-        <<<"cookie: $cookie" | jq -e '.body | test("^[A-Za-z0-9_-]{43}$")' >/dev/null
+    curl -fsS -m 30 "$@" -H 'accept: application/json' -H 'content-type: application/octet-stream' \
+        --data-binary @"$APP/odysee-frontend/tests/fixtures/native/$id.ans104" \
+        "$base/~ans104@1.0/deserialize&cache-control=no-cache,store" |
+        jq -e --arg id "$id" '.commitments[$id]["commitment-device"] == "ans104@1.0"' >/dev/null
 }
 
 check_homepage() {
@@ -946,8 +943,8 @@ stage_check() {
     if check_homepage; then ok "homepage: complete for the current hour"
     else bad "homepage: no complete answer for the published inputs"; fi
 
-    if write_probe "$NODE_URL"; then ok "write: signed by the cookie wallet, Secure cookie set"
-    else bad "write: wallet setup or signed write failed"; fi
+    if write_probe "$NODE_URL"; then ok "write: a signed item stored"
+    else bad "write: the node did not store a signed item"; fi
 
     for s in meilisearch node worker; do
         if svc_active "$s"; then ok "$s is running"; else bad "$s is not running"; fi
@@ -991,8 +988,8 @@ EOF
         code=$(curl -s "${via[@]}" -o /dev/null -m 20 -w '%{http_code} %{redirect_url}' "https://$NAME/" || true)
         if [ "$code" = "302 https://$NAME/$id/" ]; then ok "https://$NAME/ redirects to the application"
         else bad "https://$NAME/ gave $code"; fi
-        if write_probe "https://$NAME" "${via[@]}"; then ok "write through Caddy: signed, sign-in cookie set"
-        else bad "write through Caddy: wallet setup or signed write failed"; fi
+        if write_probe "https://$NAME" "${via[@]}"; then ok "write through Caddy: a signed item stored"
+        else bad "write through Caddy: the node did not store a signed item"; fi
         code=$(curl -s "${via[@]}" -o /dev/null -m 20 -w '%{http_code}' "http://$NAME/" || true)
         case "$code" in
             301|302|308) ok "http://$NAME/ redirects to HTTPS" ;;

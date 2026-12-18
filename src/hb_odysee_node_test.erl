@@ -56,9 +56,8 @@ assert_verifies(Msg, Opts) ->
     Loaded.
 
 %%% The write loop: a node started from the checked-in options on fresh
-%%% stores, driven over HTTP the way a browser drives it. Generate a
-%%% client-held wallet, then commit an explicit subject and store the result
-%%% under its signed ID.
+%%% stores, driven over HTTP the way a browser drives it. The user's wallet
+%%% signs an ANS-104 item and the page stores it once under its signed ID.
 
 upload_node() ->
     {ok, Config} = hb_opts:load("config.json", #{}),
@@ -73,27 +72,31 @@ upload_node() ->
         }),
     {Node, #{ <<"store">> => [Store] }}.
 
-%% @doc Reuse the generation reply's private cookie on subsequent writes.
+%% @doc Sign the message's `data' and tags with the wallet (`none': a fresh
+%% one) and post the item as the page posts video, answered by its ID.
 commit_post(Node, Msg, none, Opts) ->
-    {ok, Session} =
-        hb_http:get(Node, <<"/~secret@1.0/generate?persist=client">>, Opts),
-    commit_post(Node, Msg, Session, Opts);
-commit_post(Node, Msg, Session, Opts) ->
+    commit_post(Node, Msg, ar_wallet:new(), Opts);
+commit_post(Node, Msg, Wallet, Opts) ->
+    Tags = maps:to_list(maps:remove(<<"data">>, Msg)),
+    Item =
+        ar_bundles:sign_item(
+            ar_bundles:new_item(<<>>, <<>>, Tags, maps:get(<<"data">>, Msg, <<>>)),
+            Wallet
+        ),
     {ok, ID} =
         hb_http:post(
             Node,
             #{
                 <<"path">> =>
-                    <<"/~message@1.0/commit&message-subject=payload",
-                      "&commitment-device=secret@1.0&cache-control=no-cache,store",
+                    <<"/~ans104@1.0/deserialize&cache-control=no-cache,store",
                       "/id&committers=all">>,
-                <<"payload">> => Msg,
-                <<"priv">> => maps:get(<<"priv">>, Session)
+                <<"content-type">> => <<"application/octet-stream">>,
+                <<"body">> => ar_bundles:serialize(Item)
             },
             Opts
         ),
-    ?assertMatch(<<_:344>>, ID),
-    {Session, ID}.
+    ?assertEqual(hb_util:encode(ar_bundles:id(Item, signed)), ID),
+    {Wallet, ID}.
 
 %% @doc The committers of the message as stored, without the transport
 %% signature a served copy also carries.
@@ -101,23 +104,23 @@ stored_signers(ID, Opts) ->
     {ok, Msg} = hb_cache:read(ID, Opts),
     hb_message:signers(hb_cache:ensure_all_loaded(Msg, Opts), Opts).
 
-%% Bytes and metadata in one committed POST. The reply carries the signed
+%% Bytes and metadata in one signed item. The reply carries the signed
 %% id; reading that id back returns the exact bytes with the uploader's
-%% commitment attached and verifying. The same cookie commits as the same
+%% commitment attached and verifying. The same wallet signs as the same
 %% identity.
 upload_video_roundtrip_test() ->
     {Node, Opts} = upload_node(),
     Bytes = crypto:strong_rand_bytes(64 * 1024),
-    {Reply, ID} =
+    {Wallet, ID} =
         commit_post(Node, #{
             <<"type">> => <<"stream">>,
             <<"title">> => <<"upload roundtrip probe">>,
             <<"content-type">> => <<"video/mp4">>,
-            <<"body">> => Bytes
+            <<"data">> => Bytes
         }, none, Opts),
     {ok, ReadBack} = hb_http:get(Node, <<"/", ID/binary>>, Opts),
     Loaded = hb_cache:ensure_all_loaded(ReadBack, Opts),
-    ?assertEqual(Bytes, hb_maps:get(<<"body">>, Loaded, not_found, Opts)),
+    ?assertEqual(Bytes, hb_maps:get(<<"data">>, Loaded, not_found, Opts)),
     ?assertEqual(
         <<"video/mp4">>,
         hb_maps:get(<<"content-type">>, Loaded, not_found, Opts)
@@ -128,14 +131,14 @@ upload_video_roundtrip_test() ->
         commit_post(Node, #{
             <<"type">> => <<"stream">>,
             <<"title">> => <<"same user">>,
-            <<"body">> => <<"second">>
-        }, Reply, Opts),
+            <<"data">> => <<"second">>
+        }, Wallet, Opts),
     ?assertEqual([Committer], stored_signers(SameUserID, Opts)),
     {_, FreshUserID} =
         commit_post(Node, #{
             <<"type">> => <<"stream">>,
             <<"title">> => <<"fresh user">>,
-            <<"body">> => <<"third">>
+            <<"data">> => <<"third">>
         }, none, Opts),
     ?assertNotEqual([Committer], stored_signers(FreshUserID, Opts)).
 
@@ -200,7 +203,7 @@ verified_channel_entry(Path, Channel, Opts) ->
 %% co-sign the shared object) does not hide the real upload.
 channel_profile_and_listing_test() ->
     {Node, Opts} = upload_node(),
-    {ProfileReply, ProfileID} =
+    {ProfileWallet, ProfileID} =
         commit_post(Node, #{
             <<"type">> => <<"channel">>,
             <<"name">> => <<"probe channel">>
@@ -216,11 +219,11 @@ channel_profile_and_listing_test() ->
             <<"type">> => <<"stream">>,
             <<"channel">> => Channel,
             <<"title">> => Title,
-            <<"body">> => Body
+            <<"data">> => Body
         } end,
     Genuine = Upload(<<"first">>, <<"genuine video bytes">>),
-    {_, _} = commit_post(Node, Genuine, ProfileReply, Opts),
-    {_, _} = commit_post(Node, Upload(<<"second">>, crypto:strong_rand_bytes(1024)), ProfileReply, Opts),
+    {_, _} = commit_post(Node, Genuine, ProfileWallet, Opts),
+    {_, _} = commit_post(Node, Upload(<<"second">>, crypto:strong_rand_bytes(1024)), ProfileWallet, Opts),
     %% Same channel key, a different identity, distinct content: a spoof.
     {_, _} = commit_post(Node, Upload(<<"spoofed">>, crypto:strong_rand_bytes(1024)), none, Opts),
     %% The genuine video's exact bytes re-uploaded from a fresh identity:
@@ -248,20 +251,20 @@ channel_profile_and_listing_test() ->
 %% A comment is a committed message referencing its video under `parent';
 %% listing is a `~query@1.0' match on parent and type. The commenter's
 %% identity comes from the commitment, never from a claimed key, and a
-%% different session is a different identity.
+%% different wallet is a different identity.
 comment_flow_test() ->
     {Node, Opts} = upload_node(),
     {_, VideoID} =
         commit_post(Node, #{
             <<"type">> => <<"stream">>,
             <<"title">> => <<"commented video">>,
-            <<"body">> => crypto:strong_rand_bytes(256)
+            <<"data">> => crypto:strong_rand_bytes(256)
         }, none, Opts),
     {_, CommentID} =
         commit_post(Node, #{
             <<"type">> => <<"comment">>,
             <<"parent">> => VideoID,
-            <<"body">> => <<"first comment">>
+            <<"data">> => <<"first comment">>
         }, none, Opts),
     {ok, QueryReply} =
         hb_http:post(Node, #{
@@ -276,7 +279,7 @@ comment_flow_test() ->
     Loaded = hb_cache:ensure_all_loaded(Comment, Opts),
     ?assertEqual(
         <<"first comment">>,
-        hb_maps:get(<<"body">>, Loaded, not_found, Opts)
+        hb_maps:get(<<"data">>, Loaded, not_found, Opts)
     ),
     ?assertEqual(
         VideoID,

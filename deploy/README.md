@@ -72,8 +72,8 @@ later commands need only the stage.
 `check` asks Meilisearch for the document count and makes sure it refuses a
 request with no key; searches for "bitcoin" through the node and reads the
 first hit's claim; fetches the application's index page; asks for the current hour's
-homepage and checks that it is complete and names the published plan. It makes one
-signed write and looks for the sign-in cookie with its `Secure` flag; lists
+homepage and checks that it is complete and names the published plan. It stores
+one signed test item as the page stores a write; lists
 every TCP port the service user listens on and fails if one other than 80 and
 443 is not loopback only; then repeats the index page and the write through
 Caddy under the public name.
@@ -88,8 +88,8 @@ the next boot; `systemctl disable` them to prevent that.
 
 ## HTTPS without a domain
 
-The sign-in cookie is `Secure`, so the application needs HTTPS, and a
-certificate needs a name. With only a public address, say 203.0.113.5:
+The page verifies and encrypts with Web Crypto, which a browser offers only in a
+secure context, so the application needs HTTPS, and a certificate needs a name. With only a public address, say 203.0.113.5:
 
 - **A wildcard DNS name.** `--name 203.0.113.5.sslip.io` (or `.nip.io`). These
   services answer any such name with the address inside it, and Caddy gets an

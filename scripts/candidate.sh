@@ -14,9 +14,6 @@ case $1 in
     *) usage ;;
 esac
 
-bundler=${CANDIDATE_BUNDLER_URL:-}
-[[ $bundler == default || $bundler =~ ^https?://[^/[:space:]]+$ ]] ||
-    die "Set CANDIDATE_BUNDLER_URL to a bundler origin or 'default' for the public kernel default"
 # The kernel is v0.11.1 with the hb_store_device commits, as in the hb-beta
 # worktree, while rebar.config keeps the v0.11.1 pin: rebar3 builds the kernel
 # that _checkouts/hb links to in its place (and drops hb from rebar.lock while
@@ -42,13 +39,7 @@ image=${CANDIDATE_SEARCH_IMAGE:?Set CANDIDATE_SEARCH_IMAGE to the frozen search 
 [[ ! $image -ef $dir/search-tail ]] || die "Image and tail must be separate stores"
 claims=${CANDIDATE_CLAIM_TABLE:?Set CANDIDATE_CLAIM_TABLE to a claim table built by scripts/build-claim-table.escript}
 [[ $claims = /* && -s $claims/data.mdb ]] || die "Expected an absolute path to a built claim table"
-# For a loopback stand-in only, let the relay reach internal hosts and restrict it to that exact host.
-loopback=''
-if [[ $bundler =~ ^https?://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?$ ]]; then
-    loopback=${BASH_REMATCH[1]}
-    [[ $loopback != '[::1]' ]] || loopback=::1
-fi
-jq --arg bundler "$bundler" --arg image "$image" --arg claims "$claims" --arg loopback "$loopback" '
+jq --arg image "$image" --arg claims "$claims" '
     def lmdb($path): {
         "store-module":"hb_store_lmdb", "ao-types":"atom=(\"store-module\")", name:$path
     };
@@ -58,8 +49,6 @@ jq --arg bundler "$bundler" --arg image "$image" --arg claims "$claims" --arg lo
         | .["match-index"] = .store[0:1]
       else . end
     | .["search-index-segments"] = [(lmdb($image) + {"read-only":true})]
-    | if $bundler == "default" then del(.["bundler-ans104"]) else .["bundler-ans104"] = $bundler end
-    | if $loopback != "" then .["hosts-allowed"] = [$loopback] | .["hosts-block-internal"] = false end
 ' config.json > "$dir/options.json"
 
 start_node src scripts odysee-frontend _checkouts

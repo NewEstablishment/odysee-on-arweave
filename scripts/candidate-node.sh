@@ -1,4 +1,4 @@
-# Shared by candidate.sh and candidate-bundler.sh. Each owns its runtime directory.
+# Used by candidate.sh. Each port owns its runtime directory.
 set -euo pipefail
 umask 077
 export PATH=/Users/sam/src/otp-28.5/bin:$PATH
@@ -57,8 +57,8 @@ prepare_node() {
 }
 
 start_node() {
-    # The page relays metadata through its node to the named bundler's ~bundler@1.0/tx.
-    # Hold the stock queue on both test nodes to prevent dispatch during a
+    # The page's wallet dispatches writes. Hold the node's stock bundler
+    # queue so a submission to its ~bundler@1.0 is not dispatched during a
     # run. These are finite limits (about 46 days for the timers).
     jq --argjson port "$port" '
         .port = $port
