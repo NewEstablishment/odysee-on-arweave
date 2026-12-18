@@ -24,6 +24,15 @@ type Store = {
 let store: Store;
 let requests: Array<{ path: string; read?: string | null; accept?: string | null; body?: any }>;
 
+// A request as the tests list it. A legacy channel's one lookup of native
+// state is its profile edits (`legacyProfileReferenceKeys`).
+function described({ path, read, body }: (typeof requests)[number]) {
+  if (path === '/~query@1.0/only') return `${path}?${body['reference-type']}:${body['profile-id']}`;
+  return read ? `${path}?${read}` : path;
+}
+
+const profileLookup = (claimId: string) => `/~query@1.0/only?odysee-profile:${claimId}`;
+
 function add(output: Record<string, any>, bytes = base64UrlToBytes(output['raw-transaction'])) {
   store.units.set(txIdFromTxid(output.txid), bytes);
   store.table.set(output['claim-id'], bytes);
@@ -122,10 +131,12 @@ describe('legacy claims read by ID', () => {
     expect(claim.streaming_url).toBe(
       `${node}/lbry/${txIdFromTxid(stream.txid)}/outputs/0?node=${encodeURIComponent(node)}`
     );
-    // Only reads by ID: the transaction, then the channel through the claim table.
-    expect(requests.map(({ path, read }) => `${path}?${read}`)).toEqual([
+    // Reads by ID, the transaction, then the channel through the claim table,
+    // and the channel's profile edits.
+    expect(requests.map(described)).toEqual([
       `/~cache@1.0/read?${txIdFromTxid(stream.txid)}`,
       `/~cache@1.0/read/raw?~lbry@1.0/claims/${channel['claim-id']}`,
+      profileLookup(channel['claim-id']),
     ]);
   });
 
@@ -139,9 +150,10 @@ describe('legacy claims read by ID', () => {
     const uri = claimUri(stream.txid);
     expect((await resolve(uri))[uri].is_channel_signature_valid).toBe(true);
     const txId = txIdFromTxid(stream.txid);
-    expect(requests.map(({ path, read }) => (read ? `${path}?${read}` : path))).toEqual([
+    expect(requests.map(described)).toEqual([
       plain ? `/${txId}` : `/~cache@1.0/read?${txId}`,
       `/~cache@1.0/read/raw?~lbry@1.0/claims/${channel['claim-id']}`,
+      profileLookup(channel['claim-id']),
     ]);
   });
 
@@ -285,13 +297,17 @@ describe('legacy names', () => {
     const uri = `lbry://${name}`;
     expect((await resolve(uri))[uri]).toMatchObject({ claim_id: stream['claim-id'] });
     expect(requests.filter(({ path }) => path.endsWith('/~search-index@1.0/query'))).toHaveLength(1);
-    expect(requests.some(({ path }) => path.startsWith('/~query@1.0'))).toBe(false);
+    expect(requests.filter(({ path }) => path.startsWith('/~query@1.0')).map(described)).toEqual([
+      profileLookup(channel['claim-id']),
+    ]);
   });
 
   it('lets a claim ID decide over a native upload with the same name', async () => {
     const uri = `lbry://${stream['claim-name']}#${stream['claim-id']}`;
     expect((await resolve(uri))[uri].claim_id).toBe(stream['claim-id']);
-    expect(requests.some(({ path }) => path === '/~query@1.0/only')).toBe(false);
+    expect(requests.filter(({ path }) => path.startsWith('/~query@1.0')).map(described)).toEqual([
+      profileLookup(channel['claim-id']),
+    ]);
   });
 });
 

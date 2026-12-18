@@ -142,7 +142,14 @@ import {
 } from 'util/nativeSubscriptions';
 import { activeWalletSigner, getHyperbeamAccount } from 'util/hyperbeamAccount';
 import type { Write } from 'util/walletSigner';
-import { fetchLegacyChannel, isLegacyChannelId } from 'util/legacyChannels';
+import {
+  fetchLegacyChannel,
+  isLegacyChannelId,
+  legacyChannel,
+  legacyProfileReferenceId,
+  legacyProfileReferenceKeys,
+  type LegacyChannel,
+} from 'util/legacyChannels';
 import { normalizeContentRestrictionResponse } from 'util/hyperbeamContentRestriction';
 import {
   emptyNativeCommentControls,
@@ -417,16 +424,20 @@ function readRestriction(error: any) {
 }
 
 // Attach the channel whose own key verified the signature and, for a
-// repost, the stream it names with that stream's channel.
+// repost, the stream it names with that stream's channel. Every channel
+// shows the profile its key last set.
 async function lbryClaimWithChannel(claim: LbryClaim): Promise<any | null> {
   const node = hyperbeamBaseUrl();
   const channel = await readSigningChannel(node, claim);
-  const signer = channel ? lbryClaimToSdk(channel) : undefined;
-  if (claim.kind !== 'repost') return lbryClaimToSdk(claim, signer);
+  const signer = channel ? lbryClaimToSdk(await withLegacyProfileValue(channel)) : undefined;
+  if (claim.kind !== 'repost') return lbryClaimToSdk(await withLegacyProfileValue(claim), signer);
   const target = await readClaim(node, claim['repost-target']);
   if (target?.kind !== 'stream') return null;
   const targetChannel = await readSigningChannel(node, target);
-  const stream = lbryClaimToSdk(target, targetChannel ? lbryClaimToSdk(targetChannel) : undefined);
+  const stream = lbryClaimToSdk(
+    target,
+    targetChannel ? lbryClaimToSdk(await withLegacyProfileValue(targetChannel)) : undefined
+  );
   const uri = hyperbeamImmutableUri(stream.immutable_id);
   return lbryClaimToSdk(claim, signer, { ...stream, canonical_url: uri, permanent_url: uri });
 }
@@ -731,7 +742,15 @@ export async function verifyHyperbeamAccountProfile(
 // (`nativeChannels.ts`). Its ID is the channel's identity; its authority owns
 // the channel.
 
-type NativeChannel = NativeChannelProfile & { id: string; owner: string; item_id: string; timestamp: number };
+type NativeChannel = NativeChannelProfile & {
+  id: string;
+  owner: string;
+  item_id: string;
+  timestamp: number;
+  // A legacy channel's claim images, shown while no edit sets its own.
+  thumbnail_url?: string;
+  cover_url?: string;
+};
 
 function profileWriteKey(id: string): string {
   return `hyperbeam-profile:${hyperbeamBaseUrl()}:${id}`;
@@ -741,14 +760,50 @@ function profileWriteKey(id: string): string {
 // item signed by the reference's authority.
 async function fetchNativeChannel(id: string): Promise<NativeChannel | null> {
   // A legacy channel's claim names its key, so its owner is that key's address.
-  if (isLegacyChannelId(id)) return fetchLegacyChannel(hyperbeamBaseUrl(), id).catch(() => null);
+  if (isLegacyChannelId(id)) {
+    const channel = await fetchLegacyChannel(hyperbeamBaseUrl(), id).catch(() => null);
+    return channel && withLegacyProfile(channel);
+  }
   const init = await fetchReferenceMessage(id);
   if (!init?.is_init) return null;
   const current = await fetchReferenceItem(init);
   return current && nativeChannelFromItem(init, current.item);
 }
 
+// The state of the reference that a legacy channel's key holds for its claim
+// (`legacyProfileReferenceKeys`). Another key's reference never counts.
+async function legacyProfileState(channel: LegacyChannel): Promise<ReferenceState | undefined> {
+  return (await fetchReferenceStates(legacyProfileReferenceKeys(channel.id))).get(channel.owner);
+}
+
+// The channel with the profile that state names, when it is a profile item
+// with the claim's name. Images the profile does not set are the claim's.
+function editedLegacyChannel(channel: LegacyChannel, state: ReferenceState | undefined): LegacyChannel {
+  const profile = state && normalizeNativeChannel(state.item.payload);
+  return profile?.name === channel.name ? { ...channel, ...profile, item_id: state.item.messageId } : channel;
+}
+
+// A legacy channel as readers show it. An edit that cannot be read now
+// leaves the claim's own profile.
+async function withLegacyProfile(channel: LegacyChannel): Promise<LegacyChannel> {
+  return editedLegacyChannel(channel, await legacyProfileState(channel).catch(() => undefined));
+}
+
+// A channel claim's value with the profile its key last set.
+async function withLegacyProfileValue(claim: LbryClaim): Promise<LbryClaim> {
+  const channel = await legacyChannel(claim).catch(() => null);
+  const edited = channel && (await withLegacyProfile(channel));
+  if (!edited || edited.item_id === channel.item_id) return claim;
+  const { thumbnail, cover } = nativeChannelResult(edited).value;
+  return {
+    ...claim,
+    value: { ...claim.value, title: edited.title, description: edited.description, thumbnail, cover },
+  };
+}
+
 function nativeChannelFromItem(init: ReferenceMessage, item: VerifiedNativeMessage): NativeChannel | null {
+  // A legacy channel's profile reference edits that channel; it is not one.
+  if (legacyProfileReferenceId(init.payload)) return null;
   const profile = normalizeNativeChannel(item.payload);
   return (
     profile && {
@@ -764,7 +819,8 @@ function nativeChannelFromItem(init: ReferenceMessage, item: VerifiedNativeMessa
 // The fields `immutableClaimFromHyperbeam` reads for a channel, also as the
 // signing channel of an upload.
 function nativeChannelResult(channel: NativeChannel): Record<string, any> {
-  const image = (id: string) => (id ? { url: hyperbeamReadUrl(hyperbeamBaseUrl(), id) } : undefined);
+  const image = (id: string, url = '') =>
+    id ? { url: hyperbeamReadUrl(hyperbeamBaseUrl(), id) } : url ? { url } : undefined;
   return {
     type: 'channel',
     name: channel.name,
@@ -772,8 +828,8 @@ function nativeChannelResult(channel: NativeChannel): Record<string, any> {
     value: compactParams({
       title: channel.title,
       description: channel.description,
-      thumbnail: image(channel.avatar_id),
-      cover: image(channel.banner_id),
+      thumbnail: image(channel.avatar_id, channel.thumbnail_url),
+      cover: image(channel.banner_id, channel.cover_url),
     }),
   };
 }
@@ -811,6 +867,7 @@ export async function fetchHyperbeamProfileSave(
   previousId: string,
   metadata: ProfileMetadata
 ): Promise<any> {
+  if (isLegacyChannelId(id)) return saveLegacyProfile(id, previousId, metadata);
   return serializeUploadWrite(profileWriteKey(id), async () => {
     const init = await fetchReferenceMessage(id);
     const owner = await activeHyperbeamAccountOwner();
@@ -823,6 +880,32 @@ export async function fetchHyperbeamProfileSave(
     const itemId = await activeWalletSigner().write(async (write) => {
       const itemId = await write(nativeChannelItem(channel.name, metadata), 'profile');
       await setNativeReference(write, { init, head: current.head }, itemId, 'profile edit');
+      return itemId;
+    });
+    const saved = await fetchNativeChannel(id);
+    if (saved?.item_id !== itemId) throw new Error('HyperBEAM did not confirm the profile edit.');
+    return nativeChannelClaim(saved);
+  });
+}
+
+// A legacy channel's edit is a new profile item with the claim's name, then a
+// set on the reference its key holds for the claim, or that reference's init
+// at the first edit.
+async function saveLegacyProfile(id: string, previousId: string, metadata: ProfileMetadata): Promise<any> {
+  const keys = legacyProfileReferenceKeys(id);
+  return serializeUploadWrite(profileWriteKey(id), async () => {
+    nativeReferenceStateCache.delete(stableJson(keys));
+    const [claim, owner] = await Promise.all([
+      fetchLegacyChannel(hyperbeamBaseUrl(), id),
+      activeHyperbeamAccountOwner(),
+    ]);
+    if (!claim || !owner || claim.owner !== owner) throw new Error('Only the profile owner can edit this profile');
+    const current = await legacyProfileState(claim);
+    const channel = editedLegacyChannel(claim, current);
+    if (channel.item_id !== previousId) throw new Error('This profile changed. Reload the editor before saving.');
+    const itemId = await activeWalletSigner().write(async (write) => {
+      const itemId = await write(nativeChannelItem(channel.name, metadata), 'profile');
+      await writeReferenceValue(write, keys, current, itemId, 'profile edit');
       return itemId;
     });
     const saved = await fetchNativeChannel(id);
@@ -2983,6 +3066,9 @@ async function nativeReferenceClaim(init: ReferenceMessage): Promise<any | null>
     'hyperbeam-committer': init.committer,
   });
   if (playlist) return nativePlaylistReferenceClaim(playlist);
+  // A legacy channel's profile reference shows the channel it edits.
+  const legacyId = legacyProfileReferenceId(init.payload);
+  if (legacyId) return legacyClaimById(legacyId);
   const current = await fetchReferenceItem(init);
   if (!current) return null;
   const channel = nativeChannelFromItem(init, current.item);
@@ -3217,7 +3303,7 @@ function nativeChannelIdentityFromUri(uri: string): { id: string; name: string }
 }
 
 function nativeChannelUri(name: any, id: any): string | undefined {
-  if (!name || !isNativeMessageId(id)) return undefined;
+  if (!name || !(isNativeMessageId(id) || isLegacyChannelId(id))) return undefined;
   return buildURI({ channelName: safeClaimName(name), channelClaimId: String(id) }, true);
 }
 

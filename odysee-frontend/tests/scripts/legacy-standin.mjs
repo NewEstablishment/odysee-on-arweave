@@ -7,8 +7,9 @@
 //   node tests/scripts/legacy-standin.mjs fixture <file> [--password <test password>]
 //     Writes a fixture of fresh test keys: an account whose channel keys are
 //     `m/2/0` and `m/2/1` of its key, and one older channel held as a
-//     certificate PEM; each channel's claim transaction; the encrypted wallet;
-//     the session token. Test keys only.
+//     certificate PEM; each channel's claim transaction (`@legacy-second`'s
+//     with a thumbnail on spee.ch, which the browser test serves); the
+//     encrypted wallet; the session token. Test keys only.
 //
 //   node tests/scripts/legacy-standin.mjs serve <file> --port <19600-19699> --origin <page origin>
 //
@@ -58,17 +59,24 @@ function makeFixture(password) {
   const certificateKey = randomPrivateKey();
   const channels = [
     { name: '@legacy-main', key: childKey(branch, 0).key, title: 'Legacy main' },
-    { name: '@legacy-second', key: childKey(branch, 1).key, title: 'Legacy second' },
+    {
+      name: '@legacy-second',
+      key: childKey(branch, 1).key,
+      title: 'Legacy second',
+      thumbnail: 'https://spee.ch/legacy-second.png',
+    },
     { name: '@legacy-old', key: certificateKey, title: 'Legacy old' },
   ];
   return {
     token: crypto.randomBytes(24).toString('base64url'),
     password,
     wallet: packWallet(password, walletDict({ root, certificates: [certificateKey] })),
-    claims: channels.map(({ name, key, title }) => {
-      const claim = channelClaimTransaction(name, publicKey(key), { title });
+    claims: channels.map(({ name, key, title, thumbnail }) => {
+      const claim = channelClaimTransaction(name, publicKey(key), { title, thumbnail });
       return {
         name,
+        title,
+        thumbnail,
         claim_id: claim.claimId,
         txid: claim.txid,
         raw: claim.raw.toString('hex'),

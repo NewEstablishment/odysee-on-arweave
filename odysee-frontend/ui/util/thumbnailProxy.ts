@@ -20,7 +20,7 @@ export function directImageUrl(source: string, trustedBases: Array<string> = [],
   const rawValue = String(source || '').trim();
   const value = (allowRemote && unwrapThumbnailProxyUrl(rawValue)) || rawValue;
   if (!value) return null;
-  if (value.startsWith('/') || value.startsWith('data:') || value.startsWith('blob:')) return value;
+  if (/^\.{0,2}\//.test(value) || value.startsWith('data:') || value.startsWith('blob:')) return value;
 
   let candidate: URL;
   try {

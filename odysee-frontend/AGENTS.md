@@ -115,6 +115,10 @@ See [the decision](../decisions/legacy-migration.md).
 - A legacy channel is an account: its owner is the base64url SHA-256 of its
   claim's compressed key, as for any type-3 signer (`ownerAddress`).
   `fetchNativeChannel` reads a 40-hex ID as a claim.
+- Its profile edits are a `reference@1.0` pinned to the claim
+  (`legacyProfileReferenceKeys`) whose value is a profile item; only the one
+  the claim's key signed counts. `fetchNativeChannel` and
+  `lbryClaimWithChannel` show it; images it leaves empty are the claim's.
 - `component/legacyMigration` asks once per load (`util/legacyMigration.ts`
   decides), imports with the wallet's `importKey`, signs in with
   `recoverHyperbeamAccount(choice, profile)`, and offers the kit
@@ -123,7 +127,8 @@ See [the decision](../decisions/legacy-migration.md).
 - `tools/recovery-kit-email.mjs` writes the welcome email as an .eml and
   never sends it.
 
-Browser run (ports 19650 to 19652; stop all three afterwards):
+Browser run (ports 19650 to 19652; stop all three afterwards). The spec
+leaves a profile edit on the node, so each run takes a new fixture:
 
 ```sh
 F=$PWD/../_build/legacy-fixture.json

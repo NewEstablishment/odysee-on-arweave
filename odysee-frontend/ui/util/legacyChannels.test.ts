@@ -3,14 +3,17 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { createData } from 'warp-arbundles';
 import { channelClaimTransaction, publicKey, randomPrivateKey } from '../../tests/scripts/legacy-wallet-fixture.mjs';
-import { fetchLegacyChannel, legacyChannelAddress } from './legacyChannels';
+import { fetchLegacyChannel, legacyChannelAddress, legacyProfileReferenceKeys } from './legacyChannels';
 import { verifyMessage } from './nativeMessageVerification';
+import { nativeChannelItem } from './nativeChannels';
 import { nativeCommentItem, normalizeNativeComment } from './nativeComments';
-import { referenceInitMessage } from './nativeReferences';
+import { referenceInitMessage, referenceSetMessage } from './nativeReferences';
+import { hyperbeamReadUrl } from './hyperbeamRead';
 
 // A legacy channel is an account (`decisions/self-custody.md`, decision 4):
 // items its claim's key signs (ANS-104 type 3) are the channel's, and items
-// any other key signs are not.
+// any other key signs are not. Its profile edits are a reference that key
+// signs, pinned to the claim (`decisions/legacy-migration.md`).
 
 // An Ethereum-style signer of a secp256k1 key, as a wallet signs type 3:
 // EIP-191 over the deep hash, `r ‖ s ‖ v`.
@@ -29,7 +32,13 @@ function channelSigner(key: Uint8Array) {
   };
 }
 
-type Served = { id: string; bytes: Uint8Array; owner?: string; fields?: Record<string, string> };
+type Served = {
+  id: string;
+  bytes: Uint8Array;
+  owner?: string;
+  committer?: string;
+  fields?: Record<string, string>;
+};
 
 async function signed(fields: Record<string, any>, data: string, key: Uint8Array): Promise<Served> {
   const tags = Object.entries(fields).map(([name, value]) => ({ name, value: String(value) }));
@@ -38,8 +47,20 @@ async function signed(fields: Record<string, any>, data: string, key: Uint8Array
   await item.sign(signer as any);
   const id = await item.id;
   const bytes = new Uint8Array(item.getRaw());
-  const { owner } = await verifyMessage(id, { read: async () => new Response(bytes) });
-  return { id, bytes, owner, fields: Object.fromEntries(tags.map(({ name, value }) => [name.toLowerCase(), value])) };
+  const { owner, committers } = await verifyMessage(id, { read: async () => new Response(bytes) });
+  return {
+    id,
+    bytes,
+    owner,
+    committer: committers[0],
+    fields: Object.fromEntries(tags.map(({ name, value }) => [name.toLowerCase(), value])),
+  };
+}
+
+// A profile item as the page writes one for the channel `@legacy`.
+function profileItem(title: string, key: Uint8Array, avatar = '') {
+  const item = nativeChannelItem('@legacy', { title, description: `${title} bio`, avatar_id: avatar, banner_id: '' });
+  return signed(item, '', key);
 }
 
 async function commented(target: string, author: string, body: string, key: Uint8Array) {
@@ -51,7 +72,8 @@ async function commented(target: string, author: string, body: string, key: Uint
 describe('legacy channels as accounts', () => {
   const channelKey = new Uint8Array(randomPrivateKey());
   const otherKey = new Uint8Array(randomPrivateKey());
-  const claim = channelClaimTransaction('@legacy', publicKey(Buffer.from(channelKey)), { title: 'Legacy' });
+  const thumbnail = 'https://spee.ch/legacy.png';
+  const claim = channelClaimTransaction('@legacy', publicKey(Buffer.from(channelKey)), { title: 'Legacy', thumbnail });
   const claimRead = { id: `~lbry@1.0/claims/${claim.claimId}`, bytes: new Uint8Array(claim.raw) };
   const target = 'L8mX72xQstkZzKo8z_nSB9avvXeBzyPQny1HeQ2nvVI';
   const node = 'http://127.0.0.1:19523';
@@ -69,7 +91,7 @@ describe('legacy channels as accounts', () => {
         const { query } = JSON.parse(options.body as string);
         const [, authority, reference] = query.match(/owners: \["([\w-]+)"\].*values: \["([\w-]+)"\]/);
         const edges = items
-          .filter((item) => item.owner === authority && item.fields?.['reference-id'] === reference)
+          .filter((item) => item.committer === authority && item.fields?.['reference-id'] === reference)
           .map((item) => ({ node: { id: item.id, block: null, tags: [] }, cursor: item.id }));
         return Response.json({ data: { transactions: { pageInfo: { hasNextPage: false }, edges } } });
       }
@@ -84,6 +106,7 @@ describe('legacy channels as accounts', () => {
   });
 
   afterEach(() => {
+    vi.doUnmock('./hyperbeamAccount');
     vi.unstubAllGlobals();
     vi.resetModules();
   });
@@ -91,7 +114,7 @@ describe('legacy channels as accounts', () => {
   it("names a type-3 item's owner by the address of the claim's key", async () => {
     serve([]);
     const channel = await fetchLegacyChannel(node, claim.claimId);
-    expect(channel).toMatchObject({ id: claim.claimId, name: '@legacy', title: 'Legacy' });
+    expect(channel).toMatchObject({ id: claim.claimId, name: '@legacy', title: 'Legacy', thumbnail_url: thumbnail });
     const address = await legacyChannelAddress(Buffer.from(publicKey(Buffer.from(channelKey))).toString('hex'));
     expect(channel.owner).toBe(address);
     expect((await signed({ type: 'test' }, 'x', channelKey)).owner).toBe(address);
@@ -115,6 +138,7 @@ describe('legacy channels as accounts', () => {
       comment_id: genuine.reference.id,
       channel_id: claim.claimId,
       channel_name: '@legacy',
+      channel_url: `lbry://@legacy#${claim.claimId}`,
     });
     expect(byText['From someone else'].channel_id).toBeUndefined();
     expect(byText['From someone else'].channel_name).toBeUndefined();
@@ -133,5 +157,99 @@ describe('legacy channels as accounts', () => {
     const profile = await fetchHyperbeamProfile(claim.claimId);
     expect(profile).toMatchObject({ claim_id: claim.claimId, name: '@legacy', value_type: 'channel' });
     expect(profile.hyperbeam.owner).toBe(address);
+  });
+  it("shows the claim's thumbnail wherever the channel shows", async () => {
+    serve([]);
+    const { fetchHyperbeamProfile, fetchHyperbeamResolve } = await import('./hyperbeam');
+    // The account's own channel, as the header and the editor read it.
+    const profile = await fetchHyperbeamProfile(claim.claimId);
+    expect(profile.value.thumbnail).toEqual({ url: thumbnail });
+    const uri = `lbry://@legacy#${claim.claimId}`;
+    expect((await fetchHyperbeamResolve({ urls: [uri] }))[uri].value.thumbnail).toEqual({ url: thumbnail });
+  });
+
+  it("shows the profile the claim's key last set, and no other key's", async () => {
+    const avatar = 'A'.repeat(43);
+    const keys = legacyProfileReferenceKeys(claim.claimId);
+    const first = await profileItem('First edit', channelKey);
+    const init = await signed(referenceInitMessage(first.id, 1000, keys), '', channelKey);
+    const second = await profileItem('Second edit', channelKey, avatar);
+    const set = await signed(referenceSetMessage(init.id, second.id, 2000), '', channelKey);
+    // Another key: a newer reference pinned to the claim, and a set on the
+    // channel's own.
+    const forged = await profileItem('Takeover', otherKey);
+    const forgedInit = await signed(referenceInitMessage(forged.id, 5000, keys), '', otherKey);
+    const forgedSet = await signed(referenceSetMessage(init.id, forged.id, 9000), '', otherKey);
+    serve([forged, forgedInit, forgedSet, first, init, second, set]);
+    const { fetchHyperbeamProfile, fetchHyperbeamResolve, verifyHyperbeamAccountProfile } = await import('./hyperbeam');
+    const edited = {
+      title: 'Second edit',
+      description: 'Second edit bio',
+      thumbnail: { url: hyperbeamReadUrl(node, avatar) },
+    };
+    expect(await fetchHyperbeamProfile(claim.claimId)).toMatchObject({
+      claim_id: claim.claimId,
+      name: '@legacy',
+      value: edited,
+      hyperbeam: { item_id: second.id, avatar_id: avatar },
+    });
+    // The channel page, and a read of the reference or of an edit, show the
+    // channel with its edit.
+    const uris = [`lbry://@legacy#${claim.claimId}`, `lbry://immutable_${init.id}`, `lbry://immutable_${second.id}`];
+    const resolved = await fetchHyperbeamResolve({ urls: uris });
+    for (const uri of uris) expect(resolved[uri]).toMatchObject({ claim_id: claim.claimId, value: edited });
+    // The reference is not a channel of its own.
+    const address = await legacyChannelAddress(Buffer.from(publicKey(Buffer.from(channelKey))).toString('hex'));
+    expect(await verifyHyperbeamAccountProfile({ id: init.id, name: '@legacy' }, address)).toBe(false);
+  });
+
+  it('saves an edit signed by the channel key: the reference at the first edit, then a set', async () => {
+    const items: Array<Served> = [];
+    serve(items);
+    const address = await legacyChannelAddress(Buffer.from(publicKey(Buffer.from(channelKey))).toString('hex'));
+    // The account is the legacy channel; its wallet holds the channel key.
+    vi.doMock('./hyperbeamAccount', () => ({
+      getHyperbeamAccount: () => ({ id: claim.claimId, name: '@legacy', wallet: { provider: 'permaweb', address } }),
+      activeWalletSigner: () => ({
+        owner: async () => address,
+        write: (action: any) =>
+          action(async (message: Record<string, any>) => {
+            const item = await signed(message, '', channelKey);
+            items.push(item);
+            return item.id;
+          }),
+      }),
+    }));
+    const { fetchHyperbeamProfile, fetchHyperbeamProfileSave } = await import('./hyperbeam');
+    const loaded = await fetchHyperbeamProfile(claim.claimId);
+    expect(loaded).toMatchObject({ is_my_output: true, value: { title: 'Legacy', thumbnail: { url: thumbnail } } });
+
+    const metadata = { title: 'Edited', description: 'New bio', avatar_id: '', banner_id: '' };
+    const saved = await fetchHyperbeamProfileSave(claim.claimId, loaded.hyperbeam.item_id, metadata);
+    expect(saved.value).toMatchObject({ title: 'Edited', description: 'New bio', thumbnail: { url: thumbnail } });
+    const [item, init] = items;
+    expect(item.fields).toMatchObject({ type: 'channel', name: '@legacy', title: 'Edited' });
+    expect(init.fields).toMatchObject({
+      device: 'reference@1.0',
+      'reference-type': 'odysee-profile',
+      'profile-id': claim.claimId,
+      'reference-value': item.id,
+    });
+    expect(items.map((written) => written.owner)).toEqual([address, address]);
+
+    // An editor opened before that edit cannot overwrite it; the next edit
+    // is a set on the same reference.
+    await expect(fetchHyperbeamProfileSave(claim.claimId, loaded.hyperbeam.item_id, metadata)).rejects.toThrow(
+      'This profile changed'
+    );
+    const avatar = 'B'.repeat(43);
+    const again = await fetchHyperbeamProfileSave(claim.claimId, saved.hyperbeam.item_id, {
+      ...metadata,
+      title: 'Edited again',
+      avatar_id: avatar,
+    });
+    expect(again.value).toMatchObject({ title: 'Edited again', thumbnail: { url: hyperbeamReadUrl(node, avatar) } });
+    expect(items).toHaveLength(4);
+    expect(items[3].fields).toMatchObject({ 'reference-id': init.id, 'reference-value': items[2].id });
   });
 });
