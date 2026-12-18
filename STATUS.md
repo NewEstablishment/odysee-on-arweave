@@ -1,3 +1,20 @@
+# Legacy account migration
+
+Branch `feat/legacy-migration` from `feat/self-custody`. A legacy Odysee
+user (`auth_token` cookie) or beta Gateway Wallet user moves into a wallet
+they hold without signing out, keeping the channel key; recovery kit and
+welcome-email template so the wallet server can be turned off. See the
+[decision](decisions/legacy-migration.md) and `odysee-frontend/AGENTS.md`
+("Legacy account migration").
+
+- Done: wallet module, guard exception, type-3 binding, prompt, kit,
+  email template and script, stand-in, test node, browser run (4 of 4).
+- Unverified: `sync/get` with the dummy hash against the production
+  service; writes signed by the channel key (needs the type-3 signer from
+  `feat/self-custody`); the embedded web wallet (`setEmbeddedKeyImporter`
+  is unwired here).
+- All test services stopped; fixture and node data removed.
+
 # Reusable search device
 
 Round 3 on `feat/search-wiring` is complete. [Node policy](scripts/search/odysee.json)

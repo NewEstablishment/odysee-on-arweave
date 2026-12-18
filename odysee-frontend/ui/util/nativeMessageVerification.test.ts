@@ -210,6 +210,7 @@ describe('permaweb message verification', () => {
       'ypzf9ALeVu6rW4o0KOa3AUUzQFxExkEUee2ZPa2XD2M',
       'uri-did-ar-vb9zbq08cquqdkrsfahd-rnwbik89jvnrwvyr0tmxw42eokir9f4',
     ],
+    // A type-3 owner is the account address of its key (`ownerAddress`).
     [
       'Ethereum',
       'SishpyoddOIDb7n5VaetK5QqDzrBVxIeZQBffDoGISU',

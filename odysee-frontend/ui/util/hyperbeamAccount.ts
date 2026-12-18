@@ -75,7 +75,12 @@ export async function signUpHyperbeam(name: string, choice: WalletChoice): Promi
   return account;
 }
 
-export async function recoverHyperbeamAccount(choice?: WalletChoice): Promise<HyperbeamAccount | null> {
+// `known`: the profile to sign in as, when the page knows it (a moved legacy
+// channel).
+export async function recoverHyperbeamAccount(
+  choice?: WalletChoice,
+  known?: { name: string; id: string }
+): Promise<HyperbeamAccount | null> {
   const base = hyperbeamNodeBase();
   if (!base) throw new Error('No HyperBEAM node configured.');
   const current = read(ACCOUNT_KEY);
@@ -86,7 +91,7 @@ export async function recoverHyperbeamAccount(choice?: WalletChoice): Promise<Hy
   if (current && wallet.address !== current.wallet.address) signOutHyperbeam();
   const owner = await signer(base, wallet).owner();
   const { recoverHyperbeamAccountProfile } = await import('util/hyperbeam');
-  const profile = await recoverHyperbeamAccountProfile(current || read(SAVED_KEY), owner);
+  const profile = await recoverHyperbeamAccountProfile(known || current || read(SAVED_KEY), owner);
   if (!profile) return null;
   const account = { ...profile, wallet };
   localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account));
