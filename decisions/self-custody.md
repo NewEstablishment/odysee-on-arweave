@@ -134,9 +134,30 @@ and real lbry-sdk fixtures exist (port repo `23dff26:importer/`).
   go through `hb_store_arweave`, which finds settled data only
   (`hb_store_arweave.erl:115-116`). Hence the page's one storing POST.
 
-## Evidence still owed
+## Evidence: browser runs with the real wallets (18 Dec)
 
-- A browser run of every step above.
+`tests/e2e/wallet/` drives the page with the PermawebOS extension and the
+hosted PermawebOS web wallet, both built from source, and records each
+wallet window and every network request.
+
+- The Odysee steps passed for both wallets on a static manifest served by a
+  node: sign-up, then a profile edit, comment, reaction, follow, playlist and
+  setting, each shown at once and again after a reload, then a 503 KB and a
+  10.8 MB video upload with playback after a reload. The extension asked once
+  (Connect). The web wallet asked at setup, at Connect and once to unlock
+  after each reload. The page made no request to a public host.
+- The migration passed for both wallets on a production build: three channel
+  keys imported, the chosen channel active, a write signed by its key, the
+  beta Gateway key exported through stock `~secret@1.0/export`, and private
+  settings sealed to a channel key and opened by the wallet (ECIES).
+- On the page served by arweave.net the same steps, without video, passed
+  for both wallets. A hosted web wallet on a loopback origin needs its
+  offline service worker removed for this: with it installed, an approval
+  window a public page opens never loads. Approvals do not use the worker.
+
+The legacy endpoints in these runs are a local stand-in
+(`tests/scripts/legacy-standin.mjs`); `sync/get` against the production
+service is still unshown.
 
 ## Evidence: legacy migration (`feat/legacy-migration`)
 
