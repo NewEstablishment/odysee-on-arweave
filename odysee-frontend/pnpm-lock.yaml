@@ -1631,7 +1631,7 @@ packages:
     resolution: {integrity: sha512-2IiKu71W7pkHKIzxabCGQ5q8DSppZaE/sPcPF2hn+OWwfe04M7b5X5LHRXQNPRuxHWuioieGdPQb3F7apOlffQ==}
 
   '@permawebos/web-wallet@file:vendor/permawebos-web-wallet-0.1.2.tgz':
-    resolution: {integrity: sha512-ABstwl2w3m2cpwRR0aWQuya9dOLzpcEEgh25sUi6KeLqD6wjYs4pCg9WBPmooLkeXMN9ACJxnOUChlnexjfAuQ==, tarball: file:vendor/permawebos-web-wallet-0.1.2.tgz}
+    resolution: {integrity: sha512-REFMpvqjfcQ51Wklrh18b6uOgukLYYVLmp6MU9hlb+n+eWPtsANUlpf7sDJ+9oyKGjEf/RPQPzyyh5A5M/PSJg==, tarball: file:vendor/permawebos-web-wallet-0.1.2.tgz}
     version: 0.1.2
     peerDependencies:
       react: '>=18'
