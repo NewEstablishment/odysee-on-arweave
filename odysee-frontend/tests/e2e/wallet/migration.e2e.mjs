@@ -6,9 +6,9 @@
 // against a running migration environment (odysee-frontend/AGENTS.md "Legacy
 // account migration"): the prompt, the keys moved into the wallet with its
 // own approvals, signed in as the legacy channel, its writes, a reload, the
-// recovery kits, an encrypted preference, the wallet's decrypts, and the beta
-// Gateway Wallet's export. The fixture's session token and keys are never
-// printed; a kit is compared by its public keys.
+// recovery kits, an encrypted preference, the wallet's decrypts, and no prompt
+// after signing out. The fixture's session token and keys are never printed; a
+// kit is compared by its public keys.
 // Evidence goes to $MIGRATION_E2E_EVIDENCE/<timestamp>/{extension,web}/
 // (default test-results/migration-e2e/). See README.md.
 import assert from 'node:assert/strict';
@@ -19,11 +19,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
-import { ArweaveSigner, createData } from 'warp-arbundles';
-import { rsaAddress } from '../../../ui/util/legacyWallet.ts';
 import { STORE_ITEM_PATH, STORE_VIDEO_PATH } from '../../../ui/util/nativeWrite.mjs';
-import { withRsaPrimes } from '../../../ui/util/rsaJwk.ts';
-import { writeChannel } from '../../scripts/stock-writes.mjs';
 import * as W from './permawebos.mjs';
 
 const argument = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -173,8 +169,7 @@ async function runMode(mode) {
     return entry;
   }
 
-  // 1 to 7: the legacy session, in one profile.
-  const browser = await openBrowser(mode, { shot, password, name: 'session', log: (result.session = {}) });
+  const browser = await openBrowser(mode, { shot, password, log: (result.session = {}) });
   const { page, windows, net } = browser;
   const mainChoice =
     mode === 'web'
@@ -203,7 +198,7 @@ async function runMode(mode) {
   });
 
   await step('3', "each key is approved in the wallet's own window", browser, async (entry) => {
-    if (mode === 'web') entry.setup = await browser.setUpWebWallet({ network: true });
+    if (mode === 'web') entry.setup = await browser.setUpWebWallet();
     entry.move = await browser.move(MAIN);
     await browser.quietShot('3-moved');
     assert.ok(entry.move.signedIn, `Not signed in: ${entry.move.attempts.at(-1)?.error || 'no answer'}`);
@@ -232,7 +227,7 @@ async function runMode(mode) {
           : '',
       ].join(' '),
       where:
-        'PermawebOS platforms/web/package/src/client.ts:589-596 (user-action-required), :571-585 (only importKey and auto-signed methods first without a window), :59 (connect needs one); odysee-frontend ui/util/legacyMigration.ts:132-147 (one importKey per key from one click), ui/component/legacyMigration/view.tsx:94-95, ui/util/hyperbeamAccount.ts:89 (connect on sign-in)',
+        'PermawebOS platforms/web/package/src/client.ts:589-596 (user-action-required), :571-585 (only importKey and auto-signed methods first without a window), :59 (connect needs one); odysee-frontend ui/util/legacyMigration.ts:105-119 (one importKey per key from one click), ui/component/legacyMigration/view.tsx:91-92, ui/util/hyperbeamAccount.ts:94 (connect on sign-in)',
       screenshot: shot('3-moved'),
     });
   }
@@ -465,6 +460,44 @@ async function runMode(mode) {
     });
 
   await step(
+    '8',
+    'after signing out from the account menu and a reload, the page does not ask again',
+    browser,
+    async () => {
+      // Sign Out reloads the page.
+      await openMenu(page);
+      await Promise.all([
+        page.waitForEvent('load', { timeout: 60_000 }),
+        page.getByRole('menuitem', { name: /^Sign Out/ }).click(),
+      ]);
+      const signedOut = { prompt: (await browser.handsOff()).includes(PROMPT) };
+      signedOut.account = await browser.read(`localStorage.getItem('hyperbeam-account')`);
+      signedOut.saved = await browser.read(`JSON.parse(localStorage.getItem('hyperbeam-account-saved'))`);
+      assert.equal(signedOut.account, null, 'Still signed in');
+      assert.deepEqual(signedOut.saved, { id: main.claim_id, name: MAIN, wallet: mainChoice }, 'No account saved');
+      // The finished move keeps the prompt away too: without it, only the wallet
+      // saved at sign-out does (util/legacyMigration.ts, offerLegacyMigration).
+      await browser.read(`(() => {
+        const state = JSON.parse(localStorage.getItem('legacy-migration'));
+        localStorage.setItem('legacy-migration', JSON.stringify({ ...state, done: false }));
+      })()`);
+      const before = browser.mark();
+      await page.reload();
+      const text = await browser.handsOff();
+      await browser.quietShot('8-signed-out');
+      const reloaded = {
+        prompt: text.includes(PROMPT),
+        session: (await browser.context.cookies(BASE)).some(({ name }) => name === 'auth_token'),
+        windowsOnLoad: browser.windowsSince(before),
+      };
+      assert.ok(reloaded.session, 'The legacy session is gone');
+      assert.equal(signedOut.prompt, false, 'The migration prompt shows after signing out');
+      assert.equal(reloaded.prompt, false, 'The migration prompt shows after signing out and a reload');
+      return { signedOut, reloaded };
+    }
+  );
+
+  await step(
     'net',
     'no page request leaves the machine; the stand-in gets only the two migration calls',
     browser,
@@ -481,113 +514,12 @@ async function runMode(mode) {
     ) + '\n'
   );
   await browser.close();
-
-  // 8: a beta Gateway Wallet, in a new profile with no legacy session.
-  const beta = await openBrowser(mode, { shot, password, name: 'gateway', log: (result.gateway = {}) });
-  await step(
-    '8',
-    'a beta Gateway Wallet: the page offers its export, the key lands in the wallet',
-    beta,
-    async (entry) => {
-      await beta.page.goto(beta.url('/'));
-      entry.onLoad = { prompt: (await beta.handsOff()).includes(PROMPT) };
-      // The beta's sign-up made the node hold a key for this browser.
-      entry.generated = await beta.page.evaluate(async (node) => {
-        const response = await fetch(`${node}/~secret@1.0/generate?persist=client`, {
-          credentials: 'include',
-          headers: { accept: 'application/json' },
-        });
-        let body = {};
-        try {
-          body = JSON.parse(await response.text());
-        } catch {}
-        // Names and addresses only: the reply may carry the key.
-        const addresses = Object.entries(body || {}).filter(
-          ([key, value]) => /address|keyid/i.test(key) && typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value)
-        );
-        return { status: response.status, keys: Object.keys(body || {}), addresses: Object.fromEntries(addresses) };
-      }, NODE);
-      entry.cookies = (await beta.context.cookies()).map(({ name, domain, httpOnly }) => ({ name, domain, httpOnly }));
-      assert.equal(entry.generated.status, 200, 'The node made no Gateway Wallet');
-      // The cookie alone gets no prompt: the page cannot read it, and offers
-      // the export for the account the beta saved (util/legacyMigration.ts).
-      await beta.page.reload();
-      const text = await beta.handsOff();
-      await beta.quietShot('8a-cookie-only');
-      entry.cookieOnly = { prompt: text.includes(PROMPT), dialog: (await beta.dialogState())?.text ?? null };
-      // The beta's channel, as its sign-up wrote it: signed by the Gateway
-      // key. The key comes from the node's export, as the page takes it, and
-      // is never printed or saved.
-      const exported = await exportGatewayWallets(beta.page);
-      assert.equal(exported.length, 1, 'The node did not export one Gateway key');
-      const [gateway] = exported;
-      entry.exportedAddress = gateway.address;
-      const name = `@beta-${mode}-${randomBytes(3).toString('hex')}`;
-      const { id } = await writeChannel(NODE, name, gatewayWallet(gateway));
-      const saved = { id, name };
-      entry.betaChannel = { ...saved, owner: gateway.address, node: NODE };
-      // As the beta left a signed-in browser: its account, with no wallet.
-      await beta.page.evaluate((value) => localStorage.setItem('hyperbeam-account', JSON.stringify(value)), saved);
-      await beta.page.reload();
-      const shown = await beta.handsOff();
-      await beta.quietShot('8b-hyperbeam-account');
-      entry.savedAccount = {
-        prompt: shown.includes(PROMPT),
-        keptAfterLoad: (await beta.read(`localStorage.getItem('hyperbeam-account')`)) !== null,
-      };
-      assert.ok(entry.savedAccount.prompt, "No export prompt with the beta's saved account");
-      const dialog = migrationDialog(beta.page);
-      await dialog.getByRole('button', { name: 'Move my account' }).click();
-      await dialog.getByText(saved.name, { exact: true }).waitFor({ timeout: 60_000 });
-      await beta.page.screenshot({ path: shot('8b-choose') });
-      if (mode === 'web') entry.setup = await beta.setUpWebWallet({ network: false });
-      entry.move = await beta.move(saved.name);
-      await beta.quietShot('8b-moved');
-      const imported = entry.move.windows.find(({ kind }) => kind === 'import');
-      assert.ok(imported, 'The wallet was not asked to import the key');
-      // The window shows the address shortened: its first and last characters.
-      const [, head, tail] = imported.shown?.match(/Address\s*([\w-]+)\.\.\.([\w-]+)/) ?? [];
-      entry.importedAddress = { head, tail };
-      entry.wallet = await beta.walletState();
-      entry.active = await beta.activeAddress();
-      assert.ok(
-        head && gateway.address.startsWith(head) && gateway.address.endsWith(tail),
-        'The wallet was asked to import another key'
-      );
-      assert.ok(
-        entry.wallet.wallets.some(({ address }) => address === gateway.address),
-        'The wallet does not hold the exported key'
-      );
-      assert.equal(entry.active, gateway.address, "The exported key is not the wallet's active account");
-      entry.signIn = entry.move.signedIn
-        ? { signedIn: true, account: await beta.read(`JSON.parse(localStorage.getItem('hyperbeam-account'))`) }
-        : { signedIn: false, error: entry.move.attempts.at(-1)?.error };
-      assert.ok(entry.signIn.signedIn, `Not signed in with the exported key: ${entry.signIn.error}`);
-      assert.deepEqual(
-        { id: entry.signIn.account.id, name: entry.signIn.account.name, address: entry.signIn.account.wallet?.address },
-        { ...saved, address: gateway.address }
-      );
-    }
-  );
-  await step('8-net', 'no page request leaves the machine; no legacy call without a session', beta, async () =>
-    beta.networkReport({ legacy: [] })
-  );
-  result.gatewayWindows = beta.windows.log.map(briefWindow);
-  writeFileSync(
-    path.join(dir, 'requests-gateway.json'),
-    JSON.stringify(
-      beta.net.log.map(({ body, ...request }) => request),
-      null,
-      1
-    ) + '\n'
-  );
-  await beta.close();
 }
 
 // A fresh profile with the mode's wallet, and what the harness does in it.
-async function openBrowser(mode, { shot, password, name, log }) {
+async function openBrowser(mode, { shot, password, log }) {
   let context, worker;
-  const profileDir = path.join(temp, `${mode}-${name}`);
+  const profileDir = path.join(temp, mode);
   if (mode === 'extension') {
     ({ context, worker } = await W.launchExtension({ profileDir, headless }));
   } else {
@@ -654,7 +586,7 @@ async function openBrowser(mode, { shot, password, name, log }) {
       tell('wallet', { in: location.host, type, id, method, error, window: Boolean(approvalChannelId) });
     });
   }, NOTICES.source);
-  const windows = watchWindows(context, { password, shot, prefix: name === 'session' ? '' : `${name}-` });
+  const windows = watchWindows(context, { password, shot });
 
   // The wallet, set up through its own screens with the local sinks.
   if (mode === 'extension') {
@@ -664,9 +596,7 @@ async function openBrowser(mode, { shot, password, name, log }) {
       password,
       bundlerUrl: W.BUNDLER_URL,
       gatewayUrl: W.GATEWAY_URL,
-      ...(name === 'session' && {
-        screenshots: { network: shot('0-wallet-network'), signing: shot('0-wallet-signing') },
-      }),
+      screenshots: { network: shot('0-wallet-network'), signing: shot('0-wallet-signing') },
     });
     await walletPage.close();
     // Its screen lists the routes before its background has stored them.
@@ -776,8 +706,8 @@ async function openBrowser(mode, { shot, password, name, log }) {
       );
     },
     // A new user's web wallet: `connect()` from a click on the page, whose
-    // window sets up an account. With `network`, its settings window points
-    // it at the local sinks and auto-signs.
+    // window sets up an account; then its settings window points it at the
+    // local sinks and auto-signs.
     async connectFromClick(timeoutMs) {
       log.connected = null;
       // The page's own provider, as `util/walletSigner` connects it.
@@ -806,12 +736,12 @@ async function openBrowser(mode, { shot, password, name, log }) {
       while (!log.connected && Date.now() < end) await delay(250);
       return log.connected ?? { error: 'no answer' };
     },
-    async setUpWebWallet({ network }) {
+    async setUpWebWallet() {
       const before = mark();
       const connected = await browser.connectFromClick(180_000);
       assert.ok(connected.address, `connect() failed: ${connected.error}`);
       const setup = { connected, windows: windows.log.slice(before.windows).map(briefWindow) };
-      if (network) setup.network = await configureWebWallet();
+      setup.network = await configureWebWallet();
       // Until the harness's own activation has run out.
       const quiet = Date.now() + 15_000;
       while ((await read('navigator.userActivation.isActive')) && Date.now() < quiet) await delay(250);
@@ -1013,53 +943,6 @@ function checkKit(text, claim) {
   };
 }
 
-// The node's Gateway keys for the browser's cookie, as the page's
-// `exportGatewayWallets` reads them (ui/util/legacyWallet.ts).
-async function exportGatewayWallets(page) {
-  const { status, text } = await page.evaluate(async (node) => {
-    const response = await fetch(`${node}/~secret@1.0/export`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { accept: 'application/json', 'content-type': 'application/json', 'accept-bundle': 'true' },
-      body: JSON.stringify({}),
-    });
-    return { status: response.status, text: await response.text() };
-  }, NODE);
-  assert.equal(status, 200, `The node did not export the Gateway Wallet (${status})`);
-  const exported = JSON.parse(text);
-  const entries = Array.isArray(exported) ? exported : exported?.wallet ? [exported] : Object.values(exported || {});
-  return Promise.all(
-    entries
-      .filter(({ wallet }) => typeof wallet === 'string')
-      .map(async ({ wallet }) => {
-        const { kty, n, e, d, p, q, dp, dq, qi } = withRsaPrimes(JSON.parse(wallet));
-        return { address: await rsaAddress(n), jwk: { kty, n, e, d, p, q, dp, dq, qi } };
-      })
-  );
-}
-
-// The beta's Gateway key as a wallet here, to write its channel. Its writes
-// stayed on its node: nothing is dispatched.
-function gatewayWallet({ address, jwk }) {
-  const signer = new ArweaveSigner(jwk);
-  const provider = {
-    connect: async () => {},
-    getActiveAddress: async () => address,
-    getActivePublicKey: async () => jwk.n,
-    async signDataItem({ data, tags }) {
-      const item = createData(Buffer.from(data), signer, { tags });
-      await item.sign(signer);
-      return new Uint8Array(item.getRaw());
-    },
-    dispatch: async () => ({ id: b64url(randomBytes(32)), type: 'BUNDLED' }),
-    decrypt: async () => {
-      throw new Error('The beta channel needs no decrypt.');
-    },
-    events: { on() {} },
-  };
-  return { flavor: 'permaweb', address, provider };
-}
-
 function briefWindow({ at, kind, states, shown, closedAfterMs, answered, error }) {
   return {
     at: new Date(at).toISOString(),
@@ -1072,10 +955,26 @@ function briefWindow({ at, kind, states, shown, closedAfterMs, answered, error }
   };
 }
 
+// The header's account menu. The header can re-render while the account
+// loads, closing its menu.
+async function openMenu(page) {
+  for (let attempt = 1; !(await page.getByRole('menu').isVisible()); attempt++) {
+    await page.locator('header').getByRole('button').last().click();
+    const shown = await page
+      .getByRole('menu')
+      .waitFor({ timeout: 20_000 })
+      .then(
+        () => true,
+        () => false
+      );
+    if (!shown && attempt === 3) throw new Error('The header menu did not open');
+  }
+}
+
 // Every window the browser opens. A wallet approval is answered as a user
 // would: a new user's "Add a wallet" sets one up (a new key, imported), an
 // unlock gets the password, a connect or a key import is approved.
-function watchWindows(context, { password, shot, prefix }) {
+function watchWindows(context, { password, shot }) {
   const log = [];
   context.on('page', async (page) => {
     const entry = { at: Date.now(), url: page.url(), kind: 'window', states: [] };
@@ -1112,7 +1011,7 @@ function watchWindows(context, { password, shot, prefix }) {
         entry.states.push(state);
         if (state !== 'unlock' && state !== 'set-up') entry.kind = state;
         entry.shown = text.slice(0, 800);
-        await page.screenshot({ path: shot(`${prefix}window-${index}-${state}`) }).catch(() => {});
+        await page.screenshot({ path: shot(`window-${index}-${state}`) }).catch(() => {});
         if (state === 'unavailable') {
           await button('Close').click();
           entry.answered = 'Close';
