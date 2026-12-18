@@ -90,6 +90,49 @@ are not in it as PEMs.
    into the cache by `lbry@1.0` from the node's shell
    (`scripts/legacy-claims.script`). No kernel or device change.
 
+9. **A legacy channel's profile edit is a reference the claim's key signs.**
+   The node gives a claim ID no reference semantics: the claim table read
+   (`~cache@1.0/read?read=~lbry@1.0/claims/<id>`) carries only the node's
+   HMAC and its own `hashpath` signature, no commitment by the claim's key,
+   and `GET /<claim ID>` is 404. Stock `reference@1.0` takes its authority
+   from a signed init (`dev_reference.erl` at hb `acb90b14`, lines 28-29
+   and 242-258; `refresh` returns `unknown-reference` without one, 206-211),
+   and the page reads only 43-character reference IDs
+   (`nativeReferences.ts:14`, `:66-74`). So the edit is the smallest standard
+   form that fits: a stock `reference@1.0` init with `reference-type:
+   odysee-profile` and `profile-id: <claim ID>`
+   (`legacyProfileReferenceKeys`, `legacyChannels.ts:24`), signed by the
+   channel key, whose value is a `type: channel` profile item with the
+   claim's name; later edits are sets on it. No lookup table, no new device,
+   no kernel change.
+
+   The page takes the newest state of an init with those keys whose signer
+   is the claim's address (`fetchReferenceStates(keys).get(owner)`,
+   `hyperbeam.ts:775`; each state keyed by its init's verified signer,
+   `hyperbeam.ts:2901-2912`; sets only by that signer,
+   `nativeReferences.ts:172`). Another key's init or set is never read as
+   the channel's. Every legacy channel the page builds takes the edit:
+   `fetchNativeChannel` (`hyperbeam.ts:765`, the account, header and
+   editor) and `lbryClaimWithChannel` (`hyperbeam.ts:429-442`, the channel
+   page and every stream's signing channel). Images the edit leaves empty
+   fall back to the claim's. The init is never a native channel
+   (`hyperbeam.ts:806`), and a read of it shows the channel it edits
+   (`hyperbeam.ts:3070`). A legacy channel's comments name it by its claim
+   URI (`hyperbeam.ts:3306`), so their author shows the edit too.
+
+   Rejected: an init whose `authority` names the claim's key, which still
+   needs its own ID and adds nothing over the signer; a set with the claim
+   ID as `reference-id`, which stock `reference@1.0` cannot resolve.
+
+10. **The avatar after sign-in.** Two causes. The account's channel was
+    built from the claim without its `thumbnail` and `cover`, so the header
+    fell back to `AVATAR_DEFAULT`; it now carries them
+    (`legacyChannel`, and `nativeChannelResult`'s `image`). And that default,
+    `./img/spaceman.png`, was sent through the external optimizer, which
+    cannot read a page-relative path; relative paths are now served directly
+    (`thumbnailProxy.ts:23`), as for `/` paths. The claim's thumbnail is read
+    directly from its host, as for any legacy channel.
+
 ## Evidence
 
 - `pnpm run test:legacy-migration`: every case of the importer's sweep of
@@ -98,6 +141,17 @@ are not in it as PEMs.
   against node:crypto, claim matching against served claim transactions,
   the kit, and the email script.
 - `ui/util/legacyChannels.test.ts`: the binding (type-3 owner, comments,
-  sign-in).
-- `tests/specs/legacyMigration/migration.spec.ts`: 4 of 4 in Chromium
-  against `legacy-standin.mjs` and `scripts/legacy-node.sh`.
+  sign-in), the claim's thumbnail, the profile edit (the channel key's
+  reference and set win over another key's newer init and its set on the
+  channel's reference, through the profile, the channel URI, and reads of
+  the reference or the edit), and the save path (init, then a set; a stale
+  editor is refused).
+- `tests/specs/legacyMigration/migration.spec.ts`: after the move, the
+  header avatar is the claim's thumbnail and loads; the editor saves a title,
+  bio and avatar as three items signed by the channel key; after a reload
+  the channel page, header, editor and a comment's author show the edit; a
+  newer profile another key pins to the claim is ignored. 3 of 4 in
+  Chromium on 17 Dec: "exports a beta Gateway Wallet" fails before and
+  after this change, because `GATEWAY_WALLET_PATH` and the node's cookie
+  hook were removed (9948cceb, a7a8ebe1). Each run takes a fresh fixture:
+  the edit stays on the node.

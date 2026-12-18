@@ -144,12 +144,13 @@ function field(number, value) {
 }
 
 // An unsigned v2 channel claim (`Claim.channel.public_key` as a secp256k1
-// SubjectPublicKeyInfo) in a one-input, one-output transaction, and the claim
-// ID the chain gives its output: HASH160 of the outpoint, in display order.
+// SubjectPublicKeyInfo, and `Claim.thumbnail.url` when given) in a
+// one-input, one-output transaction, and the claim ID the chain gives its
+// output: HASH160 of the outpoint, in display order.
 export function channelClaimTransaction(
   name,
   compressedPublicKey,
-  { title = name, previous = crypto.randomBytes(32) } = {}
+  { title = name, thumbnail = '', previous = crypto.randomBytes(32) } = {}
 ) {
   const point = crypto.createPublicKey({
     key: Buffer.concat([Buffer.from('3036301006072a8648ce3d020106052b8104000a032200', 'hex'), compressedPublicKey]),
@@ -157,7 +158,12 @@ export function channelClaimTransaction(
     type: 'spki',
   });
   const spki = point.export({ format: 'der', type: 'spki' });
-  const claim = Buffer.concat([Buffer.from([0]), field(2, field(1, spki)), field(8, Buffer.from(title))]);
+  const claim = Buffer.concat([
+    Buffer.from([0]),
+    field(2, field(1, spki)),
+    field(8, Buffer.from(title)),
+    thumbnail ? field(10, field(5, Buffer.from(thumbnail))) : Buffer.alloc(0),
+  ]);
   const payment = Buffer.concat([
     Buffer.from('76a914', 'hex'),
     hash160(compressedPublicKey),

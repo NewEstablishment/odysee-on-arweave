@@ -9,6 +9,12 @@ assert.equal(
 assert.equal(directImageUrl('http://localhost:18801/native-id'), 'http://localhost:18801/native-id');
 assert.equal(directImageUrl('http://192.168.1.20/native-id'), 'http://192.168.1.20/native-id');
 assert.equal(directImageUrl('/native-id'), '/native-id');
+assert.equal(
+  directImageUrl('./img/spaceman.png'),
+  './img/spaceman.png',
+  'a page asset, such as the default avatar, is never sent to an optimizer'
+);
+assert.equal(directImageUrl('../img/spaceman.png'), '../img/spaceman.png');
 assert.equal(directImageUrl('data:image/png;base64,AA=='), 'data:image/png;base64,AA==');
 assert.equal(directImageUrl('https://thumbs.odycdn.com/image.webp'), null);
 assert.equal(
