@@ -49,10 +49,14 @@ for (const foreign of [false, true]) {
     encryptNativePreference: async (value, owner) => ({ value, owner }),
     nativePreferenceSnapshotMessage: (_, timestamp) => ({ timestamp }),
     nativePreferenceReferenceInitMessage: (snapshot, timestamp) => ({ snapshot, timestamp }),
-    writeNativePreferenceMessage: async (message) => {
-      writes.push(message);
-      return writes.length === 1 ? 'snapshot' : 'reference';
-    },
+    // The account's signer runs the write action with its `write`.
+    activeWalletSigner: () => ({
+      write: (action) =>
+        action(async (message) => {
+          writes.push(message);
+          return writes.length === 1 ? 'snapshot' : 'reference';
+        }),
+    }),
     nativePreferenceReferenceQueryCache: new Map(),
     nativePreferenceStateByOwner: states,
     readNativeWriteBack: (read) => readNativeWriteBack(read, async () => {}),

@@ -65,7 +65,7 @@ const context = {
     uri === 'lbry://@channel' ? { claim_id: legacy, value_type: 'channel' } : null,
   // The native channel's reference@1.0 init.
   fetchReferenceMessage: async (id) => (id === native ? { id, is_init: true, owner } : null),
-  referenceAuthority: (init) => init.owner,
+  referenceSigner: (init) => init.owner,
   committerUri,
   fetchSearchLocators: async (request) => {
     requests.push(request);
