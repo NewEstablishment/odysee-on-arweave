@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>PermawebOS wallet harness</title>
+    <style>
+      body {
+        font:
+          14px/1.4 system-ui,
+          sans-serif;
+        margin: 24px;
+        max-width: 760px;
+      }
+      #log {
+        white-space: pre-wrap;
+        word-break: break-all;
+        background: #f4f4f4;
+        padding: 12px;
+        min-height: 120px;
+      }
+      [data-web-wallet-window] {
+        position: fixed;
+        top: 16px;
+        right: 16px;
+        width: 390px;
+        height: 600px;
+        border: 1px solid #ccc;
+      }
+      [data-web-wallet-window] iframe {
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Wallet harness</h1>
+    <p id="mode">Loading</p>
+    <button id="run" type="button">Run the next wallet call</button>
+    <pre id="log"></pre>
+    <script src="/vendor/arweave.js"></script>
+    <script type="module" src="/client.mjs"></script>
+  </body>
+</html>

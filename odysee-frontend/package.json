@@ -77,7 +77,8 @@
     "test:native-cookie-subscriptions": "node --experimental-strip-types tests/scripts/native-cookie-subscriptions-smoke.mjs",
     "test:static-manifest": "node --experimental-strip-types tests/scripts/hyperbeam-node-routing.mjs && node --experimental-strip-types tests/scripts/hyperbeam-legacy-boundary.mjs && node --test build/static-manifest.test.mjs build/arweave-manifest.test.mjs",
     "test:native-notifications": "node --experimental-strip-types --test tests/scripts/native-notifications.mjs",
-    "test:native-cookie-notifications": "node tests/scripts/native-cookie-notifications-smoke.mjs"
+    "test:native-cookie-notifications": "node tests/scripts/native-cookie-notifications-smoke.mjs",
+    "test:wallet-permawebos": "node tests/e2e/wallet/permawebos.smoke.mjs"
   },
   "dependencies": {
     "@codemirror/language": "^6.12.2",

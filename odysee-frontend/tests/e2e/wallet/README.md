@@ -1,0 +1,82 @@
+# PermawebOS wallet harness
+
+Drives the real PermawebOS wallet in Playwright's Chromium, in two forms:
+
+- **extension**: the unpacked MV3 extension, injected into a plain local page;
+- **web**: the hosted web wallet, embedded in that page through `@permawebos/web-wallet`
+  (`createWebWalletClientProvider({ walletUrl })` and `attachFrame`), on a different site from the page.
+
+Each form gets a fresh profile and a new RSA key, set up through the wallet's own screens. The checks then run
+against a local bundler and gateway that record what they receive.
+
+## Running
+
+Build PermawebOS first. `PERMAWEBOS_DIR` names its checkout; by default, `permawebos` beside this repository.
+
+```sh
+npm --prefix "$PERMAWEBOS_DIR" run build:extension   # the extension and the web-wallet SDK
+pnpm test:wallet-permawebos                            # both forms, from odysee-frontend
+node tests/e2e/wallet/permawebos.smoke.mjs --only=web --check-dev-server --headed
+```
+
+| Flag                 | Effect                                                                  |
+| -------------------- | ----------------------------------------------------------------------- |
+| `--only=extension`   | One form only (`extension` or `web`).                                   |
+| `--headed`           | Shows the browser. Headless is the default.                             |
+| `--check-dev-server` | Also checks that `npm run dev:web` serves the approval window's script. |
+
+Evidence (screenshots, signed items as `.ans104`, `summary.json`) goes to `$WALLET_E2E_EVIDENCE/<timestamp>/`, by
+default `test-results/wallet-e2e/<timestamp>/`. The script exits non-zero if any step fails.
+
+The web form builds the hosted wallet each run (`npm run build:web`'s command, with
+`VITE_WEB_WALLET_ALLOWED_ORIGINS` set to the page) into a temporary directory, and serves it with the headers of
+`docs/integration/wallet-security-headers.example`. It does not use the dev server: under `vite --config
+platforms/web/common/vite.config.ts` the approval window's script, `../../extension/apps/approval/main.tsx`
+(`platforms/web/common/html/approval.html:15`), is above the dev root and returns 404, so the window is blank and
+nothing can be approved. `--check-dev-server` records that.
+
+## Ports
+
+Everything listens on loopback and stops when the run ends, including on Ctrl-C.
+
+| Port  | What                                                                         |
+| ----- | ---------------------------------------------------------------------------- |
+| 19760 | The test page, `http://localhost:19760` (`client/`), the SDK and arweave-js. |
+| 19761 | Bundler sink, set as the wallet's Bundler URL.                               |
+| 19762 | Gateway sink, set as the wallet's gateway and the page's arweave-js gateway. |
+| 19763 | Hosted wallet, `http://127.0.0.1:19763`: a different site from the page.     |
+
+Any request the browser makes off loopback, the extension's service worker included, is aborted and listed in
+`summary.json` under `offLoopback`. Nothing reaches arweave.net or any other public host.
+
+## Steps
+
+Each step runs from a click on the page, as an app's calls do. The popup blocker is on, as in a normal browser
+(Playwright turns it off by default).
+
+| Step | Proves                                                                                                                                                                                                                                                                                                              | Does not prove                                                                                   |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| a    | `connect` asks once, in the wallet's window, showing the page's origin, the app name and the wallet's address; afterwards the address, public key and permissions are the ones set up.                                                                                                                              | Anything about a wallet that is locked when the app connects.                                    |
+| b    | `signDataItem` and a 2-item `batchSignDataItem` open no window; each item verifies on its own, is owned by the wallet's key and keeps its tags.                                                                                                                                                                     | Signing while locked, or with "Ask" as the signing mode.                                         |
+| c    | `dispatch` of an arweave-js transaction whose data is a 2-item ANS-104 bundle opens no window, returns `{ id, type: 'BUNDLED' }`, and the bundler receives one item, at `/v1/tx` after a 404 for `/~meta@1.0/info/address`, signed by the wallet, whose data unpacks to the same two items.                         | The HyperBEAM bundler route, or any real bundler.                                                |
+| d    | `importKey('0x' + hex)` of a new secp256k1 key asks in the wallet's window, showing the origin, name and address; the key becomes active; `signDataItem` then makes a type-3 item that verifies against it. Importing a key the wallet holds, secp256k1 or RSA, asks nothing, opens no window, and makes it active. | RSA keys new to the wallet (only an RSA key it holds is imported).                               |
+| e    | ECIES-secp256k1 `encrypt` and `decrypt` both ways (checked against the integration guide's scheme, written here independently), a wrong label refused, the fixed vector decrypted with its key imported, and RSA-OAEP (SHA-256, `permawebos:dapp-oaep:v1:` label prefix) both ways.                                 | Decryption sessions or "Ask" for decryption.                                                     |
+| f    | A dispatch with a target and quantity never reaches the bundler, and either asks or is refused: one within the default auto-sign budget (1000 winston) and one over it (2 AR), both rejected if asked.                                                                                                              | That a key with funds is refused; the key has none, and the gateway sink reports a balance of 0. |
+
+Step d also makes calls from a timer, with no click behind them, and records what happened. Steps d and e make more
+requests with a window than the hosted wallet allows in a minute; a call refused for that is made again after a
+minute, and `summary.json` lists it under `rateLimited`.
+
+## Findings
+
+When the wallet does something other than what it is described to do, the step fails and `summary.json` lists a
+finding with the behaviour seen and the PermawebOS source it comes from. `observations` lists what the harness saw
+that it cannot call wrong, such as the embedded wallet still showing its welcome screen after a wallet is set up in
+its window (headless only).
+
+## Not covered
+
+- Creating a wallet ("Create a wallet"): setup imports a key file.
+- Firefox, Safari and the mobile and desktop builds.
+- The hosted wallet in a headed browser, where focus events are real.
+- A real bundler, HyperBEAM node or gateway, and real funds.
