@@ -109,6 +109,13 @@ export function followHyperbeamWallet(changed: () => void): void {
   }).catch(() => {});
 }
 
+// A wallet that is locked after a reload unlocks when the page connects to it
+// from a click.
+export async function unlockHyperbeamWallet(): Promise<void> {
+  const account = getHyperbeamAccount();
+  if (account) await connectWallet(account.wallet);
+}
+
 // Sign out without forgetting the profile: `recoverHyperbeamAccount` offers
 // it again when the same wallet account signs in.
 export function signOutHyperbeam(): void {

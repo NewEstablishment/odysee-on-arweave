@@ -79,7 +79,9 @@ export async function decryptWeavemailEnvelope(
     );
     if (!plaintext.length || plaintext.length > maxPlaintextBytes) throw new Error('Invalid WeaveMail plaintext size');
     return new TextDecoder('utf-8', { fatal: true }).decode(plaintext);
-  } catch {
+  } catch (error) {
+    // A locked wallet that needs a click says so (`user-action-required`).
+    if ((error as { code?: unknown })?.code === 'user-action-required') throw error;
     throw new Error('WeaveMail ciphertext failed authentication');
   }
 }

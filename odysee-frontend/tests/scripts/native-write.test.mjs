@@ -192,6 +192,11 @@ for (const [kind, flavor, wrap] of [
     globalThis.window = { [flavor === 'wander' ? 'arweaveWallet' : 'permawebConnect']: stranger.provider };
     const strangerSigner = walletSigner(node, browserWallet(stranger), () => {});
     await assert.rejects(decryptWeavemailEnvelope(envelope, strangerSigner.unwrap, 1024), /failed authentication/);
+    // A locked wallet that needs a click keeps its code, so the page can ask.
+    const locked = async () => {
+      throw Object.assign(new Error('Click to unlock'), { code: 'user-action-required' });
+    };
+    await assert.rejects(decryptWeavemailEnvelope(envelope, locked, 1024), { code: 'user-action-required' });
   });
 }
 

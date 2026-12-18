@@ -6,7 +6,12 @@ import React, { useEffect, useState } from 'react';
 import { AppContext } from 'contexts/app';
 export { AppContext };
 import { isEmbedPath } from 'util/embed';
-import { followHyperbeamWallet, getHyperbeamAccount, isHyperbeamSignedIn } from 'util/hyperbeamAccount';
+import {
+  followHyperbeamWallet,
+  getHyperbeamAccount,
+  isHyperbeamSignedIn,
+  unlockHyperbeamWallet,
+} from 'util/hyperbeamAccount';
 import { hyperbeamNodeEnabled, hyperbeamUploadEnabled } from 'util/hyperbeamDevices';
 import LivestreamPublishProvider from 'component/livestreamPublishProvider';
 import { lazyImport } from 'util/lazyImport';
@@ -60,6 +65,7 @@ import { doOpenAnnouncements, doSetDefaultChannel, doSetClientSetting } from 're
 import { doToast } from 'redux/actions/notifications';
 import { doSyncLoop } from 'redux/actions/sync';
 import { doFetchSubscriptions } from 'redux/actions/subscriptions';
+import { doFetchCollectionListMine } from 'redux/actions/collections';
 import HyperbeamDebugConsole from 'component/hyperbeamDebugConsole';
 import LegacyMigration from 'component/legacyMigration';
 import {
@@ -336,7 +342,22 @@ function App() {
       }
     }
 
-    if (syncFatalError) {
+    if (syncFatalError === 'user-action-required') {
+      return (
+        <Nag
+          {...({
+            type: 'error',
+            message: __('Your wallet is locked. Unlock it to load your settings and private playlists.'),
+            actionText: __('Unlock'),
+            onClick: () =>
+              unlockHyperbeamWallet().then(() => {
+                dispatch(doGetAndPopulatePreferences());
+                dispatch(doFetchCollectionListMine());
+              }),
+          } as any)}
+        />
+      );
+    } else if (syncFatalError) {
       if (!retryingSync) {
         return (
           <Nag

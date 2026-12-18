@@ -130,9 +130,10 @@ reducers[ACTIONS.SYNC_DEFERRED_SET] = (state: SyncState, action: any) =>
     syncDeferredDueToMissingPassword: Boolean(action.data),
   });
 
-reducers[ACTIONS.SYNC_FATAL_ERROR] = (state: SyncState) => {
+// A wallet that needs a click to unlock is kept apart: the app asks for it.
+reducers[ACTIONS.SYNC_FATAL_ERROR] = (state: SyncState, action: any) => {
   return Object.assign({}, state, {
-    fatalError: true,
+    fatalError: action.error?.code === 'user-action-required' ? 'user-action-required' : true,
   });
 };
 
