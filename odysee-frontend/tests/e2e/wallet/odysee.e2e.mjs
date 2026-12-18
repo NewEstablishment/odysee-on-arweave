@@ -28,6 +28,9 @@ const headless = !process.argv.includes('--headed');
 // loads no media, for a page whose host limits its load.
 const steps = argument('steps')?.split(',');
 const noVideo = process.argv.includes('--no-video');
+// The home page hours the page may ask the node for (`--hours=499326,...`): asking for another would
+// start its computation, so the browser refuses it, and the summary lists it.
+const hours = argument('hours')?.split(',');
 // A different site from the page, as the hosted wallet is in production.
 // `--wallet` names a hosted wallet already serving the page's origin.
 const WALLET_URL = argument('wallet') || `http://localhost:${W.PORTS.wallet}/`;
@@ -63,6 +66,7 @@ const summary = {
   node: NODE,
   steps: steps ?? 'all',
   noVideo,
+  hours: hours ?? 'any',
   homeHourAtStart: Math.floor(Date.now() / 3_600_000),
   headless,
   frontend: execFileSync('git', ['-C', import.meta.dirname, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
@@ -186,6 +190,26 @@ async function runMode(mode) {
       }
     );
   }
+  if (hours) {
+    result.hoursRefused = [];
+    await context.route(
+      (address) => decodeURIComponent(address.href).includes('lua@5.3a'),
+      (route) => {
+        const hour = decodeURIComponent(route.request().url()).match(/hour\+integer=(\d+)/)?.[1];
+        if (hours.includes(hour)) return route.fallback();
+        result.hoursRefused.push(hour ?? '?');
+        return route.abort('blockedbyclient');
+      }
+    );
+  }
+  // A public gateway that limits its load: its first 429 stops the run.
+  if (publicPage)
+    context.on('response', (response) => {
+      if (response.status() !== 429 || !pageHost(new URL(response.url()).hostname)) return;
+      summary.gatewayRefused = { at: new Date().toISOString(), url: response.url() };
+      save();
+      process.kill(process.pid, 'SIGINT');
+    });
   if (noVideo)
     await context.route('**/*', (route) =>
       route.request().resourceType() === 'media' ? route.abort('blockedbyclient') : route.fallback()
@@ -415,12 +439,15 @@ async function runMode(mode) {
   await step('1', `the home page has claims, search finds results, and a legacy video ${opened}`, async (entry) => {
     await page.goto(url());
     pageHref = new URL(page.url()).origin + PAGE.pathname + PAGE.search;
-    // Loaded tiles, not their placeholders.
+    // Loaded tiles, not their placeholders; or, when the harness refused every hour the page asked
+    // for, the page's own message.
     const claims = page.locator('main .claim-tile__header .claim-preview__title');
-    await claims.nth(3).waitFor();
+    const unavailable = page.getByText('The homepage is temporarily unavailable.');
+    await claims.nth(3).or(unavailable).first().waitFor();
     await delay(2000);
     entry.homeLinks = await claims.count();
     entry.homeTitles = (await claims.allInnerTexts()).slice(0, 8);
+    entry.homeUnavailable = await unavailable.isVisible();
     await page.screenshot({ path: shot('1-home') });
     const search = page.getByPlaceholder('Search');
     await search.fill(SEARCH_TERM);
@@ -445,7 +472,8 @@ async function runMode(mode) {
     if (!noVideo) entry.playback = await playback(page);
     await page.screenshot({ path: shot('1-legacy-video') });
     entry.homepageHours = homepageHours(net.log);
-    assert.ok(entry.homeLinks > 0, 'The home page has no claims');
+    const answered = Object.keys(entry.homepageHours).some((hour) => hour.endsWith(' 200'));
+    if (!(entry.homeUnavailable && hours && !answered)) assert.ok(entry.homeLinks > 0, 'The home page has no claims');
     assert.ok(entry.searchResults > 0, 'Search found nothing');
   });
 
