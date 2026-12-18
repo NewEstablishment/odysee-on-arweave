@@ -80,7 +80,7 @@ its window (headless only).
 
 ```sh
 pnpm test:wallet-odysee --page=http://127.0.0.1:19545/<manifest ID>/ [--wallet=<hosted wallet URL>]
-  [--steps=1,2,3,4,5] [--no-video] [--only=extension,web] [--headed]
+  [--steps=1,2,3,4,5] [--no-video] [--hours=<hour>,...] [--only=extension,web] [--headed]
 ```
 
 Each wallet runs with a fresh profile, key and channel: the extension, then the hosted wallet embedded with
@@ -91,8 +91,11 @@ page's origin. Steps 1 to 3 always run; `--steps` picks the others, and `--no-vi
 The page may be on a gateway, for example `https://arweave.net/<manifest ID>/?hb-node=http://127.0.0.1:19545`: the
 node is its `hb-node`, the wallet's parameter is joined with `&`, and the page is served from the manifest's own
 subdomain, which is granted Chrome's local network access to reach the node, the wallet and the sinks. Only the page's
-own requests to the gateway are let through; the wallet's stay blocked. `summary.json` records the home page's hour
-at the start and the end, and the hours the page asked for.
+own requests to the gateway are let through; the wallet's stay blocked, and the gateway's first 429 stops the run.
+`summary.json` records the home page's hour at the start and the end, and the hours the page asked for. With `--hours`
+the page may ask the node only for those hours, whose home pages are computed: the browser refuses any other, which
+would start a computation, and lists it. If that leaves the page no hour, step 1 records its "temporarily
+unavailable" message instead of requiring claims.
 
 The page has no control that opens the embedded wallet, and the wallet's bundler defaults to `https://up.arweave.net`,
 so before sign-up the harness calls the SDK's `open()` on the page's provider and sets the wallet up in its own
