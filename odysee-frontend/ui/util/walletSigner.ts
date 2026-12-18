@@ -228,12 +228,10 @@ export function walletSigner(
   wallet: BrowserWallet,
   dispatchFailed: (ids: Array<string>, error: unknown) => void
 ): WalletSigner {
-  async function activeProvider() {
-    const provider = await providerFor(wallet, false);
-    if ((await provider.getActiveAddress()) !== wallet.address)
-      throw new Error('Wallet changed. Please sign in again.');
-    return provider;
-  }
+  // The wallet is not asked for its address on every call: each item it
+  // signs must be the account's (`checkedItem`), and `followWalletAccount`
+  // handles a switch.
+  const activeProvider = () => providerFor(wallet, false);
 
   async function sign(inputs: Array<Item>): Promise<Array<Signed>> {
     const provider = await activeProvider();

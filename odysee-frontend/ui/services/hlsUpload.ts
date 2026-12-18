@@ -2,8 +2,9 @@ import { createFile, DataStream, MP4BoxBuffer, MultiBufferStream, type Sample } 
 import { sha256 } from 'util/nativeHls';
 
 const TARGET_BYTES = 2 * 1024 * 1024;
-// Pieces the wallet signs in one request.
+// Pieces the wallet signs in one request: a wallet signs at most 25.
 const BATCH_BYTES = 16 * 1024 * 1024;
+const BATCH_ITEMS = 25;
 
 async function readMovie(file: Blob) {
   const mp4 = createFile();
@@ -111,7 +112,8 @@ export async function uploadHls(
   }
   for await (const { bytes, duration } of fragments(file)) {
     batch.push({ body: new Blob([bytes], { type: 'video/mp4' }), hash: await sha256(bytes), duration });
-    if (batch.reduce((size, { body }) => size + body.size, 0) >= BATCH_BYTES) await flush();
+    const batchBytes = batch.reduce((size, { body }) => size + body.size, 0);
+    if (batch.length >= BATCH_ITEMS || batchBytes >= BATCH_BYTES) await flush();
   }
   if (batch.length) await flush();
   if (!lines.length) return;
