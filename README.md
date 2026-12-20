@@ -51,7 +51,7 @@ code, this store-first architecture wins.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search-index@1.0`, `odysee-store@1.0`, `peer-store@1.0`, `views@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
+| `src/dev_<name>.erl` | The devices: `lbry@1.0`, `search-index@1.0`, `odysee-store@1.0`, `views@1.0`. `dev_<name>_*.erl` are a device's helpers and `lib_*.erl` are libraries a device names with `-device_libraries`; Forge packs both into the device's archive, with the files in `src/dev_<name>/priv/`. |
 | `src/hb_odysee_*.erl` | The UI publisher, and tests of the node options and of the page's searches. |
 | `odysee-frontend/` | The static React application and its HyperBEAM integration layer. It builds and deploys on its own. |
 | `docs/` | Architecture, data sourcing, evidence model, search, and node-operation documentation. |
@@ -74,7 +74,6 @@ The application minimizes custom device surface:
 | --- | --- |
 | `odysee-store@1.0` | Serves legacy transactions, stream descriptors and encrypted blobs by ID, as a store behind `hb_store_device`. |
 | `lbry@1.0` | The codec of LBRY transactions, stream descriptors and blobs: their messages, commitments and verification. |
-| `peer-store@1.0` | Reads a message by ID from other nodes (`GET /<ID>`), with all of its commitments, as a store behind `hb_store_device`. Generic; off unless the operator lists peers. See [reading through another node](docs/lbry-units.md#reading-through-another-node). |
 | `views@1.0` | Counts [daily viewers](docs/views.md) of any subject ID and adds a read-only frozen baseline. |
 | `search-index@1.0` | Generic [store-backed full-text search](docs/search-index.md) over every committed message, served by the candidate launcher from a frozen image and a writable tail. It names no application key and has no node policy. It is not an Odysee SDK proxy. The page names message keys in its [requests](docs/search-requests.md). See the [write contract](docs/search-index.md#what-the-page-writes). |
 | `blacklist@1.0` (upstream) | Checks request IDs against the node's configured blacklist. |

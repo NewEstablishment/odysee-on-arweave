@@ -38,14 +38,6 @@
       ]
     },
     {
-      "store-module": "hb_store_device",
-      "ao-types": "atom=(\"store-module\")",
-      "device": "peer-store@1.0",
-      "access": ["read"],
-      "peers": [],
-      "timeout": 10000
-    },
-    {
       "store-module": "hb_store_arweave",
       "ao-types": "atom=(\"store-module\")",
       "name": "cache-mainnet/arweave",

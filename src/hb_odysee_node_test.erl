@@ -8,8 +8,8 @@
 
 %% The node reads from its LMDB cache, the claim table, the legacy Odysee
 %% store, which keeps its records in the cache and takes the SDK's timeout and
-%% retries from its own entry, other nodes through `peer-store@1.0' once the
-%% operator lists peers, and then Arweave as the kernel reads it by default.
+%% retries from its own entry, and then Arweave as the kernel reads it by
+%% default.
 %% The legacy store answers a miss in about a tenth of the time that Arweave
 %% does (see `docs/lbry-units.md').
 configured_stores_test() ->
@@ -26,12 +26,6 @@ configured_stores_test() ->
                 <<"index-store">> := [Primary],
                 <<"lbry-proxy-timeout">> := 5000,
                 <<"lbry-proxy-retries">> := 0
-            },
-            #{
-                <<"store-module">> := hb_store_device,
-                <<"device">> := <<"peer-store@1.0">>,
-                <<"access">> := [<<"read">>],
-                <<"peers">> := []
             },
             Arweave
         ],
